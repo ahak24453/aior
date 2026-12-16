@@ -5,7 +5,9 @@ import {
   useEffect,
   useMemo,
   useCallback,
+  useRef,
   type FormEvent,
+  type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { useParams, usePathname, useRouter } from 'next/navigation';
@@ -25,15 +27,14 @@ import {
   AlertCircle,
   Loader2,
   Info,
-  ExternalLink,
+  Crosshair,
+  Plus,
+  Minus,
 } from 'lucide-react';
 import MenuImageUploader from '@/components/MenuImageUploader';
-import {
-  extractCoordsFromMapsUrl,
-  isAllowedGoogleMapsUrl,
-  normalizeGoogleMapsUrlToCoordsLink,
-  type ParsedCoords,
-} from '@/lib/googleMaps';
+import type { ParsedCoords } from '@/lib/googleMaps';
+
+type LangCode = 'ar' | 'en' | 'fr' | 'es' | 'pe';
 
 type WeekDayKey =
   | 'monday'
@@ -73,6 +74,8 @@ interface RestaurantRow {
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
+const DEFAULT_COORDS: ParsedCoords = { lat: 33.5731, lng: -7.5898 };
+
 const DEFAULT_WORKING_HOURS: WorkingHoursMap = {
   monday: { open: '09:00', close: '22:00', is_open: true },
   tuesday: { open: '09:00', close: '22:00', is_open: true },
@@ -83,121 +86,335 @@ const DEFAULT_WORKING_HOURS: WorkingHoursMap = {
   sunday: { open: '10:00', close: '22:00', is_open: false },
 };
 
-const ORDERED_DAYS: { key: WeekDayKey; ar: string; en: string }[] = [
-  { key: 'monday', ar: 'الإثنين', en: 'Monday' },
-  { key: 'tuesday', ar: 'الثلاثاء', en: 'Tuesday' },
-  { key: 'wednesday', ar: 'الأربعاء', en: 'Wednesday' },
-  { key: 'thursday', ar: 'الخميس', en: 'Thursday' },
-  { key: 'friday', ar: 'الجمعة', en: 'Friday' },
-  { key: 'saturday', ar: 'السبت', en: 'Saturday' },
-  { key: 'sunday', ar: 'الأحد', en: 'Sunday' },
+const ORDERED_DAYS: WeekDayKey[] = [
+  'monday',
+  'tuesday',
+  'wednesday',
+  'thursday',
+  'friday',
+  'saturday',
+  'sunday',
 ];
+
+const LANGS: { code: LangCode; label: string; dir: 'rtl' | 'ltr' }[] = [
+  { code: 'ar', label: 'العربية', dir: 'rtl' },
+  { code: 'en', label: 'English', dir: 'ltr' },
+  { code: 'fr', label: 'Français', dir: 'ltr' },
+  { code: 'es', label: 'Español', dir: 'ltr' },
+  { code: 'pe', label: 'Perú (ES)', dir: 'ltr' },
+];
+
+const UI_TEXT: Record<
+  LangCode,
+  {
+    back: string;
+    pageTitle: string;
+    loading: string;
+    basicIdentity: string;
+    restaurantName: string;
+    restaurantNamePlaceholder: string;
+    logo: string;
+    logoNotice: string;
+    regionSection: string;
+    localTime: string;
+    country: string;
+    currency: string;
+    timezone: string;
+    rangeMeters: string;
+    restaurantLocation: string;
+    locateMyRestaurant: string;
+    dragHint: string;
+    defaultPinLabel: string;
+    workingHours: string;
+    closed: string;
+    saveSettings: string;
+    savingSuccess: string;
+    gpsUnsupported: string;
+    gpsLocated: string;
+    gpsDenied: string;
+    restaurantNotFound: string;
+    invalidId: string;
+    enterName: string;
+    invalidRange: string;
+    signInRequired: string;
+    notOwner: string;
+    rlsError: string;
+  }
+> = {
+  ar: {
+    back: 'رجوع',
+    pageTitle: 'إعدادات المطعم',
+    loading: 'جاري تحميل الإعدادات...',
+    basicIdentity: 'الهوية الأساسية',
+    restaurantName: 'اسم المطعم',
+    restaurantNamePlaceholder: 'أدخل اسم المطعم',
+    logo: 'اللوغو',
+    logoNotice: 'تنبيه: يجب أن يكون اللوغو مربعاً بصيغة JPG أو دائرياً بصيغة PNG.',
+    regionSection: 'المنطقة والعملة والوقت المحلي ونطاق الحضور',
+    localTime: 'الوقت المحلي:',
+    country: 'البلد',
+    currency: 'العملة',
+    timezone: 'الوقت المحلي',
+    rangeMeters: 'نطاق الدخول والخروج (م)',
+    restaurantLocation: 'Restaurant location',
+    locateMyRestaurant: 'Locate My Restaurant',
+    dragHint: 'اسحب الخريطة بالصبع أو اضغط Locate My Restaurant',
+    defaultPinLabel: 'موقع المطعم',
+    workingHours: 'أوقات العمل اليومية',
+    closed: 'مغلق',
+    saveSettings: 'حفظ الإعدادات',
+    savingSuccess: 'تم حفظ الإعدادات والإحداثيات في قاعدة البيانات بنجاح.',
+    gpsUnsupported: 'المتصفح لا يدعم تحديد الموقع GPS.',
+    gpsLocated: 'تم تحديد موقع المطعم بنجاح.',
+    gpsDenied: 'يرجى السماح بالوصول إلى الموقع.',
+    restaurantNotFound: 'تعذر العثور على المطعم في قاعدة البيانات.',
+    invalidId: 'معرف المطعم غير صالح.',
+    enterName: 'يرجى إدخال اسم المطعم.',
+    invalidRange: 'نطاق الدخول والخروج يجب أن يكون بين 1 و 10000 متر.',
+    signInRequired: 'يجب تسجيل الدخول أولاً لحفظ إعدادات المطعم.',
+    notOwner: 'ليس لديك صلاحية تعديل إعدادات هذا المطعم.',
+    rlsError: 'لم يتم حفظ التعديلات (تحقق من صلاحيات RLS على جدول restaurants).',
+  },
+  en: {
+    back: 'Back',
+    pageTitle: 'Restaurant Settings',
+    loading: 'Loading settings...',
+    basicIdentity: 'Basic Identity',
+    restaurantName: 'Restaurant Name',
+    restaurantNamePlaceholder: 'Enter restaurant name',
+    logo: 'Logo',
+    logoNotice: 'Notice: Logo must be square in JPG format or circular in PNG format.',
+    regionSection: 'Region, Currency, Local Time & Range',
+    localTime: 'Local Time:',
+    country: 'Country',
+    currency: 'Currency',
+    timezone: 'Local Timezone',
+    rangeMeters: 'Check in-out range (m)',
+    restaurantLocation: 'Restaurant location',
+    locateMyRestaurant: 'Locate My Restaurant',
+    dragHint: 'Drag map with finger or click Locate My Restaurant',
+    defaultPinLabel: 'Restaurant',
+    workingHours: 'Daily Working Hours',
+    closed: 'Closed',
+    saveSettings: 'Save Settings',
+    savingSuccess: 'Settings and coordinates saved to database.',
+    gpsUnsupported: 'Geolocation is not supported in this browser.',
+    gpsLocated: 'Located your restaurant coordinates.',
+    gpsDenied: 'Please allow location permission.',
+    restaurantNotFound: 'Restaurant record not found.',
+    invalidId: 'Invalid restaurant ID.',
+    enterName: 'Please enter restaurant name.',
+    invalidRange: 'Check in-out range must be an integer between 1 and 10000 meters.',
+    signInRequired: 'Please sign in first to save restaurant settings.',
+    notOwner: 'You are not the owner of this restaurant.',
+    rlsError: 'No row updated (check RLS policies on public.restaurants).',
+  },
+  fr: {
+    back: 'Retour',
+    pageTitle: 'Paramètres du restaurant',
+    loading: 'Chargement des paramètres...',
+    basicIdentity: 'Identité de base',
+    restaurantName: 'Nom du restaurant',
+    restaurantNamePlaceholder: 'Entrez le nom du restaurant',
+    logo: 'Logo',
+    logoNotice: 'Remarque : le logo doit être carré en JPG ou circulaire en PNG.',
+    regionSection: 'Pays, Devise, Heure locale et Zone',
+    localTime: 'Heure locale :',
+    country: 'Pays',
+    currency: 'Devise',
+    timezone: 'Fuseau horaire',
+    rangeMeters: 'Rayon check-in / check-out (m)',
+    restaurantLocation: 'Restaurant location',
+    locateMyRestaurant: 'Locate My Restaurant',
+    dragHint: 'Faites glisser la carte avec le doigt ou cliquez sur Locate My Restaurant',
+    defaultPinLabel: 'Restaurant',
+    workingHours: 'Horaires d’ouverture',
+    closed: 'Fermé',
+    saveSettings: 'Enregistrer les paramètres',
+    savingSuccess: 'Paramètres et coordonnées enregistrés dans la base.',
+    gpsUnsupported: 'La géolocalisation n’est pas prise en charge par ce navigateur.',
+    gpsLocated: 'Position du restaurant localisée avec succès.',
+    gpsDenied: 'Veuillez autoriser l’accès à la localisation.',
+    restaurantNotFound: 'Restaurant introuvable dans la base de données.',
+    invalidId: 'Identifiant du restaurant invalide.',
+    enterName: 'Veuillez saisir le nom du restaurant.',
+    invalidRange: 'Le rayon doit être compris entre 1 et 10000 mètres.',
+    signInRequired: 'Veuillez vous connecter pour enregistrer les paramètres.',
+    notOwner: 'Vous n’êtes pas le propriétaire de ce restaurant.',
+    rlsError: 'Aucune ligne mise à jour (vérifiez les politiques RLS sur restaurants).',
+  },
+  es: {
+    back: 'Volver',
+    pageTitle: 'Ajustes del restaurante',
+    loading: 'Cargando ajustes...',
+    basicIdentity: 'Identidad básica',
+    restaurantName: 'Nombre del restaurante',
+    restaurantNamePlaceholder: 'Introduce el nombre del restaurante',
+    logo: 'Logo',
+    logoNotice: 'Aviso: el logo debe ser cuadrado en JPG o circular en PNG.',
+    regionSection: 'País, Moneda, Hora local y Rango',
+    localTime: 'Hora local:',
+    country: 'País',
+    currency: 'Moneda',
+    timezone: 'Zona horaria',
+    rangeMeters: 'Rango de check-in / check-out (m)',
+    restaurantLocation: 'Restaurant location',
+    locateMyRestaurant: 'Locate My Restaurant',
+    dragHint: 'Arrastra el mapa con el dedo o pulsa Locate My Restaurant',
+    defaultPinLabel: 'Restaurante',
+    workingHours: 'Horario diario',
+    closed: 'Cerrado',
+    saveSettings: 'Guardar ajustes',
+    savingSuccess: 'Ajustes y coordenadas guardados en la base de datos.',
+    gpsUnsupported: 'El navegador no admite geolocalización.',
+    gpsLocated: 'Ubicación del restaurante detectada.',
+    gpsDenied: 'Permite el acceso a la ubicación.',
+    restaurantNotFound: 'No se encontró el restaurante en la base de datos.',
+    invalidId: 'ID de restaurante no válido.',
+    enterName: 'Introduce el nombre del restaurante.',
+    invalidRange: 'El rango debe estar entre 1 y 10000 metros.',
+    signInRequired: 'Inicia sesión primero para guardar los ajustes.',
+    notOwner: 'No eres el propietario de este restaurante.',
+    rlsError: 'No se actualizó ninguna fila (revisa las políticas RLS en restaurants).',
+  },
+  pe: {
+    back: 'Volver',
+    pageTitle: 'Configuración del restaurante',
+    loading: 'Cargando configuración...',
+    basicIdentity: 'Identidad del local',
+    restaurantName: 'Nombre del restaurante',
+    restaurantNamePlaceholder: 'Escribe el nombre del restaurante',
+    logo: 'Logo',
+    logoNotice: 'Nota: el logo debe ser cuadrado en JPG o circular en PNG.',
+    regionSection: 'País, Moneda, Hora local y Rango',
+    localTime: 'Hora local:',
+    country: 'País',
+    currency: 'Moneda',
+    timezone: 'Zona horaria',
+    rangeMeters: 'Rango check-in / check-out (m)',
+    restaurantLocation: 'Restaurant location',
+    locateMyRestaurant: 'Locate My Restaurant',
+    dragHint: 'Mueve el mapa con el dedo o toca Locate My Restaurant',
+    defaultPinLabel: 'Restaurante',
+    workingHours: 'Horario de atención',
+    closed: 'Cerrado',
+    saveSettings: 'Guardar configuración',
+    savingSuccess: 'Configuración y coordenadas guardadas correctamente.',
+    gpsUnsupported: 'Tu navegador no soporta ubicación GPS.',
+    gpsLocated: 'Ubicación del restaurante obtenida.',
+    gpsDenied: 'Activa el permiso de ubicación.',
+    restaurantNotFound: 'No se encontró el restaurante.',
+    invalidId: 'ID de restaurante inválido.',
+    enterName: 'Ingresa el nombre del restaurante.',
+    invalidRange: 'El rango debe ser entre 1 y 10000 metros.',
+    signInRequired: 'Inicia sesión para guardar la configuración.',
+    notOwner: 'No eres el dueño de este restaurante.',
+    rlsError: 'No se guardaron cambios (revisa las políticas RLS en restaurants).',
+  },
+};
+
+const DAY_LABELS: Record<WeekDayKey, Record<LangCode, string>> = {
+  monday: { ar: 'الإثنين', en: 'Monday', fr: 'Lundi', es: 'Lunes', pe: 'Lunes' },
+  tuesday: { ar: 'الثلاثاء', en: 'Tuesday', fr: 'Mardi', es: 'Martes', pe: 'Martes' },
+  wednesday: { ar: 'الأربعاء', en: 'Wednesday', fr: 'Mercredi', es: 'Miércoles', pe: 'Miércoles' },
+  thursday: { ar: 'الخميس', en: 'Thursday', fr: 'Jeudi', es: 'Jueves', pe: 'Jueves' },
+  friday: { ar: 'الجمعة', en: 'Friday', fr: 'Vendredi', es: 'Viernes', pe: 'Viernes' },
+  saturday: { ar: 'السبت', en: 'Saturday', fr: 'Samedi', es: 'Sábado', pe: 'Sábado' },
+  sunday: { ar: 'الأحد', en: 'Sunday', fr: 'Dimanche', es: 'Domingo', pe: 'Domingo' },
+};
 
 const COUNTRIES: {
   code: string;
-  ar: string;
-  en: string;
+  names: Record<LangCode, string>;
   defaultCurrency: string;
   defaultTimezone: string;
 }[] = [
   {
     code: 'MA',
-    ar: 'المغرب',
-    en: 'Morocco',
+    names: { ar: 'المغرب', en: 'Morocco', fr: 'Maroc', es: 'Marruecos', pe: 'Marruecos' },
     defaultCurrency: 'MAD',
     defaultTimezone: 'Africa/Casablanca',
   },
   {
     code: 'SA',
-    ar: 'السعودية',
-    en: 'Saudi Arabia',
+    names: { ar: 'السعودية', en: 'Saudi Arabia', fr: 'Arabie saoudite', es: 'Arabia Saudita', pe: 'Arabia Saudita' },
     defaultCurrency: 'SAR',
     defaultTimezone: 'Asia/Riyadh',
   },
   {
     code: 'AE',
-    ar: 'الإمارات',
-    en: 'UAE',
+    names: { ar: 'الإمارات', en: 'UAE', fr: 'Émirats arabes unis', es: 'EAU', pe: 'EAU' },
     defaultCurrency: 'AED',
     defaultTimezone: 'Asia/Dubai',
   },
   {
     code: 'EG',
-    ar: 'مصر',
-    en: 'Egypt',
+    names: { ar: 'مصر', en: 'Egypt', fr: 'Égypte', es: 'Egipto', pe: 'Egipto' },
     defaultCurrency: 'EGP',
     defaultTimezone: 'Africa/Cairo',
   },
   {
     code: 'QA',
-    ar: 'قطر',
-    en: 'Qatar',
+    names: { ar: 'قطر', en: 'Qatar', fr: 'Qatar', es: 'Catar', pe: 'Catar' },
     defaultCurrency: 'QAR',
     defaultTimezone: 'Asia/Qatar',
   },
   {
     code: 'KW',
-    ar: 'الكويت',
-    en: 'Kuwait',
+    names: { ar: 'الكويت', en: 'Kuwait', fr: 'Koweït', es: 'Kuwait', pe: 'Kuwait' },
     defaultCurrency: 'KWD',
     defaultTimezone: 'Asia/Kuwait',
   },
   {
     code: 'JO',
-    ar: 'الأردن',
-    en: 'Jordan',
+    names: { ar: 'الأردن', en: 'Jordan', fr: 'Jordanie', es: 'Jordania', pe: 'Jordania' },
     defaultCurrency: 'JOD',
     defaultTimezone: 'Asia/Amman',
   },
   {
     code: 'FR',
-    ar: 'فرنسا',
-    en: 'France',
+    names: { ar: 'فرنسا', en: 'France', fr: 'France', es: 'Francia', pe: 'Francia' },
     defaultCurrency: 'EUR',
     defaultTimezone: 'Europe/Paris',
   },
   {
     code: 'ES',
-    ar: 'إسبانيا',
-    en: 'Spain',
+    names: { ar: 'إسبانيا', en: 'Spain', fr: 'Espagne', es: 'España', pe: 'España' },
     defaultCurrency: 'EUR',
     defaultTimezone: 'Europe/Madrid',
   },
   {
     code: 'GB',
-    ar: 'المملكة المتحدة',
-    en: 'United Kingdom',
+    names: { ar: 'المملكة المتحدة', en: 'United Kingdom', fr: 'Royaume-Uni', es: 'Reino Unido', pe: 'Reino Unido' },
     defaultCurrency: 'GBP',
     defaultTimezone: 'Europe/London',
   },
   {
     code: 'US',
-    ar: 'الولايات المتحدة',
-    en: 'United States',
+    names: { ar: 'الولايات المتحدة', en: 'United States', fr: 'États-Unis', es: 'Estados Unidos', pe: 'Estados Unidos' },
     defaultCurrency: 'USD',
     defaultTimezone: 'America/New_York',
   },
   {
     code: 'PE',
-    ar: 'البيرو',
-    en: 'Peru',
+    names: { ar: 'البيرو', en: 'Peru', fr: 'Pérou', es: 'Perú', pe: 'Perú' },
     defaultCurrency: 'PEN',
     defaultTimezone: 'America/Lima',
   },
 ];
 
 const CURRENCIES: { code: string; label: string }[] = [
-  { code: 'MAD', label: 'MAD — درهم مغربي' },
-  { code: 'USD', label: 'USD — US Dollar' },
-  { code: 'EUR', label: 'EUR — Euro' },
-  { code: 'SAR', label: 'SAR — ريال سعودي' },
-  { code: 'AED', label: 'AED — درهم إماراتي' },
-  { code: 'GBP', label: 'GBP — British Pound' },
-  { code: 'QAR', label: 'QAR — ريال قطري' },
-  { code: 'KWD', label: 'KWD — دينار كويتي' },
-  { code: 'EGP', label: 'EGP — جنيه مصري' },
-  { code: 'JOD', label: 'JOD — دينار أردني' },
-  { code: 'PEN', label: 'PEN — Sol Peruano' },
+  { code: 'MAD', label: 'MAD' },
+  { code: 'USD', label: 'USD' },
+  { code: 'EUR', label: 'EUR' },
+  { code: 'SAR', label: 'SAR' },
+  { code: 'AED', label: 'AED' },
+  { code: 'GBP', label: 'GBP' },
+  { code: 'QAR', label: 'QAR' },
+  { code: 'KWD', label: 'KWD' },
+  { code: 'EGP', label: 'EGP' },
+  { code: 'JOD', label: 'JOD' },
+  { code: 'PEN', label: 'PEN' },
 ];
 
 const TIMEZONES: { value: string; label: string }[] = [
@@ -216,6 +433,46 @@ const TIMEZONES: { value: string; label: string }[] = [
   { value: 'UTC', label: 'UTC (GMT+0)' },
 ];
 
+function detectPreferredLang(countryCode?: string): LangCode {
+  if (typeof window !== 'undefined') {
+    const saved =
+      localStorage.getItem('preferred_lang') ||
+      localStorage.getItem('lang') ||
+      localStorage.getItem('locale');
+    if (saved) {
+      const normalized = saved.toLowerCase().slice(0, 2);
+      if (normalized === 'pe') return 'pe';
+      if (
+        normalized === 'ar' ||
+        normalized === 'en' ||
+        normalized === 'fr' ||
+        normalized === 'es'
+      ) {
+        return normalized;
+      }
+    }
+  }
+
+  if (countryCode === 'PE') return 'pe';
+  if (countryCode === 'ES') return 'es';
+  if (countryCode === 'FR') return 'fr';
+  if (countryCode === 'GB' || countryCode === 'US') return 'en';
+  if (countryCode && ['MA', 'SA', 'AE', 'EG', 'QA', 'KW', 'JO'].includes(countryCode)) {
+    return 'ar';
+  }
+
+  if (typeof navigator !== 'undefined') {
+    const browserLang = (navigator.language || 'ar').toLowerCase();
+    if (browserLang.includes('-pe')) return 'pe';
+    const base = browserLang.slice(0, 2);
+    if (base === 'en' || base === 'fr' || base === 'es' || base === 'ar') {
+      return base;
+    }
+  }
+
+  return 'ar';
+}
+
 function normalizeWorkingHours(raw: unknown): WorkingHoursMap {
   const base: WorkingHoursMap = {
     monday: { ...DEFAULT_WORKING_HOURS.monday },
@@ -228,7 +485,7 @@ function normalizeWorkingHours(raw: unknown): WorkingHoursMap {
   };
   if (!raw || typeof raw !== 'object') return base;
   const obj = raw as Record<string, Record<string, unknown>>;
-  ORDERED_DAYS.forEach(({ key }) => {
+  ORDERED_DAYS.forEach((key) => {
     const entry = obj[key];
     if (entry && typeof entry === 'object') {
       base[key] = {
@@ -262,6 +519,32 @@ function formatLocalTimeInZone(timeZone: string): string {
   } catch {
     return '--:--:--';
   }
+}
+
+function buildMapsCoordsLink(c: ParsedCoords): string {
+  return `https://www.google.com/maps?q=${c.lat.toFixed(6)},${c.lng.toFixed(6)}`;
+}
+
+function latLngToTile(lat: number, lng: number, zoom: number) {
+  const n = Math.pow(2, zoom);
+  const clampedLat = Math.max(-85.0511, Math.min(85.0511, lat));
+  const x = ((lng + 180) / 360) * n;
+  const latRad = (clampedLat * Math.PI) / 180;
+  const y =
+    ((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) *
+    n;
+  return { x, y };
+}
+
+function tileToLatLng(x: number, y: number, zoom: number): ParsedCoords {
+  const n = Math.pow(2, zoom);
+  const lng = (x / n) * 360 - 180;
+  const latRad = Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / n)));
+  const lat = (latRad * 180) / Math.PI;
+  return {
+    lat: Number(lat.toFixed(6)),
+    lng: Number(lng.toFixed(6)),
+  };
 }
 
 type GlobalWithSupabase = typeof globalThis & {
@@ -311,13 +594,29 @@ export default function RestaurantSettingsPage() {
 
   const activeRestaurantId = restaurantUuid || routeParamId;
 
-  const [rtl, setRtl] = useState(true);
+  const [lang, setLang] = useState<LangCode>('ar');
   const [theme, setTheme] = useState<'light' | 'dark'>('dark');
+
+  const t = UI_TEXT[lang];
+  const isRtl = lang === 'ar';
 
   const [name, setName] = useState('');
   const [logoUrl, setLogoUrl] = useState<string | null>(null);
-  const [googleMapsUrl, setGoogleMapsUrl] = useState('');
   const [coords, setCoords] = useState<ParsedCoords | null>(null);
+  const [mapZoom, setMapZoom] = useState<number>(16);
+  const [locatingGps, setLocatingGps] = useState<boolean>(false);
+
+  const dragRef = useRef<{
+    dragging: boolean;
+    startX: number;
+    startY: number;
+    startCenter: ParsedCoords;
+  }>({
+    dragging: false,
+    startX: 0,
+    startY: 0,
+    startCenter: DEFAULT_COORDS,
+  });
 
   const [countryCode, setCountryCode] = useState('MA');
   const [currencyCode, setCurrencyCode] = useState('MAD');
@@ -330,42 +629,32 @@ export default function RestaurantSettingsPage() {
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [resolvingMaps, setResolvingMaps] = useState(false);
   const [feedback, setFeedback] = useState<{
     type: 'success' | 'error';
     text: string;
   } | null>(null);
+
+  const activeMapCenter: ParsedCoords = coords ?? DEFAULT_COORDS;
 
   useEffect(() => {
     try {
       const savedTheme =
         (localStorage.getItem('theme') as 'light' | 'dark' | null) ?? 'dark';
       setTheme(savedTheme);
-      const docDir = document.documentElement.dir;
-      if (docDir === 'ltr') setRtl(false);
+      setLang(detectPreferredLang());
     } catch {
       // ignore
     }
   }, []);
 
-  useEffect(() => {
-    const supabase = getSupabaseClient();
-    if (!supabase) return;
-
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (session?.user?.id) {
-        setFeedback((cur) =>
-          cur?.text.includes('sign in') || cur?.text.includes('تسجيل الدخول')
-            ? null
-            : cur
-        );
-      }
-    });
-
-    return () => subscription.unsubscribe();
-  }, []);
+  const handleSelectLang = (nextLang: LangCode) => {
+    setLang(nextLang);
+    try {
+      localStorage.setItem('preferred_lang', nextLang);
+    } catch {
+      // ignore
+    }
+  };
 
   useEffect(() => {
     const updateClock = () => setLiveLocalClock(formatLocalTimeInZone(timezone));
@@ -393,45 +682,74 @@ export default function RestaurantSettingsPage() {
     }, 5000);
   }, []);
 
-  const resolveMapsLink = useCallback(
-    async (
-      raw: string
-    ): Promise<{ url: string | null; coords: ParsedCoords | null }> => {
-      const trimmed = raw.trim();
-      if (!trimmed) {
-        setCoords(null);
-        return { url: null, coords: null };
-      }
+  const applyNewCoords = useCallback((nextCoords: ParsedCoords) => {
+    setCoords({
+      lat: Number(nextCoords.lat.toFixed(6)),
+      lng: Number(nextCoords.lng.toFixed(6)),
+    });
+  }, []);
 
-      if (!isAllowedGoogleMapsUrl(trimmed)) {
-        throw new Error(
-          rtl
-            ? 'يرجى إدخال رابط Google Maps صحيح.'
-            : 'Please enter a valid Google Maps link.'
-        );
-      }
+  const handleLocateMyRestaurant = useCallback(() => {
+    if (typeof window === 'undefined' || !navigator.geolocation) {
+      notify('error', t.gpsUnsupported);
+      return;
+    }
 
-      const immediateCoords = extractCoordsFromMapsUrl(trimmed);
-      if (immediateCoords) {
-        setCoords(immediateCoords);
-      }
+    setLocatingGps(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setLocatingGps(false);
+        applyNewCoords({
+          lat: Number(pos.coords.latitude.toFixed(6)),
+          lng: Number(pos.coords.longitude.toFixed(6)),
+        });
+        setMapZoom(17);
+        notify('success', t.gpsLocated);
+      },
+      (err) => {
+        setLocatingGps(false);
+        notify('error', err.message || t.gpsDenied);
+      },
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
+    );
+  }, [t, notify, applyNewCoords]);
 
-      setResolvingMaps(true);
+  const handleMapPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    e.currentTarget.setPointerCapture(e.pointerId);
+    dragRef.current = {
+      dragging: true,
+      startX: e.clientX,
+      startY: e.clientY,
+      startCenter: activeMapCenter,
+    };
+  };
+
+  const handleMapPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!dragRef.current.dragging) return;
+    const dx = e.clientX - dragRef.current.startX;
+    const dy = e.clientY - dragRef.current.startY;
+    const tileSize = 256;
+    const startTile = latLngToTile(
+      dragRef.current.startCenter.lat,
+      dragRef.current.startCenter.lng,
+      mapZoom
+    );
+    const nextTileX = startTile.x - dx / tileSize;
+    const nextTileY = startTile.y - dy / tileSize;
+    const nextLatLng = tileToLatLng(nextTileX, nextTileY, mapZoom);
+    applyNewCoords(nextLatLng);
+  };
+
+  const handleMapPointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (dragRef.current.dragging) {
+      dragRef.current.dragging = false;
       try {
-        const normalized = await normalizeGoogleMapsUrlToCoordsLink(trimmed);
-        const nextUrl = normalized.url || trimmed;
-        const resolvedCoords =
-          normalized.coords ?? extractCoordsFromMapsUrl(nextUrl);
-
-        setGoogleMapsUrl(nextUrl);
-        setCoords(resolvedCoords);
-        return { url: nextUrl, coords: resolvedCoords };
-      } finally {
-        setResolvingMaps(false);
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      } catch {
+        // ignore
       }
-    },
-    [rtl]
-  );
+    }
+  };
 
   const loadSettings = useCallback(async () => {
     if (!routeParamId) return;
@@ -459,12 +777,7 @@ export default function RestaurantSettingsPage() {
 
       if (!data) {
         setRestaurantUuid('');
-        notify(
-          'error',
-          rtl
-            ? 'تعذر العثور على المطعم في قاعدة البيانات.'
-            : 'Restaurant record not found.'
-        );
+        notify('error', UI_TEXT[lang].restaurantNotFound);
         return;
       }
 
@@ -476,10 +789,6 @@ export default function RestaurantSettingsPage() {
       setName(typeof row.name === 'string' ? row.name : '');
       setLogoUrl(typeof row.logo_url === 'string' ? row.logo_url : null);
 
-      const mapsVal =
-        typeof row.google_maps_url === 'string' ? row.google_maps_url : '';
-      setGoogleMapsUrl(mapsVal);
-
       if (
         typeof row.latitude === 'number' &&
         typeof row.longitude === 'number' &&
@@ -488,7 +797,7 @@ export default function RestaurantSettingsPage() {
       ) {
         setCoords({ lat: row.latitude, lng: row.longitude });
       } else {
-        setCoords(extractCoordsFromMapsUrl(mapsVal));
+        setCoords(null);
       }
 
       const nextCountry =
@@ -496,6 +805,17 @@ export default function RestaurantSettingsPage() {
           ? row.country_code
           : 'MA';
       setCountryCode(nextCountry);
+
+      const hasExplicitLang =
+        typeof window !== 'undefined' &&
+        Boolean(
+          localStorage.getItem('preferred_lang') ||
+            localStorage.getItem('lang') ||
+            localStorage.getItem('locale')
+        );
+      if (!hasExplicitLang) {
+        setLang(detectPreferredLang(nextCountry));
+      }
 
       const matchedCountry = COUNTRIES.find((c) => c.code === nextCountry);
       setCurrencyCode(
@@ -520,7 +840,7 @@ export default function RestaurantSettingsPage() {
     } finally {
       setLoading(false);
     }
-  }, [routeParamId, rtl, notify]);
+  }, [routeParamId, lang, notify]);
 
   useEffect(() => {
     loadSettings();
@@ -558,18 +878,12 @@ export default function RestaurantSettingsPage() {
 
     const targetId = restaurantUuid || routeParamId;
     if (!targetId || !UUID_RE.test(targetId)) {
-      notify(
-        'error',
-        rtl ? 'معرف المطعم غير صالح.' : 'Invalid restaurant ID.'
-      );
+      notify('error', t.invalidId);
       return;
     }
 
     if (!name.trim()) {
-      notify(
-        'error',
-        rtl ? 'يرجى إدخال اسم المطعم.' : 'Please enter restaurant name.'
-      );
+      notify('error', t.enterName);
       return;
     }
 
@@ -579,12 +893,7 @@ export default function RestaurantSettingsPage() {
       parsedRange <= 0 ||
       parsedRange > 10000
     ) {
-      notify(
-        'error',
-        rtl
-          ? 'نطاق Check in-out يجب أن يكون عدداً صحيحاً بين 1 و 10000 متر.'
-          : 'Check in-out range must be an integer between 1 and 10000 meters.'
-      );
+      notify('error', t.invalidRange);
       return;
     }
 
@@ -597,23 +906,12 @@ export default function RestaurantSettingsPage() {
         session?.user?.id ?? (await supabase.auth.getUser()).data.user?.id;
 
       if (!userId) {
-        throw new Error(
-          rtl
-            ? 'يجب تسجيل الدخول أولاً لحفظ إعدادات المطعم.'
-            : 'Please sign in first to save restaurant settings.'
-        );
+        throw new Error(t.signInRequired);
       }
 
       if (ownerId && ownerId !== userId) {
-        throw new Error(
-          rtl
-            ? 'ليس لديك صلاحية تعديل إعدادات هذا المطعم.'
-            : 'You are not the owner of this restaurant.'
-        );
+        throw new Error(t.notOwner);
       }
-
-      const { url: normalizedMapsUrl, coords: resolvedCoords } =
-        await resolveMapsLink(googleMapsUrl);
 
       const updatePayload: {
         name: string;
@@ -629,9 +927,9 @@ export default function RestaurantSettingsPage() {
       } = {
         name: name.trim(),
         logo_url: logoUrl || null,
-        google_maps_url: normalizedMapsUrl,
-        latitude: resolvedCoords ? resolvedCoords.lat : null,
-        longitude: resolvedCoords ? resolvedCoords.lng : null,
+        google_maps_url: coords ? buildMapsCoordsLink(coords) : null,
+        latitude: coords ? coords.lat : null,
+        longitude: coords ? coords.lng : null,
         country_code: countryCode,
         currency_code: currencyCode,
         timezone,
@@ -648,23 +946,10 @@ export default function RestaurantSettingsPage() {
 
       if (error) throw error;
       if (!updatedRows || updatedRows.length === 0) {
-        throw new Error(
-          rtl
-            ? 'لم يتم حفظ التعديلات (تحقق من صلاحيات RLS على جدول restaurants).'
-            : 'No row updated (check RLS policies on public.restaurants).'
-        );
+        throw new Error(t.rlsError);
       }
 
-      notify(
-        'success',
-        resolvedCoords
-          ? rtl
-            ? 'تم حفظ الإعدادات والإحداثيات في قاعدة البيانات بنجاح.'
-            : 'Settings and coordinates saved to database.'
-          : rtl
-          ? 'تم حفظ الإعدادات في قاعدة البيانات بنجاح.'
-          : 'Restaurant settings saved to database.'
-      );
+      notify('success', t.savingSuccess);
       await loadSettings();
     } catch (err) {
       notify(
@@ -676,9 +961,44 @@ export default function RestaurantSettingsPage() {
     }
   };
 
+  const mapTiles = useMemo(() => {
+    const centerTile = latLngToTile(
+      activeMapCenter.lat,
+      activeMapCenter.lng,
+      mapZoom
+    );
+    const baseX = Math.floor(centerTile.x);
+    const baseY = Math.floor(centerTile.y);
+    const fracX = centerTile.x - baseX;
+    const fracY = centerTile.y - baseY;
+    const maxIndex = Math.pow(2, mapZoom);
+
+    const list: {
+      key: string;
+      src: string;
+      offsetX: number;
+      offsetY: number;
+    }[] = [];
+
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const tx = (((baseX + dx) % maxIndex) + maxIndex) % maxIndex;
+        const ty = baseY + dy;
+        if (ty < 0 || ty >= maxIndex) continue;
+        list.push({
+          key: `${mapZoom}-${tx}-${ty}-${dx}-${dy}`,
+          src: `https://tile.openstreetmap.org/${mapZoom}/${tx}/${ty}.png`,
+          offsetX: (dx - fracX) * 256,
+          offsetY: (dy - fracY) * 256,
+        });
+      }
+    }
+    return list;
+  }, [activeMapCenter.lat, activeMapCenter.lng, mapZoom]);
+
   return (
     <div
-      dir={rtl ? 'rtl' : 'ltr'}
+      dir={isRtl ? 'rtl' : 'ltr'}
       className={`${
         theme === 'dark' ? 'dark' : ''
       } bg-[rgb(var(--bg))] text-[rgb(var(--fg))] min-h-dvh w-full max-w-full overflow-x-clip`}
@@ -697,7 +1017,7 @@ export default function RestaurantSettingsPage() {
               className="inline-flex items-center gap-1.5 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 px-3 py-2 rounded-xl text-xs font-bold transition cursor-pointer shrink-0"
             >
               <ArrowLeft className="w-4 h-4 rtl:rotate-180" aria-hidden />
-              <span>{rtl ? 'رجوع' : 'Back'}</span>
+              <span>{t.back}</span>
             </button>
 
             <div className="w-9 h-9 rounded-2xl bg-gradient-to-tr from-indigo-600 to-violet-500 flex items-center justify-center shadow-lg shadow-indigo-600/25 shrink-0">
@@ -706,7 +1026,7 @@ export default function RestaurantSettingsPage() {
 
             <div className="min-w-0 leading-[1.25]">
               <h1 className="text-sm sm:text-base font-black truncate">
-                {rtl ? 'إعدادات المطعم' : 'Restaurant Settings'}
+                {t.pageTitle}
               </h1>
               <p className="text-[10px] text-[rgb(var(--muted))] font-mono truncate">
                 {restaurantSlug ? `${restaurantSlug} • ` : ''}
@@ -716,13 +1036,18 @@ export default function RestaurantSettingsPage() {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => setRtl((prev) => !prev)}
+            <select
+              aria-label="Language"
+              value={lang}
+              onChange={(e) => handleSelectLang(e.target.value as LangCode)}
               className="px-2.5 py-2 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-xs font-black cursor-pointer"
             >
-              {rtl ? 'EN' : 'AR'}
-            </button>
+              {LANGS.map((l) => (
+                <option key={l.code} value={l.code}>
+                  {l.label}
+                </option>
+              ))}
+            </select>
 
             <button
               type="button"
@@ -765,60 +1090,48 @@ export default function RestaurantSettingsPage() {
               className="w-5 h-5 animate-spin text-indigo-500"
               aria-hidden
             />
-            <span>
-              {rtl ? 'جاري تحميل الإعدادات...' : 'Loading settings...'}
-            </span>
+            <span>{t.loading}</span>
           </div>
         ) : (
           <form onSubmit={handleSave} className="space-y-6">
             <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-5 sm:p-6 space-y-4">
-              <h2 className="text-sm font-black">
-                {rtl ? 'الهوية الأساسية' : 'Basic Identity'}
-              </h2>
+              <h2 className="text-sm font-black">{t.basicIdentity}</h2>
 
               <div>
                 <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1.5">
-                  {rtl ? 'اسم المطعم' : 'Restaurant Name'}
+                  {t.restaurantName}
                 </label>
                 <input
                   required
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder={rtl ? 'أدخل اسم المطعم' : 'Enter restaurant name'}
+                  placeholder={t.restaurantNamePlaceholder}
                   className={inputCls}
                 />
               </div>
 
               <div className="space-y-2">
                 <label className="block text-xs font-bold text-[rgb(var(--muted))]">
-                  {rtl ? 'اللوغو' : 'Logo'}
+                  {t.logo}
                 </label>
                 <div className="flex items-start gap-2 p-3 rounded-2xl bg-indigo-500/10 border border-indigo-500/25 text-xs font-bold text-indigo-400">
                   <Info className="w-4 h-4 shrink-0 mt-0.5" aria-hidden />
-                  <span>
-                    {rtl
-                      ? 'تنبيه: يجب أن يكون اللوغو مربعاً بصيغة JPG أو دائرياً بصيغة PNG.'
-                      : 'Notice: Logo must be square in JPG format or circular in PNG format.'}
-                  </span>
+                  <span>{t.logoNotice}</span>
                 </div>
                 <MenuImageUploader
                   restaurantId={activeRestaurantId}
                   currentImageUrl={logoUrl}
                   onImageChange={setLogoUrl}
-                  rtl={rtl}
+                  rtl={isRtl}
                 />
               </div>
             </section>
 
             <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-5 sm:p-6 space-y-4">
               <div className="flex items-center justify-between gap-2 flex-wrap">
-                <h2 className="text-sm font-black">
-                  {rtl
-                    ? 'المنطقة والعملة والوقت المحلي ونطاق الحضور'
-                    : 'Region, Currency, Local Time & Range'}
-                </h2>
+                <h2 className="text-sm font-black">{t.regionSection}</h2>
                 <span className="text-xs font-mono font-bold px-3 py-1 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] text-indigo-400 tabular-nums">
-                  {rtl ? 'الوقت المحلي:' : 'Local Time:'} {liveLocalClock}
+                  {t.localTime} {liveLocalClock}
                 </span>
               </div>
 
@@ -826,7 +1139,7 @@ export default function RestaurantSettingsPage() {
                 <div>
                   <label className="flex items-center gap-1.5 text-xs font-bold text-[rgb(var(--muted))] mb-1.5">
                     <Globe className="w-3.5 h-3.5 text-indigo-500" aria-hidden />
-                    <span>{rtl ? 'البلد' : 'Country'}</span>
+                    <span>{t.country}</span>
                   </label>
                   <select
                     value={countryCode}
@@ -835,7 +1148,7 @@ export default function RestaurantSettingsPage() {
                   >
                     {COUNTRIES.map((c) => (
                       <option key={c.code} value={c.code}>
-                        {rtl ? c.ar : c.en}
+                        {c.names[lang]}
                       </option>
                     ))}
                   </select>
@@ -844,7 +1157,7 @@ export default function RestaurantSettingsPage() {
                 <div>
                   <label className="flex items-center gap-1.5 text-xs font-bold text-[rgb(var(--muted))] mb-1.5">
                     <Coins className="w-3.5 h-3.5 text-indigo-500" aria-hidden />
-                    <span>{rtl ? 'العملة' : 'Currency'}</span>
+                    <span>{t.currency}</span>
                   </label>
                   <select
                     value={currencyCode}
@@ -862,7 +1175,7 @@ export default function RestaurantSettingsPage() {
                 <div>
                   <label className="flex items-center gap-1.5 text-xs font-bold text-[rgb(var(--muted))] mb-1.5">
                     <Timer className="w-3.5 h-3.5 text-indigo-500" aria-hidden />
-                    <span>{rtl ? 'الوقت المحلي' : 'Local Timezone'}</span>
+                    <span>{t.timezone}</span>
                   </label>
                   <select
                     value={timezone}
@@ -880,7 +1193,7 @@ export default function RestaurantSettingsPage() {
                 <div>
                   <label className="flex items-center gap-1.5 text-xs font-bold text-[rgb(var(--muted))] mb-1.5">
                     <Radar className="w-3.5 h-3.5 text-indigo-500" aria-hidden />
-                    <span>Check in-out range (m)</span>
+                    <span>{t.rangeMeters}</span>
                   </label>
                   <input
                     type="number"
@@ -895,84 +1208,114 @@ export default function RestaurantSettingsPage() {
               </div>
             </section>
 
-            <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-5 sm:p-6 space-y-3">
+            {/* RESTAURANT LOCATION + INTERACTIVE MAP */}
+            <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-5 sm:p-6 space-y-3.5">
               <h2 className="text-sm font-black flex items-center gap-2">
                 <MapPin className="w-4 h-4 text-indigo-500" aria-hidden />
-                <span>
-                  {rtl ? 'رابط الموقع من Google Maps' : 'Google Maps Link'}
-                </span>
+                <span>{t.restaurantLocation}</span>
               </h2>
 
-              <p className="text-xs text-[rgb(var(--muted))]">
-                {rtl
-                  ? 'يمكن لصاحب المطعم لصق الرابط المختصر من Google Maps مباشرة، وسيتم تحويله تلقائياً إلى رابط إحداثيات دقيق وحفظ خطوط الطول والعرض.'
-                  : 'Paste any Google Maps link; it converts automatically and saves latitude and longitude.'}
-              </p>
-
-              <div className="flex flex-col sm:flex-row gap-2.5">
-                <input
-                  type="url"
-                  value={googleMapsUrl}
-                  onChange={(e) => {
-                    const v = e.target.value;
-                    setGoogleMapsUrl(v);
-                    setCoords(extractCoordsFromMapsUrl(v));
-                  }}
-                  onBlur={() => {
-                    if (googleMapsUrl.trim()) {
-                      resolveMapsLink(googleMapsUrl).catch((err) =>
-                        notify(
-                          'error',
-                          (err as { message?: string })?.message ||
-                            'Invalid Google Maps URL'
-                        )
-                      );
-                    }
-                  }}
-                  placeholder="https://maps.app.goo.gl/... أو رابط Google Maps"
-                  className={inputCls}
-                />
-                {googleMapsUrl.trim() && (
-                  <a
-                    href={googleMapsUrl.trim()}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 text-xs font-bold transition shrink-0"
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={handleLocateMyRestaurant}
+                    disabled={locatingGps}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black transition cursor-pointer disabled:opacity-60"
                   >
-                    <ExternalLink
-                      className="w-3.5 h-3.5 text-indigo-500"
-                      aria-hidden
-                    />
-                    <span>{rtl ? 'فتح الرابط' : 'Open Link'}</span>
-                  </a>
-                )}
-              </div>
+                    {locatingGps ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden />
+                    ) : (
+                      <Crosshair className="w-3.5 h-3.5" aria-hidden />
+                    )}
+                    <span>{t.locateMyRestaurant}</span>
+                  </button>
 
-              {(resolvingMaps || coords) && (
-                <p className="text-[11px] font-mono text-[rgb(var(--muted))]">
-                  {resolvingMaps
-                    ? rtl
-                      ? 'جاري تحليل الرابط وتحويله...'
-                      : 'Resolving and converting link...'
-                    : coords
-                    ? `GPS: ${coords.lat.toFixed(6)}, ${coords.lng.toFixed(6)}`
-                    : null}
-                </p>
-              )}
+                  <span className="text-[11px] font-mono text-[rgb(var(--muted))] tabular-nums">
+                    {coords
+                      ? `Lat: ${coords.lat.toFixed(6)} | Lng: ${coords.lng.toFixed(6)}`
+                      : t.dragHint}
+                  </span>
+                </div>
+
+                <div
+                  onPointerDown={handleMapPointerDown}
+                  onPointerMove={handleMapPointerMove}
+                  onPointerUp={handleMapPointerUp}
+                  onPointerCancel={handleMapPointerUp}
+                  style={{ touchAction: 'none' }}
+                  className="relative h-64 sm:h-72 w-full rounded-2xl overflow-hidden border border-[rgb(var(--line)/0.14)] bg-[rgb(var(--panel-2))] select-none cursor-grab active:cursor-grabbing"
+                >
+                  <div className="absolute inset-0">
+                    {mapTiles.map((tile) => (
+                      <img
+                        key={tile.key}
+                        src={tile.src}
+                        alt=""
+                        draggable={false}
+                        style={{
+                          position: 'absolute',
+                          left: `calc(50% + ${tile.offsetX}px)`,
+                          top: `calc(50% + ${tile.offsetY}px)`,
+                          width: '256px',
+                          height: '256px',
+                          maxWidth: 'none',
+                        }}
+                        className="pointer-events-none"
+                      />
+                    ))}
+                  </div>
+
+                  {/* CENTER PIN */}
+                  <div className="pointer-events-none absolute inset-0 flex items-center justify-center z-10">
+                    <div className="flex flex-col items-center -translate-y-4">
+                      <span className="px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-[10px] font-black shadow-lg mb-1">
+                        {name.trim() || t.defaultPinLabel}
+                      </span>
+                      <div className="w-5 h-5 rounded-full bg-indigo-600 border-2 border-white shadow-xl flex items-center justify-center">
+                        <div className="w-2 h-2 rounded-full bg-white" />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* ZOOM CONTROLS */}
+                  <div
+                    onPointerDown={(e) => e.stopPropagation()}
+                    className="absolute bottom-3 end-3 z-20 flex flex-col gap-1.5"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setMapZoom((z) => Math.min(19, z + 1))}
+                      aria-label="Zoom in"
+                      className="w-8 h-8 rounded-xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] flex items-center justify-center shadow cursor-pointer"
+                    >
+                      <Plus className="w-4 h-4" aria-hidden />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setMapZoom((z) => Math.max(4, z - 1))}
+                      aria-label="Zoom out"
+                      className="w-8 h-8 rounded-xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] flex items-center justify-center shadow cursor-pointer"
+                    >
+                      <Minus className="w-4 h-4" aria-hidden />
+                    </button>
+                  </div>
+                </div>
+              </div>
             </section>
 
             <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-5 sm:p-6 space-y-4">
               <h2 className="text-sm font-black flex items-center gap-2">
                 <Clock className="w-4 h-4 text-indigo-500" aria-hidden />
-                <span>{rtl ? 'أوقات العمل اليومية' : 'Daily Working Hours'}</span>
+                <span>{t.workingHours}</span>
               </h2>
 
               <div className="space-y-2.5">
-                {ORDERED_DAYS.map((d) => {
-                  const slot = workingHours[d.key];
+                {ORDERED_DAYS.map((dayKey) => {
+                  const slot = workingHours[dayKey];
                   return (
                     <div
-                      key={d.key}
+                      key={dayKey}
                       className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)]"
                     >
                       <label className="flex items-center gap-2.5 text-xs font-black cursor-pointer min-w-[120px]">
@@ -980,11 +1323,11 @@ export default function RestaurantSettingsPage() {
                           type="checkbox"
                           checked={slot.is_open}
                           onChange={(e) =>
-                            updateDayHour(d.key, { is_open: e.target.checked })
+                            updateDayHour(dayKey, { is_open: e.target.checked })
                           }
                           className="accent-indigo-600"
                         />
-                        <span>{rtl ? d.ar : d.en}</span>
+                        <span>{DAY_LABELS[dayKey][lang]}</span>
                       </label>
 
                       {slot.is_open ? (
@@ -993,7 +1336,7 @@ export default function RestaurantSettingsPage() {
                             type="time"
                             value={slot.open}
                             onChange={(e) =>
-                              updateDayHour(d.key, { open: e.target.value })
+                              updateDayHour(dayKey, { open: e.target.value })
                             }
                             className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-xl px-3 py-1.5 text-xs font-bold"
                           />
@@ -1004,14 +1347,14 @@ export default function RestaurantSettingsPage() {
                             type="time"
                             value={slot.close}
                             onChange={(e) =>
-                              updateDayHour(d.key, { close: e.target.value })
+                              updateDayHour(dayKey, { close: e.target.value })
                             }
                             className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-xl px-3 py-1.5 text-xs font-bold"
                           />
                         </div>
                       ) : (
                         <span className="text-xs font-bold text-rose-500">
-                          {rtl ? 'مغلق' : 'Closed'}
+                          {t.closed}
                         </span>
                       )}
                     </div>
@@ -1022,7 +1365,7 @@ export default function RestaurantSettingsPage() {
 
             <button
               type="submit"
-              disabled={saving || resolvingMaps}
+              disabled={saving}
               className="w-full bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white py-3.5 rounded-2xl text-sm font-black shadow-lg shadow-indigo-600/25 transition cursor-pointer flex items-center justify-center gap-2 disabled:opacity-60"
             >
               {saving ? (
@@ -1030,7 +1373,7 @@ export default function RestaurantSettingsPage() {
               ) : (
                 <Save className="w-4 h-4" aria-hidden />
               )}
-              <span>{rtl ? 'حفظ الإعدادات' : 'Save Settings'}</span>
+              <span>{t.saveSettings}</span>
             </button>
           </form>
         )}

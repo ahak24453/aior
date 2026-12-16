@@ -206,13 +206,11 @@ function buildQrMatrix(text: string, size = 25): boolean[][] {
 function QrCodeBox({ value }: { value: string }) {
   const matrix = useMemo(() => buildQrMatrix(value, 25), [value]);
   return (
-    <div className="inline-flex flex-col items-center justify-center p-4 rounded-2xl bg-white text-slate-950 border border-slate-200 shadow-inner">
+    <div className="inline-flex flex-col items-center justify-center p-3.5 sm:p-4 rounded-2xl bg-white text-slate-950 border border-slate-200 shadow-inner">
       <div
-        className="grid gap-[2px]"
+        className="grid gap-[2px] w-40 h-40 sm:w-48 sm:h-48"
         style={{
           gridTemplateColumns: `repeat(${matrix.length}, minmax(0, 1fr))`,
-          width: 196,
-          height: 196,
         }}
       >
         {matrix.map((row, rIdx) =>
@@ -315,6 +313,7 @@ export default function MenuBuilderPage() {
     [resolvedRestaurantId]
   );
 
+  const [mounted, setMounted] = useState(false);
   const [accountLang, setAccountLang] = useState<LangCode>('en');
   const [modalLangTab, setModalLangTab] = useState<LangCode>('en');
   const [theme, setTheme] = useState<'light' | 'dark'>('dark');
@@ -361,19 +360,23 @@ export default function MenuBuilderPage() {
   const rtl = accountLang === 'ar';
 
   useEffect(() => {
+    setMounted(true);
     try {
       const saved =
         (localStorage.getItem('theme') as 'light' | 'dark' | null) ?? 'dark';
       setTheme(saved);
+      document.documentElement.classList.toggle('dark', saved === 'dark');
     } catch {
       setTheme('dark');
+      document.documentElement.classList.add('dark');
     }
   }, []);
 
   useEffect(() => {
+    if (!mounted) return;
     document.documentElement.lang = accountLang;
     document.documentElement.dir = rtl ? 'rtl' : 'ltr';
-  }, [accountLang, rtl]);
+  }, [mounted, accountLang, rtl]);
 
   useEffect(() => {
     if (!menuDropdownOpen) return;
@@ -397,6 +400,7 @@ export default function MenuBuilderPage() {
       } catch {
         // ignore
       }
+      document.documentElement.classList.toggle('dark', next === 'dark');
       return next;
     });
   };
@@ -518,7 +522,10 @@ export default function MenuBuilderPage() {
             ? restoRes.data.logo_url
             : null
         );
-        if (typeof restoRes.data.currency_code === 'string' && restoRes.data.currency_code) {
+        if (
+          typeof restoRes.data.currency_code === 'string' &&
+          restoRes.data.currency_code
+        ) {
           setCurrencyCode(restoRes.data.currency_code);
         }
       }
@@ -985,36 +992,34 @@ export default function MenuBuilderPage() {
 
   return (
     <div
-      dir={rtl ? 'rtl' : 'ltr'}
+      dir={mounted && rtl ? 'rtl' : 'ltr'}
+      suppressHydrationWarning
       className={`${
         theme === 'dark' ? 'dark' : ''
       } bg-[rgb(var(--bg))] text-[rgb(var(--fg))] min-h-dvh w-full max-w-full overflow-x-clip`}
     >
-      <style>{`
-        :root { --bg:247 248 250; --panel:255 255 255; --panel-2:244 245 248; --fg:10 12 20; --muted:92 100 112; --line:0 0 0; }
-        .dark { --bg:5 6 10; --panel:11 13 20; --panel-2:15 17 25; --fg:243 244 246; --muted:156 163 175; --line:255 255 255; }
-      `}</style>
-
-      <header className="sticky top-0 z-30 border-b border-[rgb(var(--line)/0.08)] bg-[rgb(var(--bg)/0.88)] backdrop-blur-xl">
-        <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-16 sm:h-20 flex items-center justify-between gap-2 min-w-0">
-          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+      <header className="sticky top-0 z-30 border-b border-[rgb(var(--line)/0.08)] bg-[rgb(var(--bg)/0.92)] backdrop-blur-xl">
+        <div className="max-w-7xl mx-auto px-2.5 sm:px-6 lg:px-8 h-14 sm:h-20 flex items-center justify-between gap-2 min-w-0">
+          <div className="flex items-center gap-1.5 sm:gap-3 min-w-0">
             <button
               type="button"
               onClick={() => router.push(`/admin/${resolvedRestaurantId}`)}
-              className="inline-flex items-center gap-1.5 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 px-3 py-2 rounded-xl text-xs font-bold transition cursor-pointer shrink-0"
+              className="inline-flex items-center gap-1 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 px-2.5 sm:px-3 py-2 rounded-xl text-xs font-bold transition cursor-pointer shrink-0"
             >
-              <ArrowLeft className="w-4 h-4 rtl:rotate-180" aria-hidden />
-              <span>{rtl ? 'رجوع' : 'Back'}</span>
+              <ArrowLeft className="w-4 h-4 rtl:rotate-180 shrink-0" aria-hidden />
+              <span className="hidden sm:inline">
+                {rtl ? 'رجوع' : 'Back'}
+              </span>
             </button>
 
             {restaurantLogoUrl ? (
               <img
                 src={restaurantLogoUrl}
                 alt={displayRestaurantName}
-                className="w-9 h-9 rounded-2xl object-cover border border-[rgb(var(--line)/0.12)] shadow-sm shrink-0"
+                className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl sm:rounded-2xl object-cover border border-[rgb(var(--line)/0.12)] shadow-sm shrink-0"
               />
             ) : (
-              <div className="w-9 h-9 rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] flex items-center justify-center shrink-0">
+              <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl sm:rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] flex items-center justify-center shrink-0">
                 <ImageIcon
                   className="w-4 h-4 text-[rgb(var(--muted))]"
                   aria-hidden
@@ -1023,7 +1028,7 @@ export default function MenuBuilderPage() {
             )}
 
             <div className="min-w-0 leading-[1.25]">
-              <h1 className="text-sm sm:text-base font-black truncate">
+              <h1 className="text-xs sm:text-base font-black truncate max-w-[110px] sm:max-w-[260px]">
                 {displayRestaurantName}
               </h1>
               <p className="text-[10px] text-[rgb(var(--muted))] font-semibold truncate">
@@ -1032,14 +1037,14 @@ export default function MenuBuilderPage() {
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <div className="flex items-center gap-1 sm:gap-2 shrink-0">
             <div className="relative" ref={dropdownRef}>
               <button
                 type="button"
                 onClick={() => setMenuDropdownOpen((prev) => !prev)}
                 aria-label="Customer Menu options"
                 aria-expanded={menuDropdownOpen}
-                className="w-9 h-9 flex items-center justify-center rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] hover:border-indigo-500/40 transition cursor-pointer"
+                className="w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] hover:border-indigo-500/40 transition cursor-pointer shrink-0"
               >
                 <QrCode className="w-4 h-4" aria-hidden />
               </button>
@@ -1047,7 +1052,7 @@ export default function MenuBuilderPage() {
               {menuDropdownOpen && (
                 <div
                   role="menu"
-                  className="absolute end-0 mt-2 w-56 rounded-2xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] shadow-2xl p-1.5 z-50 space-y-1"
+                  className="absolute end-0 mt-2 w-52 sm:w-56 rounded-2xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] shadow-2xl p-1.5 z-50 space-y-1"
                 >
                   <button
                     type="button"
@@ -1059,7 +1064,7 @@ export default function MenuBuilderPage() {
                       className="w-4 h-4 text-indigo-500 shrink-0"
                       aria-hidden
                     />
-                    <span>Copy Customer Menu</span>
+                    <span className="truncate">Copy Customer Menu</span>
                   </button>
 
                   <button
@@ -1072,7 +1077,7 @@ export default function MenuBuilderPage() {
                       className="w-4 h-4 text-emerald-500 shrink-0"
                       aria-hidden
                     />
-                    <span>Scan QR Menu</span>
+                    <span className="truncate">Scan QR Menu</span>
                   </button>
                 </div>
               )}
@@ -1082,7 +1087,7 @@ export default function MenuBuilderPage() {
               type="button"
               onClick={toggleTheme}
               aria-label="Toggle theme"
-              className="w-9 h-9 flex items-center justify-center rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] transition cursor-pointer"
+              className="w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] transition cursor-pointer shrink-0"
             >
               {theme === 'dark' ? (
                 <Sun className="w-4 h-4" aria-hidden />
@@ -1094,7 +1099,7 @@ export default function MenuBuilderPage() {
             <button
               type="button"
               onClick={openNewCategoryModal}
-              className="hidden sm:inline-flex items-center gap-1.5 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 px-3.5 py-2.5 rounded-xl text-xs font-bold transition cursor-pointer"
+              className="hidden sm:inline-flex items-center gap-1.5 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 px-3.5 py-2.5 rounded-xl text-xs font-bold transition cursor-pointer shrink-0"
             >
               <Layers className="w-4 h-4 text-indigo-500" aria-hidden />
               <span>{rtl ? 'قسم جديد' : 'Add Category'}</span>
@@ -1103,16 +1108,16 @@ export default function MenuBuilderPage() {
             <button
               type="button"
               onClick={openNewItemModal}
-              className="inline-flex items-center gap-1.5 bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white px-3.5 py-2.5 rounded-xl text-xs font-black shadow-lg shadow-indigo-600/25 transition cursor-pointer"
+              className="inline-flex items-center gap-1 bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white px-2.5 sm:px-3.5 py-2 sm:py-2.5 rounded-xl text-xs font-black shadow-lg shadow-indigo-600/25 transition cursor-pointer shrink-0"
             >
-              <Plus className="w-4 h-4" aria-hidden />
-              <span>{rtl ? 'صنف جديد' : 'Add Item'}</span>
+              <Plus className="w-4 h-4 shrink-0" aria-hidden />
+              <span>{rtl ? 'صنف' : 'Add Item'}</span>
             </button>
           </div>
         </div>
       </header>
 
-      <main className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
+      <main className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-5 sm:py-8 space-y-5 sm:space-y-6">
         {feedback && (
           <div
             role="status"
@@ -1131,28 +1136,28 @@ export default function MenuBuilderPage() {
           </div>
         )}
 
-        <div className="grid grid-cols-3 gap-3 sm:gap-4">
-          <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-4">
-            <div className="text-[11px] font-bold text-[rgb(var(--muted))]">
+        <div className="grid grid-cols-3 gap-2.5 sm:gap-4">
+          <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-3 sm:p-4 min-w-0">
+            <div className="text-[10px] sm:text-[11px] font-bold text-[rgb(var(--muted))] truncate">
               {rtl ? 'الأقسام' : 'Categories'}
             </div>
-            <div className="text-2xl font-black mt-1 tabular-nums">
+            <div className="text-lg sm:text-2xl font-black mt-1 tabular-nums">
               {categories.length}
             </div>
           </div>
-          <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-4">
-            <div className="text-[11px] font-bold text-[rgb(var(--muted))]">
+          <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-3 sm:p-4 min-w-0">
+            <div className="text-[10px] sm:text-[11px] font-bold text-[rgb(var(--muted))] truncate">
               {rtl ? 'إجمالي الأصناف' : 'Total Items'}
             </div>
-            <div className="text-2xl font-black mt-1 tabular-nums">
+            <div className="text-lg sm:text-2xl font-black mt-1 tabular-nums">
               {items.length}
             </div>
           </div>
-          <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-4">
-            <div className="text-[11px] font-bold text-[rgb(var(--muted))]">
+          <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-3 sm:p-4 min-w-0">
+            <div className="text-[10px] sm:text-[11px] font-bold text-[rgb(var(--muted))] truncate">
               {rtl ? 'المتوفرة حالياً' : 'Available'}
             </div>
-            <div className="text-2xl font-black text-emerald-500 mt-1 tabular-nums">
+            <div className="text-lg sm:text-2xl font-black text-emerald-500 mt-1 tabular-nums">
               {items.filter((i) => i.is_available).length}
             </div>
           </div>
@@ -1164,7 +1169,7 @@ export default function MenuBuilderPage() {
             onClick={openNewCategoryModal}
             className="flex-1 inline-flex items-center justify-center gap-1.5 bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] py-2.5 rounded-xl text-xs font-bold cursor-pointer"
           >
-            <Layers className="w-4 h-4 text-indigo-500" aria-hidden />
+            <Layers className="w-4 h-4 text-indigo-500 shrink-0" aria-hidden />
             <span>{rtl ? 'إضافة قسم' : 'New Category'}</span>
           </button>
         </div>
@@ -1178,17 +1183,22 @@ export default function MenuBuilderPage() {
             <span>{rtl ? 'جاري تحميل المنيو...' : 'Loading menu...'}</span>
           </div>
         ) : (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6 items-start">
             <aside className="lg:col-span-4 bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-5 space-y-3 min-w-0">
               <div className="flex items-center justify-between gap-2 pb-2 border-b border-[rgb(var(--line)/0.08)]">
-                <h2 className="text-sm font-black flex items-center gap-2">
-                  <Layers className="w-4 h-4 text-indigo-500" aria-hidden />
-                  <span>{rtl ? 'أقسام المنيو' : 'Categories'}</span>
+                <h2 className="text-sm font-black flex items-center gap-2 min-w-0">
+                  <Layers
+                    className="w-4 h-4 text-indigo-500 shrink-0"
+                    aria-hidden
+                  />
+                  <span className="truncate">
+                    {rtl ? 'أقسام المنيو' : 'Categories'}
+                  </span>
                 </h2>
                 <button
                   type="button"
                   onClick={openNewCategoryModal}
-                  className="text-xs font-bold text-indigo-500 hover:underline cursor-pointer"
+                  className="text-xs font-bold text-indigo-500 hover:underline cursor-pointer shrink-0"
                 >
                   + {rtl ? 'إضافة' : 'Add'}
                 </button>
@@ -1203,8 +1213,10 @@ export default function MenuBuilderPage() {
                     : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))]'
                 }`}
               >
-                <span>{rtl ? 'كل الأصناف' : 'All Items'}</span>
-                <span className="tabular-nums">{items.length}</span>
+                <span className="truncate">
+                  {rtl ? 'كل الأصناف' : 'All Items'}
+                </span>
+                <span className="tabular-nums shrink-0">{items.length}</span>
               </button>
 
               {categories.length === 0 ? (
@@ -1227,7 +1239,7 @@ export default function MenuBuilderPage() {
                             : 'bg-[rgb(var(--panel-2))] border-[rgb(var(--line)/0.08)]'
                         }`}
                       >
-                        <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center justify-between gap-2 min-w-0">
                           <button
                             type="button"
                             onClick={() => setSelectedCategoryId(cat.id)}
@@ -1304,7 +1316,7 @@ export default function MenuBuilderPage() {
             </aside>
 
             <section className="lg:col-span-8 space-y-4 min-w-0">
-              <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-3 sm:p-4 flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+              <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-3 sm:p-4 flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 sm:gap-3">
                 <div className="relative flex-1 min-w-0">
                   <Search
                     className="w-4 h-4 opacity-50 absolute start-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
@@ -1327,7 +1339,7 @@ export default function MenuBuilderPage() {
                   onClick={openNewItemModal}
                   className="inline-flex items-center justify-center gap-1.5 bg-indigo-600 hover:bg-indigo-500 text-white px-4 py-2.5 rounded-xl text-xs font-black transition cursor-pointer shrink-0"
                 >
-                  <Plus className="w-4 h-4" aria-hidden />
+                  <Plus className="w-4 h-4 shrink-0" aria-hidden />
                   <span>{rtl ? 'إضافة صنف' : 'New Item'}</span>
                 </button>
               </div>
@@ -1358,19 +1370,19 @@ export default function MenuBuilderPage() {
                     return (
                       <article
                         key={item.id}
-                        className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 flex flex-col justify-between gap-4 min-w-0"
+                        className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 flex flex-col justify-between gap-3.5 min-w-0"
                       >
-                        <div className="flex items-start gap-3.5 min-w-0">
+                        <div className="flex items-start gap-3 min-w-0">
                           {item.image_url ? (
                             <img
                               src={item.image_url}
                               alt={tr.name}
-                              className="w-16 h-16 rounded-2xl object-cover border border-[rgb(var(--line)/0.1)] shrink-0"
+                              className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl object-cover border border-[rgb(var(--line)/0.1)] shrink-0"
                             />
                           ) : (
-                            <div className="w-16 h-16 rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] flex items-center justify-center shrink-0">
+                            <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] flex items-center justify-center shrink-0">
                               <ImageIcon
-                                className="w-6 h-6 text-[rgb(var(--muted))]"
+                                className="w-5 h-5 sm:w-6 sm:h-6 text-[rgb(var(--muted))]"
                                 aria-hidden
                               />
                             </div>
@@ -1391,9 +1403,9 @@ export default function MenuBuilderPage() {
                           </div>
                         </div>
 
-                        <div className="flex items-center justify-between gap-2 pt-3 border-t border-[rgb(var(--line)/0.08)]">
+                        <div className="flex items-center justify-between flex-wrap gap-2 pt-3 border-t border-[rgb(var(--line)/0.08)] min-w-0">
                           <div className="flex items-baseline gap-1.5 min-w-0">
-                            <span className="text-sm font-black text-indigo-500 tabular-nums">
+                            <span className="text-sm font-black text-indigo-500 tabular-nums shrink-0">
                               {Number(item.price).toFixed(2)} {currencyCode}
                             </span>
                             {item.price_label && (
@@ -1460,7 +1472,7 @@ export default function MenuBuilderPage() {
             role="dialog"
             aria-modal="true"
             onClick={(e) => e.stopPropagation()}
-            className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-3xl max-w-sm w-full p-5 sm:p-7 relative shadow-2xl text-center space-y-4"
+            className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-3xl max-w-sm w-full p-5 sm:p-7 relative shadow-2xl text-center space-y-4 max-h-[90dvh] overflow-y-auto"
           >
             <button
               type="button"
@@ -1471,9 +1483,9 @@ export default function MenuBuilderPage() {
               <X className="w-4 h-4" aria-hidden />
             </button>
 
-            <div className="space-y-1">
-              <h3 className="text-lg font-black">Scan QR Menu</h3>
-              <p className="text-xs text-[rgb(var(--muted))] font-mono break-all">
+            <div className="space-y-1 pe-6">
+              <h3 className="text-base sm:text-lg font-black">Scan QR Menu</h3>
+              <p className="text-[11px] text-[rgb(var(--muted))] font-mono break-all">
                 {getFullCustomerMenuUrl()}
               </p>
             </div>
@@ -1488,8 +1500,11 @@ export default function MenuBuilderPage() {
                 onClick={handleCopyCustomerMenu}
                 className="inline-flex items-center justify-center gap-1.5 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 py-2.5 rounded-xl text-xs font-bold transition cursor-pointer"
               >
-                <Copy className="w-3.5 h-3.5 text-indigo-500" aria-hidden />
-                <span>Copy Link</span>
+                <Copy
+                  className="w-3.5 h-3.5 text-indigo-500 shrink-0"
+                  aria-hidden
+                />
+                <span className="truncate">Copy Link</span>
               </button>
 
               <button
@@ -1499,8 +1514,8 @@ export default function MenuBuilderPage() {
                 }
                 className="inline-flex items-center justify-center gap-1.5 bg-gradient-to-r from-indigo-600 to-violet-600 text-white py-2.5 rounded-xl text-xs font-black transition cursor-pointer"
               >
-                <ExternalLink className="w-3.5 h-3.5" aria-hidden />
-                <span>Open Menu</span>
+                <ExternalLink className="w-3.5 h-3.5 shrink-0" aria-hidden />
+                <span className="truncate">Open Menu</span>
               </button>
             </div>
           </div>
@@ -1527,7 +1542,7 @@ export default function MenuBuilderPage() {
               <X className="w-4 h-4" aria-hidden />
             </button>
 
-            <h3 className="text-lg font-black mb-4">
+            <h3 className="text-base sm:text-lg font-black mb-4 pe-8">
               {editingCat
                 ? rtl
                   ? 'تعديل القسم'
@@ -1539,7 +1554,7 @@ export default function MenuBuilderPage() {
 
             <form onSubmit={saveCategory} className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded-2xl bg-[rgb(var(--panel-2)/0.5)] border border-[rgb(var(--line)/0.08)]">
-                <div>
+                <div className="min-w-0">
                   <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
                     {rtl ? 'اسم المطعم' : 'Restaurant Name'}
                   </label>
@@ -1550,7 +1565,7 @@ export default function MenuBuilderPage() {
                     className={readOnlyInputCls}
                   />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
                     Restaurant ID
                   </label>
@@ -1564,7 +1579,7 @@ export default function MenuBuilderPage() {
               </div>
 
               <div className="space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
                   <label className="text-[11px] font-bold text-[rgb(var(--muted))]">
                     {rtl ? 'عناوين القسم' : 'Category Titles'}
                   </label>
@@ -1577,7 +1592,7 @@ export default function MenuBuilderPage() {
                     }
                     className="inline-flex items-center gap-1 text-[11px] font-bold text-indigo-500 hover:underline cursor-pointer"
                   >
-                    <CopyCheck className="w-3 h-3" aria-hidden />
+                    <CopyCheck className="w-3 h-3 shrink-0" aria-hidden />
                     <span>
                       {rtl
                         ? 'نسخ للحقول الفارغة'
@@ -1587,7 +1602,7 @@ export default function MenuBuilderPage() {
                 </div>
 
                 {LANGS.map((l) => (
-                  <div key={l.code} className="flex items-center gap-2">
+                  <div key={l.code} className="flex items-center gap-2 min-w-0">
                     <span className="w-9 text-center text-[11px] font-black bg-[rgb(var(--panel-2))] py-2 rounded-lg shrink-0">
                       {l.short}
                     </span>
@@ -1651,7 +1666,7 @@ export default function MenuBuilderPage() {
               <X className="w-4 h-4" aria-hidden />
             </button>
 
-            <h3 className="text-lg font-black mb-4">
+            <h3 className="text-base sm:text-lg font-black mb-4 pe-8">
               {editingItem
                 ? rtl
                   ? 'تعديل الصنف'
@@ -1663,7 +1678,7 @@ export default function MenuBuilderPage() {
 
             <form onSubmit={saveItem} className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded-2xl bg-[rgb(var(--panel-2)/0.5)] border border-[rgb(var(--line)/0.08)]">
-                <div>
+                <div className="min-w-0">
                   <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
                     {rtl ? 'اسم المطعم' : 'Restaurant Name'}
                   </label>
@@ -1674,7 +1689,7 @@ export default function MenuBuilderPage() {
                     className={readOnlyInputCls}
                   />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
                     Restaurant ID
                   </label>
@@ -1688,7 +1703,7 @@ export default function MenuBuilderPage() {
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
+                <div className="min-w-0">
                   <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1.5">
                     {rtl ? 'القسم' : 'Category'}
                   </label>
@@ -1708,7 +1723,7 @@ export default function MenuBuilderPage() {
                   </select>
                 </div>
 
-                <div>
+                <div className="min-w-0">
                   <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1.5">
                     {rtl ? 'السعر' : 'Price'} ({currencyCode})
                   </label>
@@ -1759,7 +1774,7 @@ export default function MenuBuilderPage() {
                     }
                     className="inline-flex items-center gap-1 text-[11px] font-bold text-indigo-500 hover:underline cursor-pointer"
                   >
-                    <CopyCheck className="w-3 h-3" aria-hidden />
+                    <CopyCheck className="w-3 h-3 shrink-0" aria-hidden />
                     <span>
                       {rtl
                         ? 'نسخ للحقول الفارغة'
@@ -1767,7 +1782,7 @@ export default function MenuBuilderPage() {
                     </span>
                   </button>
 
-                  <div className="flex gap-1">
+                  <div className="flex items-center gap-1 flex-wrap">
                     {LANGS.map((l) => (
                       <button
                         key={l.code}
@@ -1806,7 +1821,8 @@ export default function MenuBuilderPage() {
 
                 <div>
                   <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                    {rtl ? 'الوصف' : 'Description'} ({modalLangTab.toUpperCase()})
+                    {rtl ? 'الوصف' : 'Description'} (
+                    {modalLangTab.toUpperCase()})
                   </label>
                   <textarea
                     rows={2}

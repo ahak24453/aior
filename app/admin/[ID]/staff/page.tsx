@@ -399,6 +399,7 @@ export default function StaffManagementPage() {
     [activeRestaurantId]
   );
 
+  const [mounted, setMounted] = useState(false);
   const [accountLang, setAccountLang] = useState<LangCode>('en');
   const [theme, setTheme] = useState<'light' | 'dark'>('dark');
   const [activeTab, setActiveTab] = useState<
@@ -495,19 +496,23 @@ export default function StaffManagementPage() {
   const rtl = accountLang === 'ar';
 
   useEffect(() => {
+    setMounted(true);
     try {
       const saved =
         (localStorage.getItem('theme') as 'light' | 'dark' | null) ?? 'dark';
       setTheme(saved);
+      document.documentElement.classList.toggle('dark', saved === 'dark');
     } catch {
       setTheme('dark');
+      document.documentElement.classList.add('dark');
     }
   }, []);
 
   useEffect(() => {
+    if (!mounted) return;
     document.documentElement.lang = accountLang;
     document.documentElement.dir = rtl ? 'rtl' : 'ltr';
-  }, [accountLang, rtl]);
+  }, [mounted, accountLang, rtl]);
 
   const toggleTheme = () => {
     setTheme((prev) => {
@@ -517,6 +522,7 @@ export default function StaffManagementPage() {
       } catch {
         // ignore
       }
+      document.documentElement.classList.toggle('dark', next === 'dark');
       return next;
     });
   };
@@ -546,7 +552,6 @@ export default function StaffManagementPage() {
         session?.user ?? (await supabase.auth.getUser()).data.user ?? null;
       setCurrentUserId(user?.id ?? null);
 
-      // Resolve restaurant by UUID id first, or fallback to slug
       let restoQuery = supabase
         .from('restaurants')
         .select('id, name, logo_url, timezone, owner_id');
@@ -719,7 +724,6 @@ export default function StaffManagementPage() {
     loadStaffData();
   }, [loadStaffData]);
 
-  // Listen to auth state changes (login/token refresh) and reload staff
   useEffect(() => {
     const supabase = getSupabaseClient();
     if (!supabase) return;
@@ -1478,37 +1482,38 @@ export default function StaffManagementPage() {
 
   return (
     <div
-      dir={rtl ? 'rtl' : 'ltr'}
+      dir={mounted && rtl ? 'rtl' : 'ltr'}
+      suppressHydrationWarning
       className={`${
         theme === 'dark' ? 'dark' : ''
       } bg-[rgb(var(--bg))] text-[rgb(var(--fg))] min-h-dvh w-full max-w-full overflow-x-clip`}
     >
-      <style>{`
-        :root { --bg:247 248 250; --panel:255 255 255; --panel-2:244 245 248; --fg:10 12 20; --muted:92 100 112; --line:0 0 0; }
-        .dark { --bg:5 6 10; --panel:11 13 20; --panel-2:15 17 25; --fg:243 244 246; --muted:156 163 175; --line:255 255 255; }
-      `}</style>
-
       {/* TOP BAR WITH BACK TO /admin/[id] */}
-      <header className="sticky top-0 z-30 border-b border-[rgb(var(--line)/0.08)] bg-[rgb(var(--bg)/0.88)] backdrop-blur-xl">
-        <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-16 sm:h-20 flex items-center justify-between gap-2 min-w-0">
-          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+      <header className="sticky top-0 z-30 border-b border-[rgb(var(--line)/0.08)] bg-[rgb(var(--bg)/0.92)] backdrop-blur-xl">
+        <div className="max-w-7xl mx-auto px-2.5 sm:px-6 lg:px-8 h-14 sm:h-20 flex items-center justify-between gap-2 min-w-0">
+          <div className="flex items-center gap-1.5 sm:gap-3 min-w-0">
             <button
               type="button"
               onClick={() => router.push(`/admin/${routeParamId}`)}
-              className="inline-flex items-center gap-1.5 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 px-3 py-2 rounded-xl text-xs font-bold transition cursor-pointer shrink-0"
+              className="inline-flex items-center gap-1 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 px-2.5 sm:px-3 py-2 rounded-xl text-xs font-bold transition cursor-pointer shrink-0"
             >
-              <ArrowLeft className="w-4 h-4 rtl:rotate-180" aria-hidden />
-              <span>{rtl ? 'رجوع' : 'Back'}</span>
+              <ArrowLeft
+                className="w-4 h-4 rtl:rotate-180 shrink-0"
+                aria-hidden
+              />
+              <span className="hidden sm:inline">
+                {rtl ? 'رجوع' : 'Back'}
+              </span>
             </button>
 
             {restaurantLogoUrl ? (
               <img
                 src={restaurantLogoUrl}
                 alt={displayRestaurantName}
-                className="w-9 h-9 rounded-2xl object-cover border border-[rgb(var(--line)/0.12)] shadow-sm shrink-0"
+                className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl sm:rounded-2xl object-cover border border-[rgb(var(--line)/0.12)] shadow-sm shrink-0"
               />
             ) : (
-              <div className="w-9 h-9 rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] flex items-center justify-center shrink-0">
+              <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl sm:rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] flex items-center justify-center shrink-0">
                 <ImageIcon
                   className="w-4 h-4 text-[rgb(var(--muted))]"
                   aria-hidden
@@ -1517,26 +1522,31 @@ export default function StaffManagementPage() {
             )}
 
             <div className="min-w-0 leading-[1.25]">
-              <h1 className="text-sm sm:text-base font-black truncate">
+              <h1 className="text-xs sm:text-base font-black truncate max-w-[115px] sm:max-w-[260px]">
                 {displayRestaurantName}
               </h1>
               <p className="text-[10px] text-[rgb(var(--muted))] font-semibold truncate flex items-center gap-1">
                 <span>{rtl ? 'إدارة الفريق' : 'Staff Manager'}</span>
-                <span>•</span>
-                <Globe className="w-2.5 h-2.5 inline shrink-0" aria-hidden />
-                <span className="font-mono">{restaurantTimezone}</span>
+                <span className="hidden sm:inline">•</span>
+                <Globe
+                  className="w-2.5 h-2.5 hidden sm:inline shrink-0"
+                  aria-hidden
+                />
+                <span className="font-mono hidden sm:inline">
+                  {restaurantTimezone}
+                </span>
                 <span>•</span>
                 <span className="font-mono tabular-nums">{todayIso}</span>
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <div className="flex items-center gap-1 sm:gap-2 shrink-0">
             <button
               type="button"
               onClick={handleCopyMenuLink}
               title={rtl ? 'نسخ رابط المنيو' : 'Copy Menu Link'}
-              className="hidden md:inline-flex items-center gap-1.5 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 px-3 py-2.5 rounded-xl text-xs font-bold transition cursor-pointer"
+              className="hidden md:inline-flex items-center gap-1.5 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 px-3 py-2.5 rounded-xl text-xs font-bold transition cursor-pointer shrink-0"
             >
               <Link2 className="w-3.5 h-3.5 text-indigo-500" aria-hidden />
               <span>{rtl ? 'نسخ رابط المنيو' : 'Copy Menu Link'}</span>
@@ -1546,7 +1556,7 @@ export default function StaffManagementPage() {
               type="button"
               onClick={handleOpenTeamPortal}
               title={rtl ? 'بوابة الفريق' : 'Team Portal'}
-              className="hidden sm:inline-flex items-center gap-1.5 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 px-3 py-2.5 rounded-xl text-xs font-bold transition cursor-pointer"
+              className="hidden sm:inline-flex items-center gap-1.5 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 px-3 py-2.5 rounded-xl text-xs font-bold transition cursor-pointer shrink-0"
             >
               <ExternalLink
                 className="w-3.5 h-3.5 text-indigo-500"
@@ -1559,7 +1569,7 @@ export default function StaffManagementPage() {
               type="button"
               onClick={toggleTheme}
               aria-label="Toggle theme"
-              className="w-9 h-9 flex items-center justify-center rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] transition cursor-pointer"
+              className="w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] transition cursor-pointer shrink-0"
             >
               {theme === 'dark' ? (
                 <Sun className="w-4 h-4" aria-hidden />
@@ -1571,16 +1581,16 @@ export default function StaffManagementPage() {
             <button
               type="button"
               onClick={openNewStaffModal}
-              className="inline-flex items-center gap-1.5 bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white px-3.5 py-2.5 rounded-xl text-xs font-black shadow-lg shadow-indigo-600/25 transition cursor-pointer"
+              className="inline-flex items-center gap-1 bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white px-2.5 sm:px-3.5 py-2 sm:py-2.5 rounded-xl text-xs font-black shadow-lg shadow-indigo-600/25 transition cursor-pointer shrink-0"
             >
-              <Plus className="w-4 h-4" aria-hidden />
-              <span>{rtl ? 'إضافة عضو' : 'Add Staff'}</span>
+              <Plus className="w-4 h-4 shrink-0" aria-hidden />
+              <span>{rtl ? 'عضو' : 'Add Staff'}</span>
             </button>
           </div>
         </div>
       </header>
 
-      <main className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
+      <main className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-5 sm:py-8 space-y-5 sm:space-y-6">
         {feedback && (
           <div
             role="status"
@@ -1600,36 +1610,36 @@ export default function StaffManagementPage() {
         )}
 
         {/* ROLE COUNTS SUMMARY */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">
-          <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-4">
-            <div className="text-[11px] font-bold text-[rgb(var(--muted))]">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-4">
+          <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-3.5 sm:p-4 min-w-0">
+            <div className="text-[11px] font-bold text-[rgb(var(--muted))] truncate">
               {rtl ? 'إجمالي الفريق' : 'Total Staff'}
             </div>
-            <div className="text-2xl font-black mt-1 tabular-nums">
+            <div className="text-xl sm:text-2xl font-black mt-1 tabular-nums">
               {staffList.length}
             </div>
           </div>
-          <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-4">
-            <div className="text-[11px] font-bold text-[rgb(var(--muted))]">
+          <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-3.5 sm:p-4 min-w-0">
+            <div className="text-[11px] font-bold text-[rgb(var(--muted))] truncate">
               {rtl ? 'الطباخون' : 'Chefs'}
             </div>
-            <div className="text-2xl font-black text-indigo-500 mt-1 tabular-nums">
+            <div className="text-xl sm:text-2xl font-black text-indigo-500 mt-1 tabular-nums">
               {chefCount}
             </div>
           </div>
-          <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-4">
-            <div className="text-[11px] font-bold text-[rgb(var(--muted))]">
+          <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-3.5 sm:p-4 min-w-0">
+            <div className="text-[11px] font-bold text-[rgb(var(--muted))] truncate">
               {rtl ? 'النُدُل' : 'Waiters'}
             </div>
-            <div className="text-2xl font-black text-emerald-500 mt-1 tabular-nums">
+            <div className="text-xl sm:text-2xl font-black text-emerald-500 mt-1 tabular-nums">
               {waiterCount}
             </div>
           </div>
-          <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-4">
-            <div className="text-[11px] font-bold text-[rgb(var(--muted))]">
+          <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-3.5 sm:p-4 min-w-0">
+            <div className="text-[11px] font-bold text-[rgb(var(--muted))] truncate">
               {rtl ? 'الكاشير' : 'Cashiers'}
             </div>
-            <div className="text-2xl font-black text-violet-500 mt-1 tabular-nums">
+            <div className="text-xl sm:text-2xl font-black text-violet-500 mt-1 tabular-nums">
               {cashierCount}
             </div>
           </div>
@@ -1637,56 +1647,56 @@ export default function StaffManagementPage() {
 
         {/* NAVIGATION TABS + FILTERS */}
         <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-3 sm:p-4 flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap gap-1.5 sm:gap-2">
             <button
               type="button"
               onClick={() => setActiveTab('team')}
-              className={`inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-black transition cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 px-3 sm:px-4 py-2.5 rounded-xl text-xs font-black transition cursor-pointer ${
                 activeTab === 'team'
                   ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20'
                   : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))]'
               }`}
             >
-              <UserCheck className="w-4 h-4" aria-hidden />
+              <UserCheck className="w-4 h-4 shrink-0" aria-hidden />
               <span>{rtl ? 'الفريق والحسابات' : 'Team & Logins'}</span>
             </button>
 
             <button
               type="button"
               onClick={() => setActiveTab('attendance')}
-              className={`inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-black transition cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 px-3 sm:px-4 py-2.5 rounded-xl text-xs font-black transition cursor-pointer ${
                 activeTab === 'attendance'
                   ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20'
                   : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))]'
               }`}
             >
-              <Clock className="w-4 h-4" aria-hidden />
+              <Clock className="w-4 h-4 shrink-0" aria-hidden />
               <span>{rtl ? 'الحضور' : 'Attendance'}</span>
             </button>
 
             <button
               type="button"
               onClick={() => setActiveTab('schedule')}
-              className={`inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-black transition cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 px-3 sm:px-4 py-2.5 rounded-xl text-xs font-black transition cursor-pointer ${
                 activeTab === 'schedule'
                   ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20'
                   : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))]'
               }`}
             >
-              <CalendarDays className="w-4 h-4" aria-hidden />
+              <CalendarDays className="w-4 h-4 shrink-0" aria-hidden />
               <span>{rtl ? 'الجدول (أسبوعين)' : '2-Week Schedule'}</span>
             </button>
 
             <button
               type="button"
               onClick={() => setActiveTab('leaves')}
-              className={`inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-black transition cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 px-3 sm:px-4 py-2.5 rounded-xl text-xs font-black transition cursor-pointer ${
                 activeTab === 'leaves'
                   ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20'
                   : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))]'
               }`}
             >
-              <Plane className="w-4 h-4" aria-hidden />
+              <Plane className="w-4 h-4 shrink-0" aria-hidden />
               <span>{rtl ? 'الإجازات والعطل' : 'Leaves & Holidays'}</span>
               {pendingLeavesCount > 0 && (
                 <span className="px-1.5 py-0.5 rounded-md bg-amber-500 text-white text-[10px] font-black tabular-nums">
@@ -1696,7 +1706,7 @@ export default function StaffManagementPage() {
             </button>
           </div>
 
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 sm:gap-2.5 min-w-0">
             <select
               value={roleFilter}
               onChange={(e) =>
@@ -1756,26 +1766,23 @@ export default function StaffManagementPage() {
                 return (
                   <article
                     key={member.id}
-                    className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-5 flex flex-col justify-between gap-4 min-w-0"
+                    className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-5 flex flex-col justify-between gap-4 min-w-0"
                   >
-                    <div className="space-y-3">
-                      <div className="flex items-start justify-between gap-2">
+                    <div className="space-y-3 min-w-0">
+                      <div className="flex items-start justify-between gap-2 min-w-0">
                         <div className="min-w-0">
                           <h2 className="text-sm font-black truncate">
                             {member.full_name}
                           </h2>
                           <div className="flex items-center gap-2 mt-1 flex-wrap">
                             <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg text-[11px] font-black bg-indigo-500/15 text-indigo-500">
-                              <Sparkles
-                                className="w-3 h-3"
-                                aria-hidden
-                              />
+                              <Sparkles className="w-3 h-3" aria-hidden />
                               {rtl
                                 ? ROLE_LABELS[member.role].ar
                                 : ROLE_LABELS[member.role].en}
                             </span>
                             {member.phone && (
-                              <span className="text-[11px] text-[rgb(var(--muted))] font-semibold">
+                              <span className="text-[11px] text-[rgb(var(--muted))] font-semibold truncate">
                                 {member.phone}
                               </span>
                             )}
@@ -1791,10 +1798,7 @@ export default function StaffManagementPage() {
                               : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))]'
                           }`}
                         >
-                          <ShieldCheck
-                            className="w-3 h-3"
-                            aria-hidden
-                          />
+                          <ShieldCheck className="w-3 h-3" aria-hidden />
                           <span>
                             {member.is_active
                               ? rtl
@@ -1807,9 +1811,9 @@ export default function StaffManagementPage() {
                         </button>
                       </div>
 
-                      <div className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)] p-3 space-y-2 text-xs">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-[11px] text-[rgb(var(--muted))] font-bold flex items-center gap-1">
+                      <div className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)] p-3 space-y-2 text-xs min-w-0">
+                        <div className="flex items-center justify-between gap-2 min-w-0">
+                          <span className="text-[11px] text-[rgb(var(--muted))] font-bold flex items-center gap-1 shrink-0">
                             <KeyRound
                               className="w-3.5 h-3.5 text-indigo-500"
                               aria-hidden
@@ -1824,15 +1828,15 @@ export default function StaffManagementPage() {
                               type="button"
                               onClick={() => copyText(member.username)}
                               aria-label="Copy username"
-                              className="p-1 rounded-lg hover:bg-[rgb(var(--panel))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] cursor-pointer"
+                              className="p-1 rounded-lg hover:bg-[rgb(var(--panel))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] cursor-pointer shrink-0"
                             >
                               <Copy className="w-3.5 h-3.5" aria-hidden />
                             </button>
                           </div>
                         </div>
 
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-[11px] text-[rgb(var(--muted))] font-bold">
+                        <div className="flex items-center justify-between gap-2 min-w-0">
+                          <span className="text-[11px] text-[rgb(var(--muted))] font-bold shrink-0">
                             {rtl ? 'كلمة السر' : 'Password'}
                           </span>
                           <div className="flex items-center gap-1.5 min-w-0">
@@ -1848,7 +1852,7 @@ export default function StaffManagementPage() {
                                 }))
                               }
                               aria-label="Toggle password"
-                              className="p-1 rounded-lg hover:bg-[rgb(var(--panel))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] cursor-pointer"
+                              className="p-1 rounded-lg hover:bg-[rgb(var(--panel))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] cursor-pointer shrink-0"
                             >
                               {showPass ? (
                                 <EyeOff className="w-3.5 h-3.5" aria-hidden />
@@ -1860,7 +1864,7 @@ export default function StaffManagementPage() {
                               type="button"
                               onClick={() => copyText(member.password_plain)}
                               aria-label="Copy password"
-                              className="p-1 rounded-lg hover:bg-[rgb(var(--panel))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] cursor-pointer"
+                              className="p-1 rounded-lg hover:bg-[rgb(var(--panel))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] cursor-pointer shrink-0"
                             >
                               <Copy className="w-3.5 h-3.5" aria-hidden />
                             </button>
@@ -1897,7 +1901,7 @@ export default function StaffManagementPage() {
                         </button>
                       </div>
 
-                      <div className="flex items-center gap-1">
+                      <div className="flex items-center gap-1 shrink-0">
                         <button
                           type="button"
                           onClick={() => openEditStaffModal(member)}
@@ -1939,7 +1943,7 @@ export default function StaffManagementPage() {
               <button
                 type="button"
                 onClick={() => openNewAttendanceModal()}
-                className="inline-flex items-center justify-center gap-1.5 bg-indigo-600 hover:bg-indigo-500 text-white px-4 py-2.5 rounded-xl text-xs font-black transition cursor-pointer"
+                className="inline-flex items-center justify-center gap-1.5 bg-indigo-600 hover:bg-indigo-500 text-white px-4 py-2.5 rounded-xl text-xs font-black transition cursor-pointer shrink-0"
               >
                 <Plus className="w-4 h-4" aria-hidden />
                 <span>{rtl ? 'تسجيل حضور' : 'Log Attendance'}</span>
@@ -2002,7 +2006,7 @@ export default function StaffManagementPage() {
                         type="button"
                         onClick={() => deleteAttendance(rec.id)}
                         aria-label="Delete attendance"
-                        className="p-2 rounded-xl bg-[rgb(var(--panel-2))] hover:text-rose-500 transition cursor-pointer self-end sm:self-center"
+                        className="p-2 rounded-xl bg-[rgb(var(--panel-2))] hover:text-rose-500 transition cursor-pointer self-end sm:self-center shrink-0"
                       >
                         <Trash2 className="w-3.5 h-3.5" aria-hidden />
                       </button>
@@ -2015,7 +2019,7 @@ export default function StaffManagementPage() {
         ) : activeTab === 'schedule' ? (
           <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[rgb(var(--line)/0.08)]">
-              <div>
+              <div className="min-w-0">
                 <h2 className="text-sm font-black">
                   {rtl
                     ? 'جدول أوقات العمل (أسبوعين)'
@@ -2032,14 +2036,14 @@ export default function StaffManagementPage() {
                 </p>
               </div>
 
-              <div className="flex items-center gap-2 flex-wrap">
+              <div className="flex items-center gap-2 flex-wrap shrink-0">
                 {twoWeekApprovedLeaves.length > 0 && (
                   <button
                     type="button"
                     onClick={() => setLeaveAlertPopupOpen(true)}
                     className="inline-flex items-center justify-center gap-1.5 bg-amber-500/15 text-amber-500 hover:bg-amber-500/25 border border-amber-500/30 px-3.5 py-2.5 rounded-xl text-xs font-black transition cursor-pointer"
                   >
-                    <BellRing className="w-4 h-4" aria-hidden />
+                    <BellRing className="w-4 h-4 shrink-0" aria-hidden />
                     <span>
                       {rtl
                         ? `تنبيه إجازات/عطل (${twoWeekApprovedLeaves.length})`
@@ -2052,10 +2056,10 @@ export default function StaffManagementPage() {
                   <button
                     type="button"
                     onClick={handleNextWeekScheduleClick}
-                    className="inline-flex items-center justify-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white px-4 py-2.5 rounded-xl text-xs font-black shadow-md shadow-emerald-600/20 transition cursor-pointer shrink-0"
+                    className="inline-flex items-center justify-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white px-4 py-2.5 rounded-xl text-xs font-black shadow-md shadow-emerald-600/20 transition cursor-pointer"
                   >
                     <ArrowRightCircle
-                      className="w-4 h-4 rtl:rotate-180"
+                      className="w-4 h-4 rtl:rotate-180 shrink-0"
                       aria-hidden
                     />
                     <span>
@@ -2067,9 +2071,9 @@ export default function StaffManagementPage() {
                 <button
                   type="button"
                   onClick={() => openTwoWeekScheduleModal()}
-                  className="inline-flex items-center justify-center gap-1.5 bg-indigo-600 hover:bg-indigo-500 text-white px-4 py-2.5 rounded-xl text-xs font-black transition cursor-pointer shrink-0"
+                  className="inline-flex items-center justify-center gap-1.5 bg-indigo-600 hover:bg-indigo-500 text-white px-4 py-2.5 rounded-xl text-xs font-black transition cursor-pointer"
                 >
-                  <Plus className="w-4 h-4" aria-hidden />
+                  <Plus className="w-4 h-4 shrink-0" aria-hidden />
                   <span>
                     {rtl ? 'إعداد جدول أسبوعين' : 'Configure 2-Week Schedule'}
                   </span>
@@ -2093,11 +2097,11 @@ export default function StaffManagementPage() {
                   return (
                     <div
                       key={row.id}
-                      className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)] p-4 flex items-start justify-between gap-3"
+                      className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)] p-4 flex items-start justify-between gap-3 min-w-0"
                     >
                       <div className="space-y-1 min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
-                          <span className="text-xs font-black">
+                          <span className="text-xs font-black truncate">
                             {member?.full_name || row.staff_id}
                           </span>
                           <span className="px-2 py-0.5 rounded-lg text-[10px] font-black bg-indigo-500/15 text-indigo-500">
@@ -2175,7 +2179,7 @@ export default function StaffManagementPage() {
         ) : (
           <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[rgb(var(--line)/0.08)]">
-              <div>
+              <div className="min-w-0">
                 <h2 className="text-sm font-black">
                   {rtl
                     ? 'طلبات الإجازات والعطل (Approve / Reject)'
@@ -2193,7 +2197,7 @@ export default function StaffManagementPage() {
                 onClick={() => openNewLeaveModal()}
                 className="inline-flex items-center justify-center gap-1.5 bg-indigo-600 hover:bg-indigo-500 text-white px-4 py-2.5 rounded-xl text-xs font-black transition cursor-pointer shrink-0"
               >
-                <Plus className="w-4 h-4" aria-hidden />
+                <Plus className="w-4 h-4 shrink-0" aria-hidden />
                 <span>{rtl ? 'إضافة إجازة / عطلة' : 'Add Leave / Holiday'}</span>
               </button>
             </div>
@@ -2218,16 +2222,16 @@ export default function StaffManagementPage() {
                   return (
                     <div
                       key={item.id}
-                      className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)] p-4 flex flex-col justify-between gap-3"
+                      className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)] p-4 flex flex-col justify-between gap-3 min-w-0"
                     >
-                      <div className="space-y-1.5">
+                      <div className="space-y-1.5 min-w-0">
                         <div className="flex items-center justify-between gap-2 flex-wrap">
-                          <div className="flex items-center gap-2 flex-wrap">
+                          <div className="flex items-center gap-2 flex-wrap min-w-0">
                             <Plane
                               className="w-3.5 h-3.5 text-amber-500 shrink-0"
                               aria-hidden
                             />
-                            <span className="text-xs font-black">
+                            <span className="text-xs font-black truncate">
                               {member?.full_name || item.staff_id}
                             </span>
                             <span
@@ -2257,7 +2261,7 @@ export default function StaffManagementPage() {
                         )}
                       </div>
 
-                      <div className="flex items-center justify-between gap-2 pt-2 border-t border-[rgb(var(--line)/0.08)]">
+                      <div className="flex items-center justify-between gap-2 pt-2 border-t border-[rgb(var(--line)/0.08)] flex-wrap">
                         <div className="flex items-center gap-1.5">
                           <button
                             type="button"
@@ -2288,7 +2292,7 @@ export default function StaffManagementPage() {
                           type="button"
                           onClick={() => deleteLeaveOrHoliday(item.id)}
                           aria-label="Delete leave"
-                          className="p-2 rounded-xl bg-[rgb(var(--panel))] hover:text-rose-500 transition cursor-pointer"
+                          className="p-2 rounded-xl bg-[rgb(var(--panel))] hover:text-rose-500 transition cursor-pointer shrink-0"
                         >
                           <Trash2 className="w-3.5 h-3.5" aria-hidden />
                         </button>
@@ -2312,7 +2316,7 @@ export default function StaffManagementPage() {
             role="dialog"
             aria-modal="true"
             onClick={(e) => e.stopPropagation()}
-            className="bg-[rgb(var(--panel))] border border-amber-500/35 rounded-3xl max-w-md w-full p-5 sm:p-6 relative shadow-2xl space-y-4"
+            className="bg-[rgb(var(--panel))] border border-amber-500/35 rounded-3xl max-w-md w-full p-5 sm:p-6 relative shadow-2xl space-y-4 max-h-[88dvh] overflow-y-auto"
           >
             <button
               type="button"
@@ -2323,9 +2327,9 @@ export default function StaffManagementPage() {
               <X className="w-4 h-4" aria-hidden />
             </button>
 
-            <div className="flex items-center gap-2 text-amber-500">
+            <div className="flex items-center gap-2 text-amber-500 pe-8">
               <BellRing className="w-5 h-5 shrink-0" aria-hidden />
-              <h3 className="text-base font-black">
+              <h3 className="text-sm sm:text-base font-black">
                 {rtl
                   ? 'تنبيه: إجازات وعطل مقبولة في فترة الأسبوعين'
                   : 'Approved Leaves & Holidays This Period'}
@@ -2406,7 +2410,7 @@ export default function StaffManagementPage() {
               <X className="w-4 h-4" aria-hidden />
             </button>
 
-            <h3 className="text-lg font-black mb-4">
+            <h3 className="text-base sm:text-lg font-black mb-4 pe-8">
               {editingStaff
                 ? rtl
                   ? 'تعديل بيانات عضو الفريق'
@@ -2418,7 +2422,7 @@ export default function StaffManagementPage() {
 
             <form onSubmit={saveStaffMember} className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded-2xl bg-[rgb(var(--panel-2)/0.5)] border border-[rgb(var(--line)/0.08)]">
-                <div>
+                <div className="min-w-0">
                   <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
                     {rtl ? 'اسم المطعم' : 'Restaurant Name'}
                   </label>
@@ -2429,7 +2433,7 @@ export default function StaffManagementPage() {
                     className={readOnlyInputCls}
                   />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
                     Restaurant ID
                   </label>
@@ -2443,7 +2447,7 @@ export default function StaffManagementPage() {
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
+                <div className="min-w-0">
                   <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1.5">
                     {rtl ? 'الاسم الكامل' : 'Full Name'}
                   </label>
@@ -2456,7 +2460,7 @@ export default function StaffManagementPage() {
                   />
                 </div>
 
-                <div>
+                <div className="min-w-0">
                   <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1.5">
                     {rtl ? 'الدور الوظيفي' : 'Role'}
                   </label>
@@ -2484,7 +2488,7 @@ export default function StaffManagementPage() {
               </div>
 
               <div className="p-3.5 rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)] space-y-3">
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
                   <span className="text-xs font-black">
                     {rtl ? 'بيانات دخول الفريق' : 'Staff Login Credentials'}
                   </span>
@@ -2499,7 +2503,7 @@ export default function StaffManagementPage() {
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
+                  <div className="min-w-0">
                     <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
                       {rtl ? 'اسم المستخدم' : 'Username'}
                     </label>
@@ -2510,7 +2514,7 @@ export default function StaffManagementPage() {
                       className={inputCls}
                     />
                   </div>
-                  <div>
+                  <div className="min-w-0">
                     <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
                       {rtl ? 'كلمة السر' : 'Password'}
                     </label>
@@ -2559,7 +2563,7 @@ export default function StaffManagementPage() {
             role="dialog"
             aria-modal="true"
             onClick={(e) => e.stopPropagation()}
-            className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-3xl max-w-md w-full p-5 sm:p-7 relative shadow-2xl"
+            className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-3xl max-w-md w-full p-5 sm:p-7 relative shadow-2xl max-h-[90dvh] overflow-y-auto"
           >
             <button
               type="button"
@@ -2570,7 +2574,7 @@ export default function StaffManagementPage() {
               <X className="w-4 h-4" aria-hidden />
             </button>
 
-            <h3 className="text-lg font-black mb-4">
+            <h3 className="text-base sm:text-lg font-black mb-4 pe-8">
               {rtl ? 'تسجيل حضور عضو' : 'Log Staff Attendance'}
             </h3>
 
@@ -2594,8 +2598,8 @@ export default function StaffManagementPage() {
                 </select>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="min-w-0">
                   <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
                     {rtl ? 'التاريخ' : 'Date'}
                   </label>
@@ -2607,7 +2611,7 @@ export default function StaffManagementPage() {
                     className={inputCls}
                   />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
                     {rtl ? 'الحالة' : 'Status'}
                   </label>
@@ -2628,8 +2632,8 @@ export default function StaffManagementPage() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="min-w-0">
                   <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
                     {rtl ? 'وقت الدخول' : 'Check-in'}
                   </label>
@@ -2640,7 +2644,7 @@ export default function StaffManagementPage() {
                     className={inputCls}
                   />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
                     {rtl ? 'وقت الخروج' : 'Check-out'}
                   </label>
@@ -2697,7 +2701,7 @@ export default function StaffManagementPage() {
               <X className="w-4 h-4" aria-hidden />
             </button>
 
-            <h3 className="text-lg font-black mb-1">
+            <h3 className="text-base sm:text-lg font-black mb-1 pe-8">
               {rtl
                 ? 'جدول أوقات العمل لأسبوعين'
                 : 'Two-Week Staff Schedule'}
@@ -2937,7 +2941,7 @@ export default function StaffManagementPage() {
             role="dialog"
             aria-modal="true"
             onClick={(e) => e.stopPropagation()}
-            className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-3xl max-w-md w-full p-5 sm:p-7 relative shadow-2xl"
+            className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-3xl max-w-md w-full p-5 sm:p-7 relative shadow-2xl max-h-[90dvh] overflow-y-auto"
           >
             <button
               type="button"
@@ -2948,7 +2952,7 @@ export default function StaffManagementPage() {
               <X className="w-4 h-4" aria-hidden />
             </button>
 
-            <h3 className="text-lg font-black mb-4">
+            <h3 className="text-base sm:text-lg font-black mb-4 pe-8">
               {rtl ? 'إضافة إجازة أو عطلة' : 'Add Leave or Holiday'}
             </h3>
 
@@ -2972,8 +2976,8 @@ export default function StaffManagementPage() {
                 </select>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="min-w-0">
                   <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
                     {rtl ? 'النوع' : 'Type'}
                   </label>
@@ -2991,7 +2995,7 @@ export default function StaffManagementPage() {
                   </select>
                 </div>
 
-                <div>
+                <div className="min-w-0">
                   <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
                     {rtl ? 'الحالة' : 'Status'}
                   </label>
@@ -3015,8 +3019,8 @@ export default function StaffManagementPage() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="min-w-0">
                   <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
                     {rtl ? 'من تاريخ (From)' : 'Date From'}
                   </label>
@@ -3033,7 +3037,7 @@ export default function StaffManagementPage() {
                   />
                 </div>
 
-                <div>
+                <div className="min-w-0">
                   <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
                     {rtl ? 'إلى تاريخ (To)' : 'Date To'}
                   </label>

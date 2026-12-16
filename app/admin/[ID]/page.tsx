@@ -7,6 +7,7 @@ import {
   useCallback,
   useRef,
   type ComponentType,
+  type FormEvent,
 } from 'react';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { useParams, useRouter, usePathname } from 'next/navigation';
@@ -90,186 +91,26 @@ interface AdminModuleItem {
 }
 
 const ADMIN_MODULES: AdminModuleItem[] = [
-  {
-    slug: 'customers',
-    labelEn: 'Customers',
-    labelAr: 'العملاء',
-    labelFr: 'Clients',
-    labelEs: 'Clientes',
-    labelRu: 'Клиенты',
-    icon: Users,
-  },
-  {
-    slug: 'finances',
-    labelEn: 'Finances',
-    labelAr: 'المالية',
-    labelFr: 'Finances',
-    labelEs: 'Finanzas',
-    labelRu: 'Финансы',
-    icon: Wallet,
-  },
-  {
-    slug: 'help',
-    labelEn: 'Help',
-    labelAr: 'المساعدة',
-    labelFr: 'Aide',
-    labelEs: 'Ayuda',
-    labelRu: 'Помощь',
-    icon: HelpCircle,
-  },
-  {
-    slug: 'integrations',
-    labelEn: 'Integrations',
-    labelAr: 'التكاملات',
-    labelFr: 'Intégrations',
-    labelEs: 'Integraciones',
-    labelRu: 'Интеграции',
-    icon: Plug,
-  },
-  {
-    slug: 'inventory',
-    labelEn: 'Inventory',
-    labelAr: 'المخزون',
-    labelFr: 'Inventaire',
-    labelEs: 'Inventario',
-    labelRu: 'Склад',
-    icon: Warehouse,
-  },
-  {
-    slug: 'loyalty',
-    labelEn: 'Loyalty',
-    labelAr: 'الولاء',
-    labelFr: 'Fidélité',
-    labelEs: 'Lealtad',
-    labelRu: 'Лояльность',
-    icon: Award,
-  },
-  {
-    slug: 'marketing',
-    labelEn: 'Marketing',
-    labelAr: 'التسويق',
-    labelFr: 'Marketing',
-    labelEs: 'Marketing',
-    labelRu: 'Маркетинг',
-    icon: Megaphone,
-  },
-  {
-    slug: 'menu',
-    labelEn: 'Menu',
-    labelAr: 'المنيو',
-    labelFr: 'Menu',
-    labelEs: 'Menú',
-    labelRu: 'Меню',
-    icon: UtensilsCrossed,
-  },
-  {
-    slug: 'offers',
-    labelEn: 'Offers',
-    labelAr: 'العروض',
-    labelFr: 'Offres',
-    labelEs: 'Ofertas',
-    labelRu: 'Предложения',
-    icon: Percent,
-  },
-  {
-    slug: 'orders',
-    labelEn: 'Orders',
-    labelAr: 'الطلبات',
-    labelFr: 'Commandes',
-    labelEs: 'Pedidos',
-    labelRu: 'Заказы',
-    icon: ClipboardList,
-  },
-  {
-    slug: 'pos',
-    labelEn: 'POS',
-    labelAr: 'نقاط البيع',
-    labelFr: 'POS',
-    labelEs: 'POS',
-    labelRu: 'POS',
-    icon: MonitorSmartphone,
-  },
-  {
-    slug: 'purchases',
-    labelEn: 'Purchases',
-    labelAr: 'المشتريات',
-    labelFr: 'Achats',
-    labelEs: 'Compras',
-    labelRu: 'Закупки',
-    icon: ShoppingBag,
-  },
-  {
-    slug: 'recipes',
-    labelEn: 'Recipes',
-    labelAr: 'الوصفات',
-    labelFr: 'Recettes',
-    labelEs: 'Recetas',
-    labelRu: 'Рецепты',
-    icon: BookOpen,
-  },
-  {
-    slug: 'reports',
-    labelEn: 'Reports',
-    labelAr: 'التقارير',
-    labelFr: 'Rapports',
-    labelEs: 'Reportes',
-    labelRu: 'Отчёты',
-    icon: BarChart3,
-  },
-  {
-    slug: 'reservations',
-    labelEn: 'Reservations',
-    labelAr: 'الحجوزات',
-    labelFr: 'Réservations',
-    labelEs: 'Reservas',
-    labelRu: 'Бронирования',
-    icon: CalendarCheck,
-  },
-  {
-    slug: 'reviews',
-    labelEn: 'Reviews',
-    labelAr: 'التقييمات',
-    labelFr: 'Avis',
-    labelEs: 'Reseñas',
-    labelRu: 'Отзывы',
-    icon: Star,
-  },
-  {
-    slug: 'settings',
-    labelEn: 'Settings',
-    labelAr: 'الإعدادات',
-    labelFr: 'Paramètres',
-    labelEs: 'Ajustes',
-    labelRu: 'Настройки',
-    icon: Settings,
-  },
-  {
-    slug: 'staff',
-    labelEn: 'Staff',
-    labelAr: 'الموظفون',
-    labelFr: 'Personnel',
-    labelEs: 'Personal',
-    labelRu: 'Персонал',
-    icon: UserCog,
-  },
-  {
-    slug: 'suppliers',
-    labelEn: 'Suppliers',
-    labelAr: 'الموردون',
-    labelFr: 'Fournisseurs',
-    labelEs: 'Proveedores',
-    labelRu: 'Поставщики',
-    icon: Truck,
-  },
-  {
-    slug: 'waste',
-    labelEn: 'Waste',
-    labelAr: 'الهدر',
-    labelFr: 'Pertes',
-    labelEs: 'Mermas',
-    labelRu: 'Списания',
-    icon: Trash2,
-  },
+  { slug: 'customers', labelEn: 'Customers', labelAr: 'العملاء', labelFr: 'Clients', labelEs: 'Clientes', labelRu: 'Клиенты', icon: Users },
+  { slug: 'finances', labelEn: 'Finances', labelAr: 'المالية', labelFr: 'Finances', labelEs: 'Finanzas', labelRu: 'Финансы', icon: Wallet },
+  { slug: 'help', labelEn: 'Help', labelAr: 'المساعدة', labelFr: 'Aide', labelEs: 'Ayuda', labelRu: 'Помощь', icon: HelpCircle },
+  { slug: 'integrations', labelEn: 'Integrations', labelAr: 'التكاملات', labelFr: 'Intégrations', labelEs: 'Integraciones', labelRu: 'Интеграции', icon: Plug },
+  { slug: 'inventory', labelEn: 'Inventory', labelAr: 'المخزون', labelFr: 'Inventaire', labelEs: 'Inventario', labelRu: 'Склад', icon: Warehouse },
+  { slug: 'loyalty', labelEn: 'Loyalty', labelAr: 'الولاء', labelFr: 'Fidélité', labelEs: 'Lealtad', labelRu: 'Лояльность', icon: Award },
+  { slug: 'marketing', labelEn: 'Marketing', labelAr: 'التسويق', labelFr: 'Marketing', labelEs: 'Marketing', labelRu: 'Маркетинг', icon: Megaphone },
+  { slug: 'menu', labelEn: 'Menu', labelAr: 'المنيو', labelFr: 'Menu', labelEs: 'Menú', labelRu: 'Меню', icon: UtensilsCrossed },
+  { slug: 'offers', labelEn: 'Offers', labelAr: 'العروض', labelFr: 'Offres', labelEs: 'Ofertas', labelRu: 'Предложения', icon: Percent },
+  { slug: 'orders', labelEn: 'Orders', labelAr: 'الطلبات', labelFr: 'Commandes', labelEs: 'Pedidos', labelRu: 'Заказы', icon: ClipboardList },
+  { slug: 'pos', labelEn: 'POS', labelAr: 'نقاط البيع', labelFr: 'POS', labelEs: 'POS', labelRu: 'POS', icon: MonitorSmartphone },
+  { slug: 'purchases', labelEn: 'Purchases', labelAr: 'المشتريات', labelFr: 'Achats', labelEs: 'Compras', labelRu: 'Закупки', icon: ShoppingBag },
+  { slug: 'recipes', labelEn: 'Recipes', labelAr: 'الوصفات', labelFr: 'Recettes', labelEs: 'Recetas', labelRu: 'Рецепты', icon: BookOpen },
+  { slug: 'reports', labelEn: 'Reports', labelAr: 'التقارير', labelFr: 'Rapports', labelEs: 'Reportes', labelRu: 'Отчёты', icon: BarChart3 },
+  { slug: 'reservations', labelEn: 'Reservations', labelAr: 'الحجوزات', labelFr: 'Réservations', labelEs: 'Reservas', labelRu: 'Бронирования', icon: CalendarCheck },
+  { slug: 'reviews', labelEn: 'Reviews', labelAr: 'التقييمات', labelFr: 'Avis', labelEs: 'Reseñas', labelRu: 'Отзывы', icon: Star },
+  { slug: 'settings', labelEn: 'Settings', labelAr: 'الإعدادات', labelFr: 'Paramètres', labelEs: 'Ajustes', labelRu: 'Настройки', icon: Settings },
+  { slug: 'staff', labelEn: 'Staff', labelAr: 'الموظفون', labelFr: 'Personnel', labelEs: 'Personal', labelRu: 'Персонал', icon: UserCog },
+  { slug: 'suppliers', labelEn: 'Suppliers', labelAr: 'الموردون', labelFr: 'Fournisseurs', labelEs: 'Proveedores', labelRu: 'Поставщики', icon: Truck },
+  { slug: 'waste', labelEn: 'Waste', labelAr: 'الهدر', labelFr: 'Pertes', labelEs: 'Mermas', labelRu: 'Списания', icon: Trash2 },
 ];
 
 /* ============================================================
@@ -485,13 +326,13 @@ function LangSwitcher({
   }, []);
 
   return (
-    <div className="relative" ref={ref}>
+    <div className="relative shrink-0" ref={ref}>
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
         aria-haspopup="menu"
-        className="flex items-center gap-1 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-[rgb(var(--fg))] text-xs font-bold rounded-xl px-2.5 py-2 hover:border-[rgb(var(--line)/0.3)] transition cursor-pointer"
+        className="flex items-center gap-1 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-[rgb(var(--fg))] text-[11px] sm:text-xs font-bold rounded-xl px-2 sm:px-2.5 py-2 hover:border-[rgb(var(--line)/0.3)] transition cursor-pointer"
       >
         <Globe className="w-3.5 h-3.5 opacity-65 shrink-0" aria-hidden />
         <span>{LANGS.find((l) => l.code === lang)?.short}</span>
@@ -502,6 +343,7 @@ function LangSwitcher({
           aria-hidden
         />
       </button>
+
       {open && (
         <div
           role="menu"
@@ -579,7 +421,7 @@ function ProfileModal({
 
   if (!open) return null;
 
-  const handleSave = async (e: React.FormEvent) => {
+  const handleSave = async (e: FormEvent) => {
     e.preventDefault();
     setSavedBanner(false);
     const supabase = getSupabaseClient();
@@ -610,7 +452,7 @@ function ProfileModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-center justify-center p-3 sm:p-4"
       onClick={onClose}
     >
       <div
@@ -618,7 +460,7 @@ function ProfileModal({
         aria-modal="true"
         aria-label={txt.profileModalTitle}
         onClick={(e) => e.stopPropagation()}
-        className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-3xl max-w-md w-full p-6 relative shadow-2xl max-h-[88dvh] overflow-y-auto"
+        className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-3xl max-w-md w-full p-5 sm:p-6 relative shadow-2xl max-h-[85dvh] overflow-y-auto"
       >
         <button
           type="button"
@@ -633,7 +475,7 @@ function ProfileModal({
           <User className="w-5 h-5 text-white" aria-hidden />
         </div>
 
-        <h3 className="text-lg font-black text-[rgb(var(--fg))]">
+        <h3 className="text-base sm:text-lg font-black text-[rgb(var(--fg))] pe-8">
           {txt.profileModalTitle}
         </h3>
         <p className="text-xs text-[rgb(var(--muted))] mt-1 mb-5">
@@ -756,6 +598,7 @@ export default function AdminRestaurantDashboardPage() {
 
   const adminBasePath = restaurantId ? `/admin/${restaurantId}` : '/admin';
 
+  const [mounted, setMounted] = useState(false);
   const [lang, setLang] = useState<Language>('en');
   const { theme, toggle: toggleTheme } = useTheme();
   const rtl = lang === 'ar';
@@ -774,9 +617,14 @@ export default function AdminRestaurantDashboardPage() {
   const [phone, setPhone] = useState<string>('');
 
   useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  useEffect(() => {
+    if (!mounted) return;
     document.documentElement.lang = lang;
     document.documentElement.dir = rtl ? 'rtl' : 'ltr';
-  }, [lang, rtl]);
+  }, [mounted, lang, rtl]);
 
   useEffect(() => {
     let active = true;
@@ -892,7 +740,7 @@ export default function AdminRestaurantDashboardPage() {
   const renderSidebarNav = (compact = false) => (
     <nav
       aria-label={txt.modules}
-      className="flex-1 overflow-y-auto px-2.5 py-3 space-y-1"
+      className="flex-1 overflow-y-auto px-2 py-2.5 space-y-1"
     >
       {!compact && (
         <div className="px-2.5 pb-1.5 text-[10px] font-black uppercase tracking-[0.14em] text-[rgb(var(--muted))]">
@@ -932,26 +780,22 @@ export default function AdminRestaurantDashboardPage() {
 
   return (
     <div
-      dir={rtl ? 'rtl' : 'ltr'}
+      dir={mounted && rtl ? 'rtl' : 'ltr'}
+      suppressHydrationWarning
       className={`${
         theme === 'dark' ? 'dark' : ''
       } bg-[rgb(var(--bg))] text-[rgb(var(--fg))] min-h-dvh w-full max-w-full overflow-x-clip flex flex-col selection:bg-indigo-600 selection:text-white`}
     >
-      <style>{`
-        :root { --bg:247 248 250; --panel:255 255 255; --panel-2:244 245 248; --fg:10 12 20; --muted:92 100 112; --line:0 0 0; }
-        .dark { --bg:5 6 10; --panel:11 13 20; --panel-2:15 17 25; --fg:243 244 246; --muted:156 163 175; --line:255 255 255; }
-      `}</style>
-
       {/* TOP BAR */}
-      <header className="sticky top-0 z-30 h-16 border-b border-[rgb(var(--line)/0.08)] bg-[rgb(var(--bg)/0.88)] backdrop-blur-xl">
-        <div className="h-full px-3 sm:px-6 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5 min-w-0">
+      <header className="fixed top-0 inset-x-0 z-30 h-14 sm:h-16 border-b border-[rgb(var(--line)/0.08)] bg-[rgb(var(--bg)/0.92)] backdrop-blur-xl">
+        <div className="h-full px-2.5 sm:px-6 flex items-center justify-between gap-2 min-w-0">
+          <div className="flex items-center gap-2 min-w-0">
             <button
               type="button"
               onClick={() => setMobileDrawerOpen((o) => !o)}
               aria-label={txt.menu}
               aria-expanded={mobileDrawerOpen}
-              className="lg:hidden w-9 h-9 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] flex items-center justify-center text-[rgb(var(--fg))] cursor-pointer shrink-0"
+              className="lg:hidden w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] flex items-center justify-center text-[rgb(var(--fg))] cursor-pointer shrink-0"
             >
               {mobileDrawerOpen ? (
                 <X className="w-4 h-4" aria-hidden />
@@ -978,14 +822,17 @@ export default function AdminRestaurantDashboardPage() {
 
             <Link
               href={adminBasePath}
-              className="flex items-center gap-2.5 min-w-0"
+              className="flex items-center gap-2 min-w-0"
             >
               <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-indigo-600 to-violet-500 flex items-center justify-center shadow-md shadow-indigo-600/25 shrink-0">
                 <ChefHat className="w-4 h-4 text-white" aria-hidden />
               </div>
-              <span className="text-sm sm:text-base font-black tracking-tight truncate">
+              <span className="text-xs sm:text-base font-black tracking-tight truncate">
                 All-In-One
-                <span className="text-indigo-500"> Restaurant OS</span>
+                <span className="text-indigo-500 hidden xs:inline sm:inline">
+                  {' '}
+                  Restaurant OS
+                </span>
               </span>
             </Link>
           </div>
@@ -995,7 +842,7 @@ export default function AdminRestaurantDashboardPage() {
               type="button"
               onClick={toggleTheme}
               aria-label="Toggle theme"
-              className="w-9 h-9 flex items-center justify-center rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] transition cursor-pointer shrink-0"
+              className="w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] transition cursor-pointer shrink-0"
             >
               {theme === 'dark' ? (
                 <Sun className="w-4 h-4" aria-hidden />
@@ -1009,7 +856,7 @@ export default function AdminRestaurantDashboardPage() {
       </header>
 
       {/* MIDDLE WORKSPACE: DESKTOP SIDEBAR + EMPTY MAIN CONTENT */}
-      <div className="flex-1 flex min-h-0 pb-16">
+      <div className="flex-1 flex min-h-0 pt-14 sm:pt-16 pb-14 sm:pb-16">
         {/* Desktop Sidebar */}
         <aside
           className={`hidden lg:flex flex-col border-e border-[rgb(var(--line)/0.08)] bg-[rgb(var(--panel)/0.55)] transition-all duration-200 shrink-0 ${
@@ -1019,15 +866,15 @@ export default function AdminRestaurantDashboardPage() {
           {renderSidebarNav(desktopCollapsed)}
         </aside>
 
-        {/* Mobile Drawer Sidebar */}
+        {/* Mobile Drawer Sidebar (Positioned cleanly between top bar and bottom bar) */}
         {mobileDrawerOpen && (
-          <div className="fixed inset-0 z-40 lg:hidden flex">
+          <div className="fixed top-14 bottom-14 inset-x-0 z-30 lg:hidden flex">
             <div
-              className="fixed inset-0 bg-black/60 backdrop-blur-sm"
+              className="fixed top-14 bottom-14 inset-x-0 bg-black/60 backdrop-blur-sm"
               onClick={() => setMobileDrawerOpen(false)}
             />
-            <aside className="relative z-10 w-72 max-w-[82vw] h-full bg-[rgb(var(--panel))] border-e border-[rgb(var(--line)/0.12)] flex flex-col pb-16 shadow-2xl">
-              <div className="h-14 px-4 border-b border-[rgb(var(--line)/0.08)] flex items-center justify-between">
+            <aside className="relative z-10 w-72 max-w-[80vw] h-full bg-[rgb(var(--panel))] border-e border-[rgb(var(--line)/0.12)] flex flex-col shadow-2xl">
+              <div className="h-12 px-3.5 border-b border-[rgb(var(--line)/0.08)] flex items-center justify-between shrink-0">
                 <span className="text-xs font-black uppercase tracking-wider text-indigo-500">
                   {txt.modules}
                 </span>
@@ -1035,7 +882,7 @@ export default function AdminRestaurantDashboardPage() {
                   type="button"
                   onClick={() => setMobileDrawerOpen(false)}
                   aria-label={txt.close}
-                  className="w-8 h-8 rounded-lg bg-[rgb(var(--panel-2))] flex items-center justify-center text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] cursor-pointer"
+                  className="w-7 h-7 rounded-lg bg-[rgb(var(--panel-2))] flex items-center justify-center text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] cursor-pointer"
                 >
                   <X className="w-4 h-4" aria-hidden />
                 </button>
@@ -1046,26 +893,26 @@ export default function AdminRestaurantDashboardPage() {
         )}
 
         {/* Main Content Area: Intentionally empty for future charts & quick actions */}
-        <main className="flex-1 min-w-0 p-4 sm:p-6 lg:p-8" />
+        <main className="flex-1 min-w-0 p-3 sm:p-6 lg:p-8" />
       </div>
 
       {/* BOTTOM BAR: LOGO + RESTAURANT NAME | EMPTY CENTER | PROFILE + LOGOUT */}
-      <footer className="fixed bottom-0 inset-x-0 z-40 h-16 border-t border-[rgb(var(--line)/0.1)] bg-[rgb(var(--panel)/0.94)] backdrop-blur-xl">
-        <div className="h-full px-3 sm:px-6 flex items-center justify-between gap-3">
+      <footer className="fixed bottom-0 inset-x-0 z-30 h-14 sm:h-16 border-t border-[rgb(var(--line)/0.1)] bg-[rgb(var(--panel)/0.95)] backdrop-blur-xl">
+        <div className="h-full px-2.5 sm:px-6 flex items-center justify-between gap-2 min-w-0">
           {/* Left / Start: Restaurant Logo + Name */}
-          <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex items-center gap-2 min-w-0">
             {restaurantLogo ? (
               <img
                 src={restaurantLogo}
                 alt={restaurantName}
-                className="w-9 h-9 rounded-xl object-cover border border-[rgb(var(--line)/0.12)] shrink-0"
+                className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl object-cover border border-[rgb(var(--line)/0.12)] shrink-0"
               />
             ) : (
-              <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-indigo-600 to-violet-500 flex items-center justify-center text-white shadow-md shadow-indigo-600/25 shrink-0">
+              <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-gradient-to-tr from-indigo-600 to-violet-500 flex items-center justify-center text-white shadow-md shadow-indigo-600/25 shrink-0">
                 <ChefHat className="w-4 h-4" aria-hidden />
               </div>
             )}
-            <span className="text-xs sm:text-sm font-black truncate max-w-[130px] sm:max-w-[240px]">
+            <span className="text-xs sm:text-sm font-black truncate max-w-[110px] sm:max-w-[240px]">
               {restaurantName || txt.restaurantDefault}
             </span>
           </div>
@@ -1078,9 +925,13 @@ export default function AdminRestaurantDashboardPage() {
             <button
               type="button"
               onClick={() => setProfileOpen(true)}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-[rgb(var(--fg))] hover:border-indigo-500/40 transition cursor-pointer"
+              aria-label={txt.profile}
+              className="flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl text-xs font-bold bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-[rgb(var(--fg))] hover:border-indigo-500/40 transition cursor-pointer shrink-0"
             >
-              <User className="w-3.5 h-3.5 text-indigo-500 shrink-0" aria-hidden />
+              <User
+                className="w-3.5 h-3.5 text-indigo-500 shrink-0"
+                aria-hidden
+              />
               <span className="hidden sm:inline">{txt.profile}</span>
             </button>
 
@@ -1088,10 +939,14 @@ export default function AdminRestaurantDashboardPage() {
               type="button"
               onClick={handleLogout}
               disabled={loggingOut}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-rose-500/10 border border-rose-500/25 text-rose-500 hover:bg-rose-500/20 transition cursor-pointer disabled:opacity-60"
+              aria-label={loggingOut ? txt.loggingOut : txt.logout}
+              className="flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl text-xs font-bold bg-rose-500/10 border border-rose-500/25 text-rose-500 hover:bg-rose-500/20 transition cursor-pointer disabled:opacity-60 shrink-0"
             >
               {loggingOut ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden />
+                <Loader2
+                  className="w-3.5 h-3.5 animate-spin shrink-0"
+                  aria-hidden
+                />
               ) : (
                 <LogOut className="w-3.5 h-3.5 shrink-0" aria-hidden />
               )}

@@ -439,11 +439,9 @@ const fr: Shape = {
   feat_subtitle:
     "Remplacez une dizaine d'outils par une seule plateforme élégante.",
   feat_1_title: 'POS & menus numériques',
-  feat_1_desc:
-    'Caisse ultra-rapide avec menus en temps réel et commande QR.',
+  feat_1_desc: 'Caisse ultra-rapide avec menus en temps réel et commande QR.',
   feat_2_title: 'Contrôle des stocks',
-  feat_2_desc:
-    'Suivi automatique, alertes de rupture et coût des recettes.',
+  feat_2_desc: 'Suivi automatique, alertes de rupture et coût des recettes.',
   feat_3_title: 'Finances & P&L en direct',
   feat_3_desc: 'Résultat en temps réel, dépenses et rapports de revenus.',
   feat_4_title: 'Personnel & présence',
@@ -469,8 +467,7 @@ const fr: Shape = {
   how_1_title: 'Créez votre compte',
   how_1_desc: 'Inscrivez-vous gratuitement en moins de deux minutes.',
   how_2_title: 'Ajoutez menu, équipe & fournisseurs',
-  how_2_desc:
-    'Importez votre menu, invitez le personnel, connectez les stocks.',
+  how_2_desc: 'Importez votre menu, invitez le personnel, connectez les stocks.',
   how_3_title: 'Lancez-vous & développez',
   how_3_desc: 'Vendez, suivez votre P&L et fidélisez vos clients.',
   compare_title: 'Pourquoi nous choisir',
@@ -1134,8 +1131,7 @@ const es: Shape = {
   mock_revenue: 'Ingresos',
   mock_orders: 'Pedidos',
   mock_foodcost: 'Coste comida',
-  footer_text:
-    'El sistema operativo integral para restaurantes modernos.',
+  footer_text: 'El sistema operativo integral para restaurantes modernos.',
   footer_rights: 'Todos los derechos reservados.',
   footer_product: 'Producto',
   footer_company: 'Empresa',
@@ -1145,6 +1141,7 @@ const es: Shape = {
 const locales = { en, fr, ru, ar, es };
 type Language = keyof typeof locales;
 type TranslationKey = keyof typeof en;
+
 const LANGS: { code: Language; label: string; short: string; flag: string }[] = [
   { code: 'en', label: 'English', short: 'EN', flag: '🇺🇸' },
   { code: 'fr', label: 'Français', short: 'FR', flag: '🇫🇷' },
@@ -1152,15 +1149,25 @@ const LANGS: { code: Language; label: string; short: string; flag: string }[] = 
   { code: 'ar', label: 'العربية', short: 'AR', flag: '🇸🇦' },
   { code: 'es', label: 'Español', short: 'ES', flag: '🇪🇸' },
 ];
+
 const isRtl = (l: Language) => l === 'ar';
 type T = (k: TranslationKey) => string;
 
 /* ============================================================
-   HOOKS
+   CUSTOM HOOKS (HYDRATION SAFE)
    ============================================================ */
+function useMounted() {
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+  return mounted;
+}
+
 function useInView<T extends HTMLElement>() {
   const ref = useRef<T>(null);
   const [inView, setInView] = useState(false);
+
   useEffect(() => {
     const el = ref.current;
     if (!el || typeof IntersectionObserver === 'undefined') {
@@ -1179,6 +1186,7 @@ function useInView<T extends HTMLElement>() {
     io.observe(el);
     return () => io.disconnect();
   }, []);
+
   return { ref, inView };
 }
 
@@ -1189,6 +1197,7 @@ function useCounter(
   duration = 1400
 ) {
   const [val, setVal] = useState(0);
+
   useEffect(() => {
     if (!start) return;
     if (
@@ -1208,6 +1217,7 @@ function useCounter(
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
   }, [target, start, duration]);
+
   return val.toFixed(decimals);
 }
 
@@ -1216,10 +1226,13 @@ function useTheme() {
 
   useEffect(() => {
     try {
-      const saved =
-        (localStorage.getItem('theme') as 'light' | 'dark' | null) ?? 'dark';
-      setTheme(saved);
-      document.documentElement.classList.toggle('dark', saved === 'dark');
+      const saved = localStorage.getItem('theme');
+      if (saved === 'light' || saved === 'dark') {
+        setTheme(saved);
+        document.documentElement.classList.toggle('dark', saved === 'dark');
+      } else {
+        document.documentElement.classList.add('dark');
+      }
     } catch {
       document.documentElement.classList.add('dark');
     }
@@ -1243,6 +1256,7 @@ function useTheme() {
 
 function useScrollProgress() {
   const [p, setP] = useState(0);
+
   useEffect(() => {
     const onScroll = () => {
       const h = document.documentElement;
@@ -1253,17 +1267,20 @@ function useScrollProgress() {
     window.addEventListener('scroll', onScroll, { passive: true });
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
+
   return p;
 }
 
 function useScrolled(threshold = 600) {
   const [s, setS] = useState(false);
+
   useEffect(() => {
     const onScroll = () => setS(window.scrollY > threshold);
     onScroll();
     window.addEventListener('scroll', onScroll, { passive: true });
     return () => window.removeEventListener('scroll', onScroll);
   }, [threshold]);
+
   return s;
 }
 
@@ -1280,6 +1297,7 @@ function useLockBody(active: boolean) {
 
 function useFocusTrap<T extends HTMLElement>(active: boolean) {
   const ref = useRef<T>(null);
+
   useEffect(() => {
     if (!active) return;
     const el = ref.current;
@@ -1312,6 +1330,7 @@ function useFocusTrap<T extends HTMLElement>(active: boolean) {
       prevFocus?.focus?.();
     };
   }, [active]);
+
   return ref;
 }
 
@@ -1325,10 +1344,10 @@ function passwordStrength(pw: string): 1 | 2 | 3 | 4 {
 }
 
 /* ============================================================
-   SHARED UI
+   UI PRIMITIVES
    ============================================================ */
 const inputBase =
-  'w-full min-w-0 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] rounded-xl py-3 ps-11 pe-4 text-sm text-[rgb(var(--fg))] placeholder:text-[rgb(var(--muted))]/70 focus:outline-none focus:border-indigo-500/60 focus:ring-2 focus:ring-indigo-500/20 transition';
+  'w-full min-w-0 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] rounded-xl py-2.5 sm:py-3 ps-10 sm:ps-11 pe-4 text-sm text-[rgb(var(--fg))] placeholder:text-[rgb(var(--muted))]/70 focus:outline-none focus:border-indigo-500/60 focus:ring-2 focus:ring-indigo-500/20 transition';
 const iconCls =
   'absolute start-3.5 top-1/2 -translate-y-1/2 w-4 h-4 opacity-55 pointer-events-none';
 
@@ -1369,7 +1388,7 @@ function Counter({
   const { ref, inView } = useInView<HTMLDivElement>();
   const val = useCounter(to, inView, decimals);
   return (
-    <div ref={ref} className="text-center px-1">
+    <div ref={ref} className="text-center px-1 min-w-0">
       <div className="text-2xl sm:text-4xl font-black bg-gradient-to-b from-[rgb(var(--fg))] to-[rgb(var(--muted))] bg-clip-text text-transparent tabular-nums leading-[1.2]">
         {val}
         {suffix}
@@ -1390,6 +1409,7 @@ function LangSwitcher({
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+
   useEffect(() => {
     const onClick = (e: MouseEvent) => {
       if (ref.current && !ref.current.contains(e.target as Node))
@@ -1398,14 +1418,15 @@ function LangSwitcher({
     document.addEventListener('mousedown', onClick);
     return () => document.removeEventListener('mousedown', onClick);
   }, []);
+
   return (
-    <div className="relative" ref={ref}>
+    <div className="relative shrink-0" ref={ref}>
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
         aria-haspopup="menu"
-        className="flex items-center gap-1 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-[rgb(var(--fg))] text-xs font-bold rounded-xl px-2.5 py-2.5 hover:border-[rgb(var(--line)/0.3)] transition cursor-pointer"
+        className="flex items-center gap-1 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-[rgb(var(--fg))] text-[11px] sm:text-xs font-bold rounded-xl px-2 sm:px-2.5 py-2 sm:py-2.5 hover:border-[rgb(var(--line)/0.3)] transition cursor-pointer"
       >
         <Globe className="w-3.5 h-3.5 opacity-65 shrink-0" aria-hidden />
         <span>{LANGS.find((l) => l.code === lang)?.short}</span>
@@ -1466,7 +1487,7 @@ function ThemeToggle({
       onClick={toggle}
       aria-label={label}
       title={label}
-      className="w-9 h-9 flex items-center justify-center rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] transition cursor-pointer shrink-0"
+      className="w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] transition cursor-pointer shrink-0"
     >
       {theme === 'dark' ? (
         <Sun className="w-4 h-4" aria-hidden />
@@ -1485,9 +1506,9 @@ function FAQItem({ q, a }: { q: string; a: string }) {
         type="button"
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
-        className="w-full flex items-center justify-between gap-4 p-4 sm:p-5 text-start cursor-pointer"
+        className="w-full flex items-center justify-between gap-3 p-4 sm:p-5 text-start cursor-pointer"
       >
-        <span className="flex items-start gap-3 text-sm font-bold text-[rgb(var(--fg))] leading-[1.45] break-words">
+        <span className="flex items-start gap-3 text-xs sm:text-sm font-bold text-[rgb(var(--fg))] leading-[1.5] break-words min-w-0">
           <HelpCircle
             className="w-4 h-4 text-indigo-500 shrink-0 mt-0.5"
             aria-hidden
@@ -1501,7 +1522,7 @@ function FAQItem({ q, a }: { q: string; a: string }) {
         )}
       </button>
       {open && (
-        <p className="px-4 sm:px-5 pb-4 sm:pb-5 ps-11 sm:ps-12 text-[13px] text-[rgb(var(--muted))] leading-[1.65] break-words">
+        <p className="px-4 sm:px-5 pb-4 sm:pb-5 ps-11 sm:ps-12 text-xs sm:text-[13px] text-[rgb(var(--muted))] leading-[1.7] break-words">
           {a}
         </p>
       )}
@@ -1509,16 +1530,20 @@ function FAQItem({ q, a }: { q: string; a: string }) {
   );
 }
 
-function CookieBanner({ t }: { t: T }) {
+function CookieBanner({ t, mounted }: { t: T; mounted: boolean }) {
   const [visible, setVisible] = useState(false);
+
   useEffect(() => {
+    if (!mounted) return;
     try {
       if (!localStorage.getItem('cookie-ok')) setVisible(true);
     } catch {
       setVisible(false);
     }
-  }, []);
-  if (!visible) return null;
+  }, [mounted]);
+
+  if (!mounted || !visible) return null;
+
   const close = (v: string) => {
     try {
       localStorage.setItem('cookie-ok', v);
@@ -1527,14 +1552,20 @@ function CookieBanner({ t }: { t: T }) {
     }
     setVisible(false);
   };
+
   return (
-    <div className="fixed bottom-20 sm:bottom-4 inset-x-0 z-50 p-3 sm:p-4 pointer-events-none">
-      <div className="pointer-events-auto max-w-3xl mx-auto bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-2xl shadow-2xl p-4 flex flex-col sm:flex-row items-center gap-3">
-        <Cookie className="w-5 h-5 text-indigo-500 shrink-0" aria-hidden />
-        <p className="text-xs text-[rgb(var(--muted))] flex-1 text-center sm:text-start leading-[1.5]">
-          {t('cookie_text')}
-        </p>
-        <div className="flex gap-2 shrink-0">
+    <div className="fixed bottom-20 sm:bottom-5 inset-x-0 z-40 px-3 sm:px-4 pointer-events-none">
+      <div className="pointer-events-auto max-w-2xl mx-auto bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-2xl shadow-2xl p-3.5 sm:p-4 flex flex-col sm:flex-row items-center gap-3">
+        <div className="flex items-center gap-2.5 flex-1 min-w-0">
+          <Cookie
+            className="w-5 h-5 text-indigo-500 shrink-0"
+            aria-hidden
+          />
+          <p className="text-xs text-[rgb(var(--muted))] text-start leading-[1.5] break-words">
+            {t('cookie_text')}
+          </p>
+        </div>
+        <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto justify-end">
           <button
             type="button"
             onClick={() => close('declined')}
@@ -1583,7 +1614,7 @@ function Field({
 }
 
 /* ============================================================
-   AUTH MODAL (AUTO-LOGIN AFTER EMAIL CONFIRM MSG + /admin/[id] & /client/[id])
+   AUTH MODAL
    ============================================================ */
 type Mode = 'none' | 'login' | 'signup' | 'forgot';
 type AccountType = 'restaurant' | 'client';
@@ -1677,7 +1708,7 @@ function AuthModal({
       setPassword('');
       setConfirm('');
     }
-  }, [mode, setMode]);
+  }, [mode]);
 
   useEffect(() => {
     if (!open || mode !== 'signup' || successKey !== 'check_email') {
@@ -1688,9 +1719,7 @@ function AuthModal({
 
     const interval = window.setInterval(() => {
       setLoginCountdown((prev) => {
-        if (prev === null || prev <= 1) {
-          return 0;
-        }
+        if (prev === null || prev <= 1) return 0;
         return prev - 1;
       });
     }, 1000);
@@ -1786,7 +1815,6 @@ function AuthModal({
       matchedCountry?.defaultTimezone ||
       'Africa/Casablanca';
 
-    // صاحب المطعم يوجّه إلى /admin/[id] (app/admin/[id]/page.tsx)
     if (resolvedType === 'restaurant') {
       const { data: ownedRestaurants } = await supabase
         .from('restaurants')
@@ -1831,7 +1859,6 @@ function AuthModal({
       throw new Error('Restaurant ID could not be resolved');
     }
 
-    // الزبون يوجّه إلى /client/[id] (app/client/[id]/page.tsx)
     const { data: existingClient } = await supabase
       .from('clients')
       .select('id')
@@ -1981,7 +2008,7 @@ function AuthModal({
   };
 
   if (!open) return null;
-  const err = errorKey;
+
   const strength = passwordStrength(password);
   const sLabels: TranslationKey[] = [
     'strength_weak',
@@ -2016,7 +2043,7 @@ function AuthModal({
             : t('forgot_title')
         }
         onClick={(e) => e.stopPropagation()}
-        className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-3xl max-w-md w-full p-5 sm:p-8 relative shadow-2xl max-h-[90dvh] overflow-y-auto"
+        className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-3xl max-w-md w-full p-5 sm:p-7 relative shadow-2xl max-h-[90dvh] overflow-y-auto"
       >
         <button
           type="button"
@@ -2033,23 +2060,26 @@ function AuthModal({
             onClick={() => setMode('login')}
             className="flex items-center gap-1.5 text-xs font-bold text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] mb-4 cursor-pointer"
           >
-            <ArrowLeft className="w-3.5 h-3.5 rtl:rotate-180" aria-hidden />{' '}
-            {t('back_to_login')}
+            <ArrowLeft className="w-3.5 h-3.5 rtl:rotate-180" aria-hidden />
+            <span>{t('back_to_login')}</span>
           </button>
         )}
 
-        <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-indigo-600 to-violet-500 flex items-center justify-center mb-5 shadow-lg shadow-indigo-600/30">
-          <ModalHeaderIcon className="w-6 h-6 text-white" aria-hidden />
+        <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-2xl bg-gradient-to-tr from-indigo-600 to-violet-500 flex items-center justify-center mb-4 shadow-lg shadow-indigo-600/30">
+          <ModalHeaderIcon
+            className="w-5 h-5 sm:w-6 sm:h-6 text-white"
+            aria-hidden
+          />
         </div>
 
-        <h3 className="text-xl font-black text-[rgb(var(--fg))] mb-1.5 leading-[1.3]">
+        <h3 className="text-lg sm:text-xl font-black text-[rgb(var(--fg))] mb-1 leading-[1.3]">
           {mode === 'login'
             ? t('modal_login_title')
             : mode === 'signup'
             ? t('modal_signup_title')
             : t('forgot_title')}
         </h3>
-        <p className="text-xs text-[rgb(var(--muted))] mb-6 leading-[1.55]">
+        <p className="text-xs text-[rgb(var(--muted))] mb-5 leading-[1.55]">
           {mode === 'login'
             ? t('modal_login_sub')
             : mode === 'signup'
@@ -2057,7 +2087,7 @@ function AuthModal({
             : t('forgot_sub')}
         </p>
 
-        <form onSubmit={submit} className="space-y-4">
+        <form onSubmit={submit} className="space-y-3.5">
           {mode === 'signup' && (
             <div>
               <label
@@ -2103,14 +2133,17 @@ function AuthModal({
                         type="button"
                         onClick={() => setAccountType(type)}
                         aria-pressed={accountType === type}
-                        className={`py-2.5 px-3 rounded-xl text-xs font-bold border transition cursor-pointer leading-[1.35] break-words flex items-center justify-center gap-1.5 ${
+                        className={`py-2.5 px-2.5 rounded-xl text-xs font-bold border transition cursor-pointer leading-[1.35] break-words flex items-center justify-center gap-1.5 min-w-0 ${
                           accountType === type
                             ? 'bg-indigo-600 border-indigo-500 text-white'
                             : 'bg-[rgb(var(--panel-2))] border-[rgb(var(--line)/0.12)] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))]'
                         }`}
                       >
-                        <TypeIcon className="w-3.5 h-3.5 shrink-0" aria-hidden />
-                        <span>
+                        <TypeIcon
+                          className="w-3.5 h-3.5 shrink-0"
+                          aria-hidden
+                        />
+                        <span className="truncate">
                           {type === 'restaurant'
                             ? t('type_restaurant')
                             : t('type_client')}
@@ -2370,7 +2403,7 @@ function AuthModal({
             </label>
           )}
 
-          {err && (
+          {errorKey && (
             <div
               role="alert"
               className="flex items-start gap-2 bg-rose-500/10 border border-rose-500/25 rounded-xl px-3.5 py-2.5"
@@ -2380,10 +2413,11 @@ function AuthModal({
                 aria-hidden
               />
               <span className="text-[11px] text-rose-500 font-semibold leading-[1.5] break-words">
-                {t(err)}
+                {t(errorKey)}
               </span>
             </div>
           )}
+
           {successKey && (
             <div
               role="status"
@@ -2407,7 +2441,9 @@ function AuthModal({
 
           <button
             type="submit"
-            disabled={loading || (mode === 'signup' && successKey === 'check_email')}
+            disabled={
+              loading || (mode === 'signup' && successKey === 'check_email')
+            }
             className="w-full bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 active:scale-95 text-white py-3.5 rounded-xl font-black text-sm transition shadow-lg shadow-indigo-600/30 cursor-pointer flex items-center justify-center gap-2 disabled:opacity-60 leading-[1.3]"
           >
             {loading && <Loader2 className="w-4 h-4 animate-spin" aria-hidden />}
@@ -2454,9 +2490,10 @@ function AuthModal({
 }
 
 /* ============================================================
-   MAIN PAGE
+   MAIN LANDING PAGE
    ============================================================ */
 export default function AllInOneRestaurantPlatform() {
+  const mounted = useMounted();
   const [lang, setLang] = useState<Language>('en');
   const [mode, setMode] = useState<Mode>('none');
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -2471,7 +2508,7 @@ export default function AllInOneRestaurantPlatform() {
   const progress = useScrollProgress();
   const showBackTop = useScrolled(600);
 
-  // ROI Calculator Advanced States
+  // ROI Calculator States
   const [tables, setTables] = useState(20);
   const [ticket, setTicket] = useState(25);
   const [days, setDays] = useState(26);
@@ -2485,9 +2522,10 @@ export default function AllInOneRestaurantPlatform() {
   const saving = Math.round(revenue * 0.08);
 
   useEffect(() => {
+    if (!mounted) return;
     document.documentElement.lang = lang;
     document.documentElement.dir = rtl ? 'rtl' : 'ltr';
-  }, [lang, rtl]);
+  }, [mounted, lang, rtl]);
 
   const stats = useMemo(
     () => [
@@ -2524,25 +2562,12 @@ export default function AllInOneRestaurantPlatform() {
 
   return (
     <div
-      dir={rtl ? 'rtl' : 'ltr'}
+      dir={mounted && rtl ? 'rtl' : 'ltr'}
       className={`${
         theme === 'dark' ? 'dark' : ''
       } bg-[rgb(var(--bg))] text-[rgb(var(--fg))] min-h-dvh w-full max-w-full overflow-x-clip selection:bg-indigo-600 selection:text-white`}
     >
-      <style>{`
-        :root { --bg:247 248 250; --panel:255 255 255; --panel-2:244 245 248; --fg:10 12 20; --muted:92 100 112; --line:0 0 0; }
-        .dark { --bg:5 6 10; --panel:11 13 20; --panel-2:15 17 25; --fg:243 244 246; --muted:156 163 175; --line:255 255 255; }
-        @keyframes floaty { 0%,100% { transform: translateY(0) } 50% { transform: translateY(-10px) } }
-        @keyframes shimmer { 0% { background-position: -200% 0 } 100% { background-position: 200% 0 } }
-        .anim-float { animation: floaty 6s ease-in-out infinite; }
-        .gradient-text { background-size: 200% auto; animation: shimmer 6s linear infinite; }
-        @media (prefers-reduced-motion: reduce) {
-          .anim-float, .gradient-text { animation: none !important; }
-          html { scroll-behavior: auto !important; }
-        }
-      `}</style>
-
-      {/* scroll progress */}
+      {/* Top Scroll Progress */}
       <div className="fixed top-0 inset-x-0 h-0.5 z-[60]" aria-hidden>
         <div
           className="h-full bg-gradient-to-r from-indigo-500 to-violet-500"
@@ -2558,13 +2583,16 @@ export default function AllInOneRestaurantPlatform() {
       </a>
 
       {/* HEADER */}
-      <header className="sticky top-0 z-40 border-b border-[rgb(var(--line)/0.08)] bg-[rgb(var(--bg)/0.85)] backdrop-blur-xl">
-        <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-[4.5rem] sm:h-20 flex items-center justify-between gap-2 min-w-0">
+      <header className="sticky top-0 z-40 border-b border-[rgb(var(--line)/0.08)] bg-[rgb(var(--bg)/0.88)] backdrop-blur-xl">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-16 sm:h-20 flex items-center justify-between gap-2 min-w-0">
           <a href="#" className="flex items-center gap-2 sm:gap-3 min-w-0">
-            <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-2xl bg-gradient-to-tr from-indigo-600 to-violet-500 flex items-center justify-center shadow-lg shadow-indigo-600/30 shrink-0">
-              <ChefHat className="w-4 h-4 sm:w-5 sm:h-5 text-white" aria-hidden />
+            <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl bg-gradient-to-tr from-indigo-600 to-violet-500 flex items-center justify-center shadow-lg shadow-indigo-600/30 shrink-0">
+              <ChefHat
+                className="w-4 h-4 sm:w-5 sm:h-5 text-white"
+                aria-hidden
+              />
             </div>
-            <div className="leading-[1.25] min-w-0">
+            <div className="leading-[1.2] min-w-0">
               <span className="block text-xs sm:text-base font-black tracking-tight truncate">
                 All-In-One
                 <span className="text-indigo-500"> Restaurant OS</span>
@@ -2602,7 +2630,7 @@ export default function AllInOneRestaurantPlatform() {
             </a>
           </nav>
 
-          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+          <div className="flex items-center gap-1 sm:gap-2.5 shrink-0">
             <ThemeToggle
               theme={theme}
               toggle={toggleTheme}
@@ -2619,7 +2647,7 @@ export default function AllInOneRestaurantPlatform() {
             <button
               type="button"
               onClick={() => setMode('signup')}
-              className="bg-indigo-600 hover:bg-indigo-500 active:scale-95 text-white px-3 sm:px-4 py-2.5 rounded-xl text-[11px] sm:text-xs font-black shadow-lg shadow-indigo-600/25 transition cursor-pointer whitespace-nowrap"
+              className="hidden sm:inline-flex bg-indigo-600 hover:bg-indigo-500 active:scale-95 text-white px-4 py-2.5 rounded-xl text-xs font-black shadow-lg shadow-indigo-600/25 transition cursor-pointer whitespace-nowrap"
             >
               {t('signup')}
             </button>
@@ -2638,6 +2666,7 @@ export default function AllInOneRestaurantPlatform() {
             </button>
           </div>
         </div>
+
         {mobileOpen && (
           <nav className="lg:hidden bg-[rgb(var(--panel))] border-b border-[rgb(var(--line)/0.12)] px-4 sm:px-6 py-4 space-y-1">
             {[
@@ -2655,16 +2684,28 @@ export default function AllInOneRestaurantPlatform() {
                 {t(k as TranslationKey)}
               </a>
             ))}
-            <button
-              type="button"
-              onClick={() => {
-                setMode('login');
-                setMobileOpen(false);
-              }}
-              className="block text-sm font-bold text-indigo-500 py-2 cursor-pointer"
-            >
-              {t('login')}
-            </button>
+            <div className="pt-2 flex items-center gap-3 border-t border-[rgb(var(--line)/0.08)]">
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('login');
+                  setMobileOpen(false);
+                }}
+                className="text-xs font-black text-indigo-500 py-2 cursor-pointer"
+              >
+                {t('login')}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('signup');
+                  setMobileOpen(false);
+                }}
+                className="text-xs font-black bg-indigo-600 text-white px-3.5 py-2 rounded-xl cursor-pointer"
+              >
+                {t('signup')}
+              </button>
+            </div>
           </nav>
         )}
       </header>
@@ -2672,31 +2713,33 @@ export default function AllInOneRestaurantPlatform() {
       {/* HERO */}
       <section
         id="main"
-        className="relative pt-14 sm:pt-24 pb-20 px-4 overflow-hidden"
+        className="relative pt-10 sm:pt-20 pb-16 sm:pb-24 px-4 overflow-hidden"
       >
         <div className="absolute top-0 start-1/2 -translate-x-1/2 rtl:translate-x-1/2 w-[520px] max-w-full h-[380px] bg-indigo-600/15 blur-[130px] rounded-full pointer-events-none" />
         <div className="absolute inset-0 bg-[linear-gradient(to_right,rgb(var(--line)/0.04)_1px,transparent_1px),linear-gradient(to_bottom,rgb(var(--line)/0.04)_1px,transparent_1px)] [background-size:56px_56px] [mask-image:radial-gradient(ellipse_at_center,black,transparent_75%)] pointer-events-none" />
 
         <div className="max-w-5xl mx-auto text-center relative z-10 min-w-0">
           <Reveal>
-            <h1 className="text-3xl sm:text-5xl lg:text-7xl font-black tracking-tight leading-[1.22] sm:leading-[1.18] break-words">
+            <h1 className="text-2xl sm:text-5xl lg:text-7xl font-black tracking-tight leading-[1.24] sm:leading-[1.18] break-words">
               <span className="block">{t('hero_title_1')}</span>
-              <span className="gradient-text bg-gradient-to-r from-indigo-500 via-violet-400 to-pink-500 bg-clip-text text-transparent block mt-1.5">
+              <span className="bg-gradient-to-r from-indigo-500 via-violet-400 to-pink-500 bg-clip-text text-transparent block mt-1.5">
                 {t('hero_title_2')}
               </span>
             </h1>
           </Reveal>
+
           <Reveal delay={80}>
-            <p className="mt-6 text-[rgb(var(--muted))] text-sm sm:text-base lg:text-lg max-w-2xl mx-auto font-medium leading-[1.75] break-words">
+            <p className="mt-4 sm:mt-6 text-[rgb(var(--muted))] text-xs sm:text-base lg:text-lg max-w-2xl mx-auto font-medium leading-[1.75] break-words">
               {t('hero_desc')}
             </p>
           </Reveal>
+
           <Reveal delay={160}>
-            <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-8">
+            <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-6 sm:pt-8">
               <button
                 type="button"
                 onClick={() => setMode('signup')}
-                className="w-full sm:w-auto bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 active:scale-95 text-white px-7 sm:px-8 py-4 rounded-2xl font-black text-sm shadow-xl shadow-indigo-600/30 transition flex items-center justify-center gap-2 cursor-pointer leading-[1.3]"
+                className="w-full sm:w-auto bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 active:scale-95 text-white px-6 sm:px-8 py-3.5 sm:py-4 rounded-2xl font-black text-sm shadow-xl shadow-indigo-600/30 transition flex items-center justify-center gap-2 cursor-pointer leading-[1.3]"
               >
                 <span>{t('hero_cta')}</span>
                 <ArrowRight
@@ -2706,26 +2749,26 @@ export default function AllInOneRestaurantPlatform() {
               </button>
               <a
                 href="#features"
-                className="w-full sm:w-auto bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-[rgb(var(--line)/0.3)] active:scale-95 px-7 sm:px-8 py-4 rounded-2xl font-bold text-sm transition flex items-center justify-center gap-2 leading-[1.3]"
+                className="w-full sm:w-auto bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-[rgb(var(--line)/0.3)] active:scale-95 px-6 sm:px-8 py-3.5 sm:py-4 rounded-2xl font-bold text-sm transition flex items-center justify-center gap-2 leading-[1.3]"
               >
                 <Compass className="w-4 h-4 shrink-0" aria-hidden />
                 <span>{t('hero_demo')}</span>
               </a>
             </div>
-            <p className="mt-4 text-[11px] text-[rgb(var(--muted))] font-semibold leading-[1.5]">
+            <p className="mt-3.5 text-[11px] text-[rgb(var(--muted))] font-semibold leading-[1.5]">
               {t('hero_note')}
             </p>
           </Reveal>
 
           <Reveal delay={240}>
-            <div className="relative mx-auto mt-14 sm:mt-16 max-w-4xl anim-float">
+            <div className="relative mx-auto mt-10 sm:mt-16 max-w-4xl">
               <div className="absolute -inset-6 bg-gradient-to-r from-indigo-500/20 via-violet-500/20 to-amber-400/10 blur-3xl rounded-[2.5rem] pointer-events-none" />
               <div className="relative rounded-2xl border border-[rgb(var(--line)/0.12)] bg-[rgb(var(--panel))] shadow-2xl overflow-hidden">
-                <div className="flex items-center gap-1.5 px-4 h-10 border-b border-[rgb(var(--line)/0.08)]">
+                <div className="flex items-center gap-1.5 px-3 sm:px-4 h-10 border-b border-[rgb(var(--line)/0.08)]">
                   <span className="w-2.5 h-2.5 rounded-full bg-rose-500/70 shrink-0" />
                   <span className="w-2.5 h-2.5 rounded-full bg-amber-400/70 shrink-0" />
                   <span className="w-2.5 h-2.5 rounded-full bg-emerald-500/70 shrink-0" />
-                  <div className="mx-auto flex items-center gap-1.5 text-[10px] text-[rgb(var(--muted))] border border-[rgb(var(--line)/0.08)] rounded-md px-3 py-1 truncate max-w-[70%]">
+                  <div className="mx-auto flex items-center gap-1.5 text-[10px] text-[rgb(var(--muted))] border border-[rgb(var(--line)/0.08)] rounded-md px-2.5 py-1 truncate max-w-[65%]">
                     <ShieldCheck
                       className="w-3 h-3 text-emerald-500 shrink-0"
                       aria-hidden
@@ -2733,7 +2776,8 @@ export default function AllInOneRestaurantPlatform() {
                     <span className="truncate">app.allinone.restaurant</span>
                   </div>
                 </div>
-                <div className="grid grid-cols-12 min-h-[260px] sm:min-h-[280px]">
+
+                <div className="grid grid-cols-12 min-h-[240px] sm:min-h-[280px]">
                   <aside className="hidden sm:flex col-span-3 lg:col-span-2 flex-col gap-1 border-e border-[rgb(var(--line)/0.08)] p-3">
                     <div className="flex items-center gap-2 mb-3 px-1">
                       <div className="w-6 h-6 rounded-lg bg-gradient-to-tr from-indigo-600 to-violet-500 flex items-center justify-center shrink-0">
@@ -2767,7 +2811,8 @@ export default function AllInOneRestaurantPlatform() {
                       </div>
                     ))}
                   </aside>
-                  <main className="col-span-12 sm:col-span-9 lg:col-span-10 p-3.5 sm:p-4 space-y-3 min-w-0">
+
+                  <main className="col-span-12 sm:col-span-9 lg:col-span-10 p-3 sm:p-4 space-y-3 min-w-0">
                     <div className="flex items-center justify-between gap-2">
                       <div className="text-start min-w-0">
                         <div className="text-[11px] font-black truncate">
@@ -2782,6 +2827,7 @@ export default function AllInOneRestaurantPlatform() {
                         <span>{t('mock_live')}</span>
                       </div>
                     </div>
+
                     <div className="grid grid-cols-3 gap-2">
                       {[
                         { l: 'mock_revenue', v: '$4,820', d: '+12%' },
@@ -2792,18 +2838,19 @@ export default function AllInOneRestaurantPlatform() {
                           key={s.l}
                           className="rounded-xl border border-[rgb(var(--line)/0.08)] p-2 sm:p-2.5 text-start min-w-0"
                         >
-                          <div className="text-[8px] text-[rgb(var(--muted))] font-bold uppercase truncate">
+                          <div className="text-[8px] sm:text-[9px] text-[rgb(var(--muted))] font-bold uppercase truncate">
                             {t(s.l as TranslationKey)}
                           </div>
-                          <div className="text-xs sm:text-sm font-black mt-0.5 tabular-nums">
+                          <div className="text-xs sm:text-sm font-black mt-0.5 tabular-nums truncate">
                             {s.v}
                           </div>
-                          <div className="text-[8px] font-bold text-emerald-500 tabular-nums">
+                          <div className="text-[8px] sm:text-[9px] font-bold text-emerald-500 tabular-nums">
                             {s.d}
                           </div>
                         </div>
                       ))}
                     </div>
+
                     <div className="rounded-xl border border-[rgb(var(--line)/0.08)] p-3">
                       <div className="flex items-center justify-between mb-2">
                         <span className="text-[9px] font-bold text-[rgb(var(--muted))] uppercase tracking-wider">
@@ -2814,7 +2861,7 @@ export default function AllInOneRestaurantPlatform() {
                           aria-hidden
                         />
                       </div>
-                      <div className="flex items-end gap-1.5 h-16">
+                      <div className="flex items-end gap-1 sm:gap-1.5 h-16">
                         {[40, 65, 50, 80, 60, 95, 72, 88, 55, 70, 92, 78].map(
                           (h, i) => (
                             <div
@@ -2831,8 +2878,9 @@ export default function AllInOneRestaurantPlatform() {
               </div>
             </div>
           </Reveal>
+
           <Reveal delay={300}>
-            <p className="mt-12 text-[11px] uppercase tracking-[0.16em] font-bold text-[rgb(var(--muted))] leading-[1.6] break-words">
+            <p className="mt-10 sm:mt-12 text-[10px] sm:text-[11px] uppercase tracking-[0.14em] font-bold text-[rgb(var(--muted))] leading-[1.6] break-words">
               {t('trust_label')}
             </p>
           </Reveal>
@@ -2841,7 +2889,7 @@ export default function AllInOneRestaurantPlatform() {
 
       {/* STATS */}
       <section className="border-y border-[rgb(var(--line)/0.08)] bg-[rgb(var(--panel)/0.5)]">
-        <div className="max-w-6xl mx-auto px-4 py-10 grid grid-cols-2 md:grid-cols-4 gap-6 sm:gap-8">
+        <div className="max-w-6xl mx-auto px-4 py-8 sm:py-10 grid grid-cols-2 md:grid-cols-4 gap-5 sm:gap-8">
           {stats.map((s, i) => (
             <Reveal key={s.label} delay={i * 70}>
               <Counter
@@ -2856,9 +2904,9 @@ export default function AllInOneRestaurantPlatform() {
       </section>
 
       {/* FEATURES */}
-      <section id="features" className="py-20 sm:py-28 px-4 sm:px-6 lg:px-8">
+      <section id="features" className="py-16 sm:py-24 px-4 sm:px-6 lg:px-8">
         <div className="max-w-7xl mx-auto">
-          <Reveal className="text-center max-w-3xl mx-auto mb-14">
+          <Reveal className="text-center max-w-3xl mx-auto mb-12 sm:mb-14">
             <div className="inline-flex items-center gap-2 text-[11px] font-black text-indigo-500 uppercase tracking-[0.16em] mb-3 leading-[1.4]">
               <Zap className="w-3.5 h-3.5 shrink-0" aria-hidden />
               <span>{t('nav_features')}</span>
@@ -2866,25 +2914,26 @@ export default function AllInOneRestaurantPlatform() {
             <h2 className="text-2xl sm:text-4xl lg:text-5xl font-black tracking-tight leading-[1.25] break-words">
               {t('feat_title')}
             </h2>
-            <p className="text-[rgb(var(--muted))] text-sm sm:text-base mt-4 max-w-2xl mx-auto leading-[1.7] break-words">
+            <p className="text-[rgb(var(--muted))] text-xs sm:text-base mt-3 sm:mt-4 max-w-2xl mx-auto leading-[1.7] break-words">
               {t('feat_subtitle')}
             </p>
           </Reveal>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
             {features.map((f, i) => (
               <Reveal key={f.t} delay={i * 60}>
-                <div className="group relative h-full bg-[rgb(var(--panel))] p-5 sm:p-6 rounded-3xl border border-[rgb(var(--line)/0.1)] hover:border-indigo-500/40 transition-all duration-300 hover:-translate-y-1">
+                <div className="group relative h-full bg-[rgb(var(--panel))] p-5 sm:p-6 rounded-2xl sm:rounded-3xl border border-[rgb(var(--line)/0.1)] hover:border-indigo-500/40 transition-all duration-300 hover:-translate-y-1">
                   <div
-                    className={`w-12 h-12 rounded-2xl flex items-center justify-center mb-5 ring-1 ${
+                    className={`w-11 h-11 sm:w-12 sm:h-12 rounded-2xl flex items-center justify-center mb-4 sm:mb-5 ring-1 ${
                       colorMap[f.c]
                     } group-hover:scale-110 transition-transform`}
                   >
-                    <f.icon className="w-6 h-6" aria-hidden />
+                    <f.icon className="w-5 h-5 sm:w-6 sm:h-6" aria-hidden />
                   </div>
-                  <h3 className="text-lg font-bold mb-2 pe-6 leading-[1.4] break-words">
+                  <h3 className="text-base sm:text-lg font-bold mb-2 pe-5 leading-[1.4] break-words">
                     {t(f.t)}
                   </h3>
-                  <p className="text-[rgb(var(--muted))] text-[13px] leading-[1.65] break-words">
+                  <p className="text-[rgb(var(--muted))] text-xs sm:text-[13px] leading-[1.65] break-words">
                     {t(f.d)}
                   </p>
                   <ChevronRight
@@ -2901,18 +2950,19 @@ export default function AllInOneRestaurantPlatform() {
       {/* PLATFORM */}
       <section
         id="platform"
-        className="py-20 sm:py-28 px-4 bg-[rgb(var(--panel)/0.4)] border-y border-[rgb(var(--line)/0.08)]"
+        className="py-16 sm:py-24 px-4 bg-[rgb(var(--panel)/0.4)] border-y border-[rgb(var(--line)/0.08)]"
       >
         <div className="max-w-6xl mx-auto">
-          <Reveal className="text-center max-w-2xl mx-auto mb-14">
+          <Reveal className="text-center max-w-2xl mx-auto mb-12 sm:mb-14">
             <h2 className="text-2xl sm:text-4xl lg:text-5xl font-black tracking-tight leading-[1.25] break-words">
               {t('plat_title')}
             </h2>
-            <p className="text-[rgb(var(--muted))] text-sm sm:text-base mt-4 leading-[1.7] break-words">
+            <p className="text-[rgb(var(--muted))] text-xs sm:text-base mt-3 sm:mt-4 leading-[1.7] break-words">
               {t('plat_subtitle')}
             </p>
           </Reveal>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6">
             {[
               {
                 Icon: Users,
@@ -2928,20 +2978,23 @@ export default function AllInOneRestaurantPlatform() {
               },
             ].map((card, i) => (
               <Reveal key={card.title} delay={i * 100}>
-                <div className="h-full bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-6 sm:p-7">
+                <div className="h-full bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl sm:rounded-3xl p-5 sm:p-7">
                   <div
-                    className={`w-12 h-12 rounded-2xl bg-gradient-to-tr ${card.grad} flex items-center justify-center mb-5`}
+                    className={`w-11 h-11 sm:w-12 sm:h-12 rounded-2xl bg-gradient-to-tr ${card.grad} flex items-center justify-center mb-4 sm:mb-5`}
                   >
-                    <card.Icon className="w-6 h-6 text-white" aria-hidden />
+                    <card.Icon
+                      className="w-5 h-5 sm:w-6 sm:h-6 text-white"
+                      aria-hidden
+                    />
                   </div>
-                  <h3 className="text-xl font-black mb-5 leading-[1.35] break-words">
+                  <h3 className="text-lg sm:text-xl font-black mb-4 sm:mb-5 leading-[1.35] break-words">
                     {t(card.title as TranslationKey)}
                   </h3>
                   <ul className="space-y-3">
                     {card.items.map((it) => (
                       <li
                         key={it}
-                        className="flex items-start gap-2.5 text-sm text-[rgb(var(--muted))] leading-[1.55]"
+                        className="flex items-start gap-2.5 text-xs sm:text-sm text-[rgb(var(--muted))] leading-[1.55]"
                       >
                         <CheckCircle2
                           className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5"
@@ -2960,17 +3013,18 @@ export default function AllInOneRestaurantPlatform() {
         </div>
       </section>
 
-      {/* HOW */}
-      <section className="py-20 sm:py-28 px-4">
+      {/* HOW IT WORKS */}
+      <section className="py-16 sm:py-24 px-4">
         <div className="max-w-6xl mx-auto">
-          <Reveal className="text-center max-w-2xl mx-auto mb-16">
+          <Reveal className="text-center max-w-2xl mx-auto mb-12 sm:mb-16">
             <h2 className="text-2xl sm:text-4xl lg:text-5xl font-black tracking-tight leading-[1.25] break-words">
               {t('how_title')}
             </h2>
-            <p className="text-[rgb(var(--muted))] text-sm sm:text-base mt-4 leading-[1.7] break-words">
+            <p className="text-[rgb(var(--muted))] text-xs sm:text-base mt-3 sm:mt-4 leading-[1.7] break-words">
               {t('how_subtitle')}
             </p>
           </Reveal>
+
           <div className="relative grid grid-cols-1 md:grid-cols-3 gap-8">
             <div className="hidden md:block absolute top-8 start-[16%] end-[16%] h-px bg-gradient-to-r from-transparent via-indigo-500/40 to-transparent" />
             {[
@@ -2983,16 +3037,19 @@ export default function AllInOneRestaurantPlatform() {
                 delay={idx * 120}
                 className="relative text-center"
               >
-                <div className="relative z-10 w-16 h-16 mx-auto rounded-2xl bg-[rgb(var(--panel))] border border-indigo-500/30 flex items-center justify-center mb-5">
-                  <s.I className="w-6 h-6 text-indigo-500" aria-hidden />
+                <div className="relative z-10 w-14 h-14 sm:w-16 sm:h-16 mx-auto rounded-2xl bg-[rgb(var(--panel))] border border-indigo-500/30 flex items-center justify-center mb-4 sm:mb-5">
+                  <s.I
+                    className="w-5 h-5 sm:w-6 sm:h-6 text-indigo-500"
+                    aria-hidden
+                  />
                   <span className="absolute -top-2 -end-2 w-6 h-6 rounded-full bg-indigo-600 text-white text-[11px] font-black flex items-center justify-center border-2 border-[rgb(var(--bg))]">
                     {idx + 1}
                   </span>
                 </div>
-                <h3 className="text-base font-bold mb-2 leading-[1.4] break-words">
+                <h3 className="text-sm sm:text-base font-bold mb-1.5 sm:mb-2 leading-[1.4] break-words">
                   {t(s.i as TranslationKey)}
                 </h3>
-                <p className="text-[rgb(var(--muted))] text-[13px] leading-[1.65] max-w-xs mx-auto break-words">
+                <p className="text-[rgb(var(--muted))] text-xs sm:text-[13px] leading-[1.65] max-w-xs mx-auto break-words">
                   {t(s.d as TranslationKey)}
                 </p>
               </Reveal>
@@ -3002,65 +3059,69 @@ export default function AllInOneRestaurantPlatform() {
       </section>
 
       {/* COMPARISON + ROI */}
-      <section className="py-20 sm:py-28 px-4 bg-[rgb(var(--panel)/0.3)] border-y border-[rgb(var(--line)/0.08)]">
-        <div className="max-w-5xl mx-auto grid lg:grid-cols-2 gap-10">
-          <Reveal>
-            <h2 className="text-2xl sm:text-3xl font-black tracking-tight mb-6 leading-[1.3] break-words">
+      <section className="py-16 sm:py-24 px-4 bg-[rgb(var(--panel)/0.3)] border-y border-[rgb(var(--line)/0.08)]">
+        <div className="max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-10">
+          <Reveal className="min-w-0">
+            <h2 className="text-xl sm:text-3xl font-black tracking-tight mb-5 sm:mb-6 leading-[1.3] break-words">
               {t('compare_title')}
             </h2>
             <div className="overflow-x-auto rounded-2xl border border-[rgb(var(--line)/0.1)] bg-[rgb(var(--panel))]">
-              <div className="min-w-[320px]">
-                <div className="grid grid-cols-[minmax(0,1fr)_5.5rem_5.5rem] sm:grid-cols-[minmax(0,1fr)_6.5rem_6.5rem] text-[10px] sm:text-[11px] font-black uppercase tracking-wide bg-[rgb(var(--panel-2))]">
-                  <div className="p-3 text-[rgb(var(--muted))] leading-[1.35]">
-                    {t('compare_col_feature')}
-                  </div>
-                  <div className="p-3 text-indigo-500 text-center leading-[1.35] break-words">
-                    {t('compare_col_us')}
-                  </div>
-                  <div className="p-3 text-[rgb(var(--muted))] text-center leading-[1.35] break-words">
-                    {t('compare_col_them')}
-                  </div>
-                </div>
-                {[1, 2, 3, 4, 5].map((r) => (
-                  <div
-                    key={r}
-                    className="grid grid-cols-[minmax(0,1fr)_5.5rem_5.5rem] sm:grid-cols-[minmax(0,1fr)_6.5rem_6.5rem] text-xs border-t border-[rgb(var(--line)/0.08)] items-center"
-                  >
-                    <div className="p-3 text-[rgb(var(--muted))] font-medium leading-[1.45] break-words">
-                      {t(`compare_${r}` as TranslationKey)}
-                    </div>
-                    <div className="p-3 flex justify-center">
-                      <CheckCircle2
-                        className="w-4 h-4 text-emerald-500 shrink-0"
-                        aria-hidden
-                      />
-                    </div>
-                    <div className="p-3 flex justify-center">
-                      <X
-                        className="w-4 h-4 text-rose-500/70 shrink-0"
-                        aria-hidden
-                      />
-                    </div>
-                  </div>
-                ))}
-              </div>
+              <table className="w-full min-w-[300px] border-collapse">
+                <thead>
+                  <tr className="text-[10px] sm:text-[11px] font-black uppercase tracking-wide bg-[rgb(var(--panel-2))]">
+                    <th className="p-3 text-start text-[rgb(var(--muted))] leading-[1.35]">
+                      {t('compare_col_feature')}
+                    </th>
+                    <th className="p-3 text-center text-indigo-500 leading-[1.35] w-20 sm:w-28">
+                      {t('compare_col_us')}
+                    </th>
+                    <th className="p-3 text-center text-[rgb(var(--muted))] leading-[1.35] w-20 sm:w-28">
+                      {t('compare_col_them')}
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {[1, 2, 3, 4, 5].map((r) => (
+                    <tr
+                      key={r}
+                      className="text-xs border-t border-[rgb(var(--line)/0.08)]"
+                    >
+                      <td className="p-3 text-[rgb(var(--muted))] font-medium leading-[1.45] break-words">
+                        {t(`compare_${r}` as TranslationKey)}
+                      </td>
+                      <td className="p-3 text-center">
+                        <CheckCircle2
+                          className="w-4 h-4 text-emerald-500 inline-block shrink-0"
+                          aria-hidden
+                        />
+                      </td>
+                      <td className="p-3 text-center">
+                        <X
+                          className="w-4 h-4 text-rose-500/70 inline-block shrink-0"
+                          aria-hidden
+                        />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           </Reveal>
 
-          <Reveal delay={120}>
+          <Reveal delay={120} className="min-w-0">
             <div className="flex items-center gap-2.5 mb-2">
               <SlidersHorizontal
                 className="w-5 h-5 text-indigo-500 shrink-0"
                 aria-hidden
               />
-              <h2 className="text-2xl sm:text-3xl font-black tracking-tight leading-[1.3] break-words">
+              <h2 className="text-xl sm:text-3xl font-black tracking-tight leading-[1.3] break-words">
                 {t('roi_title')}
               </h2>
             </div>
-            <p className="text-[rgb(var(--muted))] text-sm mb-6 leading-[1.65] break-words">
+            <p className="text-[rgb(var(--muted))] text-xs sm:text-sm mb-5 sm:mb-6 leading-[1.65] break-words">
               {t('roi_subtitle')}
             </p>
-            <div className="space-y-4 bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-5 sm:p-6">
+            <div className="space-y-4 bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-4 sm:p-6">
               {[
                 {
                   label: 'roi_tables',
@@ -3135,13 +3196,14 @@ export default function AllInOneRestaurantPlatform() {
                   />
                 </div>
               ))}
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-4 border-t border-[rgb(var(--line)/0.08)]">
                 <div>
                   <div className="text-[10px] text-[rgb(var(--muted))] font-bold uppercase leading-[1.4]">
                     {t('roi_revenue')}
                   </div>
                   <div className="text-lg font-black text-[rgb(var(--fg))] tabular-nums">
-                    ${revenue.toLocaleString()}
+                    ${revenue.toLocaleString('en-US')}
                   </div>
                 </div>
                 <div>
@@ -3149,10 +3211,11 @@ export default function AllInOneRestaurantPlatform() {
                     {t('roi_saving')}
                   </div>
                   <div className="text-lg font-black text-emerald-500 tabular-nums">
-                    ${saving.toLocaleString()}
+                    ${saving.toLocaleString('en-US')}
                   </div>
                 </div>
               </div>
+
               <p className="text-[10px] text-[rgb(var(--muted))] leading-[1.6] break-words">
                 {t('roi_note')}
               </p>
@@ -3164,26 +3227,29 @@ export default function AllInOneRestaurantPlatform() {
       {/* PRICING */}
       <section
         id="pricing"
-        className="py-20 sm:py-28 px-4 border-y border-[rgb(var(--line)/0.08)] bg-[rgb(var(--panel)/0.4)]"
+        className="py-16 sm:py-24 px-4 border-y border-[rgb(var(--line)/0.08)] bg-[rgb(var(--panel)/0.4)]"
       >
-        <Reveal className="max-w-7xl mx-auto text-center mb-14">
+        <Reveal className="max-w-7xl mx-auto text-center mb-12 sm:mb-14">
           <h2 className="text-2xl sm:text-4xl lg:text-5xl font-black tracking-tight leading-[1.25] break-words">
             {t('pricing_title')}
           </h2>
-          <p className="text-[rgb(var(--muted))] text-sm mt-4 max-w-xl mx-auto leading-[1.7] break-words">
+          <p className="text-[rgb(var(--muted))] text-xs sm:text-sm mt-3 sm:mt-4 max-w-xl mx-auto leading-[1.7] break-words">
             {t('pricing_subtitle')}
           </p>
         </Reveal>
+
         <Reveal delay={100} className="max-w-md mx-auto">
-          <div className="relative bg-[rgb(var(--panel))] p-6 sm:p-8 rounded-3xl border-2 border-indigo-500/40 shadow-2xl overflow-hidden">
-            <div className="absolute top-0 end-0 bg-indigo-500 text-white text-[10px] font-black px-4 py-1.5 rounded-es-2xl inline-flex items-center gap-1">
+          <div className="relative bg-[rgb(var(--panel))] p-6 sm:p-8 rounded-2xl sm:rounded-3xl border-2 border-indigo-500/40 shadow-2xl overflow-hidden">
+            <div className="absolute top-0 end-0 bg-indigo-500 text-white text-[10px] font-black px-3.5 py-1.5 rounded-es-2xl inline-flex items-center gap-1">
               <Tag className="w-3 h-3 shrink-0" aria-hidden />
               <span>{t('popular')}</span>
             </div>
-            <h3 className="text-xl font-black relative leading-[1.35] break-words">
+
+            <h3 className="text-lg sm:text-xl font-black relative leading-[1.35] break-words pe-20">
               {t('plan_name')}
             </h3>
-            <div className="my-6 relative">
+
+            <div className="my-5 sm:my-6 relative">
               <span className="text-3xl sm:text-5xl font-black text-indigo-500 leading-[1.2]">
                 {t('price_amount')}
               </span>
@@ -3191,10 +3257,12 @@ export default function AllInOneRestaurantPlatform() {
                 {t('per_month')}
               </span>
             </div>
-            <p className="text-[13px] text-[rgb(var(--muted))] mb-6 leading-[1.65] relative break-words">
+
+            <p className="text-xs sm:text-[13px] text-[rgb(var(--muted))] mb-6 leading-[1.65] relative break-words">
               {t('plan_desc')}
             </p>
-            <ul className="space-y-3 text-[13px] mb-8 border-t border-[rgb(var(--line)/0.1)] pt-6 relative">
+
+            <ul className="space-y-3 text-xs sm:text-[13px] mb-7 border-t border-[rgb(var(--line)/0.1)] pt-5 relative">
               {[
                 'feature_check',
                 'plan_f2',
@@ -3216,10 +3284,11 @@ export default function AllInOneRestaurantPlatform() {
                 </li>
               ))}
             </ul>
+
             <button
               type="button"
               onClick={() => setMode('signup')}
-              className="relative w-full bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 active:scale-95 text-white font-black py-4 rounded-xl text-sm shadow-xl transition cursor-pointer leading-[1.3]"
+              className="relative w-full bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 active:scale-95 text-white font-black py-3.5 sm:py-4 rounded-xl text-sm shadow-xl transition cursor-pointer leading-[1.3]"
             >
               {t('select_plan')}
             </button>
@@ -3228,13 +3297,14 @@ export default function AllInOneRestaurantPlatform() {
       </section>
 
       {/* FAQ */}
-      <section id="faq" className="py-20 sm:py-28 px-4">
+      <section id="faq" className="py-16 sm:py-24 px-4">
         <div className="max-w-3xl mx-auto">
-          <Reveal className="text-center mb-12">
+          <Reveal className="text-center mb-10 sm:mb-12">
             <h2 className="text-2xl sm:text-4xl font-black tracking-tight leading-[1.25] break-words">
               {t('faq_title')}
             </h2>
           </Reveal>
+
           <div className="space-y-3">
             {[1, 2, 3, 4, 5].map((n, i) => (
               <Reveal key={n} delay={i * 60}>
@@ -3249,23 +3319,23 @@ export default function AllInOneRestaurantPlatform() {
       </section>
 
       {/* CTA */}
-      <section className="py-20 sm:py-24 px-4">
+      <section className="py-16 sm:py-24 px-4">
         <Reveal className="max-w-5xl mx-auto">
-          <div className="relative overflow-hidden rounded-[2rem] border border-[rgb(var(--line)/0.1)] bg-gradient-to-br from-indigo-600/10 via-transparent to-violet-600/10 p-8 sm:p-14 text-center">
+          <div className="relative overflow-hidden rounded-3xl sm:rounded-[2rem] border border-[rgb(var(--line)/0.1)] bg-gradient-to-br from-indigo-600/10 via-transparent to-violet-600/10 p-6 sm:p-14 text-center">
             <ShieldCheck
-              className="w-10 h-10 text-indigo-500 mx-auto mb-5"
+              className="w-9 h-9 sm:w-10 sm:h-10 text-indigo-500 mx-auto mb-4 sm:mb-5"
               aria-hidden
             />
             <h2 className="text-2xl sm:text-4xl font-black tracking-tight leading-[1.25] break-words">
               {t('cta_title')}
             </h2>
-            <p className="text-[rgb(var(--muted))] text-sm sm:text-base mt-4 max-w-xl mx-auto leading-[1.7] break-words">
+            <p className="text-[rgb(var(--muted))] text-xs sm:text-base mt-3 sm:mt-4 max-w-xl mx-auto leading-[1.7] break-words">
               {t('cta_desc')}
             </p>
             <button
               type="button"
               onClick={() => setMode('signup')}
-              className="mt-8 bg-[rgb(var(--fg))] text-[rgb(var(--bg))] hover:opacity-90 active:scale-95 px-8 py-4 rounded-2xl font-black text-sm shadow-xl transition inline-flex items-center justify-center gap-2 cursor-pointer leading-[1.3]"
+              className="mt-6 sm:mt-8 w-full sm:w-auto bg-[rgb(var(--fg))] text-[rgb(var(--bg))] hover:opacity-90 active:scale-95 px-7 sm:px-8 py-3.5 sm:py-4 rounded-2xl font-black text-sm shadow-xl transition inline-flex items-center justify-center gap-2 cursor-pointer leading-[1.3]"
             >
               <span>{t('cta_button')}</span>
               <ArrowRight
@@ -3273,7 +3343,7 @@ export default function AllInOneRestaurantPlatform() {
                 aria-hidden
               />
             </button>
-            <p className="mt-4 text-[11px] text-[rgb(var(--muted))] font-semibold leading-[1.5]">
+            <p className="mt-3.5 text-[11px] text-[rgb(var(--muted))] font-semibold leading-[1.5]">
               {t('cta_note')}
             </p>
           </div>
@@ -3281,15 +3351,15 @@ export default function AllInOneRestaurantPlatform() {
       </section>
 
       {/* FOOTER */}
-      <footer className="border-t border-[rgb(var(--line)/0.08)] bg-[rgb(var(--panel)/0.5)] px-4 pt-14 pb-24 sm:pb-10">
+      <footer className="border-t border-[rgb(var(--line)/0.08)] bg-[rgb(var(--panel)/0.5)] px-4 pt-12 sm:pt-14 pb-28 sm:pb-10">
         <div className="max-w-7xl mx-auto">
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-8 mb-12">
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-8 mb-10 sm:mb-12">
             <div className="sm:col-span-2">
               <div className="flex items-center gap-3 mb-4">
                 <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-indigo-600 to-violet-500 flex items-center justify-center shrink-0">
                   <Store className="w-5 h-5 text-white" aria-hidden />
                 </div>
-                <span className="font-black leading-[1.25]">
+                <span className="font-black text-sm sm:text-base leading-[1.25]">
                   All-In-One
                   <span className="text-indigo-500"> Restaurant OS</span>
                 </span>
@@ -3298,13 +3368,14 @@ export default function AllInOneRestaurantPlatform() {
                 {t('footer_text')}
               </p>
             </div>
+
             {[
               ['footer_product', ['POS', 'Inventory', 'Finance', 'Loyalty']],
               ['footer_company', ['About', 'Careers', 'Blog', 'Contact']],
               ['footer_legal', ['Privacy', 'Terms', 'Security', 'SLA']],
             ].map(([title, items]) => (
               <div key={title as string}>
-                <h4 className="text-xs font-black uppercase tracking-wider mb-4 leading-[1.4]">
+                <h4 className="text-xs font-black uppercase tracking-wider mb-3.5 sm:mb-4 leading-[1.4]">
                   {t(title as TranslationKey)}
                 </h4>
                 <ul className="space-y-2.5">
@@ -3322,7 +3393,8 @@ export default function AllInOneRestaurantPlatform() {
               </div>
             ))}
           </div>
-          <div className="pt-8 border-t border-[rgb(var(--line)/0.08)] text-center sm:text-start">
+
+          <div className="pt-7 border-t border-[rgb(var(--line)/0.08)] text-center sm:text-start">
             <p className="text-[11px] text-[rgb(var(--muted))] leading-[1.5]">
               © 2026 All-In-One Restaurant. {t('footer_rights')}
             </p>
@@ -3330,31 +3402,31 @@ export default function AllInOneRestaurantPlatform() {
         </div>
       </footer>
 
-      {/* Sticky mobile CTA */}
-      <div className="sm:hidden fixed bottom-0 inset-x-0 z-40 p-3 bg-[rgb(var(--bg)/0.92)] backdrop-blur-xl border-t border-[rgb(var(--line)/0.1)]">
+      {/* Sticky Mobile CTA */}
+      <div className="sm:hidden fixed bottom-0 inset-x-0 z-40 p-3 bg-[rgb(var(--bg)/0.94)] backdrop-blur-xl border-t border-[rgb(var(--line)/0.1)]">
         <button
           type="button"
           onClick={() => setMode('signup')}
-          className="w-full bg-gradient-to-r from-indigo-600 to-violet-600 text-white font-black py-3.5 rounded-xl text-sm cursor-pointer leading-[1.3]"
+          className="w-full bg-gradient-to-r from-indigo-600 to-violet-600 text-white font-black py-3 rounded-xl text-sm cursor-pointer leading-[1.3] shadow-lg shadow-indigo-600/25"
         >
           {t('signup')}
         </button>
       </div>
 
-      {/* Back to top */}
+      {/* Back to Top */}
       {showBackTop && (
         <button
           type="button"
           aria-label={t('back_to_top')}
           title={t('back_to_top')}
           onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-          className="fixed bottom-20 sm:bottom-8 end-4 sm:end-8 z-40 w-11 h-11 rounded-full bg-indigo-600 hover:bg-indigo-500 text-white shadow-xl shadow-indigo-600/30 flex items-center justify-center active:scale-95 transition cursor-pointer"
+          className="fixed bottom-20 sm:bottom-8 end-3.5 sm:end-8 z-40 w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-indigo-600 hover:bg-indigo-500 text-white shadow-xl shadow-indigo-600/30 flex items-center justify-center active:scale-95 transition cursor-pointer"
         >
-          <ArrowUp className="w-5 h-5" aria-hidden />
+          <ArrowUp className="w-4 h-4 sm:w-5 sm:h-5" aria-hidden />
         </button>
       )}
 
-      <CookieBanner t={t} />
+      <CookieBanner t={t} mounted={mounted} />
       <AuthModal
         mode={mode}
         setMode={setMode}

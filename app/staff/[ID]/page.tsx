@@ -18,7 +18,6 @@ import {
   Sun,
   Clock,
   CalendarDays,
-  Plane,
   CheckCircle2,
   AlertCircle,
   Loader2,
@@ -29,12 +28,13 @@ import {
   Store,
   MapPin,
   Coffee,
-  Plus,
   X,
   Navigation,
   ScanFace,
   Camera,
   Image as ImageIcon,
+  BellRing,
+  Trash2,
 } from 'lucide-react';
 import {
   extractCoordsFromMapsUrl,
@@ -42,7 +42,6 @@ import {
   haversineDistanceMeters,
   type LatLng,
 } from '@/lib/googleMaps';
-import MenuImageUploader from '@/components/MenuImageUploader';
 
 /* ============================================================
    TYPES & CONSTANTS
@@ -50,8 +49,6 @@ import MenuImageUploader from '@/components/MenuImageUploader';
 type LangCode = 'ar' | 'en' | 'es' | 'fr' | 'ru';
 type StaffRole = 'chef' | 'waiter' | 'cashier';
 type AttendanceStatus = 'present' | 'late' | 'absent' | 'off';
-type LeaveType = 'holiday' | 'vacation';
-type LeaveApprovalStatus = 'approved' | 'pending' | 'rejected';
 type DayNoteType = 'none' | 'vacation' | 'holiday' | 'day_off';
 type WeekDayKey =
   | 'monday'
@@ -85,17 +82,6 @@ interface StaffAttendance {
   notes: string | null;
 }
 
-interface StaffLeaveHoliday {
-  id: string;
-  restaurant_id: string;
-  staff_id: string;
-  leave_type: LeaveType;
-  date_from: string;
-  date_to: string;
-  reason: string | null;
-  approval_status: LeaveApprovalStatus | string;
-}
-
 interface StaffTwoWeekScheduleRow {
   id: string;
   restaurant_id: string;
@@ -126,6 +112,7 @@ const SESSION_STORAGE_PREFIX = 'allinone_staff_session_';
 const LANG_STORAGE_PREFIX = 'allinone_staff_lang_';
 const FACE_REF_STORAGE_PREFIX = 'allinone_staff_face_ref_';
 const DEFAULT_RANGE_METERS = 150;
+const SHIFT_END_REMINDER_MS = 10 * 60 * 1000;
 
 const ROLE_LABELS: Record<StaffRole, { ar: string; en: string }> = {
   chef: { ar: 'طباخ', en: 'Chef' },
@@ -156,43 +143,6 @@ const ATTENDANCE_LABELS: Record<
     ar: 'راحة',
     en: 'Day Off',
     badgeCls: 'bg-indigo-500/15 text-indigo-500',
-  },
-};
-
-const LEAVE_TYPE_LABELS: Record<
-  LeaveType,
-  { ar: string; en: string; badgeCls: string }
-> = {
-  vacation: {
-    ar: 'إجازة',
-    en: 'Vacation',
-    badgeCls: 'bg-amber-500/15 text-amber-500',
-  },
-  holiday: {
-    ar: 'عطلة',
-    en: 'Holiday',
-    badgeCls: 'bg-emerald-500/15 text-emerald-500',
-  },
-};
-
-const APPROVAL_STATUS_LABELS: Record<
-  string,
-  { ar: string; en: string; badgeCls: string }
-> = {
-  approved: {
-    ar: 'مقبول',
-    en: 'Approved',
-    badgeCls: 'bg-emerald-500/15 text-emerald-500',
-  },
-  pending: {
-    ar: 'قيد الانتظار',
-    en: 'Pending',
-    badgeCls: 'bg-amber-500/15 text-amber-500',
-  },
-  rejected: {
-    ar: 'مرفوض',
-    en: 'Rejected',
-    badgeCls: 'bg-rose-500/15 text-rose-500',
   },
 };
 
@@ -254,6 +204,96 @@ function formatTimeHhMm(t: string | null | undefined): string {
   return String(t).slice(0, 5);
 }
 
+function parseHhMmToMinutes(t: string | null | undefined): number | null {
+  if (!t) return null;
+  const match = String(t)
+    .trim()
+    .match(/^(\d{1,2}):(\d{2})/);
+  if (!match) return null;
+  const h = Number(match[1]);
+  const m = Number(match[2]);
+  if (Number.isNaN(h) || Number.isNaN(m) || h < 0 || h > 23 || m < 0 || m > 59) {
+    return null;
+  }
+  return h * 60 + m;
+}
+
+function computeWorkedMinutes(
+  checkIn: string | null | undefined,
+  checkOut: string | null | undefined,
+  breakIn?: string | null,
+  breakOut?: string | null
+): number | null {
+  const inMin = parseHhMmToMinutes(checkIn);
+  const outMin = parseHhMmToMinutes(checkOut);
+  if (inMin === null || outMin === null) return null;
+
+  let diff = outMin - inMin;
+  if (diff < 0) diff += 24 * 60;
+
+  const bInMin = parseHhMmToMinutes(breakIn);
+  const bOutMin = parseHhMmToMinutes(breakOut);
+  if (bInMin !== null && bOutMin !== null) {
+    let breakDiff = bOutMin - bInMin;
+    if (breakDiff < 0) breakDiff += 24 * 60;
+    if (breakDiff > 0 && breakDiff < diff) {
+      diff -= breakDiff;
+    }
+  }
+
+  return Math.max(0, diff);
+}
+
+function formatDurationHoursMinutes(
+  totalMinutes: number | null,
+  rtl: boolean
+): string {
+  if (totalMinutes === null) return '';
+  const hours = Math.floor(totalMinutes / 60);
+  const mins = totalMinutes % 60;
+  if (rtl) {
+    if (hours > 0 && mins > 0) return `${hours} س و ${mins} د`;
+    if (hours > 0) return `${hours} س`;
+    return `${mins} د`;
+  }
+  if (hours > 0 && mins > 0) return `${hours}h ${mins}m`;
+  if (hours > 0) return `${hours}h`;
+  return `${mins}m`;
+}
+
+function playShiftEndRingtone() {
+  if (typeof window === 'undefined') return;
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext })
+        .webkitAudioContext;
+    if (!AudioCtx) return;
+
+    const ctx = new AudioCtx();
+    const notes = [587.33, 783.99, 987.77, 783.99];
+    notes.forEach((freq, idx) => {
+      const start = ctx.currentTime + idx * 0.18;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.exponentialRampToValueAtTime(0.16, start + 0.03);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.17);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.18);
+    });
+    window.setTimeout(() => {
+      ctx.close().catch(() => {});
+    }, 1500);
+  } catch {
+    // ignore
+  }
+}
+
 function toIsoDate(d: Date): string {
   const y = d.getFullYear();
   const m = String(d.getMonth() + 1).padStart(2, '0');
@@ -277,7 +317,6 @@ function getMonToSunIndex(dateStr: string): number {
   return jsDay === 0 ? 6 : jsDay - 1;
 }
 
-// Extracts @lat,lng or ?q=lat,lng (and general lat,lng patterns) from any Google Maps URL
 function parseCoordsFromAtOrQuery(rawUrl: string): LatLng | null {
   if (!rawUrl) return null;
   const decoded = (() => {
@@ -302,7 +341,9 @@ function parseCoordsFromAtOrQuery(rawUrl: string): LatLng | null {
     }
   }
 
-  const qMatch = decoded.match(/[?&](?:q|ll|query|center)=(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)/);
+  const qMatch = decoded.match(
+    /[?&](?:q|ll|query|center)=(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)/
+  );
   if (qMatch) {
     const lat = Number(qMatch[1]);
     const lng = Number(qMatch[2]);
@@ -369,7 +410,6 @@ async function getBestGpsPosition(): Promise<GeoCoords> {
   return samples[0];
 }
 
-// Compute a normalized 24x24 luma + edge feature vector for face verification
 function computeFaceVector(imgEl: HTMLImageElement | HTMLVideoElement): number[] {
   const size = 24;
   const canvas = document.createElement('canvas');
@@ -381,7 +421,9 @@ function computeFaceVector(imgEl: HTMLImageElement | HTMLVideoElement): number[]
   const data = ctx.getImageData(0, 0, size, size).data;
   const gray: number[] = [];
   for (let i = 0; i < data.length; i += 4) {
-    gray.push((0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]) / 255);
+    gray.push(
+      (0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]) / 255
+    );
   }
   const mean = gray.reduce((acc, v) => acc + v, 0) / gray.length;
   const std =
@@ -403,6 +445,36 @@ function cosineSimilarity(a: number[], b: number[]): number {
   }
   if (normA === 0 || normB === 0) return 0;
   return dot / (Math.sqrt(normA) * Math.sqrt(normB));
+}
+
+function readFileAsPortraitDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const targetW = 480;
+        const targetH = 480;
+        const canvas = document.createElement('canvas');
+        canvas.width = targetW;
+        canvas.height = targetH;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(String(reader.result || ''));
+          return;
+        }
+        const side = Math.min(img.width, img.height);
+        const sx = (img.width - side) / 2;
+        const sy = (img.height - side) / 2;
+        ctx.drawImage(img, sx, sy, side, side, 0, 0, targetW, targetH);
+        resolve(canvas.toDataURL('image/jpeg', 0.85));
+      };
+      img.onerror = () => reject(new Error('Invalid image'));
+      img.src = String(reader.result || '');
+    };
+    reader.onerror = () => reject(new Error('Failed to read file'));
+    reader.readAsDataURL(file);
+  });
 }
 
 /* ============================================================
@@ -466,7 +538,6 @@ export default function RestaurantStaffPortalPage() {
   const [lang, setLang] = useState<LangCode>('ar');
   const [theme, setTheme] = useState<'light' | 'dark'>('dark');
 
-  // Restaurant info from public.restaurants
   const [restaurantName, setRestaurantName] = useState<string>('');
   const [restaurantLogoUrl, setRestaurantLogoUrl] = useState<string | null>(
     null
@@ -484,38 +555,45 @@ export default function RestaurantStaffPortalPage() {
   >('idle');
   const [gpsMessage, setGpsMessage] = useState<string>('');
 
-  // Login form state
   const [usernameInput, setUsernameInput] = useState('');
   const [passwordInput, setPasswordInput] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [submittingLogin, setSubmittingLogin] = useState(false);
 
-  // Authenticated staff state
   const [staffMember, setStaffMember] = useState<StaffSessionMember | null>(
     null
   );
   const [activeTab, setActiveTab] = useState<
-    'overview' | 'attendance' | 'schedule' | 'leaves'
+    'overview' | 'attendance' | 'schedule'
   >('overview');
 
   const [attendanceList, setAttendanceList] = useState<StaffAttendance[]>([]);
   const [twoWeekSchedules, setTwoWeekSchedules] = useState<
     StaffTwoWeekScheduleRow[]
   >([]);
-  const [leavesHolidaysList, setLeavesHolidaysList] = useState<
-    StaffLeaveHoliday[]
-  >([]);
   const [loadingPortal, setLoadingPortal] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
 
-  // Profile modal state (name, password, phone)
+  const [shiftEndAlertVisible, setShiftEndAlertVisible] = useState(false);
+  const lastShiftRingAtRef = useRef<number>(0);
+
+  // Profile modal state
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [profileName, setProfileName] = useState('');
   const [profilePassword, setProfilePassword] = useState('');
+  const [profileRepeatPassword, setProfileRepeatPassword] = useState('');
+  const [showProfilePassword, setShowProfilePassword] = useState(false);
+  const [showProfileRepeatPassword, setShowProfileRepeatPassword] =
+    useState(false);
   const [profilePhone, setProfilePhone] = useState('');
+  const [profileFaceDraft, setProfileFaceDraft] = useState<string | null>(null);
+  const [profileCamOpen, setProfileCamOpen] = useState(false);
   const [savingProfile, setSavingProfile] = useState(false);
+  const profileVideoRef = useRef<HTMLVideoElement | null>(null);
+  const profileStreamRef = useRef<MediaStream | null>(null);
+  const profileFileInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Face biometric state (stored reference photo + camera verification modal)
+  // Face biometric state (9:16 camera capture + reference photo)
   const [facePhotoUrl, setFacePhotoUrl] = useState<string | null>(null);
   const [faceModalOpen, setFaceModalOpen] = useState(false);
   const [pendingFaceAction, setPendingFaceAction] = useState<
@@ -525,13 +603,7 @@ export default function RestaurantStaffPortalPage() {
   const [cameraError, setCameraError] = useState<string | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
-
-  // Holiday / Vacation request modal
-  const [leaveModalOpen, setLeaveModalOpen] = useState(false);
-  const [leaveType, setLeaveType] = useState<LeaveType>('vacation');
-  const [dateFrom, setDateFrom] = useState(getTodayIso());
-  const [dateTo, setDateTo] = useState(getTodayIso());
-  const [leaveReason, setLeaveReason] = useState('');
+  const enrollFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [feedback, setFeedback] = useState<{
     type: 'success' | 'error';
@@ -603,7 +675,7 @@ export default function RestaurantStaffPortalPage() {
     setFeedback({ type, text });
     window.setTimeout(() => {
       setFeedback((cur) => (cur?.text === text ? null : cur));
-    }, 4500);
+    }, 5000);
   }, []);
 
   const resolveRestaurantCoordinates = useCallback(
@@ -637,7 +709,6 @@ export default function RestaurantStaffPortalPage() {
     []
   );
 
-  // Load restaurant info from public.restaurants
   const loadRestaurantInfo = useCallback(async () => {
     if (!resolvedRestaurantId) return;
     const supabase = getSupabaseClient();
@@ -686,6 +757,54 @@ export default function RestaurantStaffPortalPage() {
   useEffect(() => {
     loadRestaurantInfo();
   }, [loadRestaurantInfo]);
+
+  useEffect(() => {
+    if (!resolvedRestaurantId) return;
+    const supabase = getSupabaseClient();
+    if (!supabase) return;
+
+    const channel = supabase
+      .channel(`restaurant-range-${resolvedRestaurantId}`)
+      .on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'restaurants',
+          filter: `id=eq.${resolvedRestaurantId}`,
+        },
+        (payload) => {
+          const row = payload.new as {
+            checkin_checkout_range_meters?: number;
+            latitude?: number | null;
+            longitude?: number | null;
+            google_maps_url?: string | null;
+            name?: string;
+            logo_url?: string | null;
+          };
+          if (typeof row.checkin_checkout_range_meters === 'number') {
+            setAllowedRangeMeters(row.checkin_checkout_range_meters);
+          }
+          if (typeof row.name === 'string' && row.name.trim()) {
+            setRestaurantName(row.name.trim());
+          }
+          if (row.logo_url !== undefined) {
+            setRestaurantLogoUrl(row.logo_url || null);
+          }
+          if (
+            typeof row.latitude === 'number' &&
+            typeof row.longitude === 'number'
+          ) {
+            setRestaurantCoords({ lat: row.latitude, lng: row.longitude });
+          }
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [resolvedRestaurantId]);
 
   const requestGpsLocation = useCallback(async () => {
     if (typeof window === 'undefined' || !navigator.geolocation) {
@@ -746,7 +865,7 @@ export default function RestaurantStaffPortalPage() {
 
       setLoadingPortal(true);
       try {
-        const [attRes, schedRes, leaveRes] = await Promise.all([
+        const [attRes, schedRes] = await Promise.all([
           supabase
             .from('staff_attendance')
             .select('*')
@@ -759,23 +878,15 @@ export default function RestaurantStaffPortalPage() {
             .eq('restaurant_id', resolvedRestaurantId)
             .eq('staff_id', member.id)
             .order('week_number', { ascending: true }),
-          supabase
-            .from('staff_leaves_holidays')
-            .select('*')
-            .eq('restaurant_id', resolvedRestaurantId)
-            .eq('staff_id', member.id)
-            .order('date_from', { ascending: false }),
         ]);
 
         if (attRes.error) throw attRes.error;
         if (schedRes.error) throw schedRes.error;
-        if (leaveRes.error) throw leaveRes.error;
 
         setAttendanceList((attRes.data ?? []) as StaffAttendance[]);
         setTwoWeekSchedules(
           (schedRes.data ?? []) as StaffTwoWeekScheduleRow[]
         );
-        setLeavesHolidaysList((leaveRes.data ?? []) as StaffLeaveHoliday[]);
       } catch (err) {
         notify(
           'error',
@@ -823,12 +934,156 @@ export default function RestaurantStaffPortalPage() {
     }
   }, [staffMember, requestGpsLocation]);
 
-  // Open Profile Modal with current staff data
+  const todayStr = getTodayIso();
+  const todayAttendance = useMemo(
+    () => attendanceList.find((a) => a.work_date === todayStr) || null,
+    [attendanceList, todayStr]
+  );
+
+  const parsedTodayTimes = useMemo(() => {
+    const notes = todayAttendance?.notes || '';
+    const breakInMatch = notes.match(/BreakIn:(\d{2}:\d{2})/);
+    const breakOutMatch = notes.match(/BreakOut:(\d{2}:\d{2})/);
+    return {
+      breakIn: breakInMatch?.[1] || null,
+      breakOut: breakOutMatch?.[1] || null,
+    };
+  }, [todayAttendance]);
+
+  const todayWorkedMinutes = useMemo(() => {
+    if (!todayAttendance?.check_in) return null;
+    const endOrNow = todayAttendance.check_out || getCurrentTimeHhMm();
+    return computeWorkedMinutes(
+      todayAttendance.check_in,
+      endOrNow,
+      parsedTodayTimes.breakIn,
+      parsedTodayTimes.breakOut
+    );
+  }, [todayAttendance, parsedTodayTimes]);
+
+  const todayScheduledEndTime = useMemo(() => {
+    if (!twoWeekSchedules.length) return null;
+    const dayIdx = getMonToSunIndex(todayStr);
+    const dayKey = WEEK_DAYS_MON_TO_SUN[dayIdx]?.key;
+
+    const exactDateRow = twoWeekSchedules.find(
+      (r) => r.work_date === todayStr && !r.is_day_off_or_leave
+    );
+    if (exactDateRow?.end_time) return formatTimeHhMm(exactDateRow.end_time);
+
+    const week1DayRow = twoWeekSchedules.find(
+      (r) =>
+        Number(r.week_number) === 1 &&
+        r.day_of_week === dayKey &&
+        !r.is_day_off_or_leave
+    );
+    if (week1DayRow?.end_time) return formatTimeHhMm(week1DayRow.end_time);
+
+    return null;
+  }, [twoWeekSchedules, todayStr]);
+
+  useEffect(() => {
+    if (!staffMember || !todayScheduledEndTime) {
+      setShiftEndAlertVisible(false);
+      return;
+    }
+
+    if (todayAttendance?.check_out) {
+      setShiftEndAlertVisible(false);
+      return;
+    }
+
+    const checkEndOfShift = () => {
+      const nowMin = parseHhMmToMinutes(getCurrentTimeHhMm());
+      const endMin = parseHhMmToMinutes(todayScheduledEndTime);
+      if (nowMin === null || endMin === null) return;
+
+      if (nowMin >= endMin) {
+        setShiftEndAlertVisible(true);
+        const nowTs = Date.now();
+        if (nowTs - lastShiftRingAtRef.current >= SHIFT_END_REMINDER_MS) {
+          lastShiftRingAtRef.current = nowTs;
+          playShiftEndRingtone();
+        }
+      } else {
+        setShiftEndAlertVisible(false);
+      }
+    };
+
+    checkEndOfShift();
+    const intervalId = window.setInterval(checkEndOfShift, 30000);
+    return () => window.clearInterval(intervalId);
+  }, [staffMember, todayScheduledEndTime, todayAttendance?.check_out]);
+
+  // Stop profile camera stream helper
+  const stopProfileCamera = useCallback(() => {
+    if (profileStreamRef.current) {
+      profileStreamRef.current.getTracks().forEach((t) => t.stop());
+      profileStreamRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!profileCamOpen || !profileModalOpen) {
+      stopProfileCamera();
+      return;
+    }
+
+    let cancelled = false;
+    (async () => {
+      try {
+        if (!navigator.mediaDevices?.getUserMedia) return;
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: 'user' },
+          audio: false,
+        });
+        if (cancelled) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        profileStreamRef.current = stream;
+        if (profileVideoRef.current) {
+          profileVideoRef.current.srcObject = stream;
+          await profileVideoRef.current.play().catch(() => {});
+        }
+      } catch {
+        // ignore
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      stopProfileCamera();
+    };
+  }, [profileCamOpen, profileModalOpen, stopProfileCamera]);
+
+  const handleCaptureProfileFace = () => {
+    const vid = profileVideoRef.current;
+    if (!vid) return;
+    const canvas = document.createElement('canvas');
+    canvas.width = 480;
+    canvas.height = 480;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const side = Math.min(vid.videoWidth || 480, vid.videoHeight || 480);
+    const sx = ((vid.videoWidth || 480) - side) / 2;
+    const sy = ((vid.videoHeight || 480) - side) / 2;
+    ctx.drawImage(vid, sx, sy, side, side, 0, 0, 480, 480);
+    setProfileFaceDraft(canvas.toDataURL('image/jpeg', 0.85));
+    setProfileCamOpen(false);
+  };
+
+  // Open Profile Modal
   const openProfileModal = async () => {
     if (!staffMember || !resolvedRestaurantId) return;
     setProfileName(staffMember.full_name || '');
     setProfilePhone(staffMember.phone || '');
     setProfilePassword('');
+    setProfileRepeatPassword('');
+    setShowProfilePassword(false);
+    setShowProfileRepeatPassword(false);
+    setProfileFaceDraft(facePhotoUrl);
+    setProfileCamOpen(false);
     setProfileModalOpen(true);
 
     const supabase = getSupabaseClient();
@@ -845,6 +1100,7 @@ export default function RestaurantStaffPortalPage() {
         setProfilePhone(typeof data.phone === 'string' ? data.phone : '');
         if (typeof data.password_plain === 'string') {
           setProfilePassword(data.password_plain);
+          setProfileRepeatPassword(data.password_plain);
         }
       }
     }
@@ -860,6 +1116,18 @@ export default function RestaurantStaffPortalPage() {
         rtl ? 'يرجى إدخال الاسم الكامل.' : 'Please enter your full name.'
       );
       return;
+    }
+
+    if (profilePassword.trim() || profileRepeatPassword.trim()) {
+      if (profilePassword !== profileRepeatPassword) {
+        notify(
+          'error',
+          rtl
+            ? 'كلمة السر وتأكيد كلمة السر غير متطابقين.'
+            : 'Password and Repeat Password do not match.'
+        );
+        return;
+      }
     }
 
     const supabase = getSupabaseClient();
@@ -887,6 +1155,17 @@ export default function RestaurantStaffPortalPage() {
 
       if (error) throw error;
 
+      setFacePhotoUrl(profileFaceDraft);
+      try {
+        if (profileFaceDraft) {
+          localStorage.setItem(faceStorageKey(staffMember.id), profileFaceDraft);
+        } else {
+          localStorage.removeItem(faceStorageKey(staffMember.id));
+        }
+      } catch {
+        // ignore
+      }
+
       const updatedMember: StaffSessionMember = {
         ...staffMember,
         full_name: trimmedName,
@@ -899,6 +1178,8 @@ export default function RestaurantStaffPortalPage() {
         // ignore
       }
 
+      stopProfileCamera();
+      setProfileCamOpen(false);
       setProfileModalOpen(false);
       notify(
         'success',
@@ -917,7 +1198,6 @@ export default function RestaurantStaffPortalPage() {
     }
   };
 
-  // Camera stream lifecycle for Face Verification modal
   const stopCameraStream = useCallback(() => {
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((t) => t.stop());
@@ -945,7 +1225,12 @@ export default function RestaurantStaffPortalPage() {
           return;
         }
         const stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: 'user' },
+          video: {
+            facingMode: 'user',
+            width: { ideal: 720 },
+            height: { ideal: 1280 },
+            aspectRatio: { ideal: 9 / 16 },
+          },
           audio: false,
         });
         if (cancelled) {
@@ -988,14 +1273,33 @@ export default function RestaurantStaffPortalPage() {
   const handleCaptureCameraPhoto = () => {
     const video = videoRef.current;
     if (!video) return;
-    const w = video.videoWidth || 480;
-    const h = video.videoHeight || 360;
+    const targetW = 540;
+    const targetH = 960;
     const canvas = document.createElement('canvas');
-    canvas.width = w;
-    canvas.height = h;
+    canvas.width = targetW;
+    canvas.height = targetH;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-    ctx.drawImage(video, 0, 0, w, h);
+
+    const vw = video.videoWidth || targetW;
+    const vh = video.videoHeight || targetH;
+    const targetRatio = 9 / 16;
+    const currentRatio = vw / vh;
+
+    let sx = 0;
+    let sy = 0;
+    let sw = vw;
+    let sh = vh;
+
+    if (currentRatio > targetRatio) {
+      sw = vh * targetRatio;
+      sx = (vw - sw) / 2;
+    } else {
+      sh = vw / targetRatio;
+      sy = (vh - sh) / 2;
+    }
+
+    ctx.drawImage(video, sx, sy, sw, sh, 0, 0, targetW, targetH);
     const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
     setCapturedSnapUrl(dataUrl);
   };
@@ -1093,13 +1397,15 @@ export default function RestaurantStaffPortalPage() {
 
   const handleLogout = () => {
     stopCameraStream();
+    stopProfileCamera();
     setFaceModalOpen(false);
     setPendingFaceAction(null);
     setProfileModalOpen(false);
+    setProfileCamOpen(false);
+    setShiftEndAlertVisible(false);
     setStaffMember(null);
     setAttendanceList([]);
     setTwoWeekSchedules([]);
-    setLeavesHolidaysList([]);
     setPasswordInput('');
     try {
       sessionStorage.removeItem(sessionKey);
@@ -1108,35 +1414,18 @@ export default function RestaurantStaffPortalPage() {
     }
   };
 
-  /* ============================================================
-     GPS-GATED + FACE-VERIFIED ATTENDANCE ACTIONS
-     ============================================================ */
-  const todayStr = getTodayIso();
-  const todayAttendance = useMemo(
-    () => attendanceList.find((a) => a.work_date === todayStr) || null,
-    [attendanceList, todayStr]
-  );
-
-  const parsedTodayTimes = useMemo(() => {
-    const notes = todayAttendance?.notes || '';
-    const breakInMatch = notes.match(/BreakIn:(\d{2}:\d{2})/);
-    const breakOutMatch = notes.match(/BreakOut:(\d{2}:\d{2})/);
-    return {
-      breakIn: breakInMatch?.[1] || null,
-      breakOut: breakOutMatch?.[1] || null,
-    };
-  }, [todayAttendance]);
-
   const buildUpdatedNotes = (
     existingNotes: string | null | undefined,
     gpsLabel: string,
     breakIn: string | null,
-    breakOut: string | null
+    breakOut: string | null,
+    durationLabel?: string | null
   ) => {
     const cleaned = (existingNotes || '')
       .replace(/BreakIn:\d{2}:\d{2}/g, '')
       .replace(/BreakOut:\d{2}:\d{2}/g, '')
       .replace(/GPS [^|]+/g, '')
+      .replace(/Worked:[^|]+/g, '')
       .replace(/\|\s*\|/g, '|')
       .trim()
       .replace(/^\||\|$/g, '')
@@ -1145,6 +1434,7 @@ export default function RestaurantStaffPortalPage() {
     const parts = [gpsLabel];
     if (breakIn) parts.push(`BreakIn:${breakIn}`);
     if (breakOut) parts.push(`BreakOut:${breakOut}`);
+    if (durationLabel) parts.push(`Worked:${durationLabel}`);
     if (cleaned) parts.push(cleaned);
     return parts.join(' | ');
   };
@@ -1159,33 +1449,38 @@ export default function RestaurantStaffPortalPage() {
 
     setActionBusy(true);
     try {
-      let activeCoords = restaurantCoords;
-      if (!activeCoords) {
-        const { data: restRow } = await supabase
-          .from('restaurants')
-          .select('latitude, longitude, google_maps_url')
-          .eq('id', resolvedRestaurantId)
-          .maybeSingle();
+      const { data: restRow } = await supabase
+        .from('restaurants')
+        .select(
+          'latitude, longitude, google_maps_url, checkin_checkout_range_meters'
+        )
+        .eq('id', resolvedRestaurantId)
+        .maybeSingle();
 
-        activeCoords = await resolveRestaurantCoordinates(
-          restRow?.latitude,
-          restRow?.longitude,
-          typeof restRow?.google_maps_url === 'string'
-            ? restRow.google_maps_url
-            : googleMapsUrl
-        );
-      }
+      const freshRange =
+        typeof restRow?.checkin_checkout_range_meters === 'number' &&
+        restRow.checkin_checkout_range_meters > 0
+          ? restRow.checkin_checkout_range_meters
+          : allowedRangeMeters;
+      setAllowedRangeMeters(freshRange);
 
-      if (activeCoords) {
-        setRestaurantCoords(activeCoords);
-      }
+      let activeCoords = await resolveRestaurantCoordinates(
+        restRow?.latitude,
+        restRow?.longitude,
+        typeof restRow?.google_maps_url === 'string'
+          ? restRow.google_maps_url
+          : googleMapsUrl
+      );
+
+      if (!activeCoords) activeCoords = restaurantCoords;
+      if (activeCoords) setRestaurantCoords(activeCoords);
 
       if (!activeCoords) {
         notify(
           'error',
           rtl
-            ? 'تعذر استخراج إحداثيات المطعم من رابط Google Maps أو الإحداثيات المحفوظة.'
-            : 'Could not extract restaurant coordinates from Google Maps URL or saved coordinates.'
+            ? 'تعذر استخراج إحداثيات المطعم.'
+            : 'Could not extract restaurant coordinates.'
         );
         return;
       }
@@ -1198,37 +1493,50 @@ export default function RestaurantStaffPortalPage() {
       const liveDistance = Math.round(
         haversineDistanceMeters(freshGps, activeCoords)
       );
-      if (liveDistance > allowedRangeMeters) {
+      if (liveDistance > freshRange) {
         notify(
           'error',
           rtl
-            ? `أنت خارج النطاق المسموح (${liveDistance}م من أصل ${allowedRangeMeters}م).`
-            : `Outside allowed range (${liveDistance}m of ${allowedRangeMeters}m).`
+            ? `أنت خارج النطاق المسموح (${liveDistance}م من أصل ${freshRange}م).`
+            : `Outside allowed range (${liveDistance}m of ${freshRange}m).`
         );
         return;
       }
 
       const nowTime = getCurrentTimeHhMm();
       const faceTag = verifiedFace ? ' | FaceVerified' : '';
-      const gpsLabel = `GPS ${liveDistance}m/${allowedRangeMeters}m${faceTag}`;
+      const gpsLabel = `GPS ${liveDistance}m/${freshRange}m${faceTag}`;
       let nextBreakIn = parsedTodayTimes.breakIn;
       let nextBreakOut = parsedTodayTimes.breakOut;
 
       if (actionType === 'break_toggle') {
-        const starting = !nextBreakIn || Boolean(nextBreakOut);
+        const starting = !nextBreakIn;
         if (starting) {
           nextBreakIn = nowTime;
           nextBreakOut = null;
-        } else {
+        } else if (!nextBreakOut) {
           nextBreakOut = nowTime;
         }
+      }
+
+      let workedDurationStr: string | null = null;
+      if (actionType === 'check_out') {
+        const effectiveIn = todayAttendance?.check_in || nowTime;
+        const mins = computeWorkedMinutes(
+          effectiveIn,
+          nowTime,
+          nextBreakIn,
+          nextBreakOut
+        );
+        workedDurationStr = formatDurationHoursMinutes(mins, rtl);
       }
 
       const nextNotes = buildUpdatedNotes(
         todayAttendance?.notes,
         gpsLabel,
         nextBreakIn,
-        nextBreakOut
+        nextBreakOut,
+        workedDurationStr
       );
 
       if (actionType === 'check_in') {
@@ -1258,10 +1566,11 @@ export default function RestaurantStaffPortalPage() {
         notify(
           'success',
           rtl
-            ? `تم التحقق بالوجه وتسجيل الدخول (Check In) الساعة ${nowTime}`
+            ? `تم التحقق بالوجه وتسجيل الدخول الساعة ${nowTime}`
             : `Face verified & checked in at ${nowTime}`
         );
       } else if (actionType === 'check_out') {
+        setShiftEndAlertVisible(false);
         if (todayAttendance) {
           const { error } = await supabase
             .from('staff_attendance')
@@ -1287,8 +1596,12 @@ export default function RestaurantStaffPortalPage() {
         notify(
           'success',
           rtl
-            ? `تم التحقق بالوجه وتسجيل الخروج (Check Out) الساعة ${nowTime}`
-            : `Face verified & checked out at ${nowTime}`
+            ? `تم تسجيل الخروج الساعة ${nowTime}${
+                workedDurationStr ? ` • إجمالي العمل: ${workedDurationStr}` : ''
+              }`
+            : `Checked out at ${nowTime}${
+                workedDurationStr ? ` • Total worked: ${workedDurationStr}` : ''
+              }`
         );
       } else if (actionType === 'break_toggle') {
         const isStartingNow = Boolean(nextBreakIn && !nextBreakOut);
@@ -1318,10 +1631,10 @@ export default function RestaurantStaffPortalPage() {
           'success',
           isStartingNow
             ? rtl
-              ? `بدأت الاستراحة (Break In) الساعة ${nowTime}`
+              ? `بدأت الاستراحة الساعة ${nowTime}`
               : `Break started at ${nowTime}`
             : rtl
-            ? `انتهت الاستراحة (Break Out) الساعة ${nowTime}`
+            ? `انتهت الاستراحة الساعة ${nowTime}`
             : `Break ended at ${nowTime}`
         );
       }
@@ -1427,58 +1740,6 @@ export default function RestaurantStaffPortalPage() {
     await executePunchInDatabase(nextAction, true);
   };
 
-  /* ============================================================
-     ADD HOLIDAY / VACATION REQUEST -> staff_leaves_holidays
-     ============================================================ */
-  const handleSubmitLeaveRequest = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!staffMember || !resolvedRestaurantId) return;
-    if (dateTo < dateFrom) {
-      notify(
-        'error',
-        rtl
-          ? 'تاريخ النهاية يجب أن يكون مساوياً أو بعد تاريخ البداية.'
-          : 'End date must be on or after start date.'
-      );
-      return;
-    }
-
-    const supabase = getSupabaseClient();
-    if (!supabase) return;
-
-    setActionBusy(true);
-    try {
-      const { error } = await supabase.from('staff_leaves_holidays').insert({
-        restaurant_id: resolvedRestaurantId,
-        staff_id: staffMember.id,
-        leave_type: leaveType,
-        date_from: dateFrom,
-        date_to: dateTo,
-        reason: leaveReason.trim() || null,
-        approval_status: 'pending',
-      });
-      if (error) throw error;
-
-      setLeaveModalOpen(false);
-      setLeaveReason('');
-      notify(
-        'success',
-        rtl
-          ? 'تم إرسال طلب الإجازة/العطلة بانتظار تأكيد صاحب المطعم.'
-          : 'Request submitted and waiting for restaurant owner confirmation.'
-      );
-      await loadMemberRecords(staffMember);
-    } catch (err) {
-      notify(
-        'error',
-        (err as { message?: string })?.message ||
-          'Failed to submit request.'
-      );
-    } finally {
-      setActionBusy(false);
-    }
-  };
-
   const todayMonToSunIdx = useMemo(() => getMonToSunIndex(todayStr), [todayStr]);
   const isWeekendNow = todayMonToSunIdx >= 5;
 
@@ -1549,8 +1810,13 @@ export default function RestaurantStaffPortalPage() {
     [attendanceList]
   );
 
+  const alreadyCheckedIn = Boolean(todayAttendance?.check_in);
+  const alreadyCheckedOut = Boolean(todayAttendance?.check_out);
   const isOnBreak = Boolean(
     parsedTodayTimes.breakIn && !parsedTodayTimes.breakOut
+  );
+  const breakCompleted = Boolean(
+    parsedTodayTimes.breakIn && parsedTodayTimes.breakOut
   );
 
   const displayStoreName =
@@ -1568,23 +1834,23 @@ export default function RestaurantStaffPortalPage() {
         .dark { --bg:5 6 10; --panel:11 13 20; --panel-2:15 17 25; --fg:243 244 246; --muted:156 163 175; --line:255 255 255; }
       `}</style>
 
-      {/* TOP BAR WITH REAL RESTAURANT NAME, LOGO & PROFILE ICON */}
-      <header className="sticky top-0 z-30 border-b border-[rgb(var(--line)/0.08)] bg-[rgb(var(--bg)/0.88)] backdrop-blur-xl">
-        <div className="max-w-6xl mx-auto px-3 sm:px-6 lg:px-8 h-16 sm:h-20 flex items-center justify-between gap-2 min-w-0">
-          <div className="flex items-center gap-2.5 min-w-0">
+      {/* MOBILE-SAFE TOP BAR */}
+      <header className="sticky top-0 z-30 border-b border-[rgb(var(--line)/0.08)] bg-[rgb(var(--bg)/0.92)] backdrop-blur-xl">
+        <div className="max-w-6xl mx-auto px-3 sm:px-6 lg:px-8 min-h-16 py-2 flex items-center justify-between gap-2 min-w-0">
+          <div className="flex items-center gap-2 min-w-0 flex-1">
             {restaurantLogoUrl ? (
               <img
                 src={restaurantLogoUrl}
                 alt={displayStoreName}
-                className="w-9 h-9 rounded-2xl object-cover border border-[rgb(var(--line)/0.12)] shadow-sm shrink-0"
+                className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl object-cover border border-[rgb(var(--line)/0.12)] shrink-0"
               />
             ) : (
-              <div className="w-9 h-9 rounded-2xl bg-gradient-to-tr from-indigo-600 to-violet-500 flex items-center justify-center shadow-lg shadow-indigo-600/25 shrink-0">
+              <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-gradient-to-tr from-indigo-600 to-violet-500 flex items-center justify-center shadow-lg shadow-indigo-600/25 shrink-0">
                 <ChefHat className="w-4 h-4 text-white" aria-hidden />
               </div>
             )}
-            <div className="min-w-0 leading-[1.25]">
-              <h1 className="text-sm sm:text-base font-black truncate">
+            <div className="min-w-0 leading-tight">
+              <h1 className="text-xs sm:text-base font-black truncate">
                 {displayStoreName}
               </h1>
               <p className="text-[10px] text-[rgb(var(--muted))] font-semibold truncate">
@@ -1601,12 +1867,12 @@ export default function RestaurantStaffPortalPage() {
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <div className="flex items-center gap-1 sm:gap-2 shrink-0">
             <select
               aria-label="Language"
               value={lang}
               onChange={(e) => applyAndPersistLang(e.target.value as LangCode)}
-              className="px-2.5 py-2 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-xs font-black hover:border-indigo-500/40 transition cursor-pointer"
+              className="px-2 py-1.5 sm:px-2.5 sm:py-2 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-[11px] sm:text-xs font-black cursor-pointer max-w-[84px] sm:max-w-none truncate"
             >
               {SUPPORTED_LANGS.map((l) => (
                 <option key={l.code} value={l.code}>
@@ -1619,7 +1885,7 @@ export default function RestaurantStaffPortalPage() {
               type="button"
               onClick={toggleTheme}
               aria-label="Toggle theme"
-              className="w-9 h-9 flex items-center justify-center rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] transition cursor-pointer"
+              className="w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] transition cursor-pointer shrink-0"
             >
               {theme === 'dark' ? (
                 <Sun className="w-4 h-4" aria-hidden />
@@ -1634,14 +1900,13 @@ export default function RestaurantStaffPortalPage() {
                   type="button"
                   onClick={openProfileModal}
                   aria-label="Profile settings"
-                  title={rtl ? 'الملف الشخصي' : 'Profile'}
-                  className="inline-flex items-center gap-1.5 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 px-3 py-2 rounded-xl text-xs font-bold transition cursor-pointer"
+                  className="inline-flex items-center gap-1 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 p-2 sm:px-3 sm:py-2 rounded-xl text-xs font-bold transition cursor-pointer shrink-0"
                 >
                   <UserCog
                     className="w-4 h-4 text-indigo-500"
                     aria-hidden
                   />
-                  <span className="hidden sm:inline">
+                  <span className="hidden md:inline">
                     {rtl ? 'حسابي' : 'Profile'}
                   </span>
                 </button>
@@ -1649,10 +1914,12 @@ export default function RestaurantStaffPortalPage() {
                 <button
                   type="button"
                   onClick={handleLogout}
-                  className="inline-flex items-center gap-1.5 bg-rose-500/10 text-rose-500 hover:bg-rose-500/20 border border-rose-500/25 px-3 py-2 rounded-xl text-xs font-bold transition cursor-pointer"
+                  className="inline-flex items-center gap-1 bg-rose-500/10 text-rose-500 hover:bg-rose-500/20 border border-rose-500/25 px-2.5 py-2 rounded-xl text-xs font-bold transition cursor-pointer shrink-0"
                 >
                   <LogOut className="w-3.5 h-3.5" aria-hidden />
-                  <span>{rtl ? 'خروج' : 'Sign out'}</span>
+                  <span className="hidden sm:inline">
+                    {rtl ? 'خروج' : 'Sign out'}
+                  </span>
                 </button>
               </>
             )}
@@ -1660,46 +1927,86 @@ export default function RestaurantStaffPortalPage() {
         </div>
       </header>
 
-      <main className="max-w-6xl mx-auto px-3 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
+      <main className="max-w-6xl mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-8 space-y-4 sm:space-y-6">
+        {staffMember && shiftEndAlertVisible && (
+          <div
+            role="alert"
+            className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl px-4 py-3.5 bg-amber-500/15 border border-amber-500/40 text-amber-400 shadow-lg"
+          >
+            <div className="flex items-start gap-2.5 min-w-0">
+              <BellRing
+                className="w-5 h-5 shrink-0 mt-0.5 animate-bounce text-amber-400"
+                aria-hidden
+              />
+              <div className="text-xs font-bold leading-relaxed min-w-0">
+                <div className="font-black text-amber-300">
+                  {rtl
+                    ? `تنبيه: لقد انتهى وقت عملك اليومي (${todayScheduledEndTime}).`
+                    : `Notice: Your daily work shift ended at ${todayScheduledEndTime}.`}
+                </div>
+                <div className="text-[11px] opacity-90">
+                  {rtl
+                    ? 'لا تنسَ تسجيل الخروج (Check Out). سيتكرر هذا الإشعار مع الرنة كل 10 دقائق حتى تسجل خروجك.'
+                    : 'Remember to Check Out. This alert and ringtone repeat every 10 minutes until you check out.'}
+                </div>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => playShiftEndRingtone()}
+              className="px-3 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-[11px] font-black text-amber-300 shrink-0 self-end sm:self-center cursor-pointer"
+            >
+              {rtl ? 'إعادة الرنة' : 'Ring Again'}
+            </button>
+          </div>
+        )}
+
         {feedback && (
           <div
             role="status"
-            className={`flex items-center gap-2.5 rounded-2xl px-4 py-3 text-xs font-bold border ${
+            className={`flex items-start sm:items-center gap-2.5 rounded-2xl px-4 py-3 text-xs font-bold border ${
               feedback.type === 'success'
                 ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-500'
                 : 'bg-rose-500/10 border-rose-500/25 text-rose-500'
             }`}
           >
             {feedback.type === 'success' ? (
-              <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden />
+              <CheckCircle2
+                className="w-4 h-4 shrink-0 mt-0.5 sm:mt-0"
+                aria-hidden
+              />
             ) : (
-              <AlertCircle className="w-4 h-4 shrink-0" aria-hidden />
+              <AlertCircle
+                className="w-4 h-4 shrink-0 mt-0.5 sm:mt-0"
+                aria-hidden
+              />
             )}
-            <span className="break-words">{feedback.text}</span>
+            <span className="break-words min-w-0">{feedback.text}</span>
           </div>
         )}
 
         {!staffMember ? (
-          <div className="max-w-md mx-auto mt-4 sm:mt-8 bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-6 sm:p-8 shadow-2xl space-y-5">
+          <div className="max-w-md mx-auto mt-2 sm:mt-8 bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-5 sm:p-8 shadow-2xl space-y-5">
             <div className="space-y-1.5">
               <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-indigo-500/10 text-indigo-500 text-[11px] font-black">
                 <KeyRound className="w-3.5 h-3.5" aria-hidden />
                 <span>{rtl ? 'دخول الموظف' : 'Staff Sign In'}</span>
               </div>
-              <h2 className="text-xl font-black">
+              <h2 className="text-lg sm:text-xl font-black">
                 {rtl
                   ? 'مرحباً بك في مساحة الفريق'
                   : 'Welcome to Your Staff Space'}
               </h2>
               <p className="text-xs text-[rgb(var(--muted))] leading-[1.6]">
                 {rtl
-                  ? 'أدخل اسم المستخدم وكلمة السر الخاصة بك للاطلاع على حضورك، جدول عملك، إجازاتك، والعطل.'
-                  : 'Sign in with your username and password to view your attendance, weekly shifts, leaves, and holidays.'}
+                  ? 'أدخل اسم المستخدم وكلمة السر الخاصة بك للاطلاع على حضورك وجدول عملك.'
+                  : 'Sign in with your username and password to view your attendance and weekly shifts.'}
               </p>
             </div>
 
             <div className="p-3.5 rounded-2xl bg-[rgb(var(--panel-2)/0.55)] border border-[rgb(var(--line)/0.08)] space-y-3">
-              <div className="flex items-center gap-3">
+              <div className="flex items-center gap-3 min-w-0">
                 {restaurantLogoUrl ? (
                   <img
                     src={restaurantLogoUrl}
@@ -1735,7 +2042,7 @@ export default function RestaurantStaffPortalPage() {
                   type="text"
                   readOnly
                   value={resolvedRestaurantId}
-                  className={`${readOnlyCls} font-mono`}
+                  className={`${readOnlyCls} font-mono text-[11px]`}
                 />
               </div>
 
@@ -1816,7 +2123,7 @@ export default function RestaurantStaffPortalPage() {
             </form>
           </div>
         ) : loadingPortal ? (
-          <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-12 flex items-center justify-center gap-3 text-sm font-bold text-[rgb(var(--muted))]">
+          <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-10 flex items-center justify-center gap-3 text-sm font-bold text-[rgb(var(--muted))]">
             <Loader2
               className="w-5 h-5 animate-spin text-indigo-500"
               aria-hidden
@@ -1826,68 +2133,69 @@ export default function RestaurantStaffPortalPage() {
             </span>
           </div>
         ) : (
-          <div className="space-y-6">
+          <div className="space-y-4 sm:space-y-6">
             {/* MEMBER HEADER BANNER */}
-            <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="space-y-1">
+            <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
+              <div className="space-y-1 min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <span className="px-3 py-1 rounded-xl bg-indigo-500/15 text-indigo-500 text-xs font-black">
+                  <span className="px-2.5 py-0.5 rounded-lg bg-indigo-500/15 text-indigo-500 text-[11px] font-black">
                     {rtl
                       ? ROLE_LABELS[staffMember.role].ar
                       : ROLE_LABELS[staffMember.role].en}
                   </span>
                   {displayStoreName && (
-                    <span className="inline-flex items-center gap-1 text-xs font-bold text-[rgb(var(--muted))]">
-                      <Store className="w-3.5 h-3.5" aria-hidden />
-                      {displayStoreName}
+                    <span className="inline-flex items-center gap-1 text-xs font-bold text-[rgb(var(--muted))] truncate">
+                      <Store className="w-3.5 h-3.5 shrink-0" aria-hidden />
+                      <span className="truncate">{displayStoreName}</span>
                     </span>
                   )}
                 </div>
-                <h2 className="text-lg sm:text-xl font-black">
+                <h2 className="text-base sm:text-xl font-black truncate">
                   {staffMember.full_name}
                 </h2>
-              </div>
-
-              <div className="flex items-center gap-2.5 flex-wrap">
-                {facePhotoUrl && (
-                  <div className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)]">
-                    <img
-                      src={facePhotoUrl}
-                      alt={staffMember.full_name}
-                      className="w-8 h-8 rounded-lg object-cover border border-indigo-500/40 shrink-0"
-                    />
-                    <span className="text-[11px] font-bold text-emerald-500">
-                      {rtl ? 'بصمة الوجه محفوظة' : 'Face ID Saved'}
+                {todayWorkedMinutes !== null && (
+                  <p className="text-xs font-bold text-indigo-400">
+                    {rtl ? 'مدة العمل اليوم:' : 'Worked today:'}{' '}
+                    <span className="tabular-nums">
+                      {formatDurationHoursMinutes(todayWorkedMinutes, rtl)}
                     </span>
-                  </div>
+                  </p>
                 )}
-
-                <button
-                  type="button"
-                  onClick={() => setLeaveModalOpen(true)}
-                  className="inline-flex items-center gap-1.5 bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white px-3.5 py-2.5 rounded-xl text-xs font-black shadow-md shadow-indigo-600/20 transition cursor-pointer"
-                >
-                  <Plus className="w-4 h-4" aria-hidden />
-                  <span>
-                    {rtl ? 'طلب إجازة / عطلة' : 'Add Holiday / Vacation'}
-                  </span>
-                </button>
               </div>
+
+              {facePhotoUrl && (
+                <div className="inline-flex items-center gap-3 px-3 py-2 rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] shrink-0">
+                  <img
+                    src={facePhotoUrl}
+                    alt={staffMember.full_name}
+                    className="w-14 h-14 rounded-full object-cover border-2 border-indigo-500/60 shrink-0"
+                  />
+                  <div className="text-xs">
+                    <div className="font-black text-emerald-500">
+                      {rtl ? 'بصمة الوجه محفوظة' : 'Face ID Saved'}
+                    </div>
+                    <div className="text-[11px] text-[rgb(var(--muted))]">
+                      {staffMember.full_name}
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
 
-            {/* GPS LOCATION + FACE VERIFICATION PUNCH CONTROLS */}
-            <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-5 sm:p-6 space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="space-y-1">
+            {/* LOCATION & ATTENDANCE CONTROLS */}
+            <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                <div className="space-y-1 min-w-0">
                   <h3 className="text-sm font-black flex items-center gap-2">
-                    <MapPin className="w-4 h-4 text-indigo-500" aria-hidden />
+                    <MapPin
+                      className="w-4 h-4 text-indigo-500 shrink-0"
+                      aria-hidden
+                    />
                     <span>
-                      {rtl
-                        ? 'تسجيل الحضور والانصراف والاستراحة (GPS + بصمة الوجه)'
-                        : 'GPS & Face Verification Punch'}
+                      {rtl ? 'الموقع والحضور' : 'Location & Attendance'}
                     </span>
                   </h3>
-                  <p className="text-xs text-[rgb(var(--muted))]">
+                  <p className="text-xs text-[rgb(var(--muted))] break-words leading-relaxed">
                     {restaurantCoords ? (
                       distanceMeters !== null ? (
                         <span
@@ -1898,7 +2206,7 @@ export default function RestaurantStaffPortalPage() {
                           }
                         >
                           {rtl
-                            ? `المسافة عن المطعم: ${distanceMeters}م • النطاق المسموح: ${allowedRangeMeters}م`
+                            ? `المسافة: ${distanceMeters}م • النطاق المسموح: ${allowedRangeMeters}م`
                             : `Distance: ${distanceMeters}m • Allowed range: ${allowedRangeMeters}m`}
                           {typeof userCoords?.accuracy === 'number'
                             ? rtl
@@ -1915,19 +2223,19 @@ export default function RestaurantStaffPortalPage() {
                     ) : resolvingCoords ? (
                       <span className="text-amber-500 font-bold">
                         {rtl
-                          ? 'جاري استخراج إحداثيات المطعم من رابط Google Maps...'
-                          : 'Resolving restaurant coordinates from Google Maps URL...'}
+                          ? 'جاري استخراج إحداثيات المطعم...'
+                          : 'Resolving restaurant coordinates...'}
                       </span>
                     ) : (
                       <span className="text-rose-500 font-bold">
                         {rtl
-                          ? 'تعذر استخراج الإحداثيات من رابط Google Maps. تأكد من حفظ الرابط في الإعدادات.'
-                          : 'Could not extract coordinates from Google Maps link. Save it in settings.'}
+                          ? 'تعذر استخراج إحداثيات المطعم من الإعدادات.'
+                          : 'Could not extract restaurant coordinates from settings.'}
                       </span>
                     )}
                   </p>
                   {gpsStatus === 'error' && gpsMessage && (
-                    <p className="text-xs text-rose-500 font-semibold">
+                    <p className="text-xs text-rose-500 font-semibold break-words">
                       {gpsMessage}
                     </p>
                   )}
@@ -1937,7 +2245,7 @@ export default function RestaurantStaffPortalPage() {
                   type="button"
                   onClick={requestGpsLocation}
                   disabled={gpsStatus === 'locating'}
-                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 text-xs font-bold transition cursor-pointer shrink-0 disabled:opacity-60"
+                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 text-xs font-bold transition cursor-pointer shrink-0 self-start sm:self-auto disabled:opacity-60"
                 >
                   {gpsStatus === 'locating' ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden />
@@ -1951,31 +2259,42 @@ export default function RestaurantStaffPortalPage() {
                 </button>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-3">
                 <button
                   type="button"
-                  disabled={!isAtRestaurantSite || actionBusy}
+                  disabled={
+                    !isAtRestaurantSite || actionBusy || alreadyCheckedIn
+                  }
                   onClick={() => handleAttendancePunch('check_in')}
-                  className="py-3 px-4 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black transition cursor-pointer flex items-center justify-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed"
+                  className="py-3 px-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black transition cursor-pointer flex items-center justify-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed min-w-0"
                 >
-                  <ScanFace className="w-4 h-4" aria-hidden />
-                  <span>
-                    {rtl ? 'دخول العمل (Check In)' : 'Check In'}
-                    {todayAttendance?.check_in
-                      ? ` (${todayAttendance.check_in})`
-                      : ''}
+                  <ScanFace className="w-4 h-4 shrink-0" aria-hidden />
+                  <span className="truncate">
+                    {alreadyCheckedIn
+                      ? rtl
+                        ? `تم الدخول (${todayAttendance?.check_in})`
+                        : `Checked In (${todayAttendance?.check_in})`
+                      : rtl
+                      ? 'دخول العمل (Check In)'
+                      : 'Check In'}
                   </span>
                 </button>
 
                 <button
                   type="button"
-                  disabled={!isAtRestaurantSite || actionBusy}
+                  disabled={
+                    !isAtRestaurantSite || actionBusy || breakCompleted
+                  }
                   onClick={() => handleAttendancePunch('break_toggle')}
-                  className="py-3 px-4 rounded-2xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-black transition cursor-pointer flex items-center justify-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed"
+                  className="py-3 px-3.5 rounded-2xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-black transition cursor-pointer flex items-center justify-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed min-w-0"
                 >
-                  <Coffee className="w-4 h-4" aria-hidden />
-                  <span>
-                    {isOnBreak
+                  <Coffee className="w-4 h-4 shrink-0" aria-hidden />
+                  <span className="truncate">
+                    {breakCompleted
+                      ? rtl
+                        ? `انتهت الاستراحة (${parsedTodayTimes.breakIn} - ${parsedTodayTimes.breakOut})`
+                        : `Break Done (${parsedTodayTimes.breakIn} - ${parsedTodayTimes.breakOut})`
+                      : isOnBreak
                       ? rtl
                         ? 'إنهاء الاستراحة (Break Out)'
                         : 'Break Out'
@@ -1987,109 +2306,96 @@ export default function RestaurantStaffPortalPage() {
 
                 <button
                   type="button"
-                  disabled={!isAtRestaurantSite || actionBusy}
+                  disabled={
+                    !isAtRestaurantSite || actionBusy || alreadyCheckedOut
+                  }
                   onClick={() => handleAttendancePunch('check_out')}
-                  className="py-3 px-4 rounded-2xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-black transition cursor-pointer flex items-center justify-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed"
+                  className="py-3 px-3.5 rounded-2xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-black transition cursor-pointer flex items-center justify-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed min-w-0"
                 >
-                  <ScanFace className="w-4 h-4" aria-hidden />
-                  <span>
-                    {rtl ? 'خروج من العمل (Check Out)' : 'Check Out'}
-                    {todayAttendance?.check_out
-                      ? ` (${todayAttendance.check_out})`
-                      : ''}
+                  <ScanFace className="w-4 h-4 shrink-0" aria-hidden />
+                  <span className="truncate">
+                    {alreadyCheckedOut
+                      ? rtl
+                        ? `تم الخروج (${todayAttendance?.check_out})`
+                        : `Checked Out (${todayAttendance?.check_out})`
+                      : rtl
+                      ? 'خروج من العمل (Check Out)'
+                      : 'Check Out'}
                   </span>
                 </button>
               </div>
             </section>
 
             {/* SUMMARY CARDS */}
-            <div className="grid grid-cols-3 gap-3 sm:gap-4">
-              <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-4">
-                <div className="text-[11px] font-bold text-[rgb(var(--muted))]">
+            <div className="grid grid-cols-2 gap-3 sm:gap-4">
+              <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-3.5 sm:p-4 min-w-0">
+                <div className="text-[11px] font-bold text-[rgb(var(--muted))] truncate">
                   {rtl ? 'أيام الحضور' : 'Attendance Days'}
                 </div>
-                <div className="text-2xl font-black text-emerald-500 mt-1 tabular-nums">
+                <div className="text-xl sm:text-2xl font-black text-emerald-500 mt-1 tabular-nums">
                   {presentCount}
                 </div>
               </div>
-              <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-4">
-                <div className="text-[11px] font-bold text-[rgb(var(--muted))]">
+              <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-3.5 sm:p-4 min-w-0">
+                <div className="text-[11px] font-bold text-[rgb(var(--muted))] truncate">
                   {rtl ? 'ورديات العمل' : 'Work Shifts'}
                 </div>
-                <div className="text-2xl font-black text-indigo-500 mt-1 tabular-nums">
+                <div className="text-xl sm:text-2xl font-black text-indigo-500 mt-1 tabular-nums">
                   {activeShiftsCount}
-                </div>
-              </div>
-              <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-4">
-                <div className="text-[11px] font-bold text-[rgb(var(--muted))]">
-                  {rtl ? 'الإجازات والعطل' : 'Leaves & Holidays'}
-                </div>
-                <div className="text-2xl font-black text-amber-500 mt-1 tabular-nums">
-                  {leavesHolidaysList.length}
                 </div>
               </div>
             </div>
 
             {/* SECTION TABS */}
-            <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-2 flex flex-wrap gap-2">
+            <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-2 flex flex-wrap gap-1.5 sm:gap-2">
               <button
                 type="button"
                 onClick={() => setActiveTab('overview')}
-                className={`inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-black transition cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 rounded-xl text-xs font-black transition cursor-pointer ${
                   activeTab === 'overview'
                     ? 'bg-indigo-600 text-white'
                     : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))]'
                 }`}
               >
-                <UserCheck className="w-4 h-4" aria-hidden />
+                <UserCheck className="w-3.5 h-3.5 sm:w-4 sm:h-4" aria-hidden />
                 <span>{rtl ? 'نظرة عامة' : 'Overview'}</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setActiveTab('attendance')}
-                className={`inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-black transition cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 rounded-xl text-xs font-black transition cursor-pointer ${
                   activeTab === 'attendance'
                     ? 'bg-indigo-600 text-white'
                     : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))]'
                 }`}
               >
-                <Clock className="w-4 h-4" aria-hidden />
+                <Clock className="w-3.5 h-3.5 sm:w-4 sm:h-4" aria-hidden />
                 <span>{rtl ? 'حضوري' : 'My Attendance'}</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setActiveTab('schedule')}
-                className={`inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-black transition cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 rounded-xl text-xs font-black transition cursor-pointer ${
                   activeTab === 'schedule'
                     ? 'bg-indigo-600 text-white'
                     : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))]'
                 }`}
               >
-                <CalendarDays className="w-4 h-4" aria-hidden />
+                <CalendarDays
+                  className="w-3.5 h-3.5 sm:w-4 sm:h-4"
+                  aria-hidden
+                />
                 <span>
                   {rtl ? 'جدول العمل (الإثنين - الأحد)' : 'Weekly Schedule'}
                 </span>
               </button>
-
-              <button
-                type="button"
-                onClick={() => setActiveTab('leaves')}
-                className={`inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-black transition cursor-pointer ${
-                  activeTab === 'leaves'
-                    ? 'bg-indigo-600 text-white'
-                    : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))]'
-                }`}
-              >
-                <Plane className="w-4 h-4" aria-hidden />
-                <span>{rtl ? 'الإجازات والعطل' : 'Leaves & Holidays'}</span>
-              </button>
             </div>
 
-            {/* 1. MY ATTENDANCE */}
+            {/* 1. MY ATTENDANCE WITH CALCULATED HOURS & MINUTES */}
             {(activeTab === 'overview' || activeTab === 'attendance') && (
-              <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-5 sm:p-6 space-y-4">
+              <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-4">
                 <h3 className="text-sm font-black flex items-center gap-2">
                   <Clock className="w-4 h-4 text-indigo-500" aria-hidden />
                   <span>{rtl ? 'سجل الحضور' : 'My Attendance'}</span>
@@ -2105,11 +2411,24 @@ export default function RestaurantStaffPortalPage() {
                   <div className="divide-y divide-[rgb(var(--line)/0.08)]">
                     {attendanceList.map((rec) => {
                       const st = ATTENDANCE_LABELS[rec.status];
-                      const bIn = rec.notes?.match(/BreakIn:(\d{2}:\d{2})/)?.[1];
-                      const bOut = rec.notes?.match(/BreakOut:(\d{2}:\d{2})/)?.[1];
+                      const bIn =
+                        rec.notes?.match(/BreakIn:(\d{2}:\d{2})/)?.[1] || null;
+                      const bOut =
+                        rec.notes?.match(/BreakOut:(\d{2}:\d{2})/)?.[1] || null;
+                      const workedMins = computeWorkedMinutes(
+                        rec.check_in,
+                        rec.check_out,
+                        bIn,
+                        bOut
+                      );
+                      const workedLabel = formatDurationHoursMinutes(
+                        workedMins,
+                        rtl
+                      );
                       const cleanNote = (rec.notes || '')
                         .replace(/BreakIn:\d{2}:\d{2}/g, '')
                         .replace(/BreakOut:\d{2}:\d{2}/g, '')
+                        .replace(/Worked:[^|]+/g, '')
                         .replace(/\|\s*\|/g, '|')
                         .trim()
                         .replace(/^\||\|$/g, '')
@@ -2120,7 +2439,7 @@ export default function RestaurantStaffPortalPage() {
                           key={rec.id}
                           className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
                         >
-                          <div className="flex items-center gap-2.5 flex-wrap">
+                          <div className="flex items-center gap-2 flex-wrap min-w-0">
                             <span className="text-xs font-black tabular-nums">
                               {rec.work_date}
                             </span>
@@ -2130,24 +2449,29 @@ export default function RestaurantStaffPortalPage() {
                               {rtl ? st.ar : st.en}
                             </span>
                             {rec.check_in && (
-                              <span className="text-xs text-[rgb(var(--muted))]">
+                              <span className="text-xs text-[rgb(var(--muted))] tabular-nums">
                                 {rtl ? 'دخول:' : 'In:'} {rec.check_in}
                               </span>
                             )}
                             {bIn && (
-                              <span className="text-xs text-amber-500">
+                              <span className="text-xs text-amber-500 tabular-nums">
                                 {rtl ? 'استراحة:' : 'Break:'} {bIn}
                                 {bOut ? ` - ${bOut}` : ''}
                               </span>
                             )}
                             {rec.check_out && (
-                              <span className="text-xs text-[rgb(var(--muted))]">
+                              <span className="text-xs text-[rgb(var(--muted))] tabular-nums">
                                 {rtl ? 'خروج:' : 'Out:'} {rec.check_out}
+                              </span>
+                            )}
+                            {workedLabel && (
+                              <span className="px-2.5 py-0.5 rounded-lg text-[11px] font-black bg-indigo-500/15 text-indigo-400 tabular-nums">
+                                {rtl ? 'المدة:' : 'Duration:'} {workedLabel}
                               </span>
                             )}
                           </div>
                           {cleanNote && (
-                            <span className="text-xs text-[rgb(var(--muted))]">
+                            <span className="text-[11px] text-[rgb(var(--muted))] break-words">
                               {cleanNote}
                             </span>
                           )}
@@ -2161,11 +2485,11 @@ export default function RestaurantStaffPortalPage() {
 
             {/* 2. WEEKLY SCHEDULE */}
             {(activeTab === 'overview' || activeTab === 'schedule') && (
-              <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-5 sm:p-6 space-y-4">
+              <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-4">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <h3 className="text-sm font-black flex items-center gap-2">
                     <CalendarDays
-                      className="w-4 h-4 text-indigo-500"
+                      className="w-4 h-4 text-indigo-500 shrink-0"
                       aria-hidden
                     />
                     <span>
@@ -2290,100 +2614,33 @@ export default function RestaurantStaffPortalPage() {
                 </div>
               </section>
             )}
-
-            {/* 3. LEAVES & HOLIDAYS */}
-            {(activeTab === 'overview' || activeTab === 'leaves') && (
-              <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-5 sm:p-6 space-y-4">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <h3 className="text-sm font-black flex items-center gap-2">
-                    <Plane className="w-4 h-4 text-amber-500" aria-hidden />
-                    <span>
-                      {rtl ? 'الإجازات والعطل' : 'Leaves & Holidays'}
-                    </span>
-                  </h3>
-
-                  <button
-                    type="button"
-                    onClick={() => setLeaveModalOpen(true)}
-                    className="inline-flex items-center justify-center gap-1.5 bg-indigo-600 hover:bg-indigo-500 text-white px-3.5 py-2 rounded-xl text-xs font-black transition cursor-pointer shrink-0"
-                  >
-                    <Plus className="w-4 h-4" aria-hidden />
-                    <span>
-                      {rtl ? 'طلب إجازة / عطلة' : 'Add Holiday / Vacation'}
-                    </span>
-                  </button>
-                </div>
-
-                {leavesHolidaysList.length === 0 ? (
-                  <p className="text-xs text-[rgb(var(--muted))] py-6 text-center">
-                    {rtl
-                      ? 'لا توجد إجازات أو عطل مسجلة لك حالياً.'
-                      : 'No leaves or holidays recorded yet.'}
-                  </p>
-                ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    {leavesHolidaysList.map((item) => {
-                      const lt =
-                        LEAVE_TYPE_LABELS[item.leave_type] ||
-                        LEAVE_TYPE_LABELS.vacation;
-                      const st =
-                        APPROVAL_STATUS_LABELS[item.approval_status] ||
-                        APPROVAL_STATUS_LABELS.pending;
-                      return (
-                        <div
-                          key={item.id}
-                          className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)] p-4 space-y-1.5"
-                        >
-                          <div className="flex items-center justify-between gap-2 flex-wrap">
-                            <span className="text-xs font-black tabular-nums">
-                              {item.date_from === item.date_to
-                                ? item.date_from
-                                : `${item.date_from} → ${item.date_to}`}
-                            </span>
-                            <div className="flex items-center gap-1.5">
-                              <span
-                                className={`px-2.5 py-0.5 rounded-lg text-[10px] font-bold ${lt.badgeCls}`}
-                              >
-                                {rtl ? lt.ar : lt.en}
-                              </span>
-                              <span
-                                className={`px-2.5 py-0.5 rounded-lg text-[10px] font-bold ${st.badgeCls}`}
-                              >
-                                {rtl ? st.ar : st.en}
-                              </span>
-                            </div>
-                          </div>
-                          {item.reason && (
-                            <p className="text-xs text-[rgb(var(--muted))]">
-                              {item.reason}
-                            </p>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </section>
-            )}
           </div>
         )}
       </main>
 
-      {/* MODAL: STAFF PROFILE (NAME, PASSWORD, PHONE) */}
+      {/* MODAL: STAFF PROFILE (LOCAL FACE ID CAMERA/FILE WITHOUT STORAGE BUCKET) */}
       {profileModalOpen && staffMember && (
         <div
           className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-center justify-center p-3 sm:p-4"
-          onClick={() => setProfileModalOpen(false)}
+          onClick={() => {
+            stopProfileCamera();
+            setProfileCamOpen(false);
+            setProfileModalOpen(false);
+          }}
         >
           <div
             role="dialog"
             aria-modal="true"
             onClick={(e) => e.stopPropagation()}
-            className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-3xl max-w-md w-full p-5 sm:p-7 relative shadow-2xl"
+            className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-3xl max-w-md w-full max-h-[90dvh] overflow-y-auto p-5 sm:p-7 relative shadow-2xl"
           >
             <button
               type="button"
-              onClick={() => setProfileModalOpen(false)}
+              onClick={() => {
+                stopProfileCamera();
+                setProfileCamOpen(false);
+                setProfileModalOpen(false);
+              }}
               aria-label="Close"
               className="absolute top-4 end-4 w-8 h-8 rounded-full bg-[rgb(var(--panel-2))] flex items-center justify-center cursor-pointer"
             >
@@ -2395,11 +2652,107 @@ export default function RestaurantStaffPortalPage() {
             </h3>
             <p className="text-xs text-[rgb(var(--muted))] mb-4">
               {rtl
-                ? 'يمكنك تغيير اسمك، كلمة المرور، ورقم الهاتف الخاصين بحسابك.'
-                : 'Update your name, password, and phone number.'}
+                ? 'يمكنك تحديث الاسم، الهاتف، كلمة السر، أو صورة Face ID وحذفها.'
+                : 'Update your name, phone, password, or edit/delete your Face ID photo.'}
             </p>
 
-            <form onSubmit={handleSaveProfile} className="space-y-3.5">
+            <form onSubmit={handleSaveProfile} className="space-y-4">
+              <div className="p-3.5 rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)] space-y-3">
+                <div className="flex items-center gap-3.5">
+                  {profileFaceDraft ? (
+                    <img
+                      src={profileFaceDraft}
+                      alt="Face ID"
+                      className="w-20 h-20 rounded-full object-cover border-2 border-indigo-500/60 shrink-0"
+                    />
+                  ) : (
+                    <div className="w-20 h-20 rounded-full bg-[rgb(var(--panel))] border border-dashed border-[rgb(var(--line)/0.2)] flex items-center justify-center shrink-0">
+                      <ScanFace
+                        className="w-7 h-7 text-[rgb(var(--muted))]"
+                        aria-hidden
+                      />
+                    </div>
+                  )}
+
+                  <div className="flex-1 min-w-0 space-y-2">
+                    <div className="text-xs font-black">
+                      {rtl ? 'صورة Face ID' : 'Face ID Photo'}
+                    </div>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={() => setProfileCamOpen((prev) => !prev)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-indigo-500/15 text-indigo-400 hover:bg-indigo-500/25 border border-indigo-500/30 text-[11px] font-bold transition cursor-pointer"
+                      >
+                        <Camera className="w-3.5 h-3.5" aria-hidden />
+                        <span>{rtl ? 'كاميرا' : 'Camera'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => profileFileInputRef.current?.click()}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[rgb(var(--panel))] hover:bg-indigo-500/10 border border-[rgb(var(--line)/0.14)] text-[11px] font-bold transition cursor-pointer"
+                      >
+                        <ImageIcon className="w-3.5 h-3.5" aria-hidden />
+                        <span>{rtl ? 'ملف' : 'Upload'}</span>
+                      </button>
+
+                      {profileFaceDraft && (
+                        <button
+                          type="button"
+                          onClick={() => setProfileFaceDraft(null)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-rose-500/10 text-rose-500 hover:bg-rose-500/20 border border-rose-500/25 text-[11px] font-bold transition cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" aria-hidden />
+                          <span>{rtl ? 'حذف' : 'Delete'}</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                <input
+                  ref={profileFileInputRef}
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    try {
+                      const dataUrl = await readFileAsPortraitDataUrl(file);
+                      setProfileFaceDraft(dataUrl);
+                    } catch {
+                      notify(
+                        'error',
+                        rtl ? 'تعذر قراءة الصورة.' : 'Failed to read image.'
+                      );
+                    }
+                    e.target.value = '';
+                  }}
+                />
+
+                {profileCamOpen && (
+                  <div className="space-y-2 pt-1">
+                    <div className="w-40 h-40 mx-auto rounded-full overflow-hidden bg-black border-2 border-indigo-500/50">
+                      <video
+                        ref={profileVideoRef}
+                        playsInline
+                        muted
+                        className="w-full h-full object-cover"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleCaptureProfileFace}
+                      className="w-full py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black cursor-pointer"
+                    >
+                      {rtl ? 'التقاط الصورة الآن' : 'Capture Photo Now'}
+                    </button>
+                  </div>
+                )}
+              </div>
+
               <div>
                 <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
                   {rtl ? 'الاسم الكامل' : 'Full Name'}
@@ -2429,15 +2782,60 @@ export default function RestaurantStaffPortalPage() {
                 <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
                   {rtl ? 'كلمة المرور' : 'Password'}
                 </label>
-                <input
-                  type="text"
-                  value={profilePassword}
-                  onChange={(e) => setProfilePassword(e.target.value)}
-                  placeholder={
-                    rtl ? 'أدخل كلمة المرور الجديدة' : 'Enter new password'
-                  }
-                  className={inputCls}
-                />
+                <div className="relative">
+                  <input
+                    type={showProfilePassword ? 'text' : 'password'}
+                    value={profilePassword}
+                    onChange={(e) => setProfilePassword(e.target.value)}
+                    placeholder={
+                      rtl ? 'أدخل كلمة المرور الجديدة' : 'Enter new password'
+                    }
+                    className={`${inputCls} pe-10`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowProfilePassword((prev) => !prev)}
+                    aria-label="Toggle password visibility"
+                    className="absolute end-3 top-1/2 -translate-y-1/2 text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] cursor-pointer"
+                  >
+                    {showProfilePassword ? (
+                      <EyeOff className="w-4 h-4" aria-hidden />
+                    ) : (
+                      <Eye className="w-4 h-4" aria-hidden />
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                  {rtl ? 'إعادة كلمة المرور' : 'Repeat Password'}
+                </label>
+                <div className="relative">
+                  <input
+                    type={showProfileRepeatPassword ? 'text' : 'password'}
+                    value={profileRepeatPassword}
+                    onChange={(e) => setProfileRepeatPassword(e.target.value)}
+                    placeholder={
+                      rtl ? 'أعد إدخال كلمة المرور' : 'Repeat your password'
+                    }
+                    className={`${inputCls} pe-10`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setShowProfileRepeatPassword((prev) => !prev)
+                    }
+                    aria-label="Toggle repeat password visibility"
+                    className="absolute end-3 top-1/2 -translate-y-1/2 text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] cursor-pointer"
+                  >
+                    {showProfileRepeatPassword ? (
+                      <EyeOff className="w-4 h-4" aria-hidden />
+                    ) : (
+                      <Eye className="w-4 h-4" aria-hidden />
+                    )}
+                  </button>
+                </div>
               </div>
 
               <button
@@ -2455,7 +2853,7 @@ export default function RestaurantStaffPortalPage() {
         </div>
       )}
 
-      {/* MODAL: FACE VERIFICATION FOR CHECK IN / CHECK OUT */}
+      {/* MODAL: 9:16 FACE VERIFICATION FOR CHECK IN / CHECK OUT */}
       {faceModalOpen && (
         <div
           className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md flex items-center justify-center p-3 sm:p-4"
@@ -2465,20 +2863,23 @@ export default function RestaurantStaffPortalPage() {
             role="dialog"
             aria-modal="true"
             onClick={(e) => e.stopPropagation()}
-            className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-3xl max-w-md w-full p-5 sm:p-6 relative shadow-2xl space-y-4"
+            className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-3xl max-w-sm w-full max-h-[92dvh] overflow-y-auto p-4 sm:p-6 relative shadow-2xl space-y-3.5"
           >
             <button
               type="button"
               onClick={() => setFaceModalOpen(false)}
               aria-label="Close"
-              className="absolute top-4 end-4 w-8 h-8 rounded-full bg-[rgb(var(--panel-2))] flex items-center justify-center cursor-pointer"
+              className="absolute top-3.5 end-3.5 z-10 w-8 h-8 rounded-full bg-[rgb(var(--panel-2))] flex items-center justify-center cursor-pointer"
             >
               <X className="w-4 h-4" aria-hidden />
             </button>
 
-            <div className="flex items-center gap-2">
-              <ScanFace className="w-5 h-5 text-indigo-500" aria-hidden />
-              <h3 className="text-base font-black">
+            <div className="flex items-center gap-2 pe-8">
+              <ScanFace
+                className="w-5 h-5 text-indigo-500 shrink-0"
+                aria-hidden
+              />
+              <h3 className="text-sm sm:text-base font-black truncate">
                 {facePhotoUrl
                   ? rtl
                     ? 'التحقق ببصمة الوجه'
@@ -2489,14 +2890,14 @@ export default function RestaurantStaffPortalPage() {
               </h3>
             </div>
 
-            <p className="text-xs text-[rgb(var(--muted))] leading-[1.6]">
+            <p className="text-[11px] text-[rgb(var(--muted))] leading-relaxed">
               {facePhotoUrl
                 ? rtl
                   ? 'التقط صورة لوجهك الآن لمقارنتها بالصورة المحفوظة قبل إتمام تسجيل الحضور/الانصراف.'
-                  : 'Capture a live face photo to verify against your saved reference image.'
+                  : 'Capture a live 9:16 face photo to verify against your saved reference image.'
                 : rtl
-                ? 'هذه أول مرة تسجل فيها؛ التقط صورة لوجهك (أو ارفعها) ليتم حفظها والتحقق منها لاحقاً.'
-                : 'First time setup: capture or upload your face photo to save it for future verification.'}
+                ? 'هذه أول مرة تسجل فيها؛ التقط صورة لوجهك (9:16) ليتم حفظها والتحقق منها لاحقاً.'
+                : 'First time setup: capture your 9:16 face photo to save it for future verification.'}
             </p>
 
             {facePhotoUrl && (
@@ -2504,20 +2905,20 @@ export default function RestaurantStaffPortalPage() {
                 <img
                   src={facePhotoUrl}
                   alt="Saved reference face"
-                  className="w-12 h-12 rounded-xl object-cover shrink-0"
+                  className="w-16 h-16 rounded-full object-cover border-2 border-indigo-500/60 shrink-0"
                 />
-                <div className="text-xs">
-                  <div className="font-black">
+                <div className="text-xs min-w-0">
+                  <div className="font-black truncate">
                     {rtl ? 'الصورة المرجعية المحفوظة' : 'Saved Reference Face'}
                   </div>
-                  <div className="text-[11px] text-[rgb(var(--muted))]">
+                  <div className="text-[11px] text-[rgb(var(--muted))] truncate">
                     {staffMember?.full_name}
                   </div>
                 </div>
               </div>
             )}
 
-            <div className="rounded-2xl overflow-hidden bg-black aspect-video relative border border-[rgb(var(--line)/0.12)] flex items-center justify-center">
+            <div className="w-48 sm:w-56 mx-auto aspect-[9/16] max-h-[52dvh] rounded-2xl overflow-hidden bg-black relative border border-[rgb(var(--line)/0.14)] flex items-center justify-center">
               {capturedSnapUrl ? (
                 <img
                   src={capturedSnapUrl}
@@ -2525,7 +2926,7 @@ export default function RestaurantStaffPortalPage() {
                   className="w-full h-full object-cover"
                 />
               ) : cameraError ? (
-                <p className="text-xs text-rose-400 p-4 text-center">
+                <p className="text-xs text-rose-400 p-3 text-center">
                   {cameraError}
                 </p>
               ) : (
@@ -2539,11 +2940,41 @@ export default function RestaurantStaffPortalPage() {
             </div>
 
             {!facePhotoUrl && (
-              <MenuImageUploader
-                value={capturedSnapUrl}
-                onChange={(url) => setCapturedSnapUrl(url)}
-                label={rtl ? 'أو ارفع صورة الوجه' : 'Or upload face photo'}
-              />
+              <div>
+                <input
+                  ref={enrollFileInputRef}
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    try {
+                      const dataUrl = await readFileAsPortraitDataUrl(file);
+                      setCapturedSnapUrl(dataUrl);
+                    } catch {
+                      notify(
+                        'error',
+                        rtl ? 'تعذر قراءة الصورة.' : 'Failed to read image.'
+                      );
+                    }
+                    e.target.value = '';
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => enrollFileInputRef.current?.click()}
+                  className="w-full py-2 px-3 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <ImageIcon
+                    className="w-4 h-4 text-indigo-500 shrink-0"
+                    aria-hidden
+                  />
+                  <span>
+                    {rtl ? 'أو اختر صورة من الجهاز' : 'Or choose photo from device'}
+                  </span>
+                </button>
+              </div>
             )}
 
             <div className="flex items-center gap-2 pt-1">
@@ -2552,8 +2983,11 @@ export default function RestaurantStaffPortalPage() {
                 onClick={handleCaptureCameraPhoto}
                 className="flex-1 py-2.5 px-3 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer"
               >
-                <Camera className="w-4 h-4 text-indigo-500" aria-hidden />
-                <span>
+                <Camera
+                  className="w-4 h-4 text-indigo-500 shrink-0"
+                  aria-hidden
+                />
+                <span className="truncate">
                   {capturedSnapUrl
                     ? rtl
                       ? 'إعادة الالتقاط'
@@ -2573,7 +3007,7 @@ export default function RestaurantStaffPortalPage() {
                 {actionBusy && (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden />
                 )}
-                <span>
+                <span className="truncate">
                   {facePhotoUrl
                     ? rtl
                       ? 'تحقق وأكمل'
@@ -2584,121 +3018,6 @@ export default function RestaurantStaffPortalPage() {
                 </span>
               </button>
             </div>
-          </div>
-        </div>
-      )}
-
-      {/* MODAL: ADD HOLIDAY / VACATION REQUEST */}
-      {leaveModalOpen && (
-        <div
-          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-center justify-center p-3 sm:p-4"
-          onClick={() => setLeaveModalOpen(false)}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            onClick={(e) => e.stopPropagation()}
-            className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-3xl max-w-md w-full p-5 sm:p-7 relative shadow-2xl"
-          >
-            <button
-              type="button"
-              onClick={() => setLeaveModalOpen(false)}
-              aria-label="Close"
-              className="absolute top-4 end-4 w-8 h-8 rounded-full bg-[rgb(var(--panel-2))] flex items-center justify-center cursor-pointer"
-            >
-              <X className="w-4 h-4" aria-hidden />
-            </button>
-
-            <h3 className="text-lg font-black mb-1">
-              {rtl ? 'طلب إجازة أو عطلة' : 'Add Holiday / Vacation'}
-            </h3>
-            <p className="text-xs text-[rgb(var(--muted))] mb-4">
-              {rtl
-                ? 'اختر النوع والفترة الزمنية (من ... إلى) والسبب بانتظار تأكيد صاحب المطعم.'
-                : 'Select type, date range (from ... to), and reason pending owner approval.'}
-            </p>
-
-            <form onSubmit={handleSubmitLeaveRequest} className="space-y-3.5">
-              <div>
-                <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                  {rtl ? 'النوع' : 'Type'}
-                </label>
-                <select
-                  value={leaveType}
-                  onChange={(e) => setLeaveType(e.target.value as LeaveType)}
-                  className={inputCls}
-                >
-                  <option value="vacation">
-                    {rtl ? 'إجازة (Vacation)' : 'Vacation'}
-                  </option>
-                  <option value="holiday">
-                    {rtl ? 'عطلة (Holiday)' : 'Holiday'}
-                  </option>
-                </select>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                    {rtl ? 'من تاريخ (From)' : 'Date From'}
-                  </label>
-                  <input
-                    type="date"
-                    required
-                    value={dateFrom}
-                    onChange={(e) => {
-                      const nextFrom = e.target.value;
-                      setDateFrom(nextFrom);
-                      if (dateTo < nextFrom) setDateTo(nextFrom);
-                    }}
-                    className={inputCls}
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                    {rtl ? 'إلى تاريخ (To)' : 'Date To'}
-                  </label>
-                  <input
-                    type="date"
-                    required
-                    min={dateFrom}
-                    value={dateTo}
-                    onChange={(e) => setDateTo(e.target.value)}
-                    className={inputCls}
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                  {rtl ? 'السبب (Reason)' : 'Reason'}
-                </label>
-                <input
-                  value={leaveReason}
-                  onChange={(e) => setLeaveReason(e.target.value)}
-                  placeholder={
-                    rtl
-                      ? 'مثال: إجازة شخصية أو عطلة رسمية'
-                      : 'e.g. Personal vacation or holiday'
-                  }
-                  className={inputCls}
-                />
-              </div>
-
-              <button
-                type="submit"
-                disabled={actionBusy}
-                className="w-full bg-gradient-to-r from-indigo-600 to-violet-600 text-white py-3 rounded-xl text-sm font-black cursor-pointer flex items-center justify-center gap-2 disabled:opacity-60"
-              >
-                {actionBusy && (
-                  <Loader2 className="w-4 h-4 animate-spin" aria-hidden />
-                )}
-                <span>
-                  {rtl ? 'إرسال الطلب للتأكيد' : 'Submit Request'}
-                </span>
-              </button>
-            </form>
           </div>
         </div>
       )}
