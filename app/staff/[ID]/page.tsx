@@ -37,6 +37,7 @@ import {
   Image as ImageIcon,
 } from 'lucide-react';
 import {
+  extractCoordsFromMapsUrl,
   resolveGoogleMapsCoords,
   haversineDistanceMeters,
   type LatLng,
@@ -444,6 +445,7 @@ export default function RestaurantStaffPortalPage() {
   );
   const [workingHours, setWorkingHours] = useState<WorkingHoursMap>({});
   const [restaurantCoords, setRestaurantCoords] = useState<LatLng | null>(null);
+  const [resolvingCoords, setResolvingCoords] = useState<boolean>(false);
 
   const [userCoords, setUserCoords] = useState<GeoCoords | null>(null);
   const [gpsStatus, setGpsStatus] = useState<
@@ -607,8 +609,21 @@ export default function RestaurantStaffPortalPage() {
         setWorkingHours(data.working_hours as WorkingHoursMap);
       }
 
-      const resolvedCoords = await resolveGoogleMapsCoords(mapsUrl);
-      setRestaurantCoords(resolvedCoords);
+      if (mapsUrl) {
+        const immediateCoords = extractCoordsFromMapsUrl(mapsUrl);
+        if (immediateCoords) {
+          setRestaurantCoords(immediateCoords);
+          setResolvingCoords(false);
+        } else {
+          setResolvingCoords(true);
+          const resolvedCoords = await resolveGoogleMapsCoords(mapsUrl);
+          setRestaurantCoords(resolvedCoords);
+          setResolvingCoords(false);
+        }
+      } else {
+        setRestaurantCoords(null);
+        setResolvingCoords(false);
+      }
     }
   }, [resolvedRestaurantId]);
 
@@ -993,9 +1008,12 @@ export default function RestaurantStaffPortalPage() {
 
     setActionBusy(true);
     try {
-      let activeCoords = restaurantCoords;
+      let activeCoords =
+        restaurantCoords || extractCoordsFromMapsUrl(googleMapsUrl);
       if (!activeCoords && googleMapsUrl) {
         activeCoords = await resolveGoogleMapsCoords(googleMapsUrl);
+      }
+      if (activeCoords) {
         setRestaurantCoords(activeCoords);
       }
 
@@ -1748,11 +1766,17 @@ export default function RestaurantStaffPortalPage() {
                           ? 'بانتظار تحديد موقعك الحالي عبر GPS...'
                           : 'Waiting for your current GPS location...')
                       )
-                    ) : (
+                    ) : resolvingCoords ? (
                       <span className="text-amber-500 font-bold">
                         {rtl
                           ? 'جاري استخراج إحداثيات المطعم من رابط Google Maps...'
                           : 'Resolving restaurant coordinates from Google Maps URL...'}
+                      </span>
+                    ) : (
+                      <span className="text-rose-500 font-bold">
+                        {rtl
+                          ? 'تعذر استخراج الإحداثيات من رابط Google Maps. تأكد من حفظ الرابط في الإعدادات.'
+                          : 'Could not extract coordinates from Google Maps link. Save it in settings.'}
                       </span>
                     )}
                   </p>

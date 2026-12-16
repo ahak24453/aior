@@ -1,27 +1,37 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { extractCoordsFromGoogleMapsUrl } from '@/lib/googleMaps';
+import {
+  extractCoordsFromMapsUrl,
+  isAllowedGoogleMapsUrl,
+  isValidLatLng,
+} from '@/lib/googleMaps';
 
-const ALLOWED_HOSTS = new Set([
-  'maps.google.com',
-  'www.google.com',
-  'google.com',
-  'maps.app.goo.gl',
-  'goo.gl',
-]);
+export function buildCanonicalMapsUrl(lat: number, lng: number): string {
+  return `https://www.google.com/maps?q=${lat.toFixed(6)},${lng.toFixed(6)}`;
+}
 
-function isAllowedMapsUrl(input: string): boolean {
-  try {
-    const parsed = new URL(input);
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-      return false;
+function extractCoordsFromHtml(html: string) {
+  if (!html) return null;
+
+  // Patterns commonly found in Google Maps redirect/place HTML pages
+  const patterns: RegExp[] = [
+    /@(-?\d{1,2}\.\d+),\s*(-?\d{1,3}\.\d+)/,
+    /!3d(-?\d{1,2}\.\d+)!4d(-?\d{1,3}\.\d+)/,
+    /\[null,null,(-?\d{1,2}\.\d+),\s*(-?\d{1,3}\.\d+)\]/,
+    /"lat"\s*:\s*(-?\d{1,2}\.\d+)\s*,\s*"lng"\s*:\s*(-?\d{1,3}\.\d+)/,
+  ];
+
+  for (const re of patterns) {
+    const match = html.match(re);
+    if (match) {
+      const lat = Number(match[1]);
+      const lng = Number(match[2]);
+      if (isValidLatLng(lat, lng)) {
+        return { lat, lng };
+      }
     }
-    return (
-      ALLOWED_HOSTS.has(parsed.hostname.toLowerCase()) ||
-      parsed.hostname.toLowerCase().endsWith('.google.com')
-    );
-  } catch {
-    return false;
   }
+
+  return null;
 }
 
 export async function POST(req: NextRequest) {
@@ -29,41 +39,76 @@ export async function POST(req: NextRequest) {
     const body = (await req.json()) as { url?: unknown };
     const rawUrl = typeof body?.url === 'string' ? body.url.trim() : '';
 
-    if (!rawUrl || !isAllowedMapsUrl(rawUrl)) {
+    if (!rawUrl || !isAllowedGoogleMapsUrl(rawUrl)) {
       return NextResponse.json(
         { error: 'Invalid or unsupported Google Maps URL' },
         { status: 400 }
       );
     }
 
-    const directCoords = extractCoordsFromGoogleMapsUrl(rawUrl);
+    const directCoords = extractCoordsFromMapsUrl(rawUrl);
     if (directCoords) {
       return NextResponse.json({
-        ...directCoords,
+        lat: directCoords.lat,
+        lng: directCoords.lng,
         resolvedUrl: rawUrl,
+        canonicalUrl: buildCanonicalMapsUrl(directCoords.lat, directCoords.lng),
       });
     }
 
-    const response = await fetch(rawUrl, {
-      method: 'GET',
-      redirect: 'follow',
-      headers: {
-        'User-Agent': 'Mozilla/5.0',
-      },
-    });
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
 
-    const finalUrl = response.url || rawUrl;
-    const coords = extractCoordsFromGoogleMapsUrl(finalUrl);
+    try {
+      const response = await fetch(rawUrl, {
+        method: 'GET',
+        redirect: 'follow',
+        signal: controller.signal,
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1',
+          Accept: 'text/html,application/xhtml+xml,*/*',
+        },
+      });
 
-    return NextResponse.json({
-      lat: coords?.lat ?? null,
-      lng: coords?.lng ?? null,
-      resolvedUrl: finalUrl,
-    });
+      const finalUrl = response.url || rawUrl;
+      let coords = extractCoordsFromMapsUrl(finalUrl);
+
+      if (!coords) {
+        const html = await response.text().catch(() => '');
+        coords = extractCoordsFromHtml(html);
+      }
+
+      if (!coords) {
+        return NextResponse.json(
+          {
+            lat: null,
+            lng: null,
+            resolvedUrl: finalUrl,
+            canonicalUrl: null,
+          },
+          { status: 200 }
+        );
+      }
+
+      return NextResponse.json({
+        lat: coords.lat,
+        lng: coords.lng,
+        resolvedUrl: finalUrl,
+        canonicalUrl: buildCanonicalMapsUrl(coords.lat, coords.lng),
+      });
+    } finally {
+      clearTimeout(timer);
+    }
   } catch {
     return NextResponse.json(
-      { error: 'Failed to resolve Google Maps URL' },
-      { status: 500 }
+      {
+        lat: null,
+        lng: null,
+        canonicalUrl: null,
+        error: 'Timed out resolving Google Maps URL',
+      },
+      { status: 200 }
     );
   }
 }

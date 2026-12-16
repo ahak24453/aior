@@ -31,6 +31,7 @@ import MenuImageUploader from '@/components/MenuImageUploader';
 import {
   extractCoordsFromMapsUrl,
   isAllowedGoogleMapsUrl,
+  normalizeGoogleMapsUrlToCoordsLink,
   type ParsedCoords,
 } from '@/lib/googleMaps';
 
@@ -346,42 +347,35 @@ export default function RestaurantSettingsPage() {
     }, 5000);
   }, []);
 
-  const resolveMapsLink = useCallback(async (raw: string): Promise<string | null> => {
-    const trimmed = raw.trim();
-    if (!trimmed) {
-      setCoords(null);
-      return null;
-    }
-
-    if (!isAllowedGoogleMapsUrl(trimmed)) {
-      throw new Error('Please enter a valid Google Maps link.');
-    }
-
-    setResolvingMaps(true);
-    try {
-      const res = await fetch('/api/resolve-maps', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url: trimmed }),
-      });
-
-      if (res.ok) {
-        const payload = (await res.json()) as {
-          resolvedUrl?: string;
-          coords?: ParsedCoords | null;
-        };
-        const nextUrl = payload.resolvedUrl?.trim() || trimmed;
-        setGoogleMapsUrl(nextUrl);
-        setCoords(payload.coords ?? extractCoordsFromMapsUrl(nextUrl));
-        return nextUrl;
+  const resolveMapsLink = useCallback(
+    async (raw: string): Promise<string | null> => {
+      const trimmed = raw.trim();
+      if (!trimmed) {
+        setCoords(null);
+        return null;
       }
 
-      setCoords(extractCoordsFromMapsUrl(trimmed));
-      return trimmed;
-    } finally {
-      setResolvingMaps(false);
-    }
-  }, []);
+      if (!isAllowedGoogleMapsUrl(trimmed)) {
+        throw new Error(
+          rtl
+            ? 'يرجى إدخال رابط Google Maps صحيح.'
+            : 'Please enter a valid Google Maps link.'
+        );
+      }
+
+      setResolvingMaps(true);
+      try {
+        const normalized = await normalizeGoogleMapsUrlToCoordsLink(trimmed);
+        const nextUrl = normalized.url || trimmed;
+        setGoogleMapsUrl(nextUrl);
+        setCoords(normalized.coords ?? extractCoordsFromMapsUrl(nextUrl));
+        return nextUrl;
+      } finally {
+        setResolvingMaps(false);
+      }
+    },
+    [rtl]
+  );
 
   const loadSettings = useCallback(async () => {
     if (!resolvedRestaurantId) return;
@@ -533,7 +527,9 @@ export default function RestaurantSettingsPage() {
 
       notify(
         'success',
-        rtl ? 'تم حفظ إعدادات المطعم بنجاح.' : 'Restaurant settings saved.'
+        rtl
+          ? 'تم حفظ إعدادات المطعم وتحويل رابط الموقع تلقائياً بنجاح.'
+          : 'Restaurant settings saved and Google Maps link converted.'
       );
       await loadSettings();
     } catch (err) {
@@ -815,8 +811,8 @@ export default function RestaurantSettingsPage() {
                 <p className="text-[11px] font-mono text-[rgb(var(--muted))]">
                   {resolvingMaps
                     ? rtl
-                      ? 'جاري تحليل الرابط...'
-                      : 'Resolving link...'
+                      ? 'جاري تحليل الرابط وتحويله...'
+                      : 'Resolving and converting link...'
                     : coords
                     ? `GPS: ${coords.lat.toFixed(6)}, ${coords.lng.toFixed(6)}`
                     : null}

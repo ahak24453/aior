@@ -44,6 +44,10 @@ export function isAllowedGoogleMapsUrl(
   }
 }
 
+export function buildCanonicalMapsUrl(lat: number, lng: number): string {
+  return `https://www.google.com/maps?q=${lat.toFixed(6)},${lng.toFixed(6)}`;
+}
+
 export function extractCoordsFromMapsUrl(
   rawUrl: string | null | undefined
 ): ParsedCoords | null {
@@ -90,11 +94,15 @@ export async function resolveGoogleMapsCoords(
   if (direct) return direct;
   if (!rawUrl || !rawUrl.trim()) return null;
 
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 4500);
+
   try {
     const res = await fetch('/api/resolve-maps', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ url: rawUrl.trim() }),
+      signal: controller.signal,
     });
     if (!res.ok) return null;
     const data = (await res.json()) as {
@@ -110,6 +118,80 @@ export async function resolveGoogleMapsCoords(
     return extractCoordsFromMapsUrl(data.resolvedUrl);
   } catch {
     return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function normalizeGoogleMapsUrlToCoordsLink(
+  rawUrl: string | null | undefined
+): Promise<{
+  url: string;
+  coords: ParsedCoords | null;
+  converted: boolean;
+}> {
+  const trimmed = typeof rawUrl === 'string' ? rawUrl.trim() : '';
+  if (!trimmed) {
+    return { url: '', coords: null, converted: false };
+  }
+
+  const direct = extractCoordsFromMapsUrl(trimmed);
+  if (direct) {
+    return {
+      url: buildCanonicalMapsUrl(direct.lat, direct.lng),
+      coords: direct,
+      converted: true,
+    };
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+
+  try {
+    const res = await fetch('/api/resolve-maps', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url: trimmed }),
+      signal: controller.signal,
+    });
+
+    if (!res.ok) {
+      return { url: trimmed, coords: null, converted: false };
+    }
+
+    const data = (await res.json()) as {
+      lat?: number | null;
+      lng?: number | null;
+      canonicalUrl?: string | null;
+      resolvedUrl?: string | null;
+    };
+
+    if (
+      typeof data.lat === 'number' &&
+      typeof data.lng === 'number' &&
+      isValidLatLng(data.lat, data.lng)
+    ) {
+      return {
+        url: data.canonicalUrl || buildCanonicalMapsUrl(data.lat, data.lng),
+        coords: { lat: data.lat, lng: data.lng },
+        converted: true,
+      };
+    }
+
+    const fallbackCoords = extractCoordsFromMapsUrl(data.resolvedUrl);
+    if (fallbackCoords) {
+      return {
+        url: buildCanonicalMapsUrl(fallbackCoords.lat, fallbackCoords.lng),
+        coords: fallbackCoords,
+        converted: true,
+      };
+    }
+
+    return { url: trimmed, coords: null, converted: false };
+  } catch {
+    return { url: trimmed, coords: null, converted: false };
+  } finally {
+    clearTimeout(timer);
   }
 }
 
