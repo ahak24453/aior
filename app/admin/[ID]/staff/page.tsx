@@ -36,10 +36,13 @@ import {
   Check,
   BellRing,
   ArrowRightCircle,
+  Image as ImageIcon,
+  ShieldCheck,
+  Sparkles,
 } from 'lucide-react';
 
 /* ============================================================
-   TYPES & CONSTANTS
+   TYPES & CONSTANTS (MATCHING public.restaurant_staff)
    ============================================================ */
 type LangCode = 'ar' | 'en' | 'es' | 'fr' | 'ru';
 type StaffRole = 'chef' | 'waiter' | 'cashier';
@@ -122,6 +125,10 @@ const SUPPORTED_LANGS: LangCode[] = ['ar', 'en', 'es', 'fr', 'ru'];
 
 function isLangCode(val: unknown): val is LangCode {
   return typeof val === 'string' && SUPPORTED_LANGS.includes(val as LangCode);
+}
+
+function isStaffRole(val: unknown): val is StaffRole {
+  return val === 'chef' || val === 'waiter' || val === 'cashier';
 }
 
 const ROLE_LABELS: Record<StaffRole, { ar: string; en: string }> = {
@@ -294,6 +301,23 @@ function generateCredentials(fullName: string, role: StaffRole) {
   return { username, password_plain: pass };
 }
 
+function formatDbError(
+  err: unknown,
+  rtl: boolean
+): string {
+  const e = err as { code?: string; message?: string; details?: string };
+  if (
+    e?.code === '23505' ||
+    e?.message?.includes('restaurant_staff_username_key') ||
+    e?.message?.toLowerCase().includes('duplicate key')
+  ) {
+    return rtl
+      ? 'اسم المستخدم (username) مستعمل مسبقاً. غيّره أو اضغط على توليد تلقائي.'
+      : 'This username is already taken. Change it or click Auto-generate.';
+  }
+  return e?.message || (rtl ? 'حدث خطأ أثناء الحفظ.' : 'Failed to save.');
+}
+
 /* ============================================================
    SHARED SINGLETON SUPABASE CLIENT
    ============================================================ */
@@ -349,6 +373,11 @@ export default function StaffManagementPage() {
     [resolvedRestaurantId]
   );
 
+  const customerMenuPath = useMemo(
+    () => `/client/${encodeURIComponent(resolvedRestaurantId)}/menu`,
+    [resolvedRestaurantId]
+  );
+
   const [accountLang, setAccountLang] = useState<LangCode>('en');
   const [theme, setTheme] = useState<'light' | 'dark'>('dark');
   const [activeTab, setActiveTab] = useState<
@@ -357,6 +386,9 @@ export default function StaffManagementPage() {
 
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [restaurantName, setRestaurantName] = useState<string>('');
+  const [restaurantLogoUrl, setRestaurantLogoUrl] = useState<string | null>(
+    null
+  );
   const [staffList, setStaffList] = useState<StaffMember[]>([]);
   const [attendanceList, setAttendanceList] = useState<StaffAttendance[]>([]);
   const [twoWeekSchedules, setTwoWeekSchedules] = useState<
@@ -477,59 +509,97 @@ export default function StaffManagementPage() {
       } = await supabase.auth.getUser();
       setCurrentUserId(user?.id ?? null);
 
-      let resolvedLang: LangCode = isLangCode(
-        user?.user_metadata?.preferred_language
-      )
-        ? user.user_metadata.preferred_language
-        : 'en';
+      const restoPromise = supabase
+        .from('restaurants')
+        .select('name, logo_url')
+        .eq('id', resolvedRestaurantId)
+        .maybeSingle();
 
-      if (user?.id) {
-        const { data: profile } = await supabase
-          .from('profiles')
-          .select('preferred_language')
-          .eq('id', user.id)
-          .maybeSingle();
+      const profilePromise = user?.id
+        ? supabase
+            .from('profiles')
+            .select('preferred_language')
+            .eq('id', user.id)
+            .maybeSingle()
+        : Promise.resolve({ data: null, error: null });
 
-        if (isLangCode(profile?.preferred_language)) {
-          resolvedLang = profile.preferred_language;
+      const [
+        restoRes,
+        profileRes,
+        staffRes,
+        attRes,
+        schedRes,
+        leavesRes,
+      ] = await Promise.all([
+        restoPromise,
+        profilePromise,
+        supabase
+          .from('restaurant_staff')
+          .select(
+            'id, restaurant_id, full_name, role, phone, username, password_plain, is_active, created_at'
+          )
+          .eq('restaurant_id', resolvedRestaurantId)
+          .order('created_at', { ascending: true }),
+        supabase
+          .from('staff_attendance')
+          .select('*')
+          .eq('restaurant_id', resolvedRestaurantId)
+          .order('work_date', { ascending: false }),
+        supabase
+          .from('staff_two_week_schedules')
+          .select('*')
+          .eq('restaurant_id', resolvedRestaurantId)
+          .order('week_number', { ascending: true }),
+        supabase
+          .from('staff_leaves_holidays')
+          .select('*')
+          .eq('restaurant_id', resolvedRestaurantId)
+          .order('date_from', { ascending: false }),
+      ]);
+
+      let resolvedLang: LangCode = 'en';
+      if (isLangCode(profileRes?.data?.preferred_language)) {
+        resolvedLang = profileRes.data.preferred_language;
+      } else if (isLangCode(user?.user_metadata?.preferred_language)) {
+        resolvedLang = user.user_metadata.preferred_language;
+      } else {
+        try {
+          const savedLang = localStorage.getItem('preferred_language');
+          if (isLangCode(savedLang)) resolvedLang = savedLang;
+        } catch {
+          // ignore
         }
       }
       setAccountLang(resolvedLang);
 
-      const [restoRes, staffRes, attRes, schedRes, leavesRes] =
-        await Promise.all([
-          supabase
-            .from('restaurants')
-            .select('name')
-            .eq('id', resolvedRestaurantId)
-            .maybeSingle(),
-          supabase
-            .from('restaurant_staff')
-            .select('*')
-            .eq('restaurant_id', resolvedRestaurantId)
-            .order('created_at', { ascending: true }),
-          supabase
-            .from('staff_attendance')
-            .select('*')
-            .eq('restaurant_id', resolvedRestaurantId)
-            .order('work_date', { ascending: false }),
-          supabase
-            .from('staff_two_week_schedules')
-            .select('*')
-            .eq('restaurant_id', resolvedRestaurantId)
-            .order('week_number', { ascending: true }),
-          supabase
-            .from('staff_leaves_holidays')
-            .select('*')
-            .eq('restaurant_id', resolvedRestaurantId)
-            .order('date_from', { ascending: false }),
-        ]);
-
       if (restoRes.error) throw restoRes.error;
-      if (restoRes.data?.name) setRestaurantName(restoRes.data.name);
+      if (restoRes.data) {
+        setRestaurantName(
+          typeof restoRes.data.name === 'string' ? restoRes.data.name : ''
+        );
+        setRestaurantLogoUrl(
+          typeof restoRes.data.logo_url === 'string' && restoRes.data.logo_url
+            ? restoRes.data.logo_url
+            : null
+        );
+      }
 
       if (staffRes.error) throw staffRes.error;
-      setStaffList((staffRes.data ?? []) as StaffMember[]);
+      const normalizedStaff: StaffMember[] = (staffRes.data ?? []).map(
+        (row) => ({
+          id: String(row.id),
+          restaurant_id: String(row.restaurant_id),
+          full_name: String(row.full_name ?? ''),
+          role: isStaffRole(row.role) ? row.role : 'chef',
+          phone: typeof row.phone === 'string' ? row.phone : null,
+          username: String(row.username ?? ''),
+          password_plain: String(row.password_plain ?? ''),
+          is_active: Boolean(row.is_active),
+          created_at:
+            typeof row.created_at === 'string' ? row.created_at : undefined,
+        })
+      );
+      setStaffList(normalizedStaff);
 
       if (!attRes.error) {
         setAttendanceList((attRes.data ?? []) as StaffAttendance[]);
@@ -682,27 +752,25 @@ export default function StaffManagementPage() {
     }
   };
 
-  const handleCopyPortalLink = () => {
+  const handleCopyMenuLink = () => {
     if (!resolvedRestaurantId) return;
     const fullUrl =
       typeof window !== 'undefined'
-        ? `${window.location.origin}${staffPortalPath}`
-        : staffPortalPath;
+        ? `${window.location.origin}${customerMenuPath}`
+        : customerMenuPath;
     copyText(
       fullUrl,
-      rtl
-        ? 'تم نسخ رابط دخول الفريق الخاص بالمطعم.'
-        : 'Staff portal link copied.'
+      rtl ? 'تم نسخ رابط المنيو.' : 'Menu link copied to clipboard.'
     );
   };
 
-  const handleOpenPortal = () => {
+  const handleOpenTeamPortal = () => {
     if (!resolvedRestaurantId) return;
     window.open(staffPortalPath, '_blank', 'noopener,noreferrer');
   };
 
   /* ============================================================
-     STAFF CRUD (restaurant_staff)
+     STAFF CRUD (public.restaurant_staff)
      ============================================================ */
   const openNewStaffModal = () => {
     const defaultRole: StaffRole = roleFilter !== 'all' ? roleFilter : 'chef';
@@ -737,9 +805,25 @@ export default function StaffManagementPage() {
   const saveStaffMember = async (e: FormEvent) => {
     e.preventDefault();
     const supabase = getSupabaseClient();
-    if (!supabase || !resolvedRestaurantId) return;
+    if (!supabase) {
+      notify('error', 'Supabase client is not initialized.');
+      return;
+    }
 
-    if (!fullName.trim() || !username.trim() || !passwordPlain.trim()) {
+    if (!resolvedRestaurantId) {
+      notify(
+        'error',
+        rtl ? 'معرف المطعم غير موجود.' : 'Restaurant ID is missing.'
+      );
+      return;
+    }
+
+    const trimmedName = fullName.trim();
+    const trimmedUsername = username.trim();
+    const trimmedPassword = passwordPlain.trim();
+    const trimmedPhone = phone.trim();
+
+    if (!trimmedName || !trimmedUsername || !trimmedPassword) {
       notify(
         'error',
         rtl
@@ -751,24 +835,28 @@ export default function StaffManagementPage() {
 
     setSaving(true);
     try {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-      if (!session) {
-        throw new Error(
-          rtl
-            ? 'يجب تسجيل الدخول لحفظ التعديلات.'
-            : 'Active user session is required.'
-        );
+      // Ensure auth token is fresh if a session exists, without blocking
+      // when auth is cookie/header managed or RLS allows the operation.
+      const { data: sessionData } = await supabase.auth.getSession();
+      if (!sessionData?.session) {
+        await supabase.auth.refreshSession().catch(() => null);
       }
 
-      const payload = {
+      const payload: {
+        restaurant_id: string;
+        full_name: string;
+        role: StaffRole;
+        phone: string | null;
+        username: string;
+        password_plain: string;
+        is_active: boolean;
+      } = {
         restaurant_id: resolvedRestaurantId,
-        full_name: fullName.trim(),
+        full_name: trimmedName,
         role,
-        phone: phone.trim() || null,
-        username: username.trim(),
-        password_plain: passwordPlain.trim(),
+        phone: trimmedPhone ? trimmedPhone : null,
+        username: trimmedUsername,
+        password_plain: trimmedPassword,
         is_active: staffActive,
       };
 
@@ -786,9 +874,7 @@ export default function StaffManagementPage() {
       } else {
         const { error } = await supabase
           .from('restaurant_staff')
-          .insert(payload)
-          .select()
-          .single();
+          .insert(payload);
         if (error) throw error;
         notify(
           'success',
@@ -799,10 +885,7 @@ export default function StaffManagementPage() {
       setStaffModalOpen(false);
       await loadStaffData();
     } catch (err) {
-      notify(
-        'error',
-        (err as { message?: string })?.message || 'Failed to save staff.'
-      );
+      notify('error', formatDbError(err, rtl));
     } finally {
       setSaving(false);
     }
@@ -821,7 +904,7 @@ export default function StaffManagementPage() {
       .eq('id', member.id)
       .eq('restaurant_id', resolvedRestaurantId);
     if (error) {
-      notify('error', error.message);
+      notify('error', formatDbError(error, rtl));
       await loadStaffData();
     }
   };
@@ -840,10 +923,7 @@ export default function StaffManagementPage() {
       notify('success', rtl ? 'تم حذف عضو الفريق.' : 'Staff member removed.');
       await loadStaffData();
     } catch (err) {
-      notify(
-        'error',
-        (err as { message?: string })?.message || 'Failed to delete member.'
-      );
+      notify('error', formatDbError(err, rtl));
     } finally {
       setSaving(false);
     }
@@ -869,15 +949,6 @@ export default function StaffManagementPage() {
 
     setSaving(true);
     try {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-      if (!session) {
-        throw new Error(
-          rtl ? 'يجب تسجيل الدخول أولاً.' : 'Active session required.'
-        );
-      }
-
       const { error } = await supabase.from('staff_attendance').insert({
         restaurant_id: resolvedRestaurantId,
         staff_id: attStaffId,
@@ -939,7 +1010,6 @@ export default function StaffManagementPage() {
       const memberRows = existingRows.filter((r) => r.staff_id === memberId);
 
       if (rollover) {
-        // Promote Week 2 -> Week 1, and auto-create Week 2 for the following 7 days
         const promotedWeek1: Partial<Record<WeekDayKey, Partial<DayDraft>>> =
           {};
         memberRows
@@ -952,7 +1022,9 @@ export default function StaffManagementPage() {
               enabled: true,
               work_date:
                 r.work_date ||
-                (idx >= 0 ? addDaysIso(base[1][r.day_of_week].work_date, 0) : base[1][r.day_of_week].work_date),
+                (idx >= 0
+                  ? addDaysIso(base[1][r.day_of_week].work_date, 0)
+                  : base[1][r.day_of_week].work_date),
               start_time: normalizeHhMm(r.start_time, '09:00'),
               end_time: normalizeHhMm(r.end_time, '17:00'),
               is_day_off_or_leave: Boolean(r.is_day_off_or_leave),
@@ -1069,16 +1141,6 @@ export default function StaffManagementPage() {
 
     setSaving(true);
     try {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-      if (!session) {
-        throw new Error(
-          rtl ? 'يجب تسجيل الدخول أولاً.' : 'Active session required.'
-        );
-      }
-
-      // 1. Delete elapsed Week 1 rows so only the current 2-week window stays in Supabase
       const allElapsedW1Ids = Array.from(
         new Set([
           ...expiredScheduleIdsToPurge,
@@ -1111,7 +1173,6 @@ export default function StaffManagementPage() {
         if (clearStaffErr) throw clearStaffErr;
       }
 
-      // 2. Upsert active Week 1 & Week 2 rows for this staff member
       const upserts: Record<string, unknown>[] = [];
       const toDelete: { week_number: 1 | 2; day_of_week: WeekDayKey }[] = [];
 
@@ -1233,15 +1294,6 @@ export default function StaffManagementPage() {
 
     setSaving(true);
     try {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-      if (!session) {
-        throw new Error(
-          rtl ? 'يجب تسجيل الدخول أولاً.' : 'Active session required.'
-        );
-      }
-
       const { error } = await supabase.from('staff_leaves_holidays').insert({
         restaurant_id: resolvedRestaurantId,
         staff_id: leaveStaffId,
@@ -1250,8 +1302,7 @@ export default function StaffManagementPage() {
         date_to: dateTo,
         reason: leaveReason.trim() || null,
         approval_status: leaveStatus,
-        reviewed_by:
-          leaveStatus === 'pending' ? null : session.user?.id || currentUserId,
+        reviewed_by: leaveStatus === 'pending' ? null : currentUserId,
         reviewed_at:
           leaveStatus === 'pending' ? null : new Date().toISOString(),
       });
@@ -1348,6 +1399,7 @@ export default function StaffManagementPage() {
   const pendingLeavesCount = leavesHolidaysList.filter(
     (l) => l.approval_status === 'pending'
   ).length;
+  const displayRestaurantName = restaurantName.trim() || resolvedRestaurantId;
 
   return (
     <div
@@ -1374,16 +1426,27 @@ export default function StaffManagementPage() {
               <span>{rtl ? 'رجوع' : 'Back'}</span>
             </button>
 
-            <div className="w-9 h-9 rounded-2xl bg-gradient-to-tr from-indigo-600 to-violet-500 flex items-center justify-center shadow-lg shadow-indigo-600/25 shrink-0">
-              <Users className="w-4 h-4 text-white" aria-hidden />
-            </div>
+            {restaurantLogoUrl ? (
+              <img
+                src={restaurantLogoUrl}
+                alt={displayRestaurantName}
+                className="w-9 h-9 rounded-2xl object-cover border border-[rgb(var(--line)/0.12)] shadow-sm shrink-0"
+              />
+            ) : (
+              <div className="w-9 h-9 rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] flex items-center justify-center shrink-0">
+                <ImageIcon
+                  className="w-4 h-4 text-[rgb(var(--muted))]"
+                  aria-hidden
+                />
+              </div>
+            )}
 
             <div className="min-w-0 leading-[1.25]">
               <h1 className="text-sm sm:text-base font-black truncate">
-                {rtl ? 'إدارة الفريق' : 'Staff Manager'}
+                {displayRestaurantName}
               </h1>
               <p className="text-[10px] text-[rgb(var(--muted))] font-semibold truncate">
-                {restaurantName || resolvedRestaurantId}
+                {rtl ? 'إدارة الفريق' : 'Staff Manager'}
               </p>
             </div>
           </div>
@@ -1391,27 +1454,25 @@ export default function StaffManagementPage() {
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
-              onClick={handleCopyPortalLink}
-              title={
-                rtl ? 'نسخ رابط دخول الفريق' : 'Copy staff portal link'
-              }
+              onClick={handleCopyMenuLink}
+              title={rtl ? 'نسخ رابط المنيو' : 'Copy Menu Link'}
               className="hidden md:inline-flex items-center gap-1.5 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 px-3 py-2.5 rounded-xl text-xs font-bold transition cursor-pointer"
             >
               <Link2 className="w-3.5 h-3.5 text-indigo-500" aria-hidden />
-              <span>{rtl ? 'نسخ الرابط' : 'Copy Link'}</span>
+              <span>{rtl ? 'نسخ رابط المنيو' : 'Copy Menu Link'}</span>
             </button>
 
             <button
               type="button"
-              onClick={handleOpenPortal}
-              title={rtl ? 'فتح بوابة الفريق' : 'Open staff portal'}
+              onClick={handleOpenTeamPortal}
+              title={rtl ? 'بوابة الفريق' : 'Team Portal'}
               className="hidden sm:inline-flex items-center gap-1.5 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 px-3 py-2.5 rounded-xl text-xs font-bold transition cursor-pointer"
             >
               <ExternalLink
                 className="w-3.5 h-3.5 text-indigo-500"
                 aria-hidden
               />
-              <span>{rtl ? 'بوابة الفريق' : 'Staff Portal'}</span>
+              <span>{rtl ? 'بوابة الفريق' : 'Team Portal'}</span>
             </button>
 
             <button
@@ -1624,7 +1685,11 @@ export default function StaffManagementPage() {
                             {member.full_name}
                           </h2>
                           <div className="flex items-center gap-2 mt-1 flex-wrap">
-                            <span className="px-2.5 py-0.5 rounded-lg text-[11px] font-black bg-indigo-500/15 text-indigo-500">
+                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg text-[11px] font-black bg-indigo-500/15 text-indigo-500">
+                              <Sparkles
+                                className="w-3 h-3"
+                                aria-hidden
+                              />
                               {rtl
                                 ? ROLE_LABELS[member.role].ar
                                 : ROLE_LABELS[member.role].en}
@@ -1640,19 +1705,25 @@ export default function StaffManagementPage() {
                         <button
                           type="button"
                           onClick={() => toggleStaffActive(member)}
-                          className={`px-2.5 py-1 rounded-xl text-[10px] font-bold cursor-pointer shrink-0 ${
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-[10px] font-bold cursor-pointer shrink-0 ${
                             member.is_active
                               ? 'bg-emerald-500/15 text-emerald-500'
                               : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))]'
                           }`}
                         >
-                          {member.is_active
-                            ? rtl
-                              ? 'نشط'
-                              : 'Active'
-                            : rtl
-                            ? 'متوقف'
-                            : 'Inactive'}
+                          <ShieldCheck
+                            className="w-3 h-3"
+                            aria-hidden
+                          />
+                          <span>
+                            {member.is_active
+                              ? rtl
+                                ? 'نشط'
+                                : 'Active'
+                              : rtl
+                              ? 'متوقف'
+                              : 'Inactive'}
+                          </span>
                         </button>
                       </div>
 
@@ -1718,29 +1789,31 @@ export default function StaffManagementPage() {
                       </div>
                     </div>
 
-                    {/* SEPARATE BUTTONS: Attendance | Schedule | Leaves */}
                     <div className="flex items-center justify-between gap-2 pt-3 border-t border-[rgb(var(--line)/0.08)] flex-wrap">
                       <div className="flex items-center gap-1.5 flex-wrap">
                         <button
                           type="button"
                           onClick={() => openNewAttendanceModal(member.id)}
-                          className="px-2.5 py-1.5 rounded-xl bg-[rgb(var(--panel-2))] hover:text-indigo-500 text-[11px] font-bold transition cursor-pointer"
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[rgb(var(--panel-2))] hover:text-indigo-500 text-[11px] font-bold transition cursor-pointer"
                         >
-                          {rtl ? 'الحضور' : 'Attendance'}
+                          <Clock className="w-3 h-3" aria-hidden />
+                          <span>{rtl ? 'الحضور' : 'Attendance'}</span>
                         </button>
                         <button
                           type="button"
                           onClick={() => openTwoWeekScheduleModal(member.id)}
-                          className="px-2.5 py-1.5 rounded-xl bg-indigo-500/10 text-indigo-500 hover:bg-indigo-500/20 text-[11px] font-bold transition cursor-pointer"
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-indigo-500/10 text-indigo-500 hover:bg-indigo-500/20 text-[11px] font-bold transition cursor-pointer"
                         >
-                          {rtl ? 'الجدول' : 'Schedule'}
+                          <CalendarDays className="w-3 h-3" aria-hidden />
+                          <span>{rtl ? 'الجدول' : 'Schedule'}</span>
                         </button>
                         <button
                           type="button"
                           onClick={() => openNewLeaveModal(member.id)}
-                          className="px-2.5 py-1.5 rounded-xl bg-amber-500/10 text-amber-500 hover:bg-amber-500/20 text-[11px] font-bold transition cursor-pointer"
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-amber-500/10 text-amber-500 hover:bg-amber-500/20 text-[11px] font-bold transition cursor-pointer"
                         >
-                          {rtl ? 'الإجازات والعطل' : 'Leaves'}
+                          <Plane className="w-3 h-3" aria-hidden />
+                          <span>{rtl ? 'الإجازات والعطل' : 'Leaves'}</span>
                         </button>
                       </div>
 
@@ -2022,7 +2095,6 @@ export default function StaffManagementPage() {
             )}
           </div>
         ) : (
-          /* LEAVES & HOLIDAYS TAB (staff_leaves_holidays) */
           <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[rgb(var(--line)/0.08)]">
               <div>
@@ -2152,9 +2224,7 @@ export default function StaffManagementPage() {
         )}
       </main>
 
-      {/* ============================================================
-          POPUP ALERT: APPROVED LEAVES / HOLIDAYS DURING 2-WEEK SCHEDULE
-          ============================================================ */}
+      {/* POPUP ALERT: APPROVED LEAVES / HOLIDAYS DURING 2-WEEK SCHEDULE */}
       {leaveAlertPopupOpen && twoWeekApprovedLeaves.length > 0 && (
         <div
           className="fixed inset-0 z-[60] bg-black/70 backdrop-blur-md flex items-center justify-center p-3 sm:p-4"
@@ -2237,9 +2307,7 @@ export default function StaffManagementPage() {
         </div>
       )}
 
-      {/* ============================================================
-          MODAL 1: ADD / EDIT STAFF MEMBER
-          ============================================================ */}
+      {/* MODAL 1: ADD / EDIT STAFF MEMBER */}
       {staffModalOpen && (
         <div
           className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-center justify-center p-3 sm:p-4"
@@ -2279,7 +2347,7 @@ export default function StaffManagementPage() {
                   <input
                     type="text"
                     readOnly
-                    value={restaurantName}
+                    value={displayRestaurantName}
                     className={readOnlyInputCls}
                   />
                 </div>
@@ -2403,9 +2471,7 @@ export default function StaffManagementPage() {
         </div>
       )}
 
-      {/* ============================================================
-          MODAL 2: LOG ATTENDANCE
-          ============================================================ */}
+      {/* MODAL 2: LOG ATTENDANCE */}
       {attModalOpen && (
         <div
           className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-center justify-center p-3 sm:p-4"
@@ -2532,9 +2598,7 @@ export default function StaffManagementPage() {
         </div>
       )}
 
-      {/* ============================================================
-          MODAL 3: TWO-WEEK SCHEDULE EDITOR (staff_two_week_schedules)
-          ============================================================ */}
+      {/* MODAL 3: TWO-WEEK SCHEDULE EDITOR (staff_two_week_schedules) */}
       {scheduleModalOpen && (
         <div
           className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-center justify-center p-3 sm:p-4"
@@ -2785,9 +2849,7 @@ export default function StaffManagementPage() {
         </div>
       )}
 
-      {/* ============================================================
-          MODAL 4: LEAVES & HOLIDAYS (staff_leaves_holidays)
-          ============================================================ */}
+      {/* MODAL 4: LEAVES & HOLIDAYS (staff_leaves_holidays) */}
       {leaveModalOpen && (
         <div
           className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-center justify-center p-3 sm:p-4"

@@ -5,6 +5,7 @@ import {
   useEffect,
   useMemo,
   useCallback,
+  useRef,
   type FormEvent,
 } from 'react';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
@@ -31,7 +32,16 @@ import {
   X,
   Navigation,
   ExternalLink,
+  ScanFace,
+  Camera,
+  Image as ImageIcon,
 } from 'lucide-react';
+import {
+  resolveGoogleMapsCoords,
+  haversineDistanceMeters,
+  type LatLng,
+} from '@/lib/googleMaps';
+import MenuImageUploader from '@/components/MenuImageUploader';
 
 /* ============================================================
    TYPES & CONSTANTS
@@ -107,9 +117,7 @@ interface StaffTwoWeekScheduleRow {
   owner_note: string | null;
 }
 
-interface GeoCoords {
-  lat: number;
-  lng: number;
+interface GeoCoords extends LatLng {
   accuracy?: number;
 }
 
@@ -123,6 +131,7 @@ const SUPPORTED_LANGS: { code: LangCode; label: string }[] = [
 
 const SESSION_STORAGE_PREFIX = 'allinone_staff_session_';
 const LANG_STORAGE_PREFIX = 'allinone_staff_lang_';
+const FACE_REF_STORAGE_PREFIX = 'allinone_staff_face_ref_';
 const DEFAULT_RANGE_METERS = 150;
 
 const ROLE_LABELS: Record<StaffRole, { ar: string; en: string }> = {
@@ -259,17 +268,15 @@ function toIsoDate(d: Date): string {
   return `${y}-${m}-${day}`;
 }
 
-// Monday = 0 ... Sunday = 6
 function getMondayOfWeek(dateStr: string): Date {
   const [y, m, d] = dateStr.split('-').map(Number);
   const dt = new Date(y || 2026, (m || 1) - 1, d || 1);
-  const jsDay = dt.getDay(); // 0=Sun, 1=Mon...
+  const jsDay = dt.getDay();
   const diffFromMonday = jsDay === 0 ? 6 : jsDay - 1;
   dt.setDate(dt.getDate() - diffFromMonday);
   return dt;
 }
 
-// 0=Mon, 1=Tue, 2=Wed, 3=Thu, 4=Fri, 5=Sat, 6=Sun
 function getMonToSunIndex(dateStr: string): number {
   const [y, m, d] = dateStr.split('-').map(Number);
   const dt = new Date(y || 2026, (m || 1) - 1, d || 1);
@@ -279,106 +286,6 @@ function getMonToSunIndex(dateStr: string): number {
 
 function getWeekDayKeyFromIso(dateStr: string): WeekDayKey {
   return WEEK_DAYS_MON_TO_SUN[getMonToSunIndex(dateStr)].key;
-}
-
-function haversineMeters(
-  a: { lat: number; lng: number },
-  b: { lat: number; lng: number }
-): number {
-  const R = 6371000;
-  const toRad = (deg: number) => (deg * Math.PI) / 180;
-  const dLat = toRad(b.lat - a.lat);
-  const dLng = toRad(b.lng - a.lng);
-  const lat1 = toRad(a.lat);
-  const lat2 = toRad(b.lat);
-
-  const sinLat = Math.sin(dLat / 2);
-  const sinLng = Math.sin(dLng / 2);
-  const h =
-    sinLat * sinLat + Math.cos(lat1) * Math.cos(lat2) * sinLng * sinLng;
-  return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
-}
-
-function isValidLatLng(lat: number, lng: number): boolean {
-  return (
-    Number.isFinite(lat) &&
-    Number.isFinite(lng) &&
-    Math.abs(lat) <= 90 &&
-    Math.abs(lng) <= 180 &&
-    !(lat === 0 && lng === 0)
-  );
-}
-
-function extractCoordsFromMapsUrl(
-  url: unknown
-): { lat: number; lng: number } | null {
-  if (typeof url !== 'string' || !url.trim()) return null;
-  const decoded = decodeURIComponent(url);
-  const patterns = [
-    /@(-?\d{1,2}\.\d+),(-?\d{1,3}\.\d+)/,
-    /[?&](?:q|query|ll|center)=(-?\d{1,2}\.\d+),(-?\d{1,3}\.\d+)/,
-    /!3d(-?\d{1,2}\.\d+)!4d(-?\d{1,3}\.\d+)/,
-  ];
-  for (const re of patterns) {
-    const m = decoded.match(re);
-    if (m) {
-      const lat = Number(m[1]);
-      const lng = Number(m[2]);
-      if (isValidLatLng(lat, lng)) {
-        return { lat, lng };
-      }
-    }
-  }
-  return null;
-}
-
-function parseRestaurantConfig(row: Record<string, unknown> | null): {
-  coords: { lat: number; lng: number } | null;
-  mapsUrl: string;
-  rangeMeters: number;
-  workingHours: WorkingHoursMap;
-} {
-  if (!row) {
-    return {
-      coords: null,
-      mapsUrl: '',
-      rangeMeters: DEFAULT_RANGE_METERS,
-      workingHours: {},
-    };
-  }
-
-  const mapsUrl =
-    typeof row.google_maps_url === 'string' ? row.google_maps_url.trim() : '';
-
-  const rawRange = Number(row.checkin_checkout_range_meters);
-  const rangeMeters =
-    Number.isFinite(rawRange) && rawRange > 0 && rawRange <= 10000
-      ? Math.round(rawRange)
-      : DEFAULT_RANGE_METERS;
-
-  const workingHours =
-    row.working_hours && typeof row.working_hours === 'object'
-      ? (row.working_hours as WorkingHoursMap)
-      : {};
-
-  const lat = Number(row.google_maps_lat);
-  const lng = Number(row.google_maps_lng);
-  if (isValidLatLng(lat, lng)) {
-    return {
-      coords: { lat, lng },
-      mapsUrl,
-      rangeMeters,
-      workingHours,
-    };
-  }
-
-  const urlCoords = extractCoordsFromMapsUrl(mapsUrl);
-  return {
-    coords: urlCoords,
-    mapsUrl,
-    rangeMeters,
-    workingHours,
-  };
 }
 
 function getSingleHighAccuracyPosition(): Promise<GeoCoords> {
@@ -429,6 +336,39 @@ async function getBestGpsPosition(): Promise<GeoCoords> {
       (b.accuracy ?? Number.POSITIVE_INFINITY)
   );
   return samples[0];
+}
+
+// Compute a compact 16x16 luma signature from an image/canvas for quick client comparison
+function computeImageSignature(imgEl: HTMLImageElement | HTMLVideoElement): number[] {
+  const size = 16;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return [];
+  ctx.drawImage(imgEl, 0, 0, size, size);
+  const data = ctx.getImageData(0, 0, size, size).data;
+  const vec: number[] = [];
+  for (let i = 0; i < data.length; i += 4) {
+    const luma = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+    vec.push(luma / 255);
+  }
+  const mean = vec.reduce((acc, v) => acc + v, 0) / vec.length;
+  return vec.map((v) => v - mean);
+}
+
+function cosineSimilarity(a: number[], b: number[]): number {
+  if (!a.length || a.length !== b.length) return 0;
+  let dot = 0;
+  let normA = 0;
+  let normB = 0;
+  for (let i = 0; i < a.length; i++) {
+    dot += a[i] * b[i];
+    normA += a[i] * a[i];
+    normB += b[i] * b[i];
+  }
+  if (normA === 0 || normB === 0) return 0;
+  return dot / (Math.sqrt(normA) * Math.sqrt(normB));
 }
 
 /* ============================================================
@@ -493,17 +433,17 @@ export default function RestaurantStaffPortalPage() {
   const [lang, setLang] = useState<LangCode>('ar');
   const [theme, setTheme] = useState<'light' | 'dark'>('dark');
 
-  // Restaurant info, Google Maps GPS & working hours
+  // Restaurant info from public.restaurants
   const [restaurantName, setRestaurantName] = useState<string>('');
+  const [restaurantLogoUrl, setRestaurantLogoUrl] = useState<string | null>(
+    null
+  );
   const [googleMapsUrl, setGoogleMapsUrl] = useState<string>('');
   const [allowedRangeMeters, setAllowedRangeMeters] = useState<number>(
     DEFAULT_RANGE_METERS
   );
   const [workingHours, setWorkingHours] = useState<WorkingHoursMap>({});
-  const [restaurantCoords, setRestaurantCoords] = useState<{
-    lat: number;
-    lng: number;
-  } | null>(null);
+  const [restaurantCoords, setRestaurantCoords] = useState<LatLng | null>(null);
 
   const [userCoords, setUserCoords] = useState<GeoCoords | null>(null);
   const [gpsStatus, setGpsStatus] = useState<
@@ -535,7 +475,18 @@ export default function RestaurantStaffPortalPage() {
   const [loadingPortal, setLoadingPortal] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
 
-  // Holiday / Vacation request modal (date_from ... date_to)
+  // Face biometric state (stored reference photo + camera verification modal)
+  const [facePhotoUrl, setFacePhotoUrl] = useState<string | null>(null);
+  const [faceModalOpen, setFaceModalOpen] = useState(false);
+  const [pendingFaceAction, setPendingFaceAction] = useState<
+    'check_in' | 'check_out' | null
+  >(null);
+  const [capturedSnapUrl, setCapturedSnapUrl] = useState<string | null>(null);
+  const [cameraError, setCameraError] = useState<string | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+
+  // Holiday / Vacation request modal
   const [leaveModalOpen, setLeaveModalOpen] = useState(false);
   const [leaveType, setLeaveType] = useState<LeaveType>('vacation');
   const [dateFrom, setDateFrom] = useState(getTodayIso());
@@ -548,6 +499,12 @@ export default function RestaurantStaffPortalPage() {
   } | null>(null);
 
   const rtl = lang === 'ar';
+
+  const faceStorageKey = useCallback(
+    (memberId: string) =>
+      `${FACE_REF_STORAGE_PREFIX}${resolvedRestaurantId}_${memberId}`,
+    [resolvedRestaurantId]
+  );
 
   const applyAndPersistLang = useCallback(
     (nextLang: LangCode) => {
@@ -565,7 +522,6 @@ export default function RestaurantStaffPortalPage() {
     [langKey, sessionKey, staffMember]
   );
 
-  // Load saved language & theme
   useEffect(() => {
     try {
       const savedTheme =
@@ -610,7 +566,7 @@ export default function RestaurantStaffPortalPage() {
     }, 4500);
   }, []);
 
-  // Load restaurant info, Google Maps coordinates, range & working hours from DB
+  // Load restaurant info (name, logo_url, google_maps_url, range, working_hours)
   const loadRestaurantInfo = useCallback(async () => {
     if (!resolvedRestaurantId) return;
     const supabase = getSupabaseClient();
@@ -619,7 +575,7 @@ export default function RestaurantStaffPortalPage() {
     const { data } = await supabase
       .from('restaurants')
       .select(
-        'id, name, google_maps_url, google_maps_lat, google_maps_lng, checkin_checkout_range_meters, working_hours'
+        'id, name, logo_url, google_maps_url, checkin_checkout_range_meters, working_hours'
       )
       .eq('id', resolvedRestaurantId)
       .maybeSingle();
@@ -628,11 +584,31 @@ export default function RestaurantStaffPortalPage() {
       if (typeof data.name === 'string' && data.name.trim()) {
         setRestaurantName(data.name.trim());
       }
-      const cfg = parseRestaurantConfig(data as Record<string, unknown>);
-      setRestaurantCoords(cfg.coords);
-      setGoogleMapsUrl(cfg.mapsUrl);
-      setAllowedRangeMeters(cfg.rangeMeters);
-      setWorkingHours(cfg.workingHours);
+      setRestaurantLogoUrl(
+        typeof data.logo_url === 'string' && data.logo_url.trim()
+          ? data.logo_url.trim()
+          : null
+      );
+
+      const mapsUrl =
+        typeof data.google_maps_url === 'string'
+          ? data.google_maps_url.trim()
+          : '';
+      setGoogleMapsUrl(mapsUrl);
+
+      const rawRange = Number(data.checkin_checkout_range_meters);
+      setAllowedRangeMeters(
+        Number.isFinite(rawRange) && rawRange > 0 && rawRange <= 10000
+          ? Math.round(rawRange)
+          : DEFAULT_RANGE_METERS
+      );
+
+      if (data.working_hours && typeof data.working_hours === 'object') {
+        setWorkingHours(data.working_hours as WorkingHoursMap);
+      }
+
+      const resolvedCoords = await resolveGoogleMapsCoords(mapsUrl);
+      setRestaurantCoords(resolvedCoords);
     }
   }, [resolvedRestaurantId]);
 
@@ -640,7 +616,6 @@ export default function RestaurantStaffPortalPage() {
     loadRestaurantInfo();
   }, [loadRestaurantInfo]);
 
-  // Trigger high-accuracy GPS location check
   const requestGpsLocation = useCallback(async () => {
     if (typeof window === 'undefined' || !navigator.geolocation) {
       setGpsStatus('error');
@@ -677,7 +652,7 @@ export default function RestaurantStaffPortalPage() {
 
   const distanceMeters = useMemo(() => {
     if (!userCoords || !restaurantCoords) return null;
-    return Math.round(haversineMeters(userCoords, restaurantCoords));
+    return Math.round(haversineDistanceMeters(userCoords, restaurantCoords));
   }, [userCoords, restaurantCoords]);
 
   const isAtRestaurantSite = useMemo(() => {
@@ -687,7 +662,6 @@ export default function RestaurantStaffPortalPage() {
     return distanceMeters <= allowedRangeMeters;
   }, [restaurantCoords, userCoords, distanceMeters, allowedRangeMeters]);
 
-  // Load attendance, 2-week schedules & leaves/holidays directly from tables
   const loadMemberRecords = useCallback(
     async (member: StaffSessionMember) => {
       if (!resolvedRestaurantId || member.restaurant_id !== resolvedRestaurantId) {
@@ -744,7 +718,6 @@ export default function RestaurantStaffPortalPage() {
     [resolvedRestaurantId, notify]
   );
 
-  // Restore saved session scoped to this restaurantId
   useEffect(() => {
     if (!resolvedRestaurantId) return;
     try {
@@ -763,20 +736,104 @@ export default function RestaurantStaffPortalPage() {
           if (isLangCode(parsed.preferred_language)) {
             setLang(parsed.preferred_language);
           }
+          const savedFace = localStorage.getItem(faceStorageKey(parsed.id));
+          if (savedFace) setFacePhotoUrl(savedFace);
           loadMemberRecords(parsed);
         }
       }
     } catch {
       // ignore
     }
-  }, [resolvedRestaurantId, sessionKey, loadMemberRecords]);
+  }, [resolvedRestaurantId, sessionKey, faceStorageKey, loadMemberRecords]);
 
-  // Auto-request GPS once member is logged in
   useEffect(() => {
     if (staffMember) {
       requestGpsLocation();
     }
   }, [staffMember, requestGpsLocation]);
+
+  // Camera stream lifecycle for Face Verification modal
+  const stopCameraStream = useCallback(() => {
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!faceModalOpen) {
+      stopCameraStream();
+      setCapturedSnapUrl(null);
+      setCameraError(null);
+      return;
+    }
+
+    let cancelled = false;
+    (async () => {
+      try {
+        if (!navigator.mediaDevices?.getUserMedia) {
+          setCameraError(
+            rtl
+              ? 'الكاميرا غير مدعومة في هذا المتصفح.'
+              : 'Camera is not supported in this browser.'
+          );
+          return;
+        }
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: 'user' },
+          audio: false,
+        });
+        if (cancelled) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        streamRef.current = stream;
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          await videoRef.current.play().catch(() => {});
+        }
+      } catch {
+        if (!cancelled) {
+          setCameraError(
+            rtl
+              ? 'يرجى السماح بالوصول إلى الكاميرا لإتمام بصمة الوجه.'
+              : 'Please allow camera access for face verification.'
+          );
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      stopCameraStream();
+    };
+  }, [faceModalOpen, rtl, stopCameraStream]);
+
+  const handleSaveReferenceFaceUrl = (url: string) => {
+    setFacePhotoUrl(url);
+    if (staffMember) {
+      try {
+        localStorage.setItem(faceStorageKey(staffMember.id), url);
+      } catch {
+        // ignore
+      }
+    }
+  };
+
+  const handleCaptureCameraPhoto = () => {
+    const video = videoRef.current;
+    if (!video) return;
+    const w = video.videoWidth || 480;
+    const h = video.videoHeight || 360;
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.drawImage(video, 0, 0, w, h);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+    setCapturedSnapUrl(dataUrl);
+  };
 
   const handleLogin = async (e: FormEvent) => {
     e.preventDefault();
@@ -846,6 +903,8 @@ export default function RestaurantStaffPortalPage() {
       try {
         sessionStorage.setItem(sessionKey, JSON.stringify(member));
         localStorage.setItem(langKey, lang);
+        const savedFace = localStorage.getItem(faceStorageKey(member.id));
+        if (savedFace) setFacePhotoUrl(savedFace);
       } catch {
         // ignore
       }
@@ -868,6 +927,9 @@ export default function RestaurantStaffPortalPage() {
   };
 
   const handleLogout = () => {
+    stopCameraStream();
+    setFaceModalOpen(false);
+    setPendingFaceAction(null);
     setStaffMember(null);
     setAttendanceList([]);
     setTwoWeekSchedules([]);
@@ -881,7 +943,7 @@ export default function RestaurantStaffPortalPage() {
   };
 
   /* ============================================================
-     GPS-GATED ATTENDANCE ACTIONS (Check In / Check Out / Break)
+     GPS-GATED + FACE-VERIFIED ATTENDANCE ACTIONS
      ============================================================ */
   const todayStr = getTodayIso();
   const todayAttendance = useMemo(
@@ -921,8 +983,9 @@ export default function RestaurantStaffPortalPage() {
     return parts.join(' | ');
   };
 
-  const handleAttendancePunch = async (
-    actionType: 'check_in' | 'check_out' | 'break_toggle'
+  const executePunchInDatabase = async (
+    actionType: 'check_in' | 'check_out' | 'break_toggle',
+    verifiedFace: boolean
   ) => {
     if (!staffMember || !resolvedRestaurantId) return;
     const supabase = getSupabaseClient();
@@ -930,12 +993,18 @@ export default function RestaurantStaffPortalPage() {
 
     setActionBusy(true);
     try {
-      if (!restaurantCoords) {
+      let activeCoords = restaurantCoords;
+      if (!activeCoords && googleMapsUrl) {
+        activeCoords = await resolveGoogleMapsCoords(googleMapsUrl);
+        setRestaurantCoords(activeCoords);
+      }
+
+      if (!activeCoords) {
         notify(
           'error',
           rtl
-            ? 'إحداثيات موقع المطعم غير مضبوطة في قاعدة البيانات.'
-            : 'Restaurant GPS coordinates are not set in database.'
+            ? 'تعذر استخراج إحداثيات المطعم من رابط Google Maps.'
+            : 'Could not extract restaurant coordinates from Google Maps URL.'
         );
         return;
       }
@@ -945,7 +1014,9 @@ export default function RestaurantStaffPortalPage() {
       setGpsStatus('ready');
       setGpsMessage('');
 
-      const liveDistance = Math.round(haversineMeters(freshGps, restaurantCoords));
+      const liveDistance = Math.round(
+        haversineDistanceMeters(freshGps, activeCoords)
+      );
       if (liveDistance > allowedRangeMeters) {
         notify(
           'error',
@@ -957,7 +1028,8 @@ export default function RestaurantStaffPortalPage() {
       }
 
       const nowTime = getCurrentTimeHhMm();
-      const gpsLabel = `GPS ${liveDistance}m/${allowedRangeMeters}m`;
+      const faceTag = verifiedFace ? ' | FaceVerified' : '';
+      const gpsLabel = `GPS ${liveDistance}m/${allowedRangeMeters}m${faceTag}`;
       let nextBreakIn = parsedTodayTimes.breakIn;
       let nextBreakOut = parsedTodayTimes.breakOut;
 
@@ -1005,8 +1077,8 @@ export default function RestaurantStaffPortalPage() {
         notify(
           'success',
           rtl
-            ? `تم تسجيل الدخول (Check In) الساعة ${nowTime}`
-            : `Checked in at ${nowTime}`
+            ? `تم التحقق بالوجه وتسجيل الدخول (Check In) الساعة ${nowTime}`
+            : `Face verified & checked in at ${nowTime}`
         );
       } else if (actionType === 'check_out') {
         if (todayAttendance) {
@@ -1034,8 +1106,8 @@ export default function RestaurantStaffPortalPage() {
         notify(
           'success',
           rtl
-            ? `تم تسجيل الخروج (Check Out) الساعة ${nowTime}`
-            : `Checked out at ${nowTime}`
+            ? `تم التحقق بالوجه وتسجيل الخروج (Check Out) الساعة ${nowTime}`
+            : `Face verified & checked out at ${nowTime}`
         );
       } else if (actionType === 'break_toggle') {
         const isStartingNow = Boolean(nextBreakIn && !nextBreakOut);
@@ -1085,6 +1157,95 @@ export default function RestaurantStaffPortalPage() {
     } finally {
       setActionBusy(false);
     }
+  };
+
+  const handleAttendancePunch = async (
+    actionType: 'check_in' | 'check_out' | 'break_toggle'
+  ) => {
+    if (actionType === 'check_in' || actionType === 'check_out') {
+      setPendingFaceAction(actionType);
+      setCapturedSnapUrl(null);
+      setFaceModalOpen(true);
+      return;
+    }
+    await executePunchInDatabase(actionType, false);
+  };
+
+  const handleConfirmFaceVerification = async () => {
+    if (!pendingFaceAction || !staffMember) return;
+
+    // First-time enrollment: save captured/uploaded face photo as reference
+    if (!facePhotoUrl) {
+      if (!capturedSnapUrl) {
+        notify(
+          'error',
+          rtl
+            ? 'التقط صورة للوجه أولاً لحفظ بصمة الوجه.'
+            : 'Capture your face photo first to enroll.'
+        );
+        return;
+      }
+      handleSaveReferenceFaceUrl(capturedSnapUrl);
+      const nextAction = pendingFaceAction;
+      setFaceModalOpen(false);
+      setPendingFaceAction(null);
+      await executePunchInDatabase(nextAction, true);
+      return;
+    }
+
+    // Subsequent verification: compare current live snapshot against stored reference photo
+    if (!capturedSnapUrl) {
+      notify(
+        'error',
+        rtl
+          ? 'التقط صورة مباشرة للتحقق من مطابقة الوجه.'
+          : 'Capture a live photo to verify your face.'
+      );
+      return;
+    }
+
+    const refImg = new Image();
+    refImg.crossOrigin = 'anonymous';
+    refImg.src = facePhotoUrl;
+
+    const liveImg = new Image();
+    liveImg.src = capturedSnapUrl;
+
+    await Promise.all([
+      new Promise<void>((res) => {
+        if (refImg.complete) res();
+        else {
+          refImg.onload = () => res();
+          refImg.onerror = () => res();
+        }
+      }),
+      new Promise<void>((res) => {
+        if (liveImg.complete) res();
+        else {
+          liveImg.onload = () => res();
+          liveImg.onerror = () => res();
+        }
+      }),
+    ]);
+
+    const refVec = computeImageSignature(refImg);
+    const liveVec = computeImageSignature(liveImg);
+    const score = cosineSimilarity(refVec, liveVec);
+
+    if (score < 0.35) {
+      notify(
+        'error',
+        rtl
+          ? 'لم تتطابق صورة الوجه مع الصورة المحفوظة. أعد المحاولة في إضاءة واضحة.'
+          : 'Face did not match your saved reference photo. Try again in good lighting.'
+      );
+      return;
+    }
+
+    const nextAction = pendingFaceAction;
+    setFaceModalOpen(false);
+    setPendingFaceAction(null);
+    await executePunchInDatabase(nextAction, true);
   };
 
   /* ============================================================
@@ -1139,14 +1300,8 @@ export default function RestaurantStaffPortalPage() {
     }
   };
 
-  /* ============================================================
-     WEEKLY SCHEDULE RULE:
-     - Mon..Fri: show current week (Mon -> Sun, week 1)
-     - Sat & Sun: show current week + upcoming weekend/next week (week 2)
-     - Back to Mon: hide extra Sat/Sun/next week, back to Mon -> Sun
-     ============================================================ */
   const todayMonToSunIdx = useMemo(() => getMonToSunIndex(todayStr), [todayStr]);
-  const isWeekendNow = todayMonToSunIdx >= 5; // 5 = Saturday, 6 = Sunday
+  const isWeekendNow = todayMonToSunIdx >= 5;
 
   const visibleScheduleCards = useMemo(() => {
     const currentMonday = getMondayOfWeek(todayStr);
@@ -1171,7 +1326,6 @@ export default function RestaurantStaffPortalPage() {
       };
     });
 
-    // Only on Saturday (5) or Sunday (6), also reveal Saturday, Sunday & upcoming week (week 2)
     if (!isWeekendNow) {
       return week1Days;
     }
@@ -1227,6 +1381,9 @@ export default function RestaurantStaffPortalPage() {
     parsedTodayTimes.breakIn && !parsedTodayTimes.breakOut
   );
 
+  const displayStoreName =
+    restaurantName || staffMember?.restaurant_name || resolvedRestaurantId;
+
   return (
     <div
       dir={rtl ? 'rtl' : 'ltr'}
@@ -1239,16 +1396,24 @@ export default function RestaurantStaffPortalPage() {
         .dark { --bg:5 6 10; --panel:11 13 20; --panel-2:15 17 25; --fg:243 244 246; --muted:156 163 175; --line:255 255 255; }
       `}</style>
 
-      {/* TOP BAR */}
+      {/* TOP BAR WITH REAL RESTAURANT NAME & LOGO */}
       <header className="sticky top-0 z-30 border-b border-[rgb(var(--line)/0.08)] bg-[rgb(var(--bg)/0.88)] backdrop-blur-xl">
         <div className="max-w-6xl mx-auto px-3 sm:px-6 lg:px-8 h-16 sm:h-20 flex items-center justify-between gap-2 min-w-0">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-9 h-9 rounded-2xl bg-gradient-to-tr from-indigo-600 to-violet-500 flex items-center justify-center shadow-lg shadow-indigo-600/25 shrink-0">
-              <ChefHat className="w-4 h-4 text-white" aria-hidden />
-            </div>
+            {restaurantLogoUrl ? (
+              <img
+                src={restaurantLogoUrl}
+                alt={displayStoreName}
+                className="w-9 h-9 rounded-2xl object-cover border border-[rgb(var(--line)/0.12)] shadow-sm shrink-0"
+              />
+            ) : (
+              <div className="w-9 h-9 rounded-2xl bg-gradient-to-tr from-indigo-600 to-violet-500 flex items-center justify-center shadow-lg shadow-indigo-600/25 shrink-0">
+                <ChefHat className="w-4 h-4 text-white" aria-hidden />
+              </div>
+            )}
             <div className="min-w-0 leading-[1.25]">
               <h1 className="text-sm sm:text-base font-black truncate">
-                {rtl ? 'بوابة فريق العمل' : 'Staff Portal'}
+                {displayStoreName}
               </h1>
               <p className="text-[10px] text-[rgb(var(--muted))] font-semibold truncate">
                 {staffMember
@@ -1257,7 +1422,9 @@ export default function RestaurantStaffPortalPage() {
                         ? ROLE_LABELS[staffMember.role].ar
                         : ROLE_LABELS[staffMember.role].en
                     }`
-                  : restaurantName || resolvedRestaurantId}
+                  : rtl
+                  ? 'بوابة فريق العمل'
+                  : 'Staff Portal'}
               </p>
             </div>
           </div>
@@ -1323,9 +1490,6 @@ export default function RestaurantStaffPortalPage() {
         )}
 
         {!staffMember ? (
-          /* ============================================================
-             STAFF LOGIN CARD (Read-only Restaurant Name & ID + Saved Lang)
-             ============================================================ */
           <div className="max-w-md mx-auto mt-4 sm:mt-8 bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-6 sm:p-8 shadow-2xl space-y-5">
             <div className="space-y-1.5">
               <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-indigo-500/10 text-indigo-500 text-[11px] font-black">
@@ -1345,16 +1509,32 @@ export default function RestaurantStaffPortalPage() {
             </div>
 
             <div className="p-3.5 rounded-2xl bg-[rgb(var(--panel-2)/0.55)] border border-[rgb(var(--line)/0.08)] space-y-3">
-              <div>
-                <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                  {rtl ? 'اسم المطعم' : 'Restaurant Name'}
-                </label>
-                <input
-                  type="text"
-                  readOnly
-                  value={restaurantName || '—'}
-                  className={readOnlyCls}
-                />
+              <div className="flex items-center gap-3">
+                {restaurantLogoUrl ? (
+                  <img
+                    src={restaurantLogoUrl}
+                    alt={displayStoreName}
+                    className="w-10 h-10 rounded-xl object-cover border border-[rgb(var(--line)/0.12)] shrink-0"
+                  />
+                ) : (
+                  <div className="w-10 h-10 rounded-xl bg-[rgb(var(--panel))] flex items-center justify-center shrink-0">
+                    <ImageIcon
+                      className="w-4 h-4 text-[rgb(var(--muted))]"
+                      aria-hidden
+                    />
+                  </div>
+                )}
+                <div className="flex-1 min-w-0">
+                  <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                    {rtl ? 'اسم المطعم' : 'Restaurant Name'}
+                  </label>
+                  <input
+                    type="text"
+                    readOnly
+                    value={displayStoreName || '—'}
+                    className={readOnlyCls}
+                  />
+                </div>
               </div>
 
               <div>
@@ -1456,11 +1636,8 @@ export default function RestaurantStaffPortalPage() {
             </span>
           </div>
         ) : (
-          /* ============================================================
-             STAFF DASHBOARD VIEW
-             ============================================================ */
           <div className="space-y-6">
-            {/* MEMBER HEADER BANNER */}
+            {/* MEMBER HEADER BANNER WITH SAVED FACE PHOTO + ADD HOLIDAY / VACATION */}
             <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="space-y-1">
                 <div className="flex items-center gap-2 flex-wrap">
@@ -1469,10 +1646,10 @@ export default function RestaurantStaffPortalPage() {
                       ? ROLE_LABELS[staffMember.role].ar
                       : ROLE_LABELS[staffMember.role].en}
                   </span>
-                  {(restaurantName || staffMember.restaurant_name) && (
+                  {displayStoreName && (
                     <span className="inline-flex items-center gap-1 text-xs font-bold text-[rgb(var(--muted))]">
                       <Store className="w-3.5 h-3.5" aria-hidden />
-                      {restaurantName || staffMember.restaurant_name}
+                      {displayStoreName}
                     </span>
                   )}
                   {todayRestaurantHours && (
@@ -1492,7 +1669,20 @@ export default function RestaurantStaffPortalPage() {
                 </h2>
               </div>
 
-              <div className="flex items-center gap-2 flex-wrap">
+              <div className="flex items-center gap-2.5 flex-wrap">
+                {facePhotoUrl && (
+                  <div className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)]">
+                    <img
+                      src={facePhotoUrl}
+                      alt={staffMember.full_name}
+                      className="w-8 h-8 rounded-lg object-cover border border-indigo-500/40 shrink-0"
+                    />
+                    <span className="text-[11px] font-bold text-emerald-500">
+                      {rtl ? 'بصمة الوجه محفوظة' : 'Face ID Saved'}
+                    </span>
+                  </div>
+                )}
+
                 {googleMapsUrl && (
                   <a
                     href={googleMapsUrl}
@@ -1521,7 +1711,7 @@ export default function RestaurantStaffPortalPage() {
               </div>
             </div>
 
-            {/* GPS LOCATION & PUNCH CONTROLS CARD */}
+            {/* GPS LOCATION + FACE VERIFICATION PUNCH CONTROLS */}
             <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-5 sm:p-6 space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="space-y-1">
@@ -1529,8 +1719,8 @@ export default function RestaurantStaffPortalPage() {
                     <MapPin className="w-4 h-4 text-indigo-500" aria-hidden />
                     <span>
                       {rtl
-                        ? 'تسجيل الحضور والانصراف والاستراحة (GPS)'
-                        : 'GPS Attendance, Break & Check-Out'}
+                        ? 'تسجيل الحضور والانصراف والاستراحة (GPS + بصمة الوجه)'
+                        : 'GPS & Face Verification Punch'}
                     </span>
                   </h3>
                   <p className="text-xs text-[rgb(var(--muted))]">
@@ -1561,8 +1751,8 @@ export default function RestaurantStaffPortalPage() {
                     ) : (
                       <span className="text-amber-500 font-bold">
                         {rtl
-                          ? 'إحداثيات موقع المطعم غير مضبوطة في قاعدة البيانات.'
-                          : 'Restaurant GPS coordinates are not set in database.'}
+                          ? 'جاري استخراج إحداثيات المطعم من رابط Google Maps...'
+                          : 'Resolving restaurant coordinates from Google Maps URL...'}
                       </span>
                     )}
                   </p>
@@ -1598,7 +1788,7 @@ export default function RestaurantStaffPortalPage() {
                   onClick={() => handleAttendancePunch('check_in')}
                   className="py-3 px-4 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black transition cursor-pointer flex items-center justify-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed"
                 >
-                  <Clock className="w-4 h-4" aria-hidden />
+                  <ScanFace className="w-4 h-4" aria-hidden />
                   <span>
                     {rtl ? 'دخول العمل (Check In)' : 'Check In'}
                     {todayAttendance?.check_in
@@ -1631,7 +1821,7 @@ export default function RestaurantStaffPortalPage() {
                   onClick={() => handleAttendancePunch('check_out')}
                   className="py-3 px-4 rounded-2xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-black transition cursor-pointer flex items-center justify-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed"
                 >
-                  <LogOut className="w-4 h-4" aria-hidden />
+                  <ScanFace className="w-4 h-4" aria-hidden />
                   <span>
                     {rtl ? 'خروج من العمل (Check Out)' : 'Check Out'}
                     {todayAttendance?.check_out
@@ -1727,7 +1917,7 @@ export default function RestaurantStaffPortalPage() {
               </button>
             </div>
 
-            {/* 1. MY ATTENDANCE -> staff_attendance */}
+            {/* 1. MY ATTENDANCE */}
             {(activeTab === 'overview' || activeTab === 'attendance') && (
               <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-5 sm:p-6 space-y-4">
                 <h3 className="text-sm font-black flex items-center gap-2">
@@ -1799,7 +1989,7 @@ export default function RestaurantStaffPortalPage() {
               </section>
             )}
 
-            {/* 2. WEEKLY SCHEDULE -> staff_two_week_schedules (Mon->Sun, +Sat/Sun/Next Week on Sat/Sun) */}
+            {/* 2. WEEKLY SCHEDULE */}
             {(activeTab === 'overview' || activeTab === 'schedule') && (
               <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-5 sm:p-6 space-y-4">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -1940,7 +2130,7 @@ export default function RestaurantStaffPortalPage() {
               </section>
             )}
 
-            {/* 3. LEAVES & HOLIDAYS -> staff_leaves_holidays */}
+            {/* 3. LEAVES & HOLIDAYS */}
             {(activeTab === 'overview' || activeTab === 'leaves') && (
               <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-5 sm:p-6 space-y-4">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -2018,9 +2208,140 @@ export default function RestaurantStaffPortalPage() {
         )}
       </main>
 
-      {/* ============================================================
-          MODAL: ADD HOLIDAY / VACATION REQUEST (date_from ... date_to)
-          ============================================================ */}
+      {/* MODAL: FACE VERIFICATION FOR CHECK IN / CHECK OUT */}
+      {faceModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md flex items-center justify-center p-3 sm:p-4"
+          onClick={() => setFaceModalOpen(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            onClick={(e) => e.stopPropagation()}
+            className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-3xl max-w-md w-full p-5 sm:p-6 relative shadow-2xl space-y-4"
+          >
+            <button
+              type="button"
+              onClick={() => setFaceModalOpen(false)}
+              aria-label="Close"
+              className="absolute top-4 end-4 w-8 h-8 rounded-full bg-[rgb(var(--panel-2))] flex items-center justify-center cursor-pointer"
+            >
+              <X className="w-4 h-4" aria-hidden />
+            </button>
+
+            <div className="flex items-center gap-2">
+              <ScanFace className="w-5 h-5 text-indigo-500" aria-hidden />
+              <h3 className="text-base font-black">
+                {facePhotoUrl
+                  ? rtl
+                    ? 'التحقق ببصمة الوجه'
+                    : 'Face Verification'
+                  : rtl
+                  ? 'تسجيل بصمة الوجه لأول مرة'
+                  : 'Enroll Face ID'}
+              </h3>
+            </div>
+
+            <p className="text-xs text-[rgb(var(--muted))] leading-[1.6]">
+              {facePhotoUrl
+                ? rtl
+                  ? 'التقط صورة لوجهك الآن لمقارنتها بالصورة المحفوظة قبل إتمام تسجيل الحضور/الانصراف.'
+                  : 'Capture a live face photo to verify against your saved reference image.'
+                : rtl
+                ? 'هذه أول مرة تسجل فيها؛ التقط صورة لوجهك (أو ارفعها) ليتم حفظها والتحقق منها لاحقاً.'
+                : 'First time setup: capture or upload your face photo to save it for future verification.'}
+            </p>
+
+            {facePhotoUrl && (
+              <div className="flex items-center gap-3 p-2.5 rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)]">
+                <img
+                  src={facePhotoUrl}
+                  alt="Saved reference face"
+                  className="w-12 h-12 rounded-xl object-cover shrink-0"
+                />
+                <div className="text-xs">
+                  <div className="font-black">
+                    {rtl ? 'الصورة المرجعية المحفوظة' : 'Saved Reference Face'}
+                  </div>
+                  <div className="text-[11px] text-[rgb(var(--muted))]">
+                    {staffMember?.full_name}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <div className="rounded-2xl overflow-hidden bg-black aspect-video relative border border-[rgb(var(--line)/0.12)] flex items-center justify-center">
+              {capturedSnapUrl ? (
+                <img
+                  src={capturedSnapUrl}
+                  alt="Captured face"
+                  className="w-full h-full object-cover"
+                />
+              ) : cameraError ? (
+                <p className="text-xs text-rose-400 p-4 text-center">
+                  {cameraError}
+                </p>
+              ) : (
+                <video
+                  ref={videoRef}
+                  playsInline
+                  muted
+                  className="w-full h-full object-cover"
+                />
+              )}
+            </div>
+
+            {!facePhotoUrl && (
+              <MenuImageUploader
+                value={capturedSnapUrl}
+                onChange={(url) => setCapturedSnapUrl(url)}
+                label={rtl ? 'أو ارفع صورة الوجه' : 'Or upload face photo'}
+              />
+            )}
+
+            <div className="flex items-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={handleCaptureCameraPhoto}
+                className="flex-1 py-2.5 px-3 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Camera className="w-4 h-4 text-indigo-500" aria-hidden />
+                <span>
+                  {capturedSnapUrl
+                    ? rtl
+                      ? 'إعادة الالتقاط'
+                      : 'Retake'
+                    : rtl
+                    ? 'التقاط صورة الوجه'
+                    : 'Capture Face'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                disabled={actionBusy}
+                onClick={handleConfirmFaceVerification}
+                className="flex-1 py-2.5 px-3 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 text-white text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                {actionBusy && (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden />
+                )}
+                <span>
+                  {facePhotoUrl
+                    ? rtl
+                      ? 'تحقق وأكمل'
+                      : 'Verify & Punch'
+                    : rtl
+                    ? 'حفظ وأكمل'
+                    : 'Save & Punch'}
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: ADD HOLIDAY / VACATION REQUEST */}
       {leaveModalOpen && (
         <div
           className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-center justify-center p-3 sm:p-4"

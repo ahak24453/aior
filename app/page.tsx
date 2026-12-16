@@ -57,6 +57,8 @@ import {
   LogIn,
   UserPlus,
   KeyRound,
+  Coins,
+  Timer,
 } from 'lucide-react';
 
 /* ============================================================
@@ -84,6 +86,119 @@ function getSupabaseClient(): SupabaseClient | null {
 
   return cachedSupabase;
 }
+
+/* ============================================================
+   COUNTRIES, CURRENCIES & TIMEZONES
+   ============================================================ */
+const COUNTRIES: {
+  code: string;
+  label: string;
+  defaultCurrency: string;
+  defaultTimezone: string;
+}[] = [
+  {
+    code: 'MA',
+    label: 'Morocco (المغرب)',
+    defaultCurrency: 'MAD',
+    defaultTimezone: 'Africa/Casablanca',
+  },
+  {
+    code: 'SA',
+    label: 'Saudi Arabia (السعودية)',
+    defaultCurrency: 'SAR',
+    defaultTimezone: 'Asia/Riyadh',
+  },
+  {
+    code: 'AE',
+    label: 'UAE (الإمارات)',
+    defaultCurrency: 'AED',
+    defaultTimezone: 'Asia/Dubai',
+  },
+  {
+    code: 'EG',
+    label: 'Egypt (مصر)',
+    defaultCurrency: 'EGP',
+    defaultTimezone: 'Africa/Cairo',
+  },
+  {
+    code: 'QA',
+    label: 'Qatar (قطر)',
+    defaultCurrency: 'QAR',
+    defaultTimezone: 'Asia/Qatar',
+  },
+  {
+    code: 'KW',
+    label: 'Kuwait (الكويت)',
+    defaultCurrency: 'KWD',
+    defaultTimezone: 'Asia/Kuwait',
+  },
+  {
+    code: 'JO',
+    label: 'Jordan (الأردن)',
+    defaultCurrency: 'JOD',
+    defaultTimezone: 'Asia/Amman',
+  },
+  {
+    code: 'FR',
+    label: 'France',
+    defaultCurrency: 'EUR',
+    defaultTimezone: 'Europe/Paris',
+  },
+  {
+    code: 'ES',
+    label: 'Spain',
+    defaultCurrency: 'EUR',
+    defaultTimezone: 'Europe/Madrid',
+  },
+  {
+    code: 'GB',
+    label: 'United Kingdom',
+    defaultCurrency: 'GBP',
+    defaultTimezone: 'Europe/London',
+  },
+  {
+    code: 'US',
+    label: 'United States',
+    defaultCurrency: 'USD',
+    defaultTimezone: 'America/New_York',
+  },
+  {
+    code: 'PE',
+    label: 'Peru',
+    defaultCurrency: 'PEN',
+    defaultTimezone: 'America/Lima',
+  },
+];
+
+const CURRENCIES: { code: string; label: string }[] = [
+  { code: 'MAD', label: 'MAD — Moroccan Dirham' },
+  { code: 'USD', label: 'USD — US Dollar' },
+  { code: 'EUR', label: 'EUR — Euro' },
+  { code: 'SAR', label: 'SAR — Saudi Riyal' },
+  { code: 'AED', label: 'AED — UAE Dirham' },
+  { code: 'GBP', label: 'GBP — British Pound' },
+  { code: 'QAR', label: 'QAR — Qatari Riyal' },
+  { code: 'KWD', label: 'KWD — Kuwaiti Dinar' },
+  { code: 'EGP', label: 'EGP — Egyptian Pound' },
+  { code: 'JOD', label: 'JOD — Jordanian Dinar' },
+  { code: 'PEN', label: 'PEN — Sol Peruano' },
+];
+
+const TIMEZONES: { value: string; label: string }[] = [
+  { value: 'Africa/Casablanca', label: 'Africa/Casablanca (GMT+1)' },
+  { value: 'Asia/Riyadh', label: 'Asia/Riyadh (GMT+3)' },
+  { value: 'Asia/Dubai', label: 'Asia/Dubai (GMT+4)' },
+  { value: 'Africa/Cairo', label: 'Africa/Cairo (GMT+2)' },
+  { value: 'Asia/Qatar', label: 'Asia/Qatar (GMT+3)' },
+  { value: 'Asia/Kuwait', label: 'Asia/Kuwait (GMT+3)' },
+  { value: 'Asia/Amman', label: 'Asia/Amman (GMT+3)' },
+  { value: 'Europe/Paris', label: 'Europe/Paris (CET)' },
+  { value: 'Europe/Madrid', label: 'Europe/Madrid (CET)' },
+  { value: 'Europe/London', label: 'Europe/London (GMT/BST)' },
+  { value: 'America/New_York', label: 'America/New_York (EST)' },
+  { value: 'America/Lima', label: 'America/Lima (PET -5)' },
+  { value: 'UTC', label: 'UTC (GMT+0)' },
+];
 
 /* ============================================================
    TRANSLATIONS
@@ -231,6 +346,9 @@ const en = {
   pass_label: 'Password',
   pass_confirm_label: 'Confirm password',
   name_label: 'Restaurant name',
+  country_label: 'Country',
+  currency_label: 'Currency',
+  timezone_label: 'Local timezone',
   fullname_label: 'Full name',
   mobile_label: 'Mobile number',
   preferred_lang_label: 'Preferred language',
@@ -419,6 +537,9 @@ const fr: Shape = {
   pass_label: 'Mot de passe',
   pass_confirm_label: 'Confirmer le mot de passe',
   name_label: 'Nom du restaurant',
+  country_label: 'Pays',
+  currency_label: 'Devise',
+  timezone_label: 'Fuseau horaire local',
   fullname_label: 'Nom complet',
   mobile_label: 'Mobile',
   preferred_lang_label: 'Langue préférée',
@@ -596,6 +717,9 @@ const ru: Shape = {
   pass_label: 'Пароль',
   pass_confirm_label: 'Подтвердите пароль',
   name_label: 'Название ресторана',
+  country_label: 'Страна',
+  currency_label: 'Валюта',
+  timezone_label: 'Часовой пояс',
   fullname_label: 'Полное имя',
   mobile_label: 'Телефон',
   preferred_lang_label: 'Язык',
@@ -774,6 +898,9 @@ const ar: Shape = {
   pass_label: 'كلمة المرور',
   pass_confirm_label: 'تأكيد كلمة المرور',
   name_label: 'اسم المطعم',
+  country_label: 'البلد',
+  currency_label: 'العملة',
+  timezone_label: 'الوقت المحلي',
   fullname_label: 'الاسم الكامل',
   mobile_label: 'رقم الهاتف',
   preferred_lang_label: 'اللغة المفضلة',
@@ -952,6 +1079,9 @@ const es: Shape = {
   pass_label: 'Contraseña',
   pass_confirm_label: 'Confirmar contraseña',
   name_label: 'Nombre del restaurante',
+  country_label: 'País',
+  currency_label: 'Moneda',
+  timezone_label: 'Zona horaria local',
   fullname_label: 'Nombre completo',
   mobile_label: 'Móvil',
   preferred_lang_label: 'Idioma',
@@ -1511,6 +1641,9 @@ function AuthModal({
   const [fullName, setFullName] = useState('');
   const [mobile, setMobile] = useState('');
   const [restaurantName, setRestaurantName] = useState('');
+  const [countryCode, setCountryCode] = useState('MA');
+  const [currencyCode, setCurrencyCode] = useState('MAD');
+  const [timezone, setTimezone] = useState('Africa/Casablanca');
 
   const preserveEmailForNextModeRef = useRef<string | null>(null);
 
@@ -1530,6 +1663,9 @@ function AuthModal({
       setFullName('');
       setMobile('');
       setRestaurantName('');
+      setCountryCode('MA');
+      setCurrencyCode('MAD');
+      setTimezone('Africa/Casablanca');
       setAccountType('restaurant');
       setAgree(true);
     } else if (mode === 'login') {
@@ -1579,6 +1715,15 @@ function AuthModal({
     return () => document.removeEventListener('keydown', onKey);
   }, [open, setMode]);
 
+  const handleCountryChange = (nextCode: string) => {
+    setCountryCode(nextCode);
+    const matched = COUNTRIES.find((c) => c.code === nextCode);
+    if (matched) {
+      setCurrencyCode(matched.defaultCurrency);
+      setTimezone(matched.defaultTimezone);
+    }
+  };
+
   const routeSignedInUser = async (
     supabase: SupabaseClient,
     user: {
@@ -1591,12 +1736,17 @@ function AuthModal({
       fullName?: string;
       mobile?: string;
       restaurantName?: string;
+      countryCode?: string;
+      currencyCode?: string;
+      timezone?: string;
       preferredLang?: Language;
     }
   ) => {
     const { data: profile } = await supabase
       .from('profiles')
-      .select('account_type, full_name, mobile_number, preferred_language')
+      .select(
+        'account_type, full_name, mobile_number, preferred_language, country_code, currency_code, timezone'
+      )
       .eq('id', user.id)
       .maybeSingle();
 
@@ -1608,6 +1758,33 @@ function AuthModal({
       opts?.fallbackType ??
       metaType ??
       'client';
+
+    const resolvedCountry =
+      opts?.countryCode ||
+      (typeof user.user_metadata?.country_code === 'string'
+        ? user.user_metadata.country_code
+        : null) ||
+      profile?.country_code ||
+      'MA';
+
+    const matchedCountry = COUNTRIES.find((c) => c.code === resolvedCountry);
+    const resolvedCurrency =
+      opts?.currencyCode ||
+      (typeof user.user_metadata?.currency_code === 'string'
+        ? user.user_metadata.currency_code
+        : null) ||
+      profile?.currency_code ||
+      matchedCountry?.defaultCurrency ||
+      'MAD';
+
+    const resolvedTimezone =
+      opts?.timezone ||
+      (typeof user.user_metadata?.timezone === 'string'
+        ? user.user_metadata.timezone
+        : null) ||
+      profile?.timezone ||
+      matchedCountry?.defaultTimezone ||
+      'Africa/Casablanca';
 
     // صاحب المطعم يوجّه إلى /admin/[id] (app/admin/[id]/page.tsx)
     if (resolvedType === 'restaurant') {
@@ -1628,16 +1805,20 @@ function AuthModal({
             ? user.user_metadata.restaurant_name.trim()
             : 'My Restaurant');
 
-        const { data: createdResto } = await supabase
+        const { data: createdResto, error: insertRestoErr } = await supabase
           .from('restaurants')
           .insert({
             owner_id: user.id,
             slug: buildSlug(cleanRestoName),
             name: cleanRestoName,
+            country_code: resolvedCountry,
+            currency_code: resolvedCurrency,
+            timezone: resolvedTimezone,
           })
           .select('id')
           .single();
 
+        if (insertRestoErr) throw insertRestoErr;
         restaurantId = createdResto?.id;
       }
 
@@ -1660,7 +1841,7 @@ function AuthModal({
     let clientId = existingClient?.id;
 
     if (!clientId) {
-      const { data: upsertedClient } = await supabase
+      const { data: upsertedClient, error: clientErr } = await supabase
         .from('clients')
         .upsert(
           {
@@ -1685,6 +1866,7 @@ function AuthModal({
         .select('id')
         .single();
 
+      if (clientErr) throw clientErr;
       clientId = upsertedClient?.id;
     }
 
@@ -1732,6 +1914,9 @@ function AuthModal({
               preferred_language: lang,
               restaurant_name:
                 accountType === 'restaurant' ? cleanRestoName : null,
+              country_code: countryCode,
+              currency_code: currencyCode,
+              timezone,
             },
           },
         });
@@ -1748,6 +1933,9 @@ function AuthModal({
               mobile_number: mobile.trim(),
               account_type: accountType,
               preferred_language: lang,
+              country_code: countryCode,
+              currency_code: currencyCode,
+              timezone,
             },
             { onConflict: 'id' }
           );
@@ -1758,6 +1946,9 @@ function AuthModal({
             fullName: fullName.trim(),
             mobile: mobile.trim(),
             restaurantName: cleanRestoName,
+            countryCode,
+            currencyCode,
+            timezone,
             preferredLang: lang,
           });
         }
@@ -1931,21 +2122,92 @@ function AuthModal({
               </div>
 
               {accountType === 'restaurant' && (
-                <Field
-                  id="resto"
-                  label={t('name_label')}
-                  icon={<Building2 className={iconCls} aria-hidden />}
-                >
-                  <input
+                <>
+                  <Field
                     id="resto"
-                    required
-                    value={restaurantName}
-                    onChange={(e) => setRestaurantName(e.target.value)}
-                    placeholder="La Table d'Or"
-                    className={inputBase}
-                    autoComplete="organization"
-                  />
-                </Field>
+                    label={t('name_label')}
+                    icon={<Building2 className={iconCls} aria-hidden />}
+                  >
+                    <input
+                      id="resto"
+                      required
+                      value={restaurantName}
+                      onChange={(e) => setRestaurantName(e.target.value)}
+                      placeholder="La Table d'Or"
+                      className={inputBase}
+                      autoComplete="organization"
+                    />
+                  </Field>
+
+                  <Field
+                    id="country"
+                    label={t('country_label')}
+                    icon={<Globe className={iconCls} aria-hidden />}
+                  >
+                    <select
+                      id="country"
+                      value={countryCode}
+                      onChange={(e) => handleCountryChange(e.target.value)}
+                      className={`${inputBase} appearance-none cursor-pointer`}
+                    >
+                      {COUNTRIES.map((c) => (
+                        <option key={c.code} value={c.code}>
+                          {c.label}
+                        </option>
+                      ))}
+                    </select>
+                    <ChevronDown
+                      className="absolute end-3.5 top-1/2 -translate-y-1/2 w-4 h-4 opacity-55 pointer-events-none"
+                      aria-hidden
+                    />
+                  </Field>
+
+                  <Field
+                    id="currency"
+                    label={t('currency_label')}
+                    icon={<Coins className={iconCls} aria-hidden />}
+                  >
+                    <select
+                      id="currency"
+                      value={currencyCode}
+                      onChange={(e) => setCurrencyCode(e.target.value)}
+                      className={`${inputBase} appearance-none cursor-pointer`}
+                    >
+                      {CURRENCIES.map((curr) => (
+                        <option key={curr.code} value={curr.code}>
+                          {curr.label}
+                        </option>
+                      ))}
+                    </select>
+                    <ChevronDown
+                      className="absolute end-3.5 top-1/2 -translate-y-1/2 w-4 h-4 opacity-55 pointer-events-none"
+                      aria-hidden
+                    />
+                  </Field>
+
+                  <Field
+                    id="timezone"
+                    label={t('timezone_label')}
+                    icon={<Timer className={iconCls} aria-hidden />}
+                  >
+                    <select
+                      id="timezone"
+                      value={timezone}
+                      onChange={(e) => setTimezone(e.target.value)}
+                      className={`${inputBase} appearance-none cursor-pointer`}
+                    >
+                      {TIMEZONES.map((tz) => (
+                        <option key={tz.value} value={tz.value}>
+                          {tz.label}
+                        </option>
+                      ))}
+                    </select>
+                    <ChevronDown
+                      className="absolute end-3.5 top-1/2 -translate-y-1/2 w-4 h-4 opacity-55 pointer-events-none"
+                      aria-hidden
+                    />
+                  </Field>
+                </>
               )}
 
               <Field

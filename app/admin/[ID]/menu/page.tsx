@@ -12,7 +12,6 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { useParams, usePathname, useRouter } from 'next/navigation';
 import {
   ArrowLeft,
-  ChefHat,
   Plus,
   Search,
   Moon,
@@ -29,7 +28,6 @@ import {
   Layers,
   Image as ImageIcon,
   CopyCheck,
-  Menu as MenuIcon,
   Copy,
   QrCode,
   ExternalLink,
@@ -326,6 +324,11 @@ export default function MenuBuilderPage() {
   const dropdownRef = useRef<HTMLDivElement | null>(null);
 
   const [restaurantName, setRestaurantName] = useState<string>('');
+  const [restaurantLogoUrl, setRestaurantLogoUrl] = useState<string | null>(
+    null
+  );
+  const [currencyCode, setCurrencyCode] = useState<string>('USD');
+
   const [categories, setCategories] = useState<MenuCategory[]>([]);
   const [items, setItems] = useState<MenuItem[]>([]);
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>('all');
@@ -488,7 +491,7 @@ export default function MenuBuilderPage() {
       const [restoRes, catsRes, itemsRes] = await Promise.all([
         supabase
           .from('restaurants')
-          .select('name')
+          .select('name, logo_url, currency_code')
           .eq('id', resolvedRestaurantId)
           .maybeSingle(),
         supabase
@@ -506,7 +509,19 @@ export default function MenuBuilderPage() {
       ]);
 
       if (restoRes.error) throw restoRes.error;
-      if (restoRes.data?.name) setRestaurantName(restoRes.data.name);
+      if (restoRes.data) {
+        setRestaurantName(
+          typeof restoRes.data.name === 'string' ? restoRes.data.name : ''
+        );
+        setRestaurantLogoUrl(
+          typeof restoRes.data.logo_url === 'string' && restoRes.data.logo_url
+            ? restoRes.data.logo_url
+            : null
+        );
+        if (typeof restoRes.data.currency_code === 'string' && restoRes.data.currency_code) {
+          setCurrencyCode(restoRes.data.currency_code);
+        }
+      }
 
       if (catsRes.error) throw catsRes.error;
       if (itemsRes.error) throw itemsRes.error;
@@ -966,6 +981,8 @@ export default function MenuBuilderPage() {
     }
   };
 
+  const displayRestaurantName = restaurantName.trim() || resolvedRestaurantId;
+
   return (
     <div
       dir={rtl ? 'rtl' : 'ltr'}
@@ -990,16 +1007,27 @@ export default function MenuBuilderPage() {
               <span>{rtl ? 'رجوع' : 'Back'}</span>
             </button>
 
-            <div className="w-9 h-9 rounded-2xl bg-gradient-to-tr from-indigo-600 to-violet-500 flex items-center justify-center shadow-lg shadow-indigo-600/25 shrink-0">
-              <ChefHat className="w-4 h-4 text-white" aria-hidden />
-            </div>
+            {restaurantLogoUrl ? (
+              <img
+                src={restaurantLogoUrl}
+                alt={displayRestaurantName}
+                className="w-9 h-9 rounded-2xl object-cover border border-[rgb(var(--line)/0.12)] shadow-sm shrink-0"
+              />
+            ) : (
+              <div className="w-9 h-9 rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] flex items-center justify-center shrink-0">
+                <ImageIcon
+                  className="w-4 h-4 text-[rgb(var(--muted))]"
+                  aria-hidden
+                />
+              </div>
+            )}
 
             <div className="min-w-0 leading-[1.25]">
               <h1 className="text-sm sm:text-base font-black truncate">
-                Menu Builder
+                {displayRestaurantName}
               </h1>
               <p className="text-[10px] text-[rgb(var(--muted))] font-semibold truncate">
-                {restaurantName || resolvedRestaurantId}
+                Menu Builder
               </p>
             </div>
           </div>
@@ -1013,7 +1041,7 @@ export default function MenuBuilderPage() {
                 aria-expanded={menuDropdownOpen}
                 className="w-9 h-9 flex items-center justify-center rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] hover:border-indigo-500/40 transition cursor-pointer"
               >
-                <MenuIcon className="w-4 h-4" aria-hidden />
+                <QrCode className="w-4 h-4" aria-hidden />
               </button>
 
               {menuDropdownOpen && (
@@ -1364,9 +1392,9 @@ export default function MenuBuilderPage() {
                         </div>
 
                         <div className="flex items-center justify-between gap-2 pt-3 border-t border-[rgb(var(--line)/0.08)]">
-                          <div className="flex items-baseline gap-2 min-w-0">
+                          <div className="flex items-baseline gap-1.5 min-w-0">
                             <span className="text-sm font-black text-indigo-500 tabular-nums">
-                              {Number(item.price).toFixed(2)}
+                              {Number(item.price).toFixed(2)} {currencyCode}
                             </span>
                             {item.price_label && (
                               <span className="text-[11px] font-bold text-[rgb(var(--muted))] truncate">
@@ -1518,7 +1546,7 @@ export default function MenuBuilderPage() {
                   <input
                     type="text"
                     readOnly
-                    value={restaurantName}
+                    value={displayRestaurantName}
                     className={readOnlyInputCls}
                   />
                 </div>
@@ -1642,7 +1670,7 @@ export default function MenuBuilderPage() {
                   <input
                     type="text"
                     readOnly
-                    value={restaurantName}
+                    value={displayRestaurantName}
                     className={readOnlyInputCls}
                   />
                 </div>
@@ -1682,7 +1710,7 @@ export default function MenuBuilderPage() {
 
                 <div>
                   <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1.5">
-                    {rtl ? 'السعر' : 'Price'}
+                    {rtl ? 'السعر' : 'Price'} ({currencyCode})
                   </label>
                   <input
                     type="number"
