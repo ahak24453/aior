@@ -4,9 +4,16 @@ import { useState, type ChangeEvent } from 'react';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { Upload, Loader2, Image as ImageIcon, CheckCircle2 } from 'lucide-react';
 
-interface MenuImageUploaderProps {
+export interface MenuImageUploaderProps {
+  // Props used in admin menu / settings pages
+  restaurantId?: string;
+  currentImageUrl?: string | null;
+  onImageChange?: (url: string | null) => void;
+  rtl?: boolean;
+
+  // Alternative / direct props
   value?: string | null;
-  onChange: (url: string) => void;
+  onChange?: (url: string) => void;
   bucket?: string;
   folder?: string;
   label?: string;
@@ -24,17 +31,28 @@ function getUploaderSupabase(): SupabaseClient | null {
 }
 
 export default function MenuImageUploader({
+  restaurantId,
+  currentImageUrl,
+  onImageChange,
+  rtl = false,
   value,
   onChange,
   bucket = 'restaurant-media',
-  folder = 'staff-faces',
-  label = 'Upload Photo',
+  folder = 'menu-images',
+  label,
   accept = 'image/*',
   maxSizeMb = 4,
   className = '',
 }: MenuImageUploaderProps) {
   const [uploading, setUploading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const activeImageUrl =
+    currentImageUrl !== undefined ? currentImageUrl : value ?? null;
+
+  const buttonLabel =
+    label ||
+    (rtl ? 'رفع صورة' : 'Upload Photo');
 
   const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -43,25 +61,36 @@ export default function MenuImageUploader({
 
     setErrorMsg(null);
     if (!file.type.startsWith('image/')) {
-      setErrorMsg('Please select a valid image file.');
+      setErrorMsg(
+        rtl ? 'يرجى اختيار ملف صورة صالح.' : 'Please select a valid image file.'
+      );
       return;
     }
 
     if (file.size > maxSizeMb * 1024 * 1024) {
-      setErrorMsg(`Image size must be under ${maxSizeMb}MB.`);
+      setErrorMsg(
+        rtl
+          ? `حجم الصورة يجب أن يكون أقل من ${maxSizeMb}MB.`
+          : `Image size must be under ${maxSizeMb}MB.`
+      );
       return;
     }
 
     const supabase = getUploaderSupabase();
     if (!supabase) {
-      setErrorMsg('Supabase storage is not configured.');
+      setErrorMsg(
+        rtl
+          ? 'إعدادات التخزين في Supabase غير متوفرة.'
+          : 'Supabase storage is not configured.'
+      );
       return;
     }
 
     setUploading(true);
     try {
       const ext = file.name.split('.').pop()?.toLowerCase() || 'jpg';
-      const filePath = `${folder}/${Date.now()}-${Math.random()
+      const prefix = restaurantId ? `${folder}/${restaurantId}` : folder;
+      const filePath = `${prefix}/${Date.now()}-${Math.random()
         .toString(36)
         .slice(2, 8)}.${ext}`;
 
@@ -79,11 +108,16 @@ export default function MenuImageUploader({
         .from(bucket)
         .getPublicUrl(filePath);
 
-      if (publicData?.publicUrl) {
-        onChange(publicData.publicUrl);
+      const url = publicData?.publicUrl || null;
+      if (url) {
+        onImageChange?.(url);
+        onChange?.(url);
       }
     } catch (err) {
-      setErrorMsg((err as { message?: string })?.message || 'Upload failed.');
+      setErrorMsg(
+        (err as { message?: string })?.message ||
+          (rtl ? 'فشل رفع الصورة.' : 'Upload failed.')
+      );
     } finally {
       setUploading(false);
     }
@@ -92,10 +126,10 @@ export default function MenuImageUploader({
   return (
     <div className={`space-y-2 ${className}`}>
       <div className="flex items-center gap-3 flex-wrap">
-        {value ? (
+        {activeImageUrl ? (
           <img
-            src={value}
-            alt="Uploaded reference"
+            src={activeImageUrl}
+            alt="Preview"
             className="w-12 h-12 rounded-2xl object-cover border border-[rgb(var(--line)/0.15)] shrink-0"
           />
         ) : (
@@ -113,7 +147,13 @@ export default function MenuImageUploader({
           ) : (
             <Upload className="w-3.5 h-3.5 text-indigo-500" aria-hidden />
           )}
-          <span>{uploading ? 'Uploading...' : label}</span>
+          <span>
+            {uploading
+              ? rtl
+                ? 'جاري الرفع...'
+                : 'Uploading...'
+              : buttonLabel}
+          </span>
           <input
             type="file"
             accept={accept}
@@ -123,10 +163,10 @@ export default function MenuImageUploader({
           />
         </label>
 
-        {value && !uploading && (
+        {activeImageUrl && !uploading && (
           <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-500">
             <CheckCircle2 className="w-3.5 h-3.5" aria-hidden />
-            <span>Saved</span>
+            <span>{rtl ? 'تم الحفظ' : 'Saved'}</span>
           </span>
         )}
       </div>
