@@ -52,6 +52,27 @@ interface DayWorkingHours {
 
 type WorkingHoursMap = Record<WeekDayKey, DayWorkingHours>;
 
+interface RestaurantRow {
+  id: string;
+  owner_id: string;
+  slug: string | null;
+  name: string;
+  logo_url: string | null;
+  currency_code: string;
+  is_active: boolean;
+  working_hours: unknown;
+  checkin_checkout_range_meters: number;
+  country_code: string;
+  timezone: string;
+  google_maps_url: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  updated_at?: string;
+}
+
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
 const DEFAULT_WORKING_HOURS: WorkingHoursMap = {
   monday: { open: '09:00', close: '22:00', is_open: true },
   tuesday: { open: '09:00', close: '22:00', is_open: true },
@@ -258,7 +279,6 @@ function getSupabaseClient(): SupabaseClient | null {
 
   const client = createClient(url, key, {
     auth: {
-      storageKey: 'allinone-restaurant-auth',
       persistSession: true,
       autoRefreshToken: true,
       detectSessionInUrl: true,
@@ -272,17 +292,24 @@ const inputCls =
   'w-full min-w-0 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] rounded-xl px-3.5 py-2.5 text-sm text-[rgb(var(--fg))] placeholder:text-[rgb(var(--muted))]/65 focus:outline-none focus:border-indigo-500/60 focus:ring-2 focus:ring-indigo-500/20 transition';
 
 export default function RestaurantSettingsPage() {
-  const params = useParams<{ id: string }>();
+  const params = useParams<{ id?: string; ID?: string }>();
   const pathname = usePathname();
   const router = useRouter();
 
-  const resolvedRestaurantId = useMemo(() => {
-    if (typeof params?.id === 'string' && params.id.trim()) {
-      return params.id.trim();
+  const routeParamId = useMemo(() => {
+    const paramId = params?.id ?? params?.ID;
+    if (typeof paramId === 'string' && paramId.trim()) {
+      return decodeURIComponent(paramId.trim());
     }
     const match = pathname?.match(/\/admin\/([^/]+)\/settings/);
     return match?.[1] ? decodeURIComponent(match[1]) : '';
-  }, [params?.id, pathname]);
+  }, [params?.id, params?.ID, pathname]);
+
+  const [restaurantUuid, setRestaurantUuid] = useState<string>('');
+  const [restaurantSlug, setRestaurantSlug] = useState<string | null>(null);
+  const [ownerId, setOwnerId] = useState<string | null>(null);
+
+  const activeRestaurantId = restaurantUuid || routeParamId;
 
   const [rtl, setRtl] = useState(true);
   const [theme, setTheme] = useState<'light' | 'dark'>('dark');
@@ -322,6 +349,25 @@ export default function RestaurantSettingsPage() {
   }, []);
 
   useEffect(() => {
+    const supabase = getSupabaseClient();
+    if (!supabase) return;
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (session?.user?.id) {
+        setFeedback((cur) =>
+          cur?.text.includes('sign in') || cur?.text.includes('تسجيل الدخول')
+            ? null
+            : cur
+        );
+      }
+    });
+
+    return () => subscription.unsubscribe();
+  }, []);
+
+  useEffect(() => {
     const updateClock = () => setLiveLocalClock(formatLocalTimeInZone(timezone));
     updateClock();
     const id = window.setInterval(updateClock, 1000);
@@ -348,11 +394,13 @@ export default function RestaurantSettingsPage() {
   }, []);
 
   const resolveMapsLink = useCallback(
-    async (raw: string): Promise<string | null> => {
+    async (
+      raw: string
+    ): Promise<{ url: string | null; coords: ParsedCoords | null }> => {
       const trimmed = raw.trim();
       if (!trimmed) {
         setCoords(null);
-        return null;
+        return { url: null, coords: null };
       }
 
       if (!isAllowedGoogleMapsUrl(trimmed)) {
@@ -363,13 +411,21 @@ export default function RestaurantSettingsPage() {
         );
       }
 
+      const immediateCoords = extractCoordsFromMapsUrl(trimmed);
+      if (immediateCoords) {
+        setCoords(immediateCoords);
+      }
+
       setResolvingMaps(true);
       try {
         const normalized = await normalizeGoogleMapsUrlToCoordsLink(trimmed);
         const nextUrl = normalized.url || trimmed;
+        const resolvedCoords =
+          normalized.coords ?? extractCoordsFromMapsUrl(nextUrl);
+
         setGoogleMapsUrl(nextUrl);
-        setCoords(normalized.coords ?? extractCoordsFromMapsUrl(nextUrl));
-        return nextUrl;
+        setCoords(resolvedCoords);
+        return { url: nextUrl, coords: resolvedCoords };
       } finally {
         setResolvingMaps(false);
       }
@@ -378,7 +434,7 @@ export default function RestaurantSettingsPage() {
   );
 
   const loadSettings = useCallback(async () => {
-    if (!resolvedRestaurantId) return;
+    if (!routeParamId) return;
     const supabase = getSupabaseClient();
     if (!supabase) {
       notify('error', 'Supabase is not configured.');
@@ -388,45 +444,74 @@ export default function RestaurantSettingsPage() {
 
     setLoading(true);
     try {
-      const { data, error } = await supabase
+      let query = supabase
         .from('restaurants')
         .select(
-          'id, name, logo_url, google_maps_url, country_code, currency_code, timezone, checkin_checkout_range_meters, working_hours'
-        )
-        .eq('id', resolvedRestaurantId)
-        .maybeSingle();
+          'id, owner_id, slug, name, logo_url, currency_code, is_active, working_hours, checkin_checkout_range_meters, country_code, timezone, google_maps_url, latitude, longitude, updated_at'
+        );
 
+      query = UUID_RE.test(routeParamId)
+        ? query.eq('id', routeParamId)
+        : query.eq('slug', routeParamId);
+
+      const { data, error } = await query.maybeSingle();
       if (error) throw error;
-      if (data) {
-        setName(typeof data.name === 'string' ? data.name : '');
-        setLogoUrl(typeof data.logo_url === 'string' ? data.logo_url : null);
-        const mapsVal =
-          typeof data.google_maps_url === 'string' ? data.google_maps_url : '';
-        setGoogleMapsUrl(mapsVal);
-        setCoords(extractCoordsFromMapsUrl(mapsVal));
 
-        const nextCountry =
-          typeof data.country_code === 'string' && data.country_code
-            ? data.country_code
-            : 'MA';
-        setCountryCode(nextCountry);
-
-        const matchedCountry = COUNTRIES.find((c) => c.code === nextCountry);
-        setCurrencyCode(
-          typeof data.currency_code === 'string' && data.currency_code
-            ? data.currency_code
-            : matchedCountry?.defaultCurrency || 'MAD'
+      if (!data) {
+        setRestaurantUuid('');
+        notify(
+          'error',
+          rtl
+            ? 'تعذر العثور على المطعم في قاعدة البيانات.'
+            : 'Restaurant record not found.'
         );
-        setTimezone(
-          typeof data.timezone === 'string' && data.timezone
-            ? data.timezone
-            : matchedCountry?.defaultTimezone || 'Africa/Casablanca'
-        );
-        setCheckinRangeMeters(
-          String(data.checkin_checkout_range_meters ?? 150)
-        );
-        setWorkingHours(normalizeWorkingHours(data.working_hours));
+        return;
       }
+
+      const row = data as RestaurantRow;
+      setRestaurantUuid(String(row.id));
+      setRestaurantSlug(row.slug ?? null);
+      setOwnerId(row.owner_id ?? null);
+
+      setName(typeof row.name === 'string' ? row.name : '');
+      setLogoUrl(typeof row.logo_url === 'string' ? row.logo_url : null);
+
+      const mapsVal =
+        typeof row.google_maps_url === 'string' ? row.google_maps_url : '';
+      setGoogleMapsUrl(mapsVal);
+
+      if (
+        typeof row.latitude === 'number' &&
+        typeof row.longitude === 'number' &&
+        Number.isFinite(row.latitude) &&
+        Number.isFinite(row.longitude)
+      ) {
+        setCoords({ lat: row.latitude, lng: row.longitude });
+      } else {
+        setCoords(extractCoordsFromMapsUrl(mapsVal));
+      }
+
+      const nextCountry =
+        typeof row.country_code === 'string' && row.country_code
+          ? row.country_code
+          : 'MA';
+      setCountryCode(nextCountry);
+
+      const matchedCountry = COUNTRIES.find((c) => c.code === nextCountry);
+      setCurrencyCode(
+        typeof row.currency_code === 'string' && row.currency_code
+          ? row.currency_code
+          : matchedCountry?.defaultCurrency || 'MAD'
+      );
+      setTimezone(
+        typeof row.timezone === 'string' && row.timezone
+          ? row.timezone
+          : matchedCountry?.defaultTimezone || 'Africa/Casablanca'
+      );
+      setCheckinRangeMeters(
+        String(row.checkin_checkout_range_meters ?? 150)
+      );
+      setWorkingHours(normalizeWorkingHours(row.working_hours));
     } catch (err) {
       notify(
         'error',
@@ -435,7 +520,7 @@ export default function RestaurantSettingsPage() {
     } finally {
       setLoading(false);
     }
-  }, [resolvedRestaurantId, notify]);
+  }, [routeParamId, rtl, notify]);
 
   useEffect(() => {
     loadSettings();
@@ -470,10 +555,16 @@ export default function RestaurantSettingsPage() {
       notify('error', 'Supabase client is unavailable.');
       return;
     }
-    if (!resolvedRestaurantId) {
-      notify('error', 'Missing restaurant ID.');
+
+    const targetId = restaurantUuid || routeParamId;
+    if (!targetId || !UUID_RE.test(targetId)) {
+      notify(
+        'error',
+        rtl ? 'معرف المطعم غير صالح.' : 'Invalid restaurant ID.'
+      );
       return;
     }
+
     if (!name.trim()) {
       notify(
         'error',
@@ -484,52 +575,95 @@ export default function RestaurantSettingsPage() {
 
     const parsedRange = Number(checkinRangeMeters);
     if (
-      !Number.isFinite(parsedRange) ||
+      !Number.isInteger(parsedRange) ||
       parsedRange <= 0 ||
       parsedRange > 10000
     ) {
       notify(
         'error',
         rtl
-          ? 'نطاق Check in-out يجب أن يكون بين 1 و 10000 متر.'
-          : 'Check in-out range must be between 1 and 10000 meters.'
+          ? 'نطاق Check in-out يجب أن يكون عدداً صحيحاً بين 1 و 10000 متر.'
+          : 'Check in-out range must be an integer between 1 and 10000 meters.'
       );
       return;
     }
 
     setSaving(true);
     try {
-      const normalizedMapsUrl = await resolveMapsLink(googleMapsUrl);
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+      const userId =
+        session?.user?.id ?? (await supabase.auth.getUser()).data.user?.id;
+
+      if (!userId) {
+        throw new Error(
+          rtl
+            ? 'يجب تسجيل الدخول أولاً لحفظ إعدادات المطعم.'
+            : 'Please sign in first to save restaurant settings.'
+        );
+      }
+
+      if (ownerId && ownerId !== userId) {
+        throw new Error(
+          rtl
+            ? 'ليس لديك صلاحية تعديل إعدادات هذا المطعم.'
+            : 'You are not the owner of this restaurant.'
+        );
+      }
+
+      const { url: normalizedMapsUrl, coords: resolvedCoords } =
+        await resolveMapsLink(googleMapsUrl);
+
+      const updatePayload: {
+        name: string;
+        logo_url: string | null;
+        google_maps_url: string | null;
+        latitude: number | null;
+        longitude: number | null;
+        country_code: string;
+        currency_code: string;
+        timezone: string;
+        checkin_checkout_range_meters: number;
+        working_hours: WorkingHoursMap;
+      } = {
+        name: name.trim(),
+        logo_url: logoUrl || null,
+        google_maps_url: normalizedMapsUrl,
+        latitude: resolvedCoords ? resolvedCoords.lat : null,
+        longitude: resolvedCoords ? resolvedCoords.lng : null,
+        country_code: countryCode,
+        currency_code: currencyCode,
+        timezone,
+        checkin_checkout_range_meters: parsedRange,
+        working_hours: workingHours,
+      };
 
       const { data: updatedRows, error } = await supabase
         .from('restaurants')
-        .update({
-          name: name.trim(),
-          logo_url: logoUrl || null,
-          google_maps_url: normalizedMapsUrl,
-          country_code: countryCode,
-          currency_code: currencyCode,
-          timezone,
-          checkin_checkout_range_meters: Math.round(parsedRange),
-          working_hours: workingHours,
-        })
-        .eq('id', resolvedRestaurantId)
+        .update(updatePayload)
+        .eq('id', targetId)
+        .eq('owner_id', userId)
         .select('id');
 
       if (error) throw error;
       if (!updatedRows || updatedRows.length === 0) {
         throw new Error(
           rtl
-            ? 'لم يتم حفظ التعديلات (تحقق من صلاحيات RLS أو تسجيل الدخول في Supabase).'
-            : 'No row updated (check RLS policies or Supabase auth session).'
+            ? 'لم يتم حفظ التعديلات (تحقق من صلاحيات RLS على جدول restaurants).'
+            : 'No row updated (check RLS policies on public.restaurants).'
         );
       }
 
       notify(
         'success',
-        rtl
-          ? 'تم حفظ إعدادات المطعم وتحويل رابط الموقع تلقائياً بنجاح.'
-          : 'Restaurant settings saved and Google Maps link converted.'
+        resolvedCoords
+          ? rtl
+            ? 'تم حفظ الإعدادات والإحداثيات في قاعدة البيانات بنجاح.'
+            : 'Settings and coordinates saved to database.'
+          : rtl
+          ? 'تم حفظ الإعدادات في قاعدة البيانات بنجاح.'
+          : 'Restaurant settings saved to database.'
       );
       await loadSettings();
     } catch (err) {
@@ -559,7 +693,7 @@ export default function RestaurantSettingsPage() {
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
-              onClick={() => router.push(`/admin/${resolvedRestaurantId}`)}
+              onClick={() => router.push(`/admin/${routeParamId}`)}
               className="inline-flex items-center gap-1.5 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 px-3 py-2 rounded-xl text-xs font-bold transition cursor-pointer shrink-0"
             >
               <ArrowLeft className="w-4 h-4 rtl:rotate-180" aria-hidden />
@@ -575,7 +709,8 @@ export default function RestaurantSettingsPage() {
                 {rtl ? 'إعدادات المطعم' : 'Restaurant Settings'}
               </h1>
               <p className="text-[10px] text-[rgb(var(--muted))] font-mono truncate">
-                {resolvedRestaurantId}
+                {restaurantSlug ? `${restaurantSlug} • ` : ''}
+                {activeRestaurantId}
               </p>
             </div>
           </div>
@@ -667,7 +802,7 @@ export default function RestaurantSettingsPage() {
                   </span>
                 </div>
                 <MenuImageUploader
-                  restaurantId={resolvedRestaurantId}
+                  restaurantId={activeRestaurantId}
                   currentImageUrl={logoUrl}
                   onImageChange={setLogoUrl}
                   rtl={rtl}
@@ -767,6 +902,12 @@ export default function RestaurantSettingsPage() {
                   {rtl ? 'رابط الموقع من Google Maps' : 'Google Maps Link'}
                 </span>
               </h2>
+
+              <p className="text-xs text-[rgb(var(--muted))]">
+                {rtl
+                  ? 'يمكن لصاحب المطعم لصق الرابط المختصر من Google Maps مباشرة، وسيتم تحويله تلقائياً إلى رابط إحداثيات دقيق وحفظ خطوط الطول والعرض.'
+                  : 'Paste any Google Maps link; it converts automatically and saves latitude and longitude.'}
+              </p>
 
               <div className="flex flex-col sm:flex-row gap-2.5">
                 <input

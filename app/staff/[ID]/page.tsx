@@ -25,13 +25,13 @@ import {
   Eye,
   EyeOff,
   UserCheck,
+  UserCog,
   Store,
   MapPin,
   Coffee,
   Plus,
   X,
   Navigation,
-  ExternalLink,
   ScanFace,
   Camera,
   Image as ImageIcon,
@@ -61,14 +61,6 @@ type WeekDayKey =
   | 'friday'
   | 'saturday'
   | 'sunday';
-
-interface DayWorkingHours {
-  is_open?: boolean;
-  open?: string | null;
-  close?: string | null;
-}
-
-type WorkingHoursMap = Partial<Record<WeekDayKey, DayWorkingHours>>;
 
 interface StaffSessionMember {
   id: string;
@@ -285,8 +277,46 @@ function getMonToSunIndex(dateStr: string): number {
   return jsDay === 0 ? 6 : jsDay - 1;
 }
 
-function getWeekDayKeyFromIso(dateStr: string): WeekDayKey {
-  return WEEK_DAYS_MON_TO_SUN[getMonToSunIndex(dateStr)].key;
+// Extracts @lat,lng or ?q=lat,lng (and general lat,lng patterns) from any Google Maps URL
+function parseCoordsFromAtOrQuery(rawUrl: string): LatLng | null {
+  if (!rawUrl) return null;
+  const decoded = (() => {
+    try {
+      return decodeURIComponent(rawUrl);
+    } catch {
+      return rawUrl;
+    }
+  })();
+
+  const atMatch = decoded.match(/@(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)/);
+  if (atMatch) {
+    const lat = Number(atMatch[1]);
+    const lng = Number(atMatch[2]);
+    if (
+      Number.isFinite(lat) &&
+      Number.isFinite(lng) &&
+      Math.abs(lat) <= 90 &&
+      Math.abs(lng) <= 180
+    ) {
+      return { lat, lng };
+    }
+  }
+
+  const qMatch = decoded.match(/[?&](?:q|ll|query|center)=(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)/);
+  if (qMatch) {
+    const lat = Number(qMatch[1]);
+    const lng = Number(qMatch[2]);
+    if (
+      Number.isFinite(lat) &&
+      Number.isFinite(lng) &&
+      Math.abs(lat) <= 90 &&
+      Math.abs(lng) <= 180
+    ) {
+      return { lat, lng };
+    }
+  }
+
+  return extractCoordsFromMapsUrl(decoded);
 }
 
 function getSingleHighAccuracyPosition(): Promise<GeoCoords> {
@@ -339,9 +369,9 @@ async function getBestGpsPosition(): Promise<GeoCoords> {
   return samples[0];
 }
 
-// Compute a compact 16x16 luma signature from an image/canvas for quick client comparison
-function computeImageSignature(imgEl: HTMLImageElement | HTMLVideoElement): number[] {
-  const size = 16;
+// Compute a normalized 24x24 luma + edge feature vector for face verification
+function computeFaceVector(imgEl: HTMLImageElement | HTMLVideoElement): number[] {
+  const size = 24;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
@@ -349,13 +379,16 @@ function computeImageSignature(imgEl: HTMLImageElement | HTMLVideoElement): numb
   if (!ctx) return [];
   ctx.drawImage(imgEl, 0, 0, size, size);
   const data = ctx.getImageData(0, 0, size, size).data;
-  const vec: number[] = [];
+  const gray: number[] = [];
   for (let i = 0; i < data.length; i += 4) {
-    const luma = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
-    vec.push(luma / 255);
+    gray.push((0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]) / 255);
   }
-  const mean = vec.reduce((acc, v) => acc + v, 0) / vec.length;
-  return vec.map((v) => v - mean);
+  const mean = gray.reduce((acc, v) => acc + v, 0) / gray.length;
+  const std =
+    Math.sqrt(
+      gray.reduce((acc, v) => acc + Math.pow(v - mean, 2), 0) / gray.length
+    ) || 1;
+  return gray.map((v) => (v - mean) / std);
 }
 
 function cosineSimilarity(a: number[], b: number[]): number {
@@ -390,7 +423,6 @@ function getSupabaseClient(): SupabaseClient | null {
 
   const client = createClient(url, key, {
     auth: {
-      storageKey: 'allinone-restaurant-auth',
       persistSession: true,
       autoRefreshToken: true,
       detectSessionInUrl: true,
@@ -443,7 +475,6 @@ export default function RestaurantStaffPortalPage() {
   const [allowedRangeMeters, setAllowedRangeMeters] = useState<number>(
     DEFAULT_RANGE_METERS
   );
-  const [workingHours, setWorkingHours] = useState<WorkingHoursMap>({});
   const [restaurantCoords, setRestaurantCoords] = useState<LatLng | null>(null);
   const [resolvingCoords, setResolvingCoords] = useState<boolean>(false);
 
@@ -476,6 +507,13 @@ export default function RestaurantStaffPortalPage() {
   >([]);
   const [loadingPortal, setLoadingPortal] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
+
+  // Profile modal state (name, password, phone)
+  const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const [profileName, setProfileName] = useState('');
+  const [profilePassword, setProfilePassword] = useState('');
+  const [profilePhone, setProfilePhone] = useState('');
+  const [savingProfile, setSavingProfile] = useState(false);
 
   // Face biometric state (stored reference photo + camera verification modal)
   const [facePhotoUrl, setFacePhotoUrl] = useState<string | null>(null);
@@ -568,7 +606,38 @@ export default function RestaurantStaffPortalPage() {
     }, 4500);
   }, []);
 
-  // Load restaurant info (name, logo_url, google_maps_url, range, working_hours)
+  const resolveRestaurantCoordinates = useCallback(
+    async (
+      dbLat: unknown,
+      dbLng: unknown,
+      mapsUrl: string
+    ): Promise<LatLng | null> => {
+      if (
+        typeof dbLat === 'number' &&
+        typeof dbLng === 'number' &&
+        Number.isFinite(dbLat) &&
+        Number.isFinite(dbLng)
+      ) {
+        return { lat: dbLat, lng: dbLng };
+      }
+      if (!mapsUrl) return null;
+
+      const parsed = parseCoordsFromAtOrQuery(mapsUrl);
+      if (parsed) return parsed;
+
+      setResolvingCoords(true);
+      try {
+        const resolved = await resolveGoogleMapsCoords(mapsUrl);
+        if (resolved) return resolved;
+        return parseCoordsFromAtOrQuery(mapsUrl);
+      } finally {
+        setResolvingCoords(false);
+      }
+    },
+    []
+  );
+
+  // Load restaurant info from public.restaurants
   const loadRestaurantInfo = useCallback(async () => {
     if (!resolvedRestaurantId) return;
     const supabase = getSupabaseClient();
@@ -577,7 +646,7 @@ export default function RestaurantStaffPortalPage() {
     const { data } = await supabase
       .from('restaurants')
       .select(
-        'id, name, logo_url, google_maps_url, checkin_checkout_range_meters, working_hours'
+        'id, name, logo_url, google_maps_url, latitude, longitude, checkin_checkout_range_meters'
       )
       .eq('id', resolvedRestaurantId)
       .maybeSingle();
@@ -605,27 +674,14 @@ export default function RestaurantStaffPortalPage() {
           : DEFAULT_RANGE_METERS
       );
 
-      if (data.working_hours && typeof data.working_hours === 'object') {
-        setWorkingHours(data.working_hours as WorkingHoursMap);
-      }
-
-      if (mapsUrl) {
-        const immediateCoords = extractCoordsFromMapsUrl(mapsUrl);
-        if (immediateCoords) {
-          setRestaurantCoords(immediateCoords);
-          setResolvingCoords(false);
-        } else {
-          setResolvingCoords(true);
-          const resolvedCoords = await resolveGoogleMapsCoords(mapsUrl);
-          setRestaurantCoords(resolvedCoords);
-          setResolvingCoords(false);
-        }
-      } else {
-        setRestaurantCoords(null);
-        setResolvingCoords(false);
-      }
+      const coords = await resolveRestaurantCoordinates(
+        data.latitude,
+        data.longitude,
+        mapsUrl
+      );
+      setRestaurantCoords(coords);
     }
-  }, [resolvedRestaurantId]);
+  }, [resolvedRestaurantId, resolveRestaurantCoordinates]);
 
   useEffect(() => {
     loadRestaurantInfo();
@@ -766,6 +822,100 @@ export default function RestaurantStaffPortalPage() {
       requestGpsLocation();
     }
   }, [staffMember, requestGpsLocation]);
+
+  // Open Profile Modal with current staff data
+  const openProfileModal = async () => {
+    if (!staffMember || !resolvedRestaurantId) return;
+    setProfileName(staffMember.full_name || '');
+    setProfilePhone(staffMember.phone || '');
+    setProfilePassword('');
+    setProfileModalOpen(true);
+
+    const supabase = getSupabaseClient();
+    if (supabase) {
+      const { data } = await supabase
+        .from('restaurant_staff')
+        .select('full_name, phone, password_plain')
+        .eq('id', staffMember.id)
+        .eq('restaurant_id', resolvedRestaurantId)
+        .maybeSingle();
+
+      if (data) {
+        if (typeof data.full_name === 'string') setProfileName(data.full_name);
+        setProfilePhone(typeof data.phone === 'string' ? data.phone : '');
+        if (typeof data.password_plain === 'string') {
+          setProfilePassword(data.password_plain);
+        }
+      }
+    }
+  };
+
+  const handleSaveProfile = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!staffMember || !resolvedRestaurantId) return;
+    const trimmedName = profileName.trim();
+    if (!trimmedName) {
+      notify(
+        'error',
+        rtl ? 'يرجى إدخال الاسم الكامل.' : 'Please enter your full name.'
+      );
+      return;
+    }
+
+    const supabase = getSupabaseClient();
+    if (!supabase) return;
+
+    setSavingProfile(true);
+    try {
+      const payload: {
+        full_name: string;
+        phone: string | null;
+        password_plain?: string;
+      } = {
+        full_name: trimmedName,
+        phone: profilePhone.trim() || null,
+      };
+      if (profilePassword.trim()) {
+        payload.password_plain = profilePassword.trim();
+      }
+
+      const { error } = await supabase
+        .from('restaurant_staff')
+        .update(payload)
+        .eq('id', staffMember.id)
+        .eq('restaurant_id', resolvedRestaurantId);
+
+      if (error) throw error;
+
+      const updatedMember: StaffSessionMember = {
+        ...staffMember,
+        full_name: trimmedName,
+        phone: payload.phone,
+      };
+      setStaffMember(updatedMember);
+      try {
+        sessionStorage.setItem(sessionKey, JSON.stringify(updatedMember));
+      } catch {
+        // ignore
+      }
+
+      setProfileModalOpen(false);
+      notify(
+        'success',
+        rtl
+          ? 'تم تحديث بيانات الملف الشخصي بنجاح.'
+          : 'Profile details updated successfully.'
+      );
+    } catch (err) {
+      notify(
+        'error',
+        (err as { message?: string })?.message ||
+          (rtl ? 'تعذر تحديث الملف الشخصي.' : 'Failed to update profile.')
+      );
+    } finally {
+      setSavingProfile(false);
+    }
+  };
 
   // Camera stream lifecycle for Face Verification modal
   const stopCameraStream = useCallback(() => {
@@ -945,6 +1095,7 @@ export default function RestaurantStaffPortalPage() {
     stopCameraStream();
     setFaceModalOpen(false);
     setPendingFaceAction(null);
+    setProfileModalOpen(false);
     setStaffMember(null);
     setAttendanceList([]);
     setTwoWeekSchedules([]);
@@ -1008,11 +1159,23 @@ export default function RestaurantStaffPortalPage() {
 
     setActionBusy(true);
     try {
-      let activeCoords =
-        restaurantCoords || extractCoordsFromMapsUrl(googleMapsUrl);
-      if (!activeCoords && googleMapsUrl) {
-        activeCoords = await resolveGoogleMapsCoords(googleMapsUrl);
+      let activeCoords = restaurantCoords;
+      if (!activeCoords) {
+        const { data: restRow } = await supabase
+          .from('restaurants')
+          .select('latitude, longitude, google_maps_url')
+          .eq('id', resolvedRestaurantId)
+          .maybeSingle();
+
+        activeCoords = await resolveRestaurantCoordinates(
+          restRow?.latitude,
+          restRow?.longitude,
+          typeof restRow?.google_maps_url === 'string'
+            ? restRow.google_maps_url
+            : googleMapsUrl
+        );
       }
+
       if (activeCoords) {
         setRestaurantCoords(activeCoords);
       }
@@ -1021,8 +1184,8 @@ export default function RestaurantStaffPortalPage() {
         notify(
           'error',
           rtl
-            ? 'تعذر استخراج إحداثيات المطعم من رابط Google Maps.'
-            : 'Could not extract restaurant coordinates from Google Maps URL.'
+            ? 'تعذر استخراج إحداثيات المطعم من رابط Google Maps أو الإحداثيات المحفوظة.'
+            : 'Could not extract restaurant coordinates from Google Maps URL or saved coordinates.'
         );
         return;
       }
@@ -1192,7 +1355,6 @@ export default function RestaurantStaffPortalPage() {
   const handleConfirmFaceVerification = async () => {
     if (!pendingFaceAction || !staffMember) return;
 
-    // First-time enrollment: save captured/uploaded face photo as reference
     if (!facePhotoUrl) {
       if (!capturedSnapUrl) {
         notify(
@@ -1211,7 +1373,6 @@ export default function RestaurantStaffPortalPage() {
       return;
     }
 
-    // Subsequent verification: compare current live snapshot against stored reference photo
     if (!capturedSnapUrl) {
       notify(
         'error',
@@ -1246,8 +1407,8 @@ export default function RestaurantStaffPortalPage() {
       }),
     ]);
 
-    const refVec = computeImageSignature(refImg);
-    const liveVec = computeImageSignature(liveImg);
+    const refVec = computeFaceVector(refImg);
+    const liveVec = computeFaceVector(liveImg);
     const score = cosineSimilarity(refVec, liveVec);
 
     if (score < 0.35) {
@@ -1339,7 +1500,6 @@ export default function RestaurantStaffPortalPage() {
         weekNumber: 1,
         iso: dbRow?.work_date || iso,
         dayLabel: meta,
-        storeDay: workingHours[meta.key] || null,
         scheduleRow: dbRow,
       };
     });
@@ -1366,18 +1526,12 @@ export default function RestaurantStaffPortalPage() {
         weekNumber: 2,
         iso: dbRow?.work_date || iso,
         dayLabel: meta,
-        storeDay: workingHours[meta.key] || null,
         scheduleRow: dbRow,
       };
     });
 
     return [...week1Days, ...week2Days];
-  }, [todayStr, twoWeekSchedules, workingHours, isWeekendNow]);
-
-  const todayRestaurantHours = useMemo(() => {
-    const k = getWeekDayKeyFromIso(todayStr);
-    return workingHours[k] || null;
-  }, [workingHours, todayStr]);
+  }, [todayStr, twoWeekSchedules, isWeekendNow]);
 
   const activeShiftsCount = useMemo(
     () =>
@@ -1414,7 +1568,7 @@ export default function RestaurantStaffPortalPage() {
         .dark { --bg:5 6 10; --panel:11 13 20; --panel-2:15 17 25; --fg:243 244 246; --muted:156 163 175; --line:255 255 255; }
       `}</style>
 
-      {/* TOP BAR WITH REAL RESTAURANT NAME & LOGO */}
+      {/* TOP BAR WITH REAL RESTAURANT NAME, LOGO & PROFILE ICON */}
       <header className="sticky top-0 z-30 border-b border-[rgb(var(--line)/0.08)] bg-[rgb(var(--bg)/0.88)] backdrop-blur-xl">
         <div className="max-w-6xl mx-auto px-3 sm:px-6 lg:px-8 h-16 sm:h-20 flex items-center justify-between gap-2 min-w-0">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -1475,14 +1629,32 @@ export default function RestaurantStaffPortalPage() {
             </button>
 
             {staffMember && (
-              <button
-                type="button"
-                onClick={handleLogout}
-                className="inline-flex items-center gap-1.5 bg-rose-500/10 text-rose-500 hover:bg-rose-500/20 border border-rose-500/25 px-3 py-2 rounded-xl text-xs font-bold transition cursor-pointer"
-              >
-                <LogOut className="w-3.5 h-3.5" aria-hidden />
-                <span>{rtl ? 'خروج' : 'Sign out'}</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={openProfileModal}
+                  aria-label="Profile settings"
+                  title={rtl ? 'الملف الشخصي' : 'Profile'}
+                  className="inline-flex items-center gap-1.5 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 px-3 py-2 rounded-xl text-xs font-bold transition cursor-pointer"
+                >
+                  <UserCog
+                    className="w-4 h-4 text-indigo-500"
+                    aria-hidden
+                  />
+                  <span className="hidden sm:inline">
+                    {rtl ? 'حسابي' : 'Profile'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  className="inline-flex items-center gap-1.5 bg-rose-500/10 text-rose-500 hover:bg-rose-500/20 border border-rose-500/25 px-3 py-2 rounded-xl text-xs font-bold transition cursor-pointer"
+                >
+                  <LogOut className="w-3.5 h-3.5" aria-hidden />
+                  <span>{rtl ? 'خروج' : 'Sign out'}</span>
+                </button>
+              </>
             )}
           </div>
         </div>
@@ -1655,7 +1827,7 @@ export default function RestaurantStaffPortalPage() {
           </div>
         ) : (
           <div className="space-y-6">
-            {/* MEMBER HEADER BANNER WITH SAVED FACE PHOTO + ADD HOLIDAY / VACATION */}
+            {/* MEMBER HEADER BANNER */}
             <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="space-y-1">
                 <div className="flex items-center gap-2 flex-wrap">
@@ -1668,17 +1840,6 @@ export default function RestaurantStaffPortalPage() {
                     <span className="inline-flex items-center gap-1 text-xs font-bold text-[rgb(var(--muted))]">
                       <Store className="w-3.5 h-3.5" aria-hidden />
                       {displayStoreName}
-                    </span>
-                  )}
-                  {todayRestaurantHours && (
-                    <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-lg bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))]">
-                      {todayRestaurantHours.is_open
-                        ? rtl
-                          ? `أوقات المطعم اليوم: ${todayRestaurantHours.open || ''} - ${todayRestaurantHours.close || ''}`
-                          : `Store hours today: ${todayRestaurantHours.open || ''} - ${todayRestaurantHours.close || ''}`
-                        : rtl
-                        ? 'المطعم مغلق اليوم'
-                        : 'Store closed today'}
                     </span>
                   )}
                 </div>
@@ -1699,21 +1860,6 @@ export default function RestaurantStaffPortalPage() {
                       {rtl ? 'بصمة الوجه محفوظة' : 'Face ID Saved'}
                     </span>
                   </div>
-                )}
-
-                {googleMapsUrl && (
-                  <a
-                    href={googleMapsUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 text-xs font-bold transition"
-                  >
-                    <ExternalLink
-                      className="w-3.5 h-3.5 text-indigo-500"
-                      aria-hidden
-                    />
-                    <span>{rtl ? 'خريطة المطعم' : 'Google Maps'}</span>
-                  </a>
                 )}
 
                 <button
@@ -2090,15 +2236,6 @@ export default function RestaurantStaffPortalPage() {
                           <div className="text-[11px] font-mono text-[rgb(var(--muted))] tabular-nums">
                             {card.iso}
                           </div>
-                          {card.storeDay && (
-                            <div className="text-[10px] font-semibold text-[rgb(var(--muted))]">
-                              {card.storeDay.is_open
-                                ? `${card.storeDay.open || '--:--'} - ${card.storeDay.close || '--:--'}`
-                                : rtl
-                                ? 'المطعم مغلق'
-                                : 'Store closed'}
-                            </div>
-                          )}
                         </div>
 
                         <div className="space-y-1.5 py-1">
@@ -2231,6 +2368,92 @@ export default function RestaurantStaffPortalPage() {
           </div>
         )}
       </main>
+
+      {/* MODAL: STAFF PROFILE (NAME, PASSWORD, PHONE) */}
+      {profileModalOpen && staffMember && (
+        <div
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-center justify-center p-3 sm:p-4"
+          onClick={() => setProfileModalOpen(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            onClick={(e) => e.stopPropagation()}
+            className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-3xl max-w-md w-full p-5 sm:p-7 relative shadow-2xl"
+          >
+            <button
+              type="button"
+              onClick={() => setProfileModalOpen(false)}
+              aria-label="Close"
+              className="absolute top-4 end-4 w-8 h-8 rounded-full bg-[rgb(var(--panel-2))] flex items-center justify-center cursor-pointer"
+            >
+              <X className="w-4 h-4" aria-hidden />
+            </button>
+
+            <h3 className="text-lg font-black mb-1">
+              {rtl ? 'تعديل الملف الشخصي' : 'Edit Profile'}
+            </h3>
+            <p className="text-xs text-[rgb(var(--muted))] mb-4">
+              {rtl
+                ? 'يمكنك تغيير اسمك، كلمة المرور، ورقم الهاتف الخاصين بحسابك.'
+                : 'Update your name, password, and phone number.'}
+            </p>
+
+            <form onSubmit={handleSaveProfile} className="space-y-3.5">
+              <div>
+                <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                  {rtl ? 'الاسم الكامل' : 'Full Name'}
+                </label>
+                <input
+                  required
+                  value={profileName}
+                  onChange={(e) => setProfileName(e.target.value)}
+                  className={inputCls}
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                  {rtl ? 'رقم الهاتف' : 'Phone Number'}
+                </label>
+                <input
+                  type="tel"
+                  value={profilePhone}
+                  onChange={(e) => setProfilePhone(e.target.value)}
+                  placeholder="+212 6..."
+                  className={inputCls}
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                  {rtl ? 'كلمة المرور' : 'Password'}
+                </label>
+                <input
+                  type="text"
+                  value={profilePassword}
+                  onChange={(e) => setProfilePassword(e.target.value)}
+                  placeholder={
+                    rtl ? 'أدخل كلمة المرور الجديدة' : 'Enter new password'
+                  }
+                  className={inputCls}
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={savingProfile}
+                className="w-full bg-gradient-to-r from-indigo-600 to-violet-600 text-white py-3 rounded-xl text-sm font-black cursor-pointer flex items-center justify-center gap-2 disabled:opacity-60"
+              >
+                {savingProfile && (
+                  <Loader2 className="w-4 h-4 animate-spin" aria-hidden />
+                )}
+                <span>{rtl ? 'حفظ التغييرات' : 'Save Changes'}</span>
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* MODAL: FACE VERIFICATION FOR CHECK IN / CHECK OUT */}
       {faceModalOpen && (

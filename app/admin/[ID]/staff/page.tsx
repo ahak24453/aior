@@ -39,6 +39,7 @@ import {
   Image as ImageIcon,
   ShieldCheck,
   Sparkles,
+  Globe,
 } from 'lucide-react';
 
 /* ============================================================
@@ -122,6 +123,9 @@ interface DayDraft {
 type TwoWeekDraftMap = Record<1 | 2, Record<WeekDayKey, DayDraft>>;
 
 const SUPPORTED_LANGS: LangCode[] = ['ar', 'en', 'es', 'fr', 'ru'];
+const DEFAULT_TIMEZONE = 'Africa/Casablanca';
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function isLangCode(val: unknown): val is LangCode {
   return typeof val === 'string' && SUPPORTED_LANGS.includes(val as LangCode);
@@ -214,7 +218,23 @@ const WEEK_DAYS_MON_TO_SUN: {
   { key: 'sunday', ar: 'الأحد', en: 'Sun' },
 ];
 
-function getTodayIso(): string {
+function getTodayIsoInTimezone(timeZone: string): string {
+  const safeTz = timeZone?.trim() || DEFAULT_TIMEZONE;
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: safeTz,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(new Date());
+
+    const y = parts.find((p) => p.type === 'year')?.value;
+    const m = parts.find((p) => p.type === 'month')?.value;
+    const d = parts.find((p) => p.type === 'day')?.value;
+    if (y && m && d) return `${y}-${m}-${d}`;
+  } catch {
+    // Fallback to UTC
+  }
   return new Date().toISOString().slice(0, 10);
 }
 
@@ -227,17 +247,17 @@ function toIsoDate(d: Date): string {
 
 function addDaysIso(isoDate: string, days: number): string {
   const [y, m, d] = isoDate.split('-').map(Number);
-  const dt = new Date(y || 2026, (m || 1) - 1, d || 1);
-  dt.setDate(dt.getDate() + days);
-  return toIsoDate(dt);
+  const dt = new Date(Date.UTC(y || 2026, (m || 1) - 1, d || 1));
+  dt.setUTCDate(dt.getUTCDate() + days);
+  return dt.toISOString().slice(0, 10);
 }
 
 function getMondayOfWeek(dateStr: string): Date {
   const [y, m, d] = dateStr.split('-').map(Number);
-  const dt = new Date(y || 2026, (m || 1) - 1, d || 1);
-  const jsDay = dt.getDay();
+  const dt = new Date(Date.UTC(y || 2026, (m || 1) - 1, d || 1));
+  const jsDay = dt.getUTCDay();
   const diffFromMonday = jsDay === 0 ? 6 : jsDay - 1;
-  dt.setDate(dt.getDate() - diffFromMonday);
+  dt.setUTCDate(dt.getUTCDate() - diffFromMonday);
   return dt;
 }
 
@@ -266,7 +286,7 @@ function buildWeekDaysDraft(
   return obj;
 }
 
-function buildEmptyTwoWeekDraft(anchorIso = getTodayIso()): TwoWeekDraftMap {
+function buildEmptyTwoWeekDraft(anchorIso: string): TwoWeekDraftMap {
   const w1MondayIso = toIsoDate(getMondayOfWeek(anchorIso));
   const w2MondayIso = addDaysIso(w1MondayIso, 7);
 
@@ -301,10 +321,7 @@ function generateCredentials(fullName: string, role: StaffRole) {
   return { username, password_plain: pass };
 }
 
-function formatDbError(
-  err: unknown,
-  rtl: boolean
-): string {
+function formatDbError(err: unknown, rtl: boolean): string {
   const e = err as { code?: string; message?: string; details?: string };
   if (
     e?.code === '23505' ||
@@ -356,26 +373,30 @@ const readOnlyInputCls =
    MAIN STAFF PAGE: app/admin/[id]/staff/page.tsx
    ============================================================ */
 export default function StaffManagementPage() {
-  const params = useParams<{ id: string }>();
+  const params = useParams<{ id?: string; ID?: string }>();
   const pathname = usePathname();
   const router = useRouter();
 
-  const resolvedRestaurantId = useMemo(() => {
-    if (typeof params?.id === 'string' && params.id.trim()) {
-      return params.id.trim();
+  const routeParamId = useMemo(() => {
+    const paramId = params?.id ?? params?.ID;
+    if (typeof paramId === 'string' && paramId.trim()) {
+      return decodeURIComponent(paramId.trim());
     }
     const match = pathname?.match(/\/admin\/([^/]+)\/staff/);
     return match?.[1] ? decodeURIComponent(match[1]) : '';
-  }, [params?.id, pathname]);
+  }, [params?.id, params?.ID, pathname]);
+
+  const [restaurantUuid, setRestaurantUuid] = useState<string>('');
+  const activeRestaurantId = restaurantUuid || routeParamId;
 
   const staffPortalPath = useMemo(
-    () => `/staff/${encodeURIComponent(resolvedRestaurantId)}`,
-    [resolvedRestaurantId]
+    () => `/staff/${encodeURIComponent(activeRestaurantId)}`,
+    [activeRestaurantId]
   );
 
   const customerMenuPath = useMemo(
-    () => `/client/${encodeURIComponent(resolvedRestaurantId)}/menu`,
-    [resolvedRestaurantId]
+    () => `/client/${encodeURIComponent(activeRestaurantId)}/menu`,
+    [activeRestaurantId]
   );
 
   const [accountLang, setAccountLang] = useState<LangCode>('en');
@@ -389,6 +410,14 @@ export default function StaffManagementPage() {
   const [restaurantLogoUrl, setRestaurantLogoUrl] = useState<string | null>(
     null
   );
+  const [restaurantTimezone, setRestaurantTimezone] =
+    useState<string>(DEFAULT_TIMEZONE);
+
+  const todayIso = useMemo(
+    () => getTodayIsoInTimezone(restaurantTimezone),
+    [restaurantTimezone]
+  );
+
   const [staffList, setStaffList] = useState<StaffMember[]>([]);
   const [attendanceList, setAttendanceList] = useState<StaffAttendance[]>([]);
   const [twoWeekSchedules, setTwoWeekSchedules] = useState<
@@ -400,12 +429,13 @@ export default function StaffManagementPage() {
 
   const [roleFilter, setRoleFilter] = useState<'all' | StaffRole>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
-  const [selectedDate, setSelectedDate] = useState<string>(getTodayIso());
+  const [selectedDate, setSelectedDate] = useState<string>(() =>
+    getTodayIsoInTimezone(DEFAULT_TIMEZONE)
+  );
   const [visiblePasswords, setVisiblePasswords] = useState<
     Record<string, boolean>
   >({});
 
-  // Track expired Week 1 rows to purge on Save, plus whether owner promoted Week 2 -> Week 1
   const [expiredScheduleIdsToPurge, setExpiredScheduleIdsToPurge] = useState<
     string[]
   >([]);
@@ -432,7 +462,9 @@ export default function StaffManagementPage() {
   // Attendance modal state
   const [attModalOpen, setAttModalOpen] = useState(false);
   const [attStaffId, setAttStaffId] = useState('');
-  const [attDate, setAttDate] = useState(getTodayIso());
+  const [attDate, setAttDate] = useState(() =>
+    getTodayIsoInTimezone(DEFAULT_TIMEZONE)
+  );
   const [attStatus, setAttStatus] = useState<AttendanceStatus>('present');
   const [attCheckIn, setAttCheckIn] = useState('09:00');
   const [attCheckOut, setAttCheckOut] = useState('17:00');
@@ -443,7 +475,7 @@ export default function StaffManagementPage() {
   const [scheduleStaffId, setScheduleStaffId] = useState('');
   const [activeEditorWeek, setActiveEditorWeek] = useState<1 | 2>(1);
   const [twoWeekDraft, setTwoWeekDraft] = useState<TwoWeekDraftMap>(() =>
-    buildEmptyTwoWeekDraft(getTodayIso())
+    buildEmptyTwoWeekDraft(getTodayIsoInTimezone(DEFAULT_TIMEZONE))
   );
   const [leaveAlertPopupOpen, setLeaveAlertPopupOpen] = useState(false);
 
@@ -451,13 +483,16 @@ export default function StaffManagementPage() {
   const [leaveModalOpen, setLeaveModalOpen] = useState(false);
   const [leaveStaffId, setLeaveStaffId] = useState('');
   const [leaveType, setLeaveType] = useState<LeaveType>('vacation');
-  const [dateFrom, setDateFrom] = useState(getTodayIso());
-  const [dateTo, setDateTo] = useState(getTodayIso());
+  const [dateFrom, setDateFrom] = useState(() =>
+    getTodayIsoInTimezone(DEFAULT_TIMEZONE)
+  );
+  const [dateTo, setDateTo] = useState(() =>
+    getTodayIsoInTimezone(DEFAULT_TIMEZONE)
+  );
   const [leaveReason, setLeaveReason] = useState('');
   const [leaveStatus, setLeaveStatus] = useState<LeaveApprovalStatus>('approved');
 
   const rtl = accountLang === 'ar';
-  const todayIso = getTodayIso();
 
   useEffect(() => {
     try {
@@ -490,11 +525,11 @@ export default function StaffManagementPage() {
     setFeedback({ type, text });
     window.setTimeout(() => {
       setFeedback((cur) => (cur?.text === text ? null : cur));
-    }, 4500);
+    }, 5000);
   }, []);
 
   const loadStaffData = useCallback(async () => {
-    if (!resolvedRestaurantId) return;
+    if (!routeParamId) return;
     const supabase = getSupabaseClient();
     if (!supabase) {
       notify('error', 'Supabase is not configured.');
@@ -505,15 +540,72 @@ export default function StaffManagementPage() {
     setLoading(true);
     try {
       const {
-        data: { user },
-      } = await supabase.auth.getUser();
+        data: { session },
+      } = await supabase.auth.getSession();
+      const user =
+        session?.user ?? (await supabase.auth.getUser()).data.user ?? null;
       setCurrentUserId(user?.id ?? null);
 
-      const restoPromise = supabase
+      // Resolve restaurant by UUID id first, or fallback to slug
+      let restoQuery = supabase
         .from('restaurants')
-        .select('name, logo_url')
-        .eq('id', resolvedRestaurantId)
-        .maybeSingle();
+        .select('id, name, logo_url, timezone, owner_id');
+
+      restoQuery = UUID_RE.test(routeParamId)
+        ? restoQuery.eq('id', routeParamId)
+        : restoQuery.eq('slug', routeParamId);
+
+      const { data: restoData, error: restoErr } =
+        await restoQuery.maybeSingle();
+      if (restoErr) throw restoErr;
+
+      const resolvedUuid = restoData?.id
+        ? String(restoData.id)
+        : UUID_RE.test(routeParamId)
+        ? routeParamId
+        : '';
+
+      setRestaurantUuid(resolvedUuid);
+
+      let activeTz = DEFAULT_TIMEZONE;
+      if (restoData) {
+        setRestaurantName(
+          typeof restoData.name === 'string' ? restoData.name : ''
+        );
+        setRestaurantLogoUrl(
+          typeof restoData.logo_url === 'string' && restoData.logo_url
+            ? restoData.logo_url
+            : null
+        );
+        if (
+          typeof restoData.timezone === 'string' &&
+          restoData.timezone.trim()
+        ) {
+          activeTz = restoData.timezone.trim();
+        }
+      }
+
+      setRestaurantTimezone(activeTz);
+      const tzToday = getTodayIsoInTimezone(activeTz);
+      setSelectedDate(tzToday);
+      setAttDate(tzToday);
+      setDateFrom(tzToday);
+      setDateTo(tzToday);
+      setTwoWeekDraft(buildEmptyTwoWeekDraft(tzToday));
+
+      if (!resolvedUuid) {
+        setStaffList([]);
+        setAttendanceList([]);
+        setTwoWeekSchedules([]);
+        setLeavesHolidaysList([]);
+        notify(
+          'error',
+          rtl
+            ? 'تعذر العثور على المطعم أو التحقق من صلاحيات الوصول.'
+            : 'Restaurant not found or access denied.'
+        );
+        return;
+      }
 
       const profilePromise = user?.id
         ? supabase
@@ -523,39 +615,38 @@ export default function StaffManagementPage() {
             .maybeSingle()
         : Promise.resolve({ data: null, error: null });
 
-      const [
-        restoRes,
-        profileRes,
-        staffRes,
-        attRes,
-        schedRes,
-        leavesRes,
-      ] = await Promise.all([
-        restoPromise,
-        profilePromise,
-        supabase
-          .from('restaurant_staff')
-          .select(
-            'id, restaurant_id, full_name, role, phone, username, password_plain, is_active, created_at'
-          )
-          .eq('restaurant_id', resolvedRestaurantId)
-          .order('created_at', { ascending: true }),
-        supabase
-          .from('staff_attendance')
-          .select('*')
-          .eq('restaurant_id', resolvedRestaurantId)
-          .order('work_date', { ascending: false }),
-        supabase
-          .from('staff_two_week_schedules')
-          .select('*')
-          .eq('restaurant_id', resolvedRestaurantId)
-          .order('week_number', { ascending: true }),
-        supabase
-          .from('staff_leaves_holidays')
-          .select('*')
-          .eq('restaurant_id', resolvedRestaurantId)
-          .order('date_from', { ascending: false }),
-      ]);
+      const [profileRes, staffRes, attRes, schedRes, leavesRes] =
+        await Promise.all([
+          profilePromise,
+          supabase
+            .from('restaurant_staff')
+            .select(
+              'id, restaurant_id, full_name, role, phone, username, password_plain, is_active, created_at'
+            )
+            .eq('restaurant_id', resolvedUuid)
+            .order('created_at', { ascending: true }),
+          supabase
+            .from('staff_attendance')
+            .select(
+              'id, restaurant_id, staff_id, work_date, status, check_in, check_out, notes'
+            )
+            .eq('restaurant_id', resolvedUuid)
+            .order('work_date', { ascending: false }),
+          supabase
+            .from('staff_two_week_schedules')
+            .select(
+              'id, restaurant_id, staff_id, week_number, day_of_week, work_date, start_time, end_time, is_day_off_or_leave, day_note_type, owner_note'
+            )
+            .eq('restaurant_id', resolvedUuid)
+            .order('week_number', { ascending: true }),
+          supabase
+            .from('staff_leaves_holidays')
+            .select(
+              'id, restaurant_id, staff_id, leave_type, date_from, date_to, reason, approval_status, reviewed_by, reviewed_at'
+            )
+            .eq('restaurant_id', resolvedUuid)
+            .order('date_from', { ascending: false }),
+        ]);
 
       let resolvedLang: LangCode = 'en';
       if (isLangCode(profileRes?.data?.preferred_language)) {
@@ -572,19 +663,9 @@ export default function StaffManagementPage() {
       }
       setAccountLang(resolvedLang);
 
-      if (restoRes.error) throw restoRes.error;
-      if (restoRes.data) {
-        setRestaurantName(
-          typeof restoRes.data.name === 'string' ? restoRes.data.name : ''
-        );
-        setRestaurantLogoUrl(
-          typeof restoRes.data.logo_url === 'string' && restoRes.data.logo_url
-            ? restoRes.data.logo_url
-            : null
-        );
+      if (staffRes.error) {
+        notify('error', `restaurant_staff: ${staffRes.error.message}`);
       }
-
-      if (staffRes.error) throw staffRes.error;
       const normalizedStaff: StaffMember[] = (staffRes.data ?? []).map(
         (row) => ({
           id: String(row.id),
@@ -608,7 +689,6 @@ export default function StaffManagementPage() {
         const rows = (schedRes.data ?? []) as StaffTwoWeekSchedule[];
         setTwoWeekSchedules(rows);
 
-        const nowDate = getTodayIso();
         const w1Rows = rows.filter((r) => Number(r.week_number) === 1);
         const w1Dates = w1Rows
           .map((r) => r.work_date)
@@ -616,9 +696,7 @@ export default function StaffManagementPage() {
         const maxW1Date =
           w1Dates.length > 0 ? w1Dates.sort().slice(-1)[0] : null;
         const expired =
-          maxW1Date && maxW1Date < nowDate
-            ? w1Rows.map((r) => r.id)
-            : [];
+          maxW1Date && maxW1Date < tzToday ? w1Rows.map((r) => r.id) : [];
         setExpiredScheduleIdsToPurge(expired);
         setWeekRolloverApplied(false);
       }
@@ -635,14 +713,28 @@ export default function StaffManagementPage() {
     } finally {
       setLoading(false);
     }
-  }, [resolvedRestaurantId, notify]);
+  }, [routeParamId, rtl, notify]);
 
   useEffect(() => {
     loadStaffData();
   }, [loadStaffData]);
 
-  // Week 1 is considered elapsed if its recorded work_date end is before today
-  // or if the owner already clicked "Next Week Schedule".
+  // Listen to auth state changes (login/token refresh) and reload staff
+  useEffect(() => {
+    const supabase = getSupabaseClient();
+    if (!supabase) return;
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((event) => {
+      if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') {
+        loadStaffData();
+      }
+    });
+    return () => {
+      subscription.unsubscribe();
+    };
+  }, [loadStaffData]);
+
   const isWeek1Elapsed = useMemo(() => {
     if (weekRolloverApplied) return true;
     const w1Rows = twoWeekSchedules.filter(
@@ -692,7 +784,6 @@ export default function StaffManagementPage() {
     });
   }, [attendanceList, selectedDate, staffMap, roleFilter, searchQuery]);
 
-  // Hide Week 1 automatically once elapsed
   const filteredTwoWeekSchedules = useMemo(() => {
     return twoWeekSchedules.filter((s) => {
       if (isWeek1Elapsed && Number(s.week_number) === 1) return false;
@@ -729,7 +820,7 @@ export default function StaffManagementPage() {
   const twoWeekApprovedLeaves = useMemo(() => {
     const w1Mon = getMondayOfWeek(todayIso);
     const w2Sun = new Date(w1Mon);
-    w2Sun.setDate(w1Mon.getDate() + 13);
+    w2Sun.setUTCDate(w1Mon.getUTCDate() + 13);
     const windowStart = toIsoDate(w1Mon);
     const windowEnd = toIsoDate(w2Sun);
 
@@ -753,7 +844,7 @@ export default function StaffManagementPage() {
   };
 
   const handleCopyMenuLink = () => {
-    if (!resolvedRestaurantId) return;
+    if (!activeRestaurantId) return;
     const fullUrl =
       typeof window !== 'undefined'
         ? `${window.location.origin}${customerMenuPath}`
@@ -765,7 +856,7 @@ export default function StaffManagementPage() {
   };
 
   const handleOpenTeamPortal = () => {
-    if (!resolvedRestaurantId) return;
+    if (!activeRestaurantId) return;
     window.open(staffPortalPath, '_blank', 'noopener,noreferrer');
   };
 
@@ -810,10 +901,10 @@ export default function StaffManagementPage() {
       return;
     }
 
-    if (!resolvedRestaurantId) {
+    if (!activeRestaurantId || !UUID_RE.test(activeRestaurantId)) {
       notify(
         'error',
-        rtl ? 'معرف المطعم غير موجود.' : 'Restaurant ID is missing.'
+        rtl ? 'معرف المطعم غير صالح.' : 'Invalid Restaurant ID.'
       );
       return;
     }
@@ -835,23 +926,8 @@ export default function StaffManagementPage() {
 
     setSaving(true);
     try {
-      // Ensure auth token is fresh if a session exists, without blocking
-      // when auth is cookie/header managed or RLS allows the operation.
-      const { data: sessionData } = await supabase.auth.getSession();
-      if (!sessionData?.session) {
-        await supabase.auth.refreshSession().catch(() => null);
-      }
-
-      const payload: {
-        restaurant_id: string;
-        full_name: string;
-        role: StaffRole;
-        phone: string | null;
-        username: string;
-        password_plain: string;
-        is_active: boolean;
-      } = {
-        restaurant_id: resolvedRestaurantId,
+      const payload = {
+        restaurant_id: activeRestaurantId,
         full_name: trimmedName,
         role,
         phone: trimmedPhone ? trimmedPhone : null,
@@ -865,7 +941,7 @@ export default function StaffManagementPage() {
           .from('restaurant_staff')
           .update(payload)
           .eq('id', editingStaff.id)
-          .eq('restaurant_id', resolvedRestaurantId);
+          .eq('restaurant_id', activeRestaurantId);
         if (error) throw error;
         notify(
           'success',
@@ -893,7 +969,7 @@ export default function StaffManagementPage() {
 
   const toggleStaffActive = async (member: StaffMember) => {
     const supabase = getSupabaseClient();
-    if (!supabase) return;
+    if (!supabase || !activeRestaurantId) return;
     const nextVal = !member.is_active;
     setStaffList((prev) =>
       prev.map((m) => (m.id === member.id ? { ...m, is_active: nextVal } : m))
@@ -902,7 +978,7 @@ export default function StaffManagementPage() {
       .from('restaurant_staff')
       .update({ is_active: nextVal })
       .eq('id', member.id)
-      .eq('restaurant_id', resolvedRestaurantId);
+      .eq('restaurant_id', activeRestaurantId);
     if (error) {
       notify('error', formatDbError(error, rtl));
       await loadStaffData();
@@ -911,14 +987,14 @@ export default function StaffManagementPage() {
 
   const deleteStaffMember = async (member: StaffMember) => {
     const supabase = getSupabaseClient();
-    if (!supabase) return;
+    if (!supabase || !activeRestaurantId) return;
     setSaving(true);
     try {
       const { error } = await supabase
         .from('restaurant_staff')
         .delete()
         .eq('id', member.id)
-        .eq('restaurant_id', resolvedRestaurantId);
+        .eq('restaurant_id', activeRestaurantId);
       if (error) throw error;
       notify('success', rtl ? 'تم حذف عضو الفريق.' : 'Staff member removed.');
       await loadStaffData();
@@ -945,12 +1021,12 @@ export default function StaffManagementPage() {
   const saveAttendance = async (e: FormEvent) => {
     e.preventDefault();
     const supabase = getSupabaseClient();
-    if (!supabase || !resolvedRestaurantId || !attStaffId) return;
+    if (!supabase || !activeRestaurantId || !attStaffId) return;
 
     setSaving(true);
     try {
       const { error } = await supabase.from('staff_attendance').insert({
-        restaurant_id: resolvedRestaurantId,
+        restaurant_id: activeRestaurantId,
         staff_id: attStaffId,
         work_date: attDate,
         status: attStatus,
@@ -983,12 +1059,12 @@ export default function StaffManagementPage() {
 
   const deleteAttendance = async (id: string) => {
     const supabase = getSupabaseClient();
-    if (!supabase) return;
+    if (!supabase || !activeRestaurantId) return;
     const { error } = await supabase
       .from('staff_attendance')
       .delete()
       .eq('id', id)
-      .eq('restaurant_id', resolvedRestaurantId);
+      .eq('restaurant_id', activeRestaurantId);
     if (error) {
       notify('error', error.message);
     } else {
@@ -1021,10 +1097,9 @@ export default function StaffManagementPage() {
             promotedWeek1[r.day_of_week] = {
               enabled: true,
               work_date:
-                r.work_date ||
-                (idx >= 0
-                  ? addDaysIso(base[1][r.day_of_week].work_date, 0)
-                  : base[1][r.day_of_week].work_date),
+                idx >= 0
+                  ? addDaysIso(base[1].monday.work_date, idx)
+                  : r.work_date || base[1][r.day_of_week].work_date,
               start_time: normalizeHhMm(r.start_time, '09:00'),
               end_time: normalizeHhMm(r.end_time, '17:00'),
               is_day_off_or_leave: Boolean(r.is_day_off_or_leave),
@@ -1071,7 +1146,7 @@ export default function StaffManagementPage() {
 
     const w1Mon = getMondayOfWeek(todayIso);
     const w2Sun = new Date(w1Mon);
-    w2Sun.setDate(w1Mon.getDate() + 13);
+    w2Sun.setUTCDate(w1Mon.getUTCDate() + 13);
     const hasApprovedInWindow = leavesHolidaysList.some(
       (item) =>
         item.approval_status === 'approved' &&
@@ -1137,7 +1212,7 @@ export default function StaffManagementPage() {
   const saveTwoWeekSchedule = async (e: FormEvent) => {
     e.preventDefault();
     const supabase = getSupabaseClient();
-    if (!supabase || !resolvedRestaurantId || !scheduleStaffId) return;
+    if (!supabase || !activeRestaurantId || !scheduleStaffId) return;
 
     setSaving(true);
     try {
@@ -1159,7 +1234,7 @@ export default function StaffManagementPage() {
         const { error: purgeErr } = await supabase
           .from('staff_two_week_schedules')
           .delete()
-          .eq('restaurant_id', resolvedRestaurantId)
+          .eq('restaurant_id', activeRestaurantId)
           .in('id', allElapsedW1Ids);
         if (purgeErr) throw purgeErr;
       }
@@ -1168,7 +1243,7 @@ export default function StaffManagementPage() {
         const { error: clearStaffErr } = await supabase
           .from('staff_two_week_schedules')
           .delete()
-          .eq('restaurant_id', resolvedRestaurantId)
+          .eq('restaurant_id', activeRestaurantId)
           .eq('staff_id', scheduleStaffId);
         if (clearStaffErr) throw clearStaffErr;
       }
@@ -1193,7 +1268,7 @@ export default function StaffManagementPage() {
           }
 
           upserts.push({
-            restaurant_id: resolvedRestaurantId,
+            restaurant_id: activeRestaurantId,
             staff_id: scheduleStaffId,
             week_number: wk,
             day_of_week: d.key,
@@ -1221,7 +1296,7 @@ export default function StaffManagementPage() {
           await supabase
             .from('staff_two_week_schedules')
             .delete()
-            .eq('restaurant_id', resolvedRestaurantId)
+            .eq('restaurant_id', activeRestaurantId)
             .eq('staff_id', scheduleStaffId)
             .eq('week_number', del.week_number)
             .eq('day_of_week', del.day_of_week);
@@ -1249,12 +1324,12 @@ export default function StaffManagementPage() {
 
   const deleteTwoWeekScheduleRow = async (id: string) => {
     const supabase = getSupabaseClient();
-    if (!supabase) return;
+    if (!supabase || !activeRestaurantId) return;
     const { error } = await supabase
       .from('staff_two_week_schedules')
       .delete()
       .eq('id', id)
-      .eq('restaurant_id', resolvedRestaurantId);
+      .eq('restaurant_id', activeRestaurantId);
     if (error) {
       notify('error', error.message);
     } else {
@@ -1280,7 +1355,7 @@ export default function StaffManagementPage() {
   const saveLeaveOrHoliday = async (e: FormEvent) => {
     e.preventDefault();
     const supabase = getSupabaseClient();
-    if (!supabase || !resolvedRestaurantId || !leaveStaffId) return;
+    if (!supabase || !activeRestaurantId || !leaveStaffId) return;
 
     if (dateTo < dateFrom) {
       notify(
@@ -1295,7 +1370,7 @@ export default function StaffManagementPage() {
     setSaving(true);
     try {
       const { error } = await supabase.from('staff_leaves_holidays').insert({
-        restaurant_id: resolvedRestaurantId,
+        restaurant_id: activeRestaurantId,
         staff_id: leaveStaffId,
         leave_type: leaveType,
         date_from: dateFrom,
@@ -1330,7 +1405,7 @@ export default function StaffManagementPage() {
     decision: 'approved' | 'rejected'
   ) => {
     const supabase = getSupabaseClient();
-    if (!supabase || !resolvedRestaurantId) return;
+    if (!supabase || !activeRestaurantId) return;
 
     setSaving(true);
     try {
@@ -1342,7 +1417,7 @@ export default function StaffManagementPage() {
           reviewed_at: new Date().toISOString(),
         })
         .eq('id', item.id)
-        .eq('restaurant_id', resolvedRestaurantId);
+        .eq('restaurant_id', activeRestaurantId);
 
       if (error) throw error;
 
@@ -1379,12 +1454,12 @@ export default function StaffManagementPage() {
 
   const deleteLeaveOrHoliday = async (id: string) => {
     const supabase = getSupabaseClient();
-    if (!supabase) return;
+    if (!supabase || !activeRestaurantId) return;
     const { error } = await supabase
       .from('staff_leaves_holidays')
       .delete()
       .eq('id', id)
-      .eq('restaurant_id', resolvedRestaurantId);
+      .eq('restaurant_id', activeRestaurantId);
     if (error) {
       notify('error', error.message);
     } else {
@@ -1399,7 +1474,7 @@ export default function StaffManagementPage() {
   const pendingLeavesCount = leavesHolidaysList.filter(
     (l) => l.approval_status === 'pending'
   ).length;
-  const displayRestaurantName = restaurantName.trim() || resolvedRestaurantId;
+  const displayRestaurantName = restaurantName.trim() || activeRestaurantId;
 
   return (
     <div
@@ -1419,7 +1494,7 @@ export default function StaffManagementPage() {
           <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <button
               type="button"
-              onClick={() => router.push(`/admin/${resolvedRestaurantId}`)}
+              onClick={() => router.push(`/admin/${routeParamId}`)}
               className="inline-flex items-center gap-1.5 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 px-3 py-2 rounded-xl text-xs font-bold transition cursor-pointer shrink-0"
             >
               <ArrowLeft className="w-4 h-4 rtl:rotate-180" aria-hidden />
@@ -1445,8 +1520,13 @@ export default function StaffManagementPage() {
               <h1 className="text-sm sm:text-base font-black truncate">
                 {displayRestaurantName}
               </h1>
-              <p className="text-[10px] text-[rgb(var(--muted))] font-semibold truncate">
-                {rtl ? 'إدارة الفريق' : 'Staff Manager'}
+              <p className="text-[10px] text-[rgb(var(--muted))] font-semibold truncate flex items-center gap-1">
+                <span>{rtl ? 'إدارة الفريق' : 'Staff Manager'}</span>
+                <span>•</span>
+                <Globe className="w-2.5 h-2.5 inline shrink-0" aria-hidden />
+                <span className="font-mono">{restaurantTimezone}</span>
+                <span>•</span>
+                <span className="font-mono tabular-nums">{todayIso}</span>
               </p>
             </div>
           </div>
@@ -1944,11 +2024,11 @@ export default function StaffManagementPage() {
                 <p className="text-[11px] text-[rgb(var(--muted))] mt-0.5">
                   {isWeek1Elapsed
                     ? rtl
-                      ? 'انتهى الأسبوع 1 وتم إخفاؤه تلقائياً. اضغط "Next Week Schedule" لترحيل الأسبوع 2 وإنشاء الأسبوع 2 الجديد.'
-                      : 'Week 1 has elapsed and was hidden automatically. Click "Next Week Schedule" to promote Week 2 and generate a new Week 2.'
+                      ? `انتهى الأسبوع 1 حسب توقيت المطعم (${restaurantTimezone}) وتم إخفاؤه تلقائياً. اضغط "Next Week Schedule" لترحيل الأسبوع 2 وإنشاء الأسبوع 2 الجديد.`
+                      : `Week 1 elapsed per restaurant timezone (${restaurantTimezone}) and was hidden automatically. Click "Next Week Schedule" to promote Week 2.`
                     : rtl
-                    ? 'تحكم في أوقات العمل من الساعة إلى الساعة للأسبوع 1 والأسبوع 2.'
-                    : 'Manage start/end work hours and day-off/leave markers for Week 1 & Week 2.'}
+                    ? `تحكم في أوقات العمل من الساعة إلى الساعة للأسبوع 1 والأسبوع 2 (${restaurantTimezone}).`
+                    : `Manage start/end work hours and day-off/leave markers for Week 1 & Week 2 (${restaurantTimezone}).`}
                 </p>
               </div>
 
@@ -1979,9 +2059,7 @@ export default function StaffManagementPage() {
                       aria-hidden
                     />
                     <span>
-                      {rtl
-                        ? 'Next Week Schedule'
-                        : 'Next Week Schedule'}
+                      {rtl ? 'Next Week Schedule' : 'Next Week Schedule'}
                     </span>
                   </button>
                 )}
@@ -2358,7 +2436,7 @@ export default function StaffManagementPage() {
                   <input
                     type="text"
                     readOnly
-                    value={resolvedRestaurantId}
+                    value={activeRestaurantId}
                     className={readOnlyInputCls}
                   />
                 </div>
