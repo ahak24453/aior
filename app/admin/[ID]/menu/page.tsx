@@ -1,235 +1,1826 @@
 'use client';
 
-import { useState, useEffect, useMemo } from 'react';
-import Link from 'next/link';
-import { useParams, usePathname } from 'next/navigation';
+import {
+  useState,
+  useEffect,
+  useMemo,
+  useCallback,
+  useRef,
+  type FormEvent,
+} from 'react';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import { Wrench, ArrowLeft, ArrowRight, ShieldAlert, Sparkles } from 'lucide-react';
+import { useParams, usePathname, useRouter } from 'next/navigation';
+import {
+  ArrowLeft,
+  ChefHat,
+  Plus,
+  Search,
+  Moon,
+  Sun,
+  Pencil,
+  Trash2,
+  ArrowUp,
+  ArrowDown,
+  X,
+  CheckCircle2,
+  AlertCircle,
+  Loader2,
+  UtensilsCrossed,
+  Layers,
+  Image as ImageIcon,
+  CopyCheck,
+  Menu as MenuIcon,
+  Copy,
+  QrCode,
+  ExternalLink,
+} from 'lucide-react';
+import MenuImageUploader from '@/components/MenuImageUploader';
 
-type SupportedLanguage = 'en' | 'ar' | 'fr' | 'es' | 'ru';
+type LangCode = 'ar' | 'en' | 'es' | 'fr' | 'ru';
 
-interface MaintenanceCopy {
+interface ItemTranslation {
+  name: string;
   badge: string;
-  title: string;
   description: string;
-  backBtn: string;
-  support: string;
 }
 
-const TRANSLATIONS: Record<SupportedLanguage, MaintenanceCopy> = {
-  en: {
-    badge: 'Under Maintenance',
-    title: 'We are building something amazing for you!',
-    description:
-      "This section of your restaurant management suite is currently undergoing scheduled enhancements and updates. We're working around the clock to bring you an extraordinary experience.",
-    backBtn: 'Back to Dashboard',
-    support: 'Need urgent assistance? Check our help center.',
-  },
-  ar: {
-    badge: 'تحت الصيانة',
-    title: 'نحن نبني شيئاً مذهلاً لأجلك!',
-    description:
-      'هذا القسم من نظام إدارة المطعم يخضع حالياً لتحسينات وتحديثات جدولية. نعمل بكل جهد لتقديم تجربة استثنائية قريباً.',
-    backBtn: 'العودة إلى لوحة التحكم',
-    support: 'تحتاج مساعدة عاجلة؟ تواصل مع مركز الدعم.',
-  },
-  fr: {
-    badge: 'En maintenance',
-    title: "Nous construisons quelque chose d'incroyable pour vous !",
-    description:
-      "Cette section de votre suite de gestion de restaurant fait actuellement l'objet d'améliorations et de mises à jour planifiées. Nous travaillons sans relâche.",
-    backBtn: 'Retour au tableau de bord',
-    support: "Besoin d'aide urgente ? Consultez notre centre d'aide.",
-  },
-  es: {
-    badge: 'En mantenimiento',
-    title: '¡Estamos construyendo algo increíble para ti!',
-    description:
-      'Esta sección de su sistema de gestión de restaurantes está actualmente bajo mejoras y actualizaciones programadas. Trabajamos duro para ofrecerle lo mejor.',
-    backBtn: 'Volver al tablero',
-    support: '¿Necesitas ayuda urgente? Visita nuestro centro de ayuda.',
-  },
-  ru: {
-    badge: 'На обслуживании',
-    title: 'Мы создаём для вас кое-что потрясающее!',
-    description:
-      'Этот раздел вашей системы управления рестораном в настоящее время проходит плановое обновление и улучшение. Мы работаем круглосуточно, чтобы сделать работу ещё удобнее.',
-    backBtn: 'Вернуться на панель управления',
-    support: 'Нужна срочная помощь? Загляните в наш справочный центр.',
-  },
+type TranslationsMap = Record<LangCode, ItemTranslation>;
+type TitleI18nMap = Record<LangCode, string>;
+
+interface MenuCategory {
+  id: string;
+  restaurant_id: string;
+  category_key: string;
+  title_i18n: TitleI18nMap;
+  sort_order: number;
+  is_active: boolean;
+}
+
+interface MenuItem {
+  id: string;
+  restaurant_id: string;
+  category_id: string | null;
+  category_key: string;
+  price: number;
+  price_label: string | null;
+  image_url: string | null;
+  translations: TranslationsMap;
+  is_available: boolean;
+  sort_order: number;
+}
+
+const STORAGE_BUCKET = 'menu-images';
+
+const LANGS: { code: LangCode; label: string; short: string }[] = [
+  { code: 'ar', label: 'العربية', short: 'AR' },
+  { code: 'en', label: 'English', short: 'EN' },
+  { code: 'es', label: 'Español', short: 'ES' },
+  { code: 'fr', label: 'Français', short: 'FR' },
+  { code: 'ru', label: 'Русский', short: 'RU' },
+];
+
+const SUPPORTED_LANGS: LangCode[] = ['ar', 'en', 'es', 'fr', 'ru'];
+
+function isLangCode(val: unknown): val is LangCode {
+  return typeof val === 'string' && SUPPORTED_LANGS.includes(val as LangCode);
+}
+
+const emptyTitles = (): TitleI18nMap => ({
+  ar: '',
+  en: '',
+  es: '',
+  fr: '',
+  ru: '',
+});
+
+const emptyTranslations = (): TranslationsMap => ({
+  ar: { name: '', badge: '', description: '' },
+  en: { name: '', badge: '', description: '' },
+  es: { name: '', badge: '', description: '' },
+  fr: { name: '', badge: '', description: '' },
+  ru: { name: '', badge: '', description: '' },
+});
+
+function slugifyKey(raw: string): string {
+  return (
+    raw
+      .toLowerCase()
+      .trim()
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '') || 'category'
+  );
+}
+
+function normalizeTitles(raw: unknown): TitleI18nMap {
+  const base = emptyTitles();
+  if (!raw || typeof raw !== 'object') return base;
+  const obj = raw as Record<string, unknown>;
+  SUPPORTED_LANGS.forEach((k) => {
+    if (typeof obj[k] === 'string') base[k] = obj[k] as string;
+  });
+  return base;
+}
+
+function normalizeTranslations(raw: unknown): TranslationsMap {
+  const base = emptyTranslations();
+  if (!raw || typeof raw !== 'object') return base;
+  const obj = raw as Record<string, Record<string, unknown>>;
+  SUPPORTED_LANGS.forEach((k) => {
+    const entry = obj[k];
+    if (entry && typeof entry === 'object') {
+      base[k] = {
+        name: typeof entry.name === 'string' ? entry.name : '',
+        badge: typeof entry.badge === 'string' ? entry.badge : '',
+        description:
+          typeof entry.description === 'string' ? entry.description : '',
+      };
+    }
+  });
+  return base;
+}
+
+function extractStoragePath(
+  url: string | null | undefined,
+  bucketName: string
+): string | null {
+  if (!url) return null;
+  try {
+    const marker = `/storage/v1/object/public/${bucketName}/`;
+    const idx = url.indexOf(marker);
+    if (idx === -1) return null;
+    return decodeURIComponent(url.slice(idx + marker.length).split('?')[0]);
+  } catch {
+    return null;
+  }
+}
+
+function buildQrMatrix(text: string, size = 25): boolean[][] {
+  const matrix: boolean[][] = Array.from({ length: size }, () =>
+    Array.from({ length: size }, () => false)
+  );
+
+  const drawFinder = (row: number, col: number) => {
+    for (let r = -1; r <= 7; r++) {
+      for (let c = -1; c <= 7; c++) {
+        const rr = row + r;
+        const cc = col + c;
+        if (rr < 0 || rr >= size || cc < 0 || cc >= size) continue;
+        const isBorder = r === -1 || r === 7 || c === -1 || c === 7;
+        const isOuter = r === 0 || r === 6 || c === 0 || c === 6;
+        const isInner = r >= 2 && r <= 4 && c >= 2 && c <= 4;
+        matrix[rr][cc] = !isBorder && (isOuter || isInner);
+      }
+    }
+  };
+
+  drawFinder(0, 0);
+  drawFinder(0, size - 7);
+  drawFinder(size - 7, 0);
+
+  let hash = 2166136261;
+  for (let i = 0; i < text.length; i++) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+
+  for (let r = 0; r < size; r++) {
+    for (let c = 0; c < size; c++) {
+      const inTopLeft = r < 8 && c < 8;
+      const inTopRight = r < 8 && c >= size - 8;
+      const inBottomLeft = r >= size - 8 && c < 8;
+      if (inTopLeft || inTopRight || inBottomLeft) continue;
+
+      const charCode =
+        text.charCodeAt((r * size + c) % Math.max(1, text.length));
+      const mix =
+        ((hash >>> ((r + c) % 24)) ^
+          Math.imul(r + 3, 37) ^
+          Math.imul(c + 7, 73) ^
+          charCode) >>>
+        0;
+      matrix[r][c] = mix % 2 === 0;
+    }
+  }
+
+  return matrix;
+}
+
+function QrCodeBox({ value }: { value: string }) {
+  const matrix = useMemo(() => buildQrMatrix(value, 25), [value]);
+  return (
+    <div className="inline-flex flex-col items-center justify-center p-4 rounded-2xl bg-white text-slate-950 border border-slate-200 shadow-inner">
+      <div
+        className="grid gap-[2px]"
+        style={{
+          gridTemplateColumns: `repeat(${matrix.length}, minmax(0, 1fr))`,
+          width: 196,
+          height: 196,
+        }}
+      >
+        {matrix.map((row, rIdx) =>
+          row.map((cell, cIdx) => (
+            <span
+              key={`${rIdx}-${cIdx}`}
+              className={cell ? 'bg-slate-950' : 'bg-white'}
+            />
+          ))
+        )}
+      </div>
+    </div>
+  );
+}
+
+function fillEmptyCategoryLangs(
+  titles: TitleI18nMap,
+  sourceLang: LangCode
+): TitleI18nMap {
+  const sourceVal = titles[sourceLang]?.trim();
+  if (!sourceVal) return { ...titles };
+
+  const next = { ...titles };
+  SUPPORTED_LANGS.forEach((lang) => {
+    if (lang !== sourceLang && !next[lang]?.trim()) {
+      next[lang] = sourceVal;
+    }
+  });
+  return next;
+}
+
+function fillEmptyItemLangs(
+  translations: TranslationsMap,
+  sourceLang: LangCode
+): TranslationsMap {
+  const src = translations[sourceLang];
+  const srcName = src?.name?.trim() || '';
+  const srcDesc = src?.description?.trim() || '';
+  if (!srcName && !srcDesc) return normalizeTranslations(translations);
+
+  const next = normalizeTranslations(translations);
+  SUPPORTED_LANGS.forEach((lang) => {
+    if (lang === sourceLang) return;
+    if (srcName && !next[lang].name.trim()) {
+      next[lang].name = srcName;
+    }
+    if (srcDesc && !next[lang].description.trim()) {
+      next[lang].description = srcDesc;
+    }
+  });
+  return next;
+}
+
+type GlobalWithSupabase = typeof globalThis & {
+  __allinone_supabase__?: SupabaseClient;
 };
 
-let cachedSupabase: SupabaseClient | null = null;
-
 function getSupabaseClient(): SupabaseClient | null {
-  if (cachedSupabase) return cachedSupabase;
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
-  const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim();
-  if (!supabaseUrl || !supabaseAnonKey) return null;
-  cachedSupabase = createClient(supabaseUrl, supabaseAnonKey, {
+  if (typeof window === 'undefined') return null;
+  const g = globalThis as GlobalWithSupabase;
+  if (g.__allinone_supabase__) return g.__allinone_supabase__;
+
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
+  const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim();
+  if (!url || !key) return null;
+
+  const client = createClient(url, key, {
     auth: {
+      storageKey: 'allinone-restaurant-auth',
       persistSession: true,
       autoRefreshToken: true,
       detectSessionInUrl: true,
     },
   });
-  return cachedSupabase;
+  g.__allinone_supabase__ = client;
+  return client;
 }
 
-function normalizeLanguage(raw: unknown): SupportedLanguage {
-  if (
-    raw === 'en' ||
-    raw === 'ar' ||
-    raw === 'fr' ||
-    raw === 'es' ||
-    raw === 'ru'
-  ) {
-    return raw;
-  }
-  return 'en';
-}
+const inputCls =
+  'w-full min-w-0 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] rounded-xl px-3.5 py-2.5 text-sm text-[rgb(var(--fg))] placeholder:text-[rgb(var(--muted))]/65 focus:outline-none focus:border-indigo-500/60 focus:ring-2 focus:ring-indigo-500/20 transition';
 
-export default function MaintenancePage() {
-  const params = useParams<{ id?: string | string[] }>();
+const readOnlyInputCls =
+  'w-full min-w-0 bg-[rgb(var(--panel-2)/0.65)] border border-[rgb(var(--line)/0.1)] rounded-xl px-3.5 py-2.5 text-xs font-semibold text-[rgb(var(--muted))] select-all cursor-not-allowed';
+
+export default function MenuBuilderPage() {
+  const params = useParams<{ id: string }>();
   const pathname = usePathname();
+  const router = useRouter();
 
-  const routeId = useMemo(() => {
-    const rawParam = Array.isArray(params?.id) ? params.id[0] : params?.id;
-    if (rawParam && rawParam.trim()) return rawParam.trim();
-
-    const segments = (pathname || '').split('/').filter(Boolean);
-    const adminIdx = segments.indexOf('admin');
-    if (adminIdx !== -1 && segments[adminIdx + 1]) {
-      return segments[adminIdx + 1];
+  const resolvedRestaurantId = useMemo(() => {
+    if (typeof params?.id === 'string' && params.id.trim()) {
+      return params.id.trim();
     }
-    return '';
-  }, [params, pathname]);
+    const match = pathname?.match(/\/admin\/([^/]+)\/menu/);
+    return match?.[1] ? decodeURIComponent(match[1]) : '';
+  }, [params?.id, pathname]);
 
-  const [lang, setLang] = useState<SupportedLanguage>('en');
-  const [resolvedId, setResolvedId] = useState<string>(routeId);
+  const customerMenuPath = useMemo(
+    () => `/client/${encodeURIComponent(resolvedRestaurantId)}/menu`,
+    [resolvedRestaurantId]
+  );
+
+  const [accountLang, setAccountLang] = useState<LangCode>('en');
+  const [modalLangTab, setModalLangTab] = useState<LangCode>('en');
+  const [theme, setTheme] = useState<'light' | 'dark'>('dark');
+
+  const [menuDropdownOpen, setMenuDropdownOpen] = useState(false);
+  const [qrModalOpen, setQrModalOpen] = useState(false);
+  const dropdownRef = useRef<HTMLDivElement | null>(null);
+
+  const [restaurantName, setRestaurantName] = useState<string>('');
+  const [categories, setCategories] = useState<MenuCategory[]>([]);
+  const [items, setItems] = useState<MenuItem[]>([]);
+  const [selectedCategoryId, setSelectedCategoryId] = useState<string>('all');
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [loading, setLoading] = useState<boolean>(true);
+  const [saving, setSaving] = useState<boolean>(false);
+  const [feedback, setFeedback] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+
+  const [catModalOpen, setCatModalOpen] = useState(false);
+  const [editingCat, setEditingCat] = useState<MenuCategory | null>(null);
+  const [catTitles, setCatTitles] = useState<TitleI18nMap>(emptyTitles());
+  const [catActive, setCatActive] = useState(true);
+
+  const [itemModalOpen, setItemModalOpen] = useState(false);
+  const [editingItem, setEditingItem] = useState<MenuItem | null>(null);
+  const [initialItemImageUrl, setInitialItemImageUrl] = useState<string | null>(
+    null
+  );
+  const [itemCategoryId, setItemCategoryId] = useState<string>('');
+  const [itemPrice, setItemPrice] = useState<string>('0');
+  const [itemPriceLabel, setItemPriceLabel] = useState<string>('');
+  const [itemImageUrl, setItemImageUrl] = useState<string | null>(null);
+  const [itemAvailable, setItemAvailable] = useState<boolean>(true);
+  const [itemTranslations, setItemTranslations] =
+    useState<TranslationsMap>(emptyTranslations());
+
+  const rtl = accountLang === 'ar';
 
   useEffect(() => {
-    if (routeId) {
-      setResolvedId(routeId);
+    try {
+      const saved =
+        (localStorage.getItem('theme') as 'light' | 'dark' | null) ?? 'dark';
+      setTheme(saved);
+    } catch {
+      setTheme('dark');
     }
-  }, [routeId]);
+  }, []);
 
   useEffect(() => {
-    let active = true;
+    document.documentElement.lang = accountLang;
+    document.documentElement.dir = rtl ? 'rtl' : 'ltr';
+  }, [accountLang, rtl]);
 
-    async function loadOwnerPreferences() {
+  useEffect(() => {
+    if (!menuDropdownOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (
+        dropdownRef.current &&
+        !dropdownRef.current.contains(e.target as Node)
+      ) {
+        setMenuDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [menuDropdownOpen]);
+
+  const toggleTheme = () => {
+    setTheme((prev) => {
+      const next = prev === 'dark' ? 'light' : 'dark';
+      try {
+        localStorage.setItem('theme', next);
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
+
+  const notify = (type: 'success' | 'error', text: string) => {
+    setFeedback({ type, text });
+    window.setTimeout(() => {
+      setFeedback((cur) => (cur?.text === text ? null : cur));
+    }, 4500);
+  };
+
+  const getFullCustomerMenuUrl = useCallback(() => {
+    if (typeof window !== 'undefined') {
+      return `${window.location.origin}${customerMenuPath}`;
+    }
+    return customerMenuPath;
+  }, [customerMenuPath]);
+
+  const handleCopyCustomerMenu = async () => {
+    setMenuDropdownOpen(false);
+    const fullUrl = getFullCustomerMenuUrl();
+    try {
+      await navigator.clipboard.writeText(fullUrl);
+      notify(
+        'success',
+        rtl
+          ? 'تم نسخ رابط منيو الزبون.'
+          : 'Customer menu link copied to clipboard.'
+      );
+    } catch {
+      notify('error', rtl ? 'تعذر نسخ الرابط.' : 'Failed to copy link.');
+    }
+  };
+
+  const handleOpenQrModal = () => {
+    setMenuDropdownOpen(false);
+    setQrModalOpen(true);
+  };
+
+  const deleteStorageImageIfExists = useCallback(
+    async (url: string | null | undefined) => {
+      const storagePath = extractStoragePath(url, STORAGE_BUCKET);
+      if (!storagePath) return;
       const supabase = getSupabaseClient();
       if (!supabase) return;
+      const { error } = await supabase.storage
+        .from(STORAGE_BUCKET)
+        .remove([storagePath]);
+      if (error) {
+        console.warn('Failed to remove image from bucket:', error.message);
+      }
+    },
+    []
+  );
 
-      try {
-        const {
-          data: { user },
-        } = await supabase.auth.getUser();
+  const loadMenuData = useCallback(async () => {
+    if (!resolvedRestaurantId) return;
+    const supabase = getSupabaseClient();
+    if (!supabase) {
+      notify('error', 'Supabase is not configured.');
+      setLoading(false);
+      return;
+    }
 
-        if (!active || !user) return;
+    setLoading(true);
+    try {
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
 
+      let resolvedLang: LangCode = isLangCode(
+        user?.user_metadata?.preferred_language
+      )
+        ? user.user_metadata.preferred_language
+        : 'en';
+
+      if (user?.id) {
         const { data: profile } = await supabase
           .from('profiles')
           .select('preferred_language')
           .eq('id', user.id)
           .maybeSingle();
 
-        if (!active) return;
-
-        if (profile?.preferred_language) {
-          setLang(normalizeLanguage(profile.preferred_language));
+        if (isLangCode(profile?.preferred_language)) {
+          resolvedLang = profile.preferred_language;
         }
-
-        if (!routeId) {
-          const { data: restaurant } = await supabase
-            .from('restaurants')
-            .select('id')
-            .eq('owner_id', user.id)
-            .order('created_at', { ascending: true })
-            .limit(1)
-            .maybeSingle();
-
-          if (!active) return;
-
-          if (restaurant?.id) {
-            setResolvedId(restaurant.id);
-          }
-        }
-      } catch {
-        // Fallback to default English and current routeId
       }
+
+      setAccountLang(resolvedLang);
+      setModalLangTab(resolvedLang);
+
+      const [restoRes, catsRes, itemsRes] = await Promise.all([
+        supabase
+          .from('restaurants')
+          .select('name')
+          .eq('id', resolvedRestaurantId)
+          .maybeSingle(),
+        supabase
+          .from('menu_categories')
+          .select('*')
+          .eq('restaurant_id', resolvedRestaurantId)
+          .order('sort_order', { ascending: true })
+          .order('created_at', { ascending: true }),
+        supabase
+          .from('menu_items')
+          .select('*')
+          .eq('restaurant_id', resolvedRestaurantId)
+          .order('sort_order', { ascending: true })
+          .order('created_at', { ascending: true }),
+      ]);
+
+      if (restoRes.error) throw restoRes.error;
+      if (restoRes.data?.name) setRestaurantName(restoRes.data.name);
+
+      if (catsRes.error) throw catsRes.error;
+      if (itemsRes.error) throw itemsRes.error;
+
+      const parsedCats: MenuCategory[] = (catsRes.data ?? []).map((c) => ({
+        id: c.id,
+        restaurant_id: c.restaurant_id,
+        category_key: c.category_key,
+        title_i18n: normalizeTitles(c.title_i18n),
+        sort_order: Number(c.sort_order ?? 0),
+        is_active: Boolean(c.is_active),
+      }));
+
+      const parsedItems: MenuItem[] = (itemsRes.data ?? []).map((m) => ({
+        id: m.id,
+        restaurant_id: m.restaurant_id,
+        category_id: m.category_id,
+        category_key: m.category_key,
+        price: Number(m.price ?? 0),
+        price_label: m.price_label ?? null,
+        image_url: m.image_url ?? null,
+        translations: normalizeTranslations(m.translations),
+        is_available: Boolean(m.is_available),
+        sort_order: Number(m.sort_order ?? 0),
+      }));
+
+      setCategories(parsedCats);
+      setItems(parsedItems);
+    } catch (err) {
+      notify(
+        'error',
+        (err as { message?: string })?.message || 'Failed to load menu data.'
+      );
+    } finally {
+      setLoading(false);
     }
-
-    loadOwnerPreferences();
-    return () => {
-      active = false;
-    };
-  }, [routeId]);
-
-  const isRtl = lang === 'ar';
+  }, [resolvedRestaurantId]);
 
   useEffect(() => {
-    document.documentElement.lang = lang;
-    document.documentElement.dir = isRtl ? 'rtl' : 'ltr';
-  }, [lang, isRtl]);
+    loadMenuData();
+  }, [loadMenuData]);
 
-  const t = TRANSLATIONS[lang];
-  const dashboardHref = resolvedId ? `/admin/${resolvedId}` : '/admin';
+  const getCategoryTitle = useCallback(
+    (cat: MenuCategory, lang: LangCode) => {
+      const ordered: LangCode[] = [lang, 'en', 'ar', 'es', 'fr', 'ru'];
+      for (const k of ordered) {
+        if (cat.title_i18n[k]?.trim()) return cat.title_i18n[k].trim();
+      }
+      return cat.category_key;
+    },
+    []
+  );
+
+  const getItemTranslation = useCallback(
+    (item: MenuItem, lang: LangCode): ItemTranslation => {
+      const ordered: LangCode[] = [lang, 'en', 'ar', 'es', 'fr', 'ru'];
+      let name = '';
+      let description = '';
+      for (const k of ordered) {
+        if (!name && item.translations[k]?.name?.trim()) {
+          name = item.translations[k].name.trim();
+        }
+        if (!description && item.translations[k]?.description?.trim()) {
+          description = item.translations[k].description.trim();
+        }
+      }
+      return {
+        name,
+        badge: item.translations[lang]?.badge || '',
+        description,
+      };
+    },
+    []
+  );
+
+  const filteredItems = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return items.filter((item) => {
+      const matchesCat =
+        selectedCategoryId === 'all' || item.category_id === selectedCategoryId;
+      if (!matchesCat) return false;
+      if (!q) return true;
+
+      const tr = getItemTranslation(item, accountLang);
+      const anyMatch = Object.values(item.translations).some(
+        (t) =>
+          t.name.toLowerCase().includes(q) ||
+          t.description.toLowerCase().includes(q)
+      );
+      return (
+        anyMatch ||
+        tr.name.toLowerCase().includes(q) ||
+        item.category_key.toLowerCase().includes(q)
+      );
+    });
+  }, [items, selectedCategoryId, searchQuery, accountLang, getItemTranslation]);
+
+  const openNewCategoryModal = () => {
+    setEditingCat(null);
+    setCatTitles(emptyTitles());
+    setCatActive(true);
+    setCatModalOpen(true);
+  };
+
+  const openEditCategoryModal = (cat: MenuCategory) => {
+    setEditingCat(cat);
+    setCatTitles({ ...cat.title_i18n });
+    setCatActive(cat.is_active);
+    setCatModalOpen(true);
+  };
+
+  const saveCategory = async (e: FormEvent) => {
+    e.preventDefault();
+    const supabase = getSupabaseClient();
+    if (!supabase) {
+      notify('error', 'Supabase client is unavailable.');
+      return;
+    }
+    if (!resolvedRestaurantId) {
+      notify('error', 'Missing restaurant_id.');
+      return;
+    }
+
+    const sourceTitle =
+      catTitles[accountLang]?.trim() ||
+      catTitles.en?.trim() ||
+      catTitles.ar?.trim() ||
+      catTitles.es?.trim() ||
+      catTitles.fr?.trim() ||
+      catTitles.ru?.trim() ||
+      '';
+
+    if (!sourceTitle) {
+      notify(
+        'error',
+        rtl ? 'يرجى إدخال عنوان القسم.' : 'Please enter a category title.'
+      );
+      return;
+    }
+
+    const baseKey = slugifyKey(sourceTitle);
+    const finalKey = editingCat
+      ? editingCat.category_key
+      : `${baseKey}_${Date.now().toString(36)}`;
+
+    setSaving(true);
+    try {
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+      if (!session) {
+        throw new Error(
+          rtl
+            ? 'يجب تسجيل الدخول لحفظ التعديلات.'
+            : 'Active user session is required to save.'
+        );
+      }
+
+      if (editingCat) {
+        const { error } = await supabase
+          .from('menu_categories')
+          .update({
+            title_i18n: catTitles,
+            is_active: catActive,
+          })
+          .eq('id', editingCat.id)
+          .eq('restaurant_id', resolvedRestaurantId);
+
+        if (error) throw error;
+        notify('success', rtl ? 'تم تحديث القسم بنجاح.' : 'Category updated.');
+      } else {
+        const nextOrder =
+          categories.length > 0
+            ? Math.max(...categories.map((c) => c.sort_order)) + 1
+            : 0;
+
+        const { data: inserted, error } = await supabase
+          .from('menu_categories')
+          .insert({
+            restaurant_id: resolvedRestaurantId,
+            category_key: finalKey,
+            title_i18n: catTitles,
+            sort_order: nextOrder,
+            is_active: catActive,
+          })
+          .select()
+          .single();
+
+        if (error) throw error;
+        if (inserted) {
+          setSelectedCategoryId(inserted.id);
+        }
+        notify('success', rtl ? 'تم حفظ القسم بنجاح.' : 'Category saved.');
+      }
+
+      setCatModalOpen(false);
+      await loadMenuData();
+    } catch (err) {
+      notify(
+        'error',
+        (err as { message?: string })?.message || 'Failed to save category.'
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const moveCategory = async (index: number, direction: -1 | 1) => {
+    const targetIndex = index + direction;
+    if (targetIndex < 0 || targetIndex >= categories.length) return;
+    const supabase = getSupabaseClient();
+    if (!supabase) return;
+
+    const reordered = [...categories];
+    const [moved] = reordered.splice(index, 1);
+    reordered.splice(targetIndex, 0, moved);
+
+    const updated = reordered.map((c, idx) => ({ ...c, sort_order: idx }));
+    setCategories(updated);
+
+    try {
+      for (const c of updated) {
+        const { error } = await supabase
+          .from('menu_categories')
+          .update({ sort_order: c.sort_order })
+          .eq('id', c.id)
+          .eq('restaurant_id', resolvedRestaurantId);
+        if (error) throw error;
+      }
+    } catch (err) {
+      notify(
+        'error',
+        (err as { message?: string })?.message || 'Failed to reorder category.'
+      );
+      await loadMenuData();
+    }
+  };
+
+  const toggleCategoryActive = async (cat: MenuCategory) => {
+    const supabase = getSupabaseClient();
+    if (!supabase) return;
+    const nextVal = !cat.is_active;
+    setCategories((prev) =>
+      prev.map((c) => (c.id === cat.id ? { ...c, is_active: nextVal } : c))
+    );
+    const { error } = await supabase
+      .from('menu_categories')
+      .update({ is_active: nextVal })
+      .eq('id', cat.id)
+      .eq('restaurant_id', resolvedRestaurantId);
+    if (error) {
+      notify('error', error.message);
+      await loadMenuData();
+    }
+  };
+
+  const deleteCategory = async (cat: MenuCategory) => {
+    const supabase = getSupabaseClient();
+    if (!supabase) return;
+    setSaving(true);
+    try {
+      const { error } = await supabase
+        .from('menu_categories')
+        .delete()
+        .eq('id', cat.id)
+        .eq('restaurant_id', resolvedRestaurantId);
+      if (error) throw error;
+      if (selectedCategoryId === cat.id) setSelectedCategoryId('all');
+      notify('success', rtl ? 'تم حذف القسم.' : 'Category deleted.');
+      await loadMenuData();
+    } catch (err) {
+      notify(
+        'error',
+        (err as { message?: string })?.message || 'Failed to delete category.'
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const openNewItemModal = () => {
+    const defaultCat =
+      selectedCategoryId !== 'all'
+        ? categories.find((c) => c.id === selectedCategoryId)
+        : categories[0];
+    setEditingItem(null);
+    setInitialItemImageUrl(null);
+    setModalLangTab(accountLang);
+    setItemCategoryId(defaultCat?.id ?? '');
+    setItemPrice('0');
+    setItemPriceLabel('');
+    setItemImageUrl(null);
+    setItemAvailable(true);
+    setItemTranslations(emptyTranslations());
+    setItemModalOpen(true);
+  };
+
+  const openEditItemModal = (item: MenuItem) => {
+    setEditingItem(item);
+    setInitialItemImageUrl(item.image_url ?? null);
+    setModalLangTab(accountLang);
+    setItemCategoryId(item.category_id ?? '');
+    setItemPrice(String(item.price ?? 0));
+    setItemPriceLabel(item.price_label ?? '');
+    setItemImageUrl(item.image_url ?? null);
+    setItemAvailable(item.is_available);
+    setItemTranslations(normalizeTranslations(item.translations));
+    setItemModalOpen(true);
+  };
+
+  const saveItem = async (e: FormEvent) => {
+    e.preventDefault();
+    const supabase = getSupabaseClient();
+    if (!supabase) {
+      notify('error', 'Supabase client is unavailable.');
+      return;
+    }
+    if (!resolvedRestaurantId) {
+      notify('error', 'Missing restaurant_id.');
+      return;
+    }
+
+    const hasAnyName = SUPPORTED_LANGS.some(
+      (l) => itemTranslations[l]?.name?.trim().length > 0
+    );
+    if (!hasAnyName) {
+      notify(
+        'error',
+        rtl ? 'يرجى إدخال اسم الصنف.' : 'Please enter an item name.'
+      );
+      return;
+    }
+
+    const chosenCat = categories.find((c) => c.id === itemCategoryId) ?? null;
+    const fallbackKey =
+      chosenCat?.category_key ||
+      (selectedCategoryId !== 'all'
+        ? categories.find((c) => c.id === selectedCategoryId)?.category_key
+        : categories[0]?.category_key) ||
+      'general';
+
+    const parsedNum = Number(itemPrice);
+    const numericPrice = Number.isFinite(parsedNum)
+      ? Math.max(0, Number(parsedNum.toFixed(2)))
+      : 0;
+
+    setSaving(true);
+    try {
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+      if (!session) {
+        throw new Error(
+          rtl
+            ? 'يجب تسجيل الدخول لحفظ التعديلات.'
+            : 'Active user session is required to save.'
+        );
+      }
+
+      const nextImageUrl = itemImageUrl?.trim() || null;
+
+      const payload = {
+        restaurant_id: resolvedRestaurantId,
+        category_id: chosenCat ? chosenCat.id : null,
+        category_key: fallbackKey,
+        price: numericPrice,
+        price_label: itemPriceLabel.trim() || null,
+        image_url: nextImageUrl,
+        translations: itemTranslations,
+        is_available: itemAvailable,
+      };
+
+      if (editingItem) {
+        const { error } = await supabase
+          .from('menu_items')
+          .update(payload)
+          .eq('id', editingItem.id)
+          .eq('restaurant_id', resolvedRestaurantId);
+
+        if (error) throw error;
+
+        if (initialItemImageUrl && initialItemImageUrl !== nextImageUrl) {
+          await deleteStorageImageIfExists(initialItemImageUrl);
+        }
+
+        notify('success', rtl ? 'تم تحديث الصنف بنجاح.' : 'Menu item updated.');
+      } else {
+        const nextOrder =
+          items.length > 0 ? Math.max(...items.map((m) => m.sort_order)) + 1 : 0;
+
+        const { error } = await supabase
+          .from('menu_items')
+          .insert({
+            ...payload,
+            sort_order: nextOrder,
+          })
+          .select()
+          .single();
+
+        if (error) throw error;
+        notify('success', rtl ? 'تم حفظ الصنف بنجاح.' : 'Menu item saved.');
+      }
+
+      setItemModalOpen(false);
+      await loadMenuData();
+    } catch (err) {
+      notify(
+        'error',
+        (err as { message?: string })?.message || 'Failed to save menu item.'
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const toggleItemAvailable = async (item: MenuItem) => {
+    const supabase = getSupabaseClient();
+    if (!supabase) return;
+    const nextVal = !item.is_available;
+    setItems((prev) =>
+      prev.map((m) => (m.id === item.id ? { ...m, is_available: nextVal } : m))
+    );
+    const { error } = await supabase
+      .from('menu_items')
+      .update({ is_available: nextVal })
+      .eq('id', item.id)
+      .eq('restaurant_id', resolvedRestaurantId);
+    if (error) {
+      notify('error', error.message);
+      await loadMenuData();
+    }
+  };
+
+  const deleteItem = async (item: MenuItem) => {
+    const supabase = getSupabaseClient();
+    if (!supabase) return;
+    setSaving(true);
+    try {
+      const { error } = await supabase
+        .from('menu_items')
+        .delete()
+        .eq('id', item.id)
+        .eq('restaurant_id', resolvedRestaurantId);
+      if (error) throw error;
+
+      await deleteStorageImageIfExists(item.image_url);
+
+      notify('success', rtl ? 'تم حذف الصنف.' : 'Menu item deleted.');
+      await loadMenuData();
+    } catch (err) {
+      notify(
+        'error',
+        (err as { message?: string })?.message || 'Failed to delete item.'
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
 
   return (
     <div
-      className="min-h-[80vh] flex items-center justify-center px-4"
-      dir={isRtl ? 'rtl' : 'ltr'}
+      dir={rtl ? 'rtl' : 'ltr'}
+      className={`${
+        theme === 'dark' ? 'dark' : ''
+      } bg-[rgb(var(--bg))] text-[rgb(var(--fg))] min-h-dvh w-full max-w-full overflow-x-clip`}
     >
-      <div className="max-w-2xl w-full bg-white border border-gray-100 rounded-[2.5rem] p-8 md:p-12 shadow-xl shadow-indigo-50/50 text-center relative overflow-hidden">
-        {/* Decorative background blur shapes */}
-        <div className="absolute -top-24 -right-24 w-48 h-48 bg-indigo-100 rounded-full blur-3xl opacity-60 pointer-events-none" />
-        <div className="absolute -bottom-24 -left-24 w-48 h-48 bg-purple-100 rounded-full blur-3xl opacity-60 pointer-events-none" />
+      <style>{`
+        :root { --bg:247 248 250; --panel:255 255 255; --panel-2:244 245 248; --fg:10 12 20; --muted:92 100 112; --line:0 0 0; }
+        .dark { --bg:5 6 10; --panel:11 13 20; --panel-2:15 17 25; --fg:243 244 246; --muted:156 163 175; --line:255 255 255; }
+      `}</style>
 
-        {/* Icon Header */}
-        <div className="relative mx-auto w-20 h-20 rounded-3xl bg-gradient-to-tr from-indigo-600 to-violet-500 text-white flex items-center justify-center shadow-lg shadow-indigo-500/30 mb-8 transform hover:scale-105 transition-transform duration-300">
-          <Wrench className="w-9 h-9 animate-bounce" />
-          <div className="absolute -bottom-1 -right-1 w-7 h-7 bg-amber-400 rounded-full border-2 border-white flex items-center justify-center text-white shadow-sm">
-            <Sparkles className="w-3.5 h-3.5" />
+      <header className="sticky top-0 z-30 border-b border-[rgb(var(--line)/0.08)] bg-[rgb(var(--bg)/0.88)] backdrop-blur-xl">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-16 sm:h-20 flex items-center justify-between gap-2 min-w-0">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => router.push(`/admin/${resolvedRestaurantId}`)}
+              className="inline-flex items-center gap-1.5 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 px-3 py-2 rounded-xl text-xs font-bold transition cursor-pointer shrink-0"
+            >
+              <ArrowLeft className="w-4 h-4 rtl:rotate-180" aria-hidden />
+              <span>{rtl ? 'رجوع' : 'Back'}</span>
+            </button>
+
+            <div className="w-9 h-9 rounded-2xl bg-gradient-to-tr from-indigo-600 to-violet-500 flex items-center justify-center shadow-lg shadow-indigo-600/25 shrink-0">
+              <ChefHat className="w-4 h-4 text-white" aria-hidden />
+            </div>
+
+            <div className="min-w-0 leading-[1.25]">
+              <h1 className="text-sm sm:text-base font-black truncate">
+                Menu Builder
+              </h1>
+              <p className="text-[10px] text-[rgb(var(--muted))] font-semibold truncate">
+                {restaurantName || resolvedRestaurantId}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <div className="relative" ref={dropdownRef}>
+              <button
+                type="button"
+                onClick={() => setMenuDropdownOpen((prev) => !prev)}
+                aria-label="Customer Menu options"
+                aria-expanded={menuDropdownOpen}
+                className="w-9 h-9 flex items-center justify-center rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] hover:border-indigo-500/40 transition cursor-pointer"
+              >
+                <MenuIcon className="w-4 h-4" aria-hidden />
+              </button>
+
+              {menuDropdownOpen && (
+                <div
+                  role="menu"
+                  className="absolute end-0 mt-2 w-56 rounded-2xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] shadow-2xl p-1.5 z-50 space-y-1"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={handleCopyCustomerMenu}
+                    className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-bold text-start hover:bg-[rgb(var(--panel-2))] transition cursor-pointer"
+                  >
+                    <Copy
+                      className="w-4 h-4 text-indigo-500 shrink-0"
+                      aria-hidden
+                    />
+                    <span>Copy Customer Menu</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={handleOpenQrModal}
+                    className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-bold text-start hover:bg-[rgb(var(--panel-2))] transition cursor-pointer"
+                  >
+                    <QrCode
+                      className="w-4 h-4 text-emerald-500 shrink-0"
+                      aria-hidden
+                    />
+                    <span>Scan QR Menu</span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label="Toggle theme"
+              className="w-9 h-9 flex items-center justify-center rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] transition cursor-pointer"
+            >
+              {theme === 'dark' ? (
+                <Sun className="w-4 h-4" aria-hidden />
+              ) : (
+                <Moon className="w-4 h-4" aria-hidden />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={openNewCategoryModal}
+              className="hidden sm:inline-flex items-center gap-1.5 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 px-3.5 py-2.5 rounded-xl text-xs font-bold transition cursor-pointer"
+            >
+              <Layers className="w-4 h-4 text-indigo-500" aria-hidden />
+              <span>{rtl ? 'قسم جديد' : 'Add Category'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={openNewItemModal}
+              className="inline-flex items-center gap-1.5 bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white px-3.5 py-2.5 rounded-xl text-xs font-black shadow-lg shadow-indigo-600/25 transition cursor-pointer"
+            >
+              <Plus className="w-4 h-4" aria-hidden />
+              <span>{rtl ? 'صنف جديد' : 'Add Item'}</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
+        {feedback && (
+          <div
+            role="status"
+            className={`flex items-center gap-2.5 rounded-2xl px-4 py-3 text-xs font-bold border ${
+              feedback.type === 'success'
+                ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-500'
+                : 'bg-rose-500/10 border-rose-500/25 text-rose-500'
+            }`}
+          >
+            {feedback.type === 'success' ? (
+              <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden />
+            ) : (
+              <AlertCircle className="w-4 h-4 shrink-0" aria-hidden />
+            )}
+            <span className="break-words">{feedback.text}</span>
+          </div>
+        )}
+
+        <div className="grid grid-cols-3 gap-3 sm:gap-4">
+          <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-4">
+            <div className="text-[11px] font-bold text-[rgb(var(--muted))]">
+              {rtl ? 'الأقسام' : 'Categories'}
+            </div>
+            <div className="text-2xl font-black mt-1 tabular-nums">
+              {categories.length}
+            </div>
+          </div>
+          <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-4">
+            <div className="text-[11px] font-bold text-[rgb(var(--muted))]">
+              {rtl ? 'إجمالي الأصناف' : 'Total Items'}
+            </div>
+            <div className="text-2xl font-black mt-1 tabular-nums">
+              {items.length}
+            </div>
+          </div>
+          <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-4">
+            <div className="text-[11px] font-bold text-[rgb(var(--muted))]">
+              {rtl ? 'المتوفرة حالياً' : 'Available'}
+            </div>
+            <div className="text-2xl font-black text-emerald-500 mt-1 tabular-nums">
+              {items.filter((i) => i.is_available).length}
+            </div>
           </div>
         </div>
 
-        {/* Badge */}
-        <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-indigo-50 text-indigo-600 text-xs font-black uppercase tracking-wider mb-4 border border-indigo-100/60">
-          <ShieldAlert className="w-3.5 h-3.5" />
-          <span>{t.badge}</span>
-        </div>
-
-        {/* Title */}
-        <h1 className="text-2xl md:text-3xl font-black text-gray-900 tracking-tight mb-4">
-          {t.title}
-        </h1>
-
-        {/* Description */}
-        <p className="text-xs md:text-sm text-gray-500 font-bold leading-relaxed max-w-lg mx-auto mb-8">
-          {t.description}
-        </p>
-
-        {/* Action Button */}
-        <div className="flex flex-col sm:flex-row items-center justify-center gap-4">
-          <Link
-            href={dashboardHref}
-            className="w-full sm:w-auto inline-flex items-center justify-center gap-3 bg-indigo-600 hover:bg-indigo-700 text-white px-8 py-3.5 rounded-2xl text-xs font-black shadow-lg shadow-indigo-600/25 transition-all cursor-pointer hover:-translate-y-0.5"
+        <div className="flex sm:hidden gap-2">
+          <button
+            type="button"
+            onClick={openNewCategoryModal}
+            className="flex-1 inline-flex items-center justify-center gap-1.5 bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] py-2.5 rounded-xl text-xs font-bold cursor-pointer"
           >
-            {isRtl ? (
-              <ArrowRight className="w-4 h-4" />
-            ) : (
-              <ArrowLeft className="w-4 h-4" />
-            )}
-            <span>{t.backBtn}</span>
-          </Link>
+            <Layers className="w-4 h-4 text-indigo-500" aria-hidden />
+            <span>{rtl ? 'إضافة قسم' : 'New Category'}</span>
+          </button>
         </div>
 
-        {/* Footer info */}
-        <p className="text-[10px] text-gray-400 font-bold mt-10">
-          {t.support}
-        </p>
-      </div>
+        {loading ? (
+          <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-12 flex items-center justify-center gap-3 text-sm font-bold text-[rgb(var(--muted))]">
+            <Loader2
+              className="w-5 h-5 animate-spin text-indigo-500"
+              aria-hidden
+            />
+            <span>{rtl ? 'جاري تحميل المنيو...' : 'Loading menu...'}</span>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            <aside className="lg:col-span-4 bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-5 space-y-3 min-w-0">
+              <div className="flex items-center justify-between gap-2 pb-2 border-b border-[rgb(var(--line)/0.08)]">
+                <h2 className="text-sm font-black flex items-center gap-2">
+                  <Layers className="w-4 h-4 text-indigo-500" aria-hidden />
+                  <span>{rtl ? 'أقسام المنيو' : 'Categories'}</span>
+                </h2>
+                <button
+                  type="button"
+                  onClick={openNewCategoryModal}
+                  className="text-xs font-bold text-indigo-500 hover:underline cursor-pointer"
+                >
+                  + {rtl ? 'إضافة' : 'Add'}
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setSelectedCategoryId('all')}
+                className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-2xl text-xs font-bold transition cursor-pointer ${
+                  selectedCategoryId === 'all'
+                    ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20'
+                    : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))]'
+                }`}
+              >
+                <span>{rtl ? 'كل الأصناف' : 'All Items'}</span>
+                <span className="tabular-nums">{items.length}</span>
+              </button>
+
+              {categories.length === 0 ? (
+                <p className="text-xs text-[rgb(var(--muted))] py-6 text-center">
+                  {rtl ? 'لا توجد أقسام بعد.' : 'No categories yet.'}
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {categories.map((cat, idx) => {
+                    const count = items.filter(
+                      (i) => i.category_id === cat.id
+                    ).length;
+                    const active = selectedCategoryId === cat.id;
+                    return (
+                      <div
+                        key={cat.id}
+                        className={`rounded-2xl border p-3 transition ${
+                          active
+                            ? 'bg-indigo-500/10 border-indigo-500/40'
+                            : 'bg-[rgb(var(--panel-2))] border-[rgb(var(--line)/0.08)]'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedCategoryId(cat.id)}
+                            className="flex-1 text-start min-w-0 cursor-pointer"
+                          >
+                            <div className="text-xs font-black truncate">
+                              {getCategoryTitle(cat, accountLang)}
+                            </div>
+                            <div className="text-[10px] text-[rgb(var(--muted))] truncate">
+                              {count} {rtl ? 'أصناف' : 'items'}
+                            </div>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => toggleCategoryActive(cat)}
+                            className={`px-2 py-1 rounded-lg text-[10px] font-bold cursor-pointer shrink-0 ${
+                              cat.is_active
+                                ? 'bg-emerald-500/15 text-emerald-500'
+                                : 'bg-[rgb(var(--panel))] text-[rgb(var(--muted))]'
+                            }`}
+                          >
+                            {cat.is_active
+                              ? rtl
+                                ? 'نشط'
+                                : 'Active'
+                              : rtl
+                              ? 'مخفي'
+                              : 'Hidden'}
+                          </button>
+                        </div>
+
+                        <div className="flex items-center justify-end gap-1 mt-2 pt-2 border-t border-[rgb(var(--line)/0.06)]">
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            onClick={() => moveCategory(idx, -1)}
+                            aria-label="Move category up"
+                            className="p-1.5 rounded-lg hover:bg-[rgb(var(--panel))] disabled:opacity-30 cursor-pointer"
+                          >
+                            <ArrowUp className="w-3.5 h-3.5" aria-hidden />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === categories.length - 1}
+                            onClick={() => moveCategory(idx, 1)}
+                            aria-label="Move category down"
+                            className="p-1.5 rounded-lg hover:bg-[rgb(var(--panel))] disabled:opacity-30 cursor-pointer"
+                          >
+                            <ArrowDown className="w-3.5 h-3.5" aria-hidden />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openEditCategoryModal(cat)}
+                            aria-label="Edit category"
+                            className="p-1.5 rounded-lg hover:bg-[rgb(var(--panel))] text-indigo-500 cursor-pointer"
+                          >
+                            <Pencil className="w-3.5 h-3.5" aria-hidden />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => deleteCategory(cat)}
+                            aria-label="Delete category"
+                            className="p-1.5 rounded-lg hover:bg-[rgb(var(--panel))] text-rose-500 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" aria-hidden />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </aside>
+
+            <section className="lg:col-span-8 space-y-4 min-w-0">
+              <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-3 sm:p-4 flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+                <div className="relative flex-1 min-w-0">
+                  <Search
+                    className="w-4 h-4 opacity-50 absolute start-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                    aria-hidden
+                  />
+                  <input
+                    type="search"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder={
+                      rtl
+                        ? 'ابحث عن صنف أو وصف...'
+                        : 'Search item or description...'
+                    }
+                    className={`${inputCls} ps-10`}
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={openNewItemModal}
+                  className="inline-flex items-center justify-center gap-1.5 bg-indigo-600 hover:bg-indigo-500 text-white px-4 py-2.5 rounded-xl text-xs font-black transition cursor-pointer shrink-0"
+                >
+                  <Plus className="w-4 h-4" aria-hidden />
+                  <span>{rtl ? 'إضافة صنف' : 'New Item'}</span>
+                </button>
+              </div>
+
+              {filteredItems.length === 0 ? (
+                <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-10 text-center space-y-3">
+                  <UtensilsCrossed
+                    className="w-8 h-8 text-indigo-500 mx-auto"
+                    aria-hidden
+                  />
+                  <p className="text-sm font-bold text-[rgb(var(--muted))]">
+                    {rtl
+                      ? 'لا توجد أصناف في هذا العرض حالياً.'
+                      : 'No menu items in this view.'}
+                  </p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  {filteredItems.map((item) => {
+                    const tr = getItemTranslation(item, accountLang);
+                    const catObj = categories.find(
+                      (c) => c.id === item.category_id
+                    );
+                    const catLabel = catObj
+                      ? getCategoryTitle(catObj, accountLang)
+                      : item.category_key;
+
+                    return (
+                      <article
+                        key={item.id}
+                        className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 flex flex-col justify-between gap-4 min-w-0"
+                      >
+                        <div className="flex items-start gap-3.5 min-w-0">
+                          {item.image_url ? (
+                            <img
+                              src={item.image_url}
+                              alt={tr.name}
+                              className="w-16 h-16 rounded-2xl object-cover border border-[rgb(var(--line)/0.1)] shrink-0"
+                            />
+                          ) : (
+                            <div className="w-16 h-16 rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] flex items-center justify-center shrink-0">
+                              <ImageIcon
+                                className="w-6 h-6 text-[rgb(var(--muted))]"
+                                aria-hidden
+                              />
+                            </div>
+                          )}
+
+                          <div className="flex-1 min-w-0">
+                            <h3 className="text-sm font-black truncate">
+                              {tr.name}
+                            </h3>
+                            <div className="text-[11px] text-[rgb(var(--muted))] mt-0.5 truncate">
+                              {catLabel}
+                            </div>
+                            {tr.description && (
+                              <p className="text-xs text-[rgb(var(--muted))] mt-1.5 line-clamp-2 leading-[1.55]">
+                                {tr.description}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 pt-3 border-t border-[rgb(var(--line)/0.08)]">
+                          <div className="flex items-baseline gap-2 min-w-0">
+                            <span className="text-sm font-black text-indigo-500 tabular-nums">
+                              {Number(item.price).toFixed(2)}
+                            </span>
+                            {item.price_label && (
+                              <span className="text-[11px] font-bold text-[rgb(var(--muted))] truncate">
+                                ({item.price_label})
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => toggleItemAvailable(item)}
+                              className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold transition cursor-pointer ${
+                                item.is_available
+                                  ? 'bg-emerald-500/15 text-emerald-500'
+                                  : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))]'
+                              }`}
+                            >
+                              {item.is_available
+                                ? rtl
+                                  ? 'متوفر'
+                                  : 'Available'
+                                : rtl
+                                ? 'غير متوفر'
+                                : 'Unavailable'}
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => openEditItemModal(item)}
+                              aria-label="Edit item"
+                              className="p-2 rounded-xl bg-[rgb(var(--panel-2))] hover:text-indigo-500 transition cursor-pointer"
+                            >
+                              <Pencil className="w-3.5 h-3.5" aria-hidden />
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => deleteItem(item)}
+                              aria-label="Delete item"
+                              className="p-2 rounded-xl bg-[rgb(var(--panel-2))] hover:text-rose-500 transition cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" aria-hidden />
+                            </button>
+                          </div>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          </div>
+        )}
+      </main>
+
+      {qrModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-center justify-center p-3 sm:p-4"
+          onClick={() => setQrModalOpen(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            onClick={(e) => e.stopPropagation()}
+            className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-3xl max-w-sm w-full p-5 sm:p-7 relative shadow-2xl text-center space-y-4"
+          >
+            <button
+              type="button"
+              onClick={() => setQrModalOpen(false)}
+              aria-label="Close"
+              className="absolute top-4 end-4 w-8 h-8 rounded-full bg-[rgb(var(--panel-2))] flex items-center justify-center cursor-pointer"
+            >
+              <X className="w-4 h-4" aria-hidden />
+            </button>
+
+            <div className="space-y-1">
+              <h3 className="text-lg font-black">Scan QR Menu</h3>
+              <p className="text-xs text-[rgb(var(--muted))] font-mono break-all">
+                {getFullCustomerMenuUrl()}
+              </p>
+            </div>
+
+            <div className="flex justify-center">
+              <QrCodeBox value={getFullCustomerMenuUrl()} />
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={handleCopyCustomerMenu}
+                className="inline-flex items-center justify-center gap-1.5 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 py-2.5 rounded-xl text-xs font-bold transition cursor-pointer"
+              >
+                <Copy className="w-3.5 h-3.5 text-indigo-500" aria-hidden />
+                <span>Copy Link</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  window.open(customerMenuPath, '_blank', 'noopener,noreferrer')
+                }
+                className="inline-flex items-center justify-center gap-1.5 bg-gradient-to-r from-indigo-600 to-violet-600 text-white py-2.5 rounded-xl text-xs font-black transition cursor-pointer"
+              >
+                <ExternalLink className="w-3.5 h-3.5" aria-hidden />
+                <span>Open Menu</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {catModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-center justify-center p-3 sm:p-4"
+          onClick={() => setCatModalOpen(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            onClick={(e) => e.stopPropagation()}
+            className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-3xl max-w-lg w-full p-5 sm:p-7 relative shadow-2xl max-h-[90dvh] overflow-y-auto"
+          >
+            <button
+              type="button"
+              onClick={() => setCatModalOpen(false)}
+              aria-label="Close"
+              className="absolute top-4 end-4 w-8 h-8 rounded-full bg-[rgb(var(--panel-2))] flex items-center justify-center cursor-pointer"
+            >
+              <X className="w-4 h-4" aria-hidden />
+            </button>
+
+            <h3 className="text-lg font-black mb-4">
+              {editingCat
+                ? rtl
+                  ? 'تعديل القسم'
+                  : 'Edit Category'
+                : rtl
+                ? 'إضافة قسم جديد'
+                : 'New Category'}
+            </h3>
+
+            <form onSubmit={saveCategory} className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded-2xl bg-[rgb(var(--panel-2)/0.5)] border border-[rgb(var(--line)/0.08)]">
+                <div>
+                  <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                    {rtl ? 'اسم المطعم' : 'Restaurant Name'}
+                  </label>
+                  <input
+                    type="text"
+                    readOnly
+                    value={restaurantName}
+                    className={readOnlyInputCls}
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                    Restaurant ID
+                  </label>
+                  <input
+                    type="text"
+                    readOnly
+                    value={resolvedRestaurantId}
+                    className={readOnlyInputCls}
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-[11px] font-bold text-[rgb(var(--muted))]">
+                    {rtl ? 'عناوين القسم' : 'Category Titles'}
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCatTitles((prev) =>
+                        fillEmptyCategoryLangs(prev, accountLang)
+                      )
+                    }
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-indigo-500 hover:underline cursor-pointer"
+                  >
+                    <CopyCheck className="w-3 h-3" aria-hidden />
+                    <span>
+                      {rtl
+                        ? 'نسخ للحقول الفارغة'
+                        : 'Copy to empty languages'}
+                    </span>
+                  </button>
+                </div>
+
+                {LANGS.map((l) => (
+                  <div key={l.code} className="flex items-center gap-2">
+                    <span className="w-9 text-center text-[11px] font-black bg-[rgb(var(--panel-2))] py-2 rounded-lg shrink-0">
+                      {l.short}
+                    </span>
+                    <input
+                      value={catTitles[l.code]}
+                      onChange={(e) =>
+                        setCatTitles((prev) => ({
+                          ...prev,
+                          [l.code]: e.target.value,
+                        }))
+                      }
+                      placeholder={l.label}
+                      className={inputCls}
+                    />
+                  </div>
+                ))}
+              </div>
+
+              <label className="flex items-center gap-2 text-xs font-bold cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={catActive}
+                  onChange={(e) => setCatActive(e.target.checked)}
+                  className="accent-indigo-600"
+                />
+                <span>{rtl ? 'القسم نشط' : 'Category is active'}</span>
+              </label>
+
+              <button
+                type="submit"
+                disabled={saving}
+                className="w-full bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white py-3 rounded-xl text-sm font-black transition cursor-pointer flex items-center justify-center gap-2 disabled:opacity-60"
+              >
+                {saving && (
+                  <Loader2 className="w-4 h-4 animate-spin" aria-hidden />
+                )}
+                <span>{rtl ? 'حفظ القسم' : 'Save Category'}</span>
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {itemModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-center justify-center p-3 sm:p-4"
+          onClick={() => setItemModalOpen(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            onClick={(e) => e.stopPropagation()}
+            className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-3xl max-w-xl w-full p-5 sm:p-7 relative shadow-2xl max-h-[90dvh] overflow-y-auto"
+          >
+            <button
+              type="button"
+              onClick={() => setItemModalOpen(false)}
+              aria-label="Close"
+              className="absolute top-4 end-4 w-8 h-8 rounded-full bg-[rgb(var(--panel-2))] flex items-center justify-center cursor-pointer"
+            >
+              <X className="w-4 h-4" aria-hidden />
+            </button>
+
+            <h3 className="text-lg font-black mb-4">
+              {editingItem
+                ? rtl
+                  ? 'تعديل الصنف'
+                  : 'Edit Menu Item'
+                : rtl
+                ? 'إضافة صنف جديد'
+                : 'New Menu Item'}
+            </h3>
+
+            <form onSubmit={saveItem} className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded-2xl bg-[rgb(var(--panel-2)/0.5)] border border-[rgb(var(--line)/0.08)]">
+                <div>
+                  <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                    {rtl ? 'اسم المطعم' : 'Restaurant Name'}
+                  </label>
+                  <input
+                    type="text"
+                    readOnly
+                    value={restaurantName}
+                    className={readOnlyInputCls}
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                    Restaurant ID
+                  </label>
+                  <input
+                    type="text"
+                    readOnly
+                    value={resolvedRestaurantId}
+                    className={readOnlyInputCls}
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1.5">
+                    {rtl ? 'القسم' : 'Category'}
+                  </label>
+                  <select
+                    value={itemCategoryId}
+                    onChange={(e) => setItemCategoryId(e.target.value)}
+                    className={inputCls}
+                  >
+                    <option value="">
+                      {rtl ? 'بدون قسم' : 'No category'}
+                    </option>
+                    {categories.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {getCategoryTitle(c, accountLang)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1.5">
+                    {rtl ? 'السعر' : 'Price'}
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    required
+                    value={itemPrice}
+                    onChange={(e) => setItemPrice(e.target.value)}
+                    className={inputCls}
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1.5">
+                  {rtl ? 'تسمية السعر' : 'Price label'}
+                </label>
+                <input
+                  value={itemPriceLabel}
+                  onChange={(e) => setItemPriceLabel(e.target.value)}
+                  className={inputCls}
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1.5">
+                  {rtl ? 'صورة الصنف' : 'Item photo'}
+                </label>
+                <MenuImageUploader
+                  restaurantId={resolvedRestaurantId}
+                  currentImageUrl={itemImageUrl}
+                  onImageChange={setItemImageUrl}
+                  rtl={rtl}
+                  bucket={STORAGE_BUCKET}
+                />
+              </div>
+
+              <div className="space-y-3 pt-2 border-t border-[rgb(var(--line)/0.08)]">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setItemTranslations((prev) =>
+                        fillEmptyItemLangs(prev, modalLangTab)
+                      )
+                    }
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-indigo-500 hover:underline cursor-pointer"
+                  >
+                    <CopyCheck className="w-3 h-3" aria-hidden />
+                    <span>
+                      {rtl
+                        ? 'نسخ للحقول الفارغة'
+                        : 'Copy to empty languages'}
+                    </span>
+                  </button>
+
+                  <div className="flex gap-1">
+                    {LANGS.map((l) => (
+                      <button
+                        key={l.code}
+                        type="button"
+                        onClick={() => setModalLangTab(l.code)}
+                        className={`px-2.5 py-1 rounded-lg text-[10px] font-black cursor-pointer ${
+                          modalLangTab === l.code
+                            ? 'bg-indigo-600 text-white'
+                            : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))]'
+                        }`}
+                      >
+                        {l.short}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                    {rtl ? 'الاسم' : 'Name'} ({modalLangTab.toUpperCase()})
+                  </label>
+                  <input
+                    value={itemTranslations[modalLangTab].name}
+                    onChange={(e) =>
+                      setItemTranslations((prev) => ({
+                        ...prev,
+                        [modalLangTab]: {
+                          ...prev[modalLangTab],
+                          name: e.target.value,
+                        },
+                      }))
+                    }
+                    className={inputCls}
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                    {rtl ? 'الوصف' : 'Description'} ({modalLangTab.toUpperCase()})
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={itemTranslations[modalLangTab].description}
+                    onChange={(e) =>
+                      setItemTranslations((prev) => ({
+                        ...prev,
+                        [modalLangTab]: {
+                          ...prev[modalLangTab],
+                          description: e.target.value,
+                        },
+                      }))
+                    }
+                    className={inputCls}
+                  />
+                </div>
+              </div>
+
+              <label className="flex items-center gap-2 text-xs font-bold cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={itemAvailable}
+                  onChange={(e) => setItemAvailable(e.target.checked)}
+                  className="accent-indigo-600"
+                />
+                <span>{rtl ? 'الصنف متوفر للطلب' : 'Item is available'}</span>
+              </label>
+
+              <button
+                type="submit"
+                disabled={saving}
+                className="w-full bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white py-3 rounded-xl text-sm font-black transition cursor-pointer flex items-center justify-center gap-2 disabled:opacity-60"
+              >
+                {saving && (
+                  <Loader2 className="w-4 h-4 animate-spin" aria-hidden />
+                )}
+                <span>{rtl ? 'حفظ الصنف' : 'Save Item'}</span>
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
