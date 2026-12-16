@@ -58,6 +58,7 @@ type WeekDayKey =
   | 'friday'
   | 'saturday'
   | 'sunday';
+type PunchActionType = 'check_in' | 'check_out' | 'break_toggle';
 
 interface StaffSessionMember {
   id: string;
@@ -218,11 +219,13 @@ function parseHhMmToMinutes(t: string | null | undefined): number | null {
   return h * 60 + m;
 }
 
+/**
+ * Computes elapsed/worked duration strictly from check_in to check_out (or current time).
+ * Break In / Out times are intentionally excluded from this calculation.
+ */
 function computeWorkedMinutes(
   checkIn: string | null | undefined,
-  checkOut: string | null | undefined,
-  breakIn?: string | null,
-  breakOut?: string | null
+  checkOut: string | null | undefined
 ): number | null {
   const inMin = parseHhMmToMinutes(checkIn);
   const outMin = parseHhMmToMinutes(checkOut);
@@ -230,16 +233,6 @@ function computeWorkedMinutes(
 
   let diff = outMin - inMin;
   if (diff < 0) diff += 24 * 60;
-
-  const bInMin = parseHhMmToMinutes(breakIn);
-  const bOutMin = parseHhMmToMinutes(breakOut);
-  if (bInMin !== null && bOutMin !== null) {
-    let breakDiff = bOutMin - bInMin;
-    if (breakDiff < 0) breakDiff += 24 * 60;
-    if (breakDiff > 0 && breakDiff < diff) {
-      diff -= breakDiff;
-    }
-  }
 
   return Math.max(0, diff);
 }
@@ -572,7 +565,13 @@ export default function RestaurantStaffPortalPage() {
     StaffTwoWeekScheduleRow[]
   >([]);
   const [loadingPortal, setLoadingPortal] = useState(false);
-  const [actionBusy, setActionBusy] = useState(false);
+
+  // Anti-double-click synchronous lock + active action state + live duration tick
+  const punchLockRef = useRef<boolean>(false);
+  const [actionBusy, setActionBusy] = useState<boolean>(false);
+  const [activePunchType, setActivePunchType] =
+    useState<PunchActionType | null>(null);
+  const [clockTick, setClockTick] = useState<number>(0);
 
   const [shiftEndAlertVisible, setShiftEndAlertVisible] = useState(false);
   const lastShiftRingAtRef = useRef<number>(0);
@@ -940,6 +939,21 @@ export default function RestaurantStaffPortalPage() {
     [attendanceList, todayStr]
   );
 
+  const alreadyCheckedIn = Boolean(todayAttendance?.check_in);
+  const alreadyCheckedOut = Boolean(todayAttendance?.check_out);
+  const isPunchBusy = actionBusy || activePunchType !== null;
+
+  // Live minute ticker while checked in and not yet checked out
+  useEffect(() => {
+    if (!staffMember || !todayAttendance?.check_in || todayAttendance?.check_out) {
+      return;
+    }
+    const timerId = window.setInterval(() => {
+      setClockTick((prev) => prev + 1);
+    }, 60000);
+    return () => window.clearInterval(timerId);
+  }, [staffMember, todayAttendance?.check_in, todayAttendance?.check_out]);
+
   const parsedTodayTimes = useMemo(() => {
     const notes = todayAttendance?.notes || '';
     const breakInMatch = notes.match(/BreakIn:(\d{2}:\d{2})/);
@@ -950,16 +964,13 @@ export default function RestaurantStaffPortalPage() {
     };
   }, [todayAttendance]);
 
+  // Elapsed / worked hours & minutes strictly from check_in to check_out (or now), excluding break times
   const todayWorkedMinutes = useMemo(() => {
+    void clockTick;
     if (!todayAttendance?.check_in) return null;
     const endOrNow = todayAttendance.check_out || getCurrentTimeHhMm();
-    return computeWorkedMinutes(
-      todayAttendance.check_in,
-      endOrNow,
-      parsedTodayTimes.breakIn,
-      parsedTodayTimes.breakOut
-    );
-  }, [todayAttendance, parsedTodayTimes]);
+    return computeWorkedMinutes(todayAttendance.check_in, endOrNow);
+  }, [todayAttendance, clockTick]);
 
   const todayScheduledEndTime = useMemo(() => {
     if (!twoWeekSchedules.length) return null;
@@ -1396,6 +1407,9 @@ export default function RestaurantStaffPortalPage() {
   };
 
   const handleLogout = () => {
+    punchLockRef.current = false;
+    setActivePunchType(null);
+    setActionBusy(false);
     stopCameraStream();
     stopProfileCamera();
     setFaceModalOpen(false);
@@ -1440,14 +1454,67 @@ export default function RestaurantStaffPortalPage() {
   };
 
   const executePunchInDatabase = async (
-    actionType: 'check_in' | 'check_out' | 'break_toggle',
+    actionType: PunchActionType,
     verifiedFace: boolean
   ) => {
     if (!staffMember || !resolvedRestaurantId) return;
+    if (punchLockRef.current) return;
+
     const supabase = getSupabaseClient();
     if (!supabase) return;
 
+    // Fetch fresh attendance row from DB to guard against concurrent/duplicate punches
+    const { data: latestRow } = await supabase
+      .from('staff_attendance')
+      .select('*')
+      .eq('restaurant_id', resolvedRestaurantId)
+      .eq('staff_id', staffMember.id)
+      .eq('work_date', todayStr)
+      .maybeSingle();
+
+    const currentAtt = (latestRow as StaffAttendance | null) ?? todayAttendance;
+    const hasOpenCheckIn = Boolean(currentAtt?.check_in && !currentAtt?.check_out);
+    const hasCompletedCheckOut = Boolean(currentAtt?.check_out);
+
+    const existingBreakIn =
+      currentAtt?.notes?.match(/BreakIn:(\d{2}:\d{2})/)?.[1] || null;
+    const existingBreakOut =
+      currentAtt?.notes?.match(/BreakOut:(\d{2}:\d{2})/)?.[1] || null;
+
+    if (actionType === 'check_in' && hasOpenCheckIn) {
+      notify(
+        'error',
+        rtl
+          ? 'لقد قمت بتسجيل الدخول بالفعل؛ يجب تسجيل الخروج أولاً.'
+          : 'You are already checked in. Check out first before checking in again.'
+      );
+      return;
+    }
+
+    if (actionType === 'check_out' && (!currentAtt?.check_in || hasCompletedCheckOut)) {
+      notify(
+        'error',
+        rtl
+          ? 'تعذر تسجيل الخروج: إما لم تسجل الدخول أو تم تسجيل الخروج مسبقاً.'
+          : 'Cannot check out: not checked in or already checked out.'
+      );
+      return;
+    }
+
+    if (actionType === 'break_toggle' && existingBreakIn && existingBreakOut) {
+      notify(
+        'error',
+        rtl
+          ? 'تم إتمام الاستراحة مسبقاً لهذا اليوم.'
+          : 'Break has already been completed for today.'
+      );
+      return;
+    }
+
+    punchLockRef.current = true;
+    setActivePunchType(actionType);
     setActionBusy(true);
+
     try {
       const { data: restRow } = await supabase
         .from('restaurants')
@@ -1506,8 +1573,8 @@ export default function RestaurantStaffPortalPage() {
       const nowTime = getCurrentTimeHhMm();
       const faceTag = verifiedFace ? ' | FaceVerified' : '';
       const gpsLabel = `GPS ${liveDistance}m/${freshRange}m${faceTag}`;
-      let nextBreakIn = parsedTodayTimes.breakIn;
-      let nextBreakOut = parsedTodayTimes.breakOut;
+      let nextBreakIn = existingBreakIn;
+      let nextBreakOut = existingBreakOut;
 
       if (actionType === 'break_toggle') {
         const starting = !nextBreakIn;
@@ -1521,18 +1588,13 @@ export default function RestaurantStaffPortalPage() {
 
       let workedDurationStr: string | null = null;
       if (actionType === 'check_out') {
-        const effectiveIn = todayAttendance?.check_in || nowTime;
-        const mins = computeWorkedMinutes(
-          effectiveIn,
-          nowTime,
-          nextBreakIn,
-          nextBreakOut
-        );
+        const effectiveIn = currentAtt?.check_in || nowTime;
+        const mins = computeWorkedMinutes(effectiveIn, nowTime);
         workedDurationStr = formatDurationHoursMinutes(mins, rtl);
       }
 
       const nextNotes = buildUpdatedNotes(
-        todayAttendance?.notes,
+        currentAtt?.notes,
         gpsLabel,
         nextBreakIn,
         nextBreakOut,
@@ -1540,15 +1602,16 @@ export default function RestaurantStaffPortalPage() {
       );
 
       if (actionType === 'check_in') {
-        if (todayAttendance) {
+        if (currentAtt) {
           const { error } = await supabase
             .from('staff_attendance')
             .update({
               status: 'present',
-              check_in: todayAttendance.check_in || nowTime,
+              check_in: currentAtt.check_in || nowTime,
+              check_out: null,
               notes: nextNotes,
             })
-            .eq('id', todayAttendance.id)
+            .eq('id', currentAtt.id)
             .eq('restaurant_id', resolvedRestaurantId);
           if (error) throw error;
         } else {
@@ -1563,22 +1626,23 @@ export default function RestaurantStaffPortalPage() {
           });
           if (error) throw error;
         }
+        setClockTick((c) => c + 1);
         notify(
           'success',
           rtl
-            ? `تم التحقق بالوجه وتسجيل الدخول الساعة ${nowTime}`
-            : `Face verified & checked in at ${nowTime}`
+            ? `تم التحقق بالوجه وبدء حساب وقت الدخول الساعة ${nowTime}`
+            : `Face verified & Check In started at ${nowTime}`
         );
       } else if (actionType === 'check_out') {
         setShiftEndAlertVisible(false);
-        if (todayAttendance) {
+        if (currentAtt) {
           const { error } = await supabase
             .from('staff_attendance')
             .update({
               check_out: nowTime,
               notes: nextNotes,
             })
-            .eq('id', todayAttendance.id)
+            .eq('id', currentAtt.id)
             .eq('restaurant_id', resolvedRestaurantId);
           if (error) throw error;
         } else {
@@ -1597,21 +1661,23 @@ export default function RestaurantStaffPortalPage() {
           'success',
           rtl
             ? `تم تسجيل الخروج الساعة ${nowTime}${
-                workedDurationStr ? ` • إجمالي العمل: ${workedDurationStr}` : ''
+                workedDurationStr ? ` • مدة الدخول: ${workedDurationStr}` : ''
               }`
             : `Checked out at ${nowTime}${
-                workedDurationStr ? ` • Total worked: ${workedDurationStr}` : ''
+                workedDurationStr
+                  ? ` • Check-in duration: ${workedDurationStr}`
+                  : ''
               }`
         );
       } else if (actionType === 'break_toggle') {
         const isStartingNow = Boolean(nextBreakIn && !nextBreakOut);
-        if (todayAttendance) {
+        if (currentAtt) {
           const { error } = await supabase
             .from('staff_attendance')
             .update({
               notes: nextNotes,
             })
-            .eq('id', todayAttendance.id)
+            .eq('id', currentAtt.id)
             .eq('restaurant_id', resolvedRestaurantId);
           if (error) throw error;
         } else {
@@ -1649,23 +1715,46 @@ export default function RestaurantStaffPortalPage() {
             : 'Failed to verify GPS or save punch.')
       );
     } finally {
+      punchLockRef.current = false;
+      setActivePunchType(null);
       setActionBusy(false);
     }
   };
 
-  const handleAttendancePunch = async (
-    actionType: 'check_in' | 'check_out' | 'break_toggle'
-  ) => {
+  const handleAttendancePunch = async (actionType: PunchActionType) => {
+    if (punchLockRef.current || isPunchBusy) return;
+
+    if (actionType === 'check_in' && alreadyCheckedIn && !alreadyCheckedOut) {
+      return;
+    }
+
+    if (
+      actionType === 'check_out' &&
+      (!alreadyCheckedIn || alreadyCheckedOut)
+    ) {
+      return;
+    }
+
+    if (actionType === 'break_toggle' && breakCompleted) {
+      return;
+    }
+
     if (actionType === 'check_in' || actionType === 'check_out') {
+      punchLockRef.current = true;
       setPendingFaceAction(actionType);
       setCapturedSnapUrl(null);
       setFaceModalOpen(true);
+      window.setTimeout(() => {
+        punchLockRef.current = false;
+      }, 300);
       return;
     }
+
     await executePunchInDatabase(actionType, false);
   };
 
   const handleConfirmFaceVerification = async () => {
+    if (punchLockRef.current || isPunchBusy) return;
     if (!pendingFaceAction || !staffMember) return;
 
     if (!facePhotoUrl) {
@@ -1810,8 +1899,6 @@ export default function RestaurantStaffPortalPage() {
     [attendanceList]
   );
 
-  const alreadyCheckedIn = Boolean(todayAttendance?.check_in);
-  const alreadyCheckedOut = Boolean(todayAttendance?.check_out);
   const isOnBreak = Boolean(
     parsedTodayTimes.breakIn && !parsedTodayTimes.breakOut
   );
@@ -2155,7 +2242,13 @@ export default function RestaurantStaffPortalPage() {
                 </h2>
                 {todayWorkedMinutes !== null && (
                   <p className="text-xs font-bold text-indigo-400">
-                    {rtl ? 'مدة العمل اليوم:' : 'Worked today:'}{' '}
+                    {alreadyCheckedOut
+                      ? rtl
+                        ? 'إجمالي مدة الدخول:'
+                        : 'Total check-in duration:'
+                      : rtl
+                      ? 'مدة الدخول حتى الآن:'
+                      : 'Elapsed check-in time:'}{' '}
                     <span className="tabular-nums">
                       {formatDurationHoursMinutes(todayWorkedMinutes, rtl)}
                     </span>
@@ -2244,7 +2337,7 @@ export default function RestaurantStaffPortalPage() {
                 <button
                   type="button"
                   onClick={requestGpsLocation}
-                  disabled={gpsStatus === 'locating'}
+                  disabled={gpsStatus === 'locating' || isPunchBusy}
                   className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 text-xs font-bold transition cursor-pointer shrink-0 self-start sm:self-auto disabled:opacity-60"
                 >
                   {gpsStatus === 'locating' ? (
@@ -2263,17 +2356,23 @@ export default function RestaurantStaffPortalPage() {
                 <button
                   type="button"
                   disabled={
-                    !isAtRestaurantSite || actionBusy || alreadyCheckedIn
+                    !isAtRestaurantSite ||
+                    isPunchBusy ||
+                    (alreadyCheckedIn && !alreadyCheckedOut)
                   }
                   onClick={() => handleAttendancePunch('check_in')}
                   className="py-3 px-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black transition cursor-pointer flex items-center justify-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed min-w-0"
                 >
-                  <ScanFace className="w-4 h-4 shrink-0" aria-hidden />
+                  {activePunchType === 'check_in' ? (
+                    <Loader2 className="w-4 h-4 animate-spin shrink-0" aria-hidden />
+                  ) : (
+                    <ScanFace className="w-4 h-4 shrink-0" aria-hidden />
+                  )}
                   <span className="truncate">
-                    {alreadyCheckedIn
+                    {alreadyCheckedIn && !alreadyCheckedOut
                       ? rtl
-                        ? `تم الدخول (${todayAttendance?.check_in})`
-                        : `Checked In (${todayAttendance?.check_in})`
+                        ? `قيد العمل منذ (${todayAttendance?.check_in})`
+                        : `Working since (${todayAttendance?.check_in})`
                       : rtl
                       ? 'دخول العمل (Check In)'
                       : 'Check In'}
@@ -2282,13 +2381,15 @@ export default function RestaurantStaffPortalPage() {
 
                 <button
                   type="button"
-                  disabled={
-                    !isAtRestaurantSite || actionBusy || breakCompleted
-                  }
+                  disabled={!isAtRestaurantSite || isPunchBusy || breakCompleted}
                   onClick={() => handleAttendancePunch('break_toggle')}
                   className="py-3 px-3.5 rounded-2xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-black transition cursor-pointer flex items-center justify-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed min-w-0"
                 >
-                  <Coffee className="w-4 h-4 shrink-0" aria-hidden />
+                  {activePunchType === 'break_toggle' ? (
+                    <Loader2 className="w-4 h-4 animate-spin shrink-0" aria-hidden />
+                  ) : (
+                    <Coffee className="w-4 h-4 shrink-0" aria-hidden />
+                  )}
                   <span className="truncate">
                     {breakCompleted
                       ? rtl
@@ -2307,12 +2408,19 @@ export default function RestaurantStaffPortalPage() {
                 <button
                   type="button"
                   disabled={
-                    !isAtRestaurantSite || actionBusy || alreadyCheckedOut
+                    !isAtRestaurantSite ||
+                    isPunchBusy ||
+                    !alreadyCheckedIn ||
+                    alreadyCheckedOut
                   }
                   onClick={() => handleAttendancePunch('check_out')}
                   className="py-3 px-3.5 rounded-2xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-black transition cursor-pointer flex items-center justify-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed min-w-0"
                 >
-                  <ScanFace className="w-4 h-4 shrink-0" aria-hidden />
+                  {activePunchType === 'check_out' ? (
+                    <Loader2 className="w-4 h-4 animate-spin shrink-0" aria-hidden />
+                  ) : (
+                    <ScanFace className="w-4 h-4 shrink-0" aria-hidden />
+                  )}
                   <span className="truncate">
                     {alreadyCheckedOut
                       ? rtl
@@ -2393,7 +2501,7 @@ export default function RestaurantStaffPortalPage() {
               </button>
             </div>
 
-            {/* 1. MY ATTENDANCE WITH CALCULATED HOURS & MINUTES */}
+            {/* 1. MY ATTENDANCE WITH CHECK-IN DURATION (EXCLUDING BREAK) */}
             {(activeTab === 'overview' || activeTab === 'attendance') && (
               <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-4">
                 <h3 className="text-sm font-black flex items-center gap-2">
@@ -2417,9 +2525,7 @@ export default function RestaurantStaffPortalPage() {
                         rec.notes?.match(/BreakOut:(\d{2}:\d{2})/)?.[1] || null;
                       const workedMins = computeWorkedMinutes(
                         rec.check_in,
-                        rec.check_out,
-                        bIn,
-                        bOut
+                        rec.check_out
                       );
                       const workedLabel = formatDurationHoursMinutes(
                         workedMins,
@@ -2466,7 +2572,8 @@ export default function RestaurantStaffPortalPage() {
                             )}
                             {workedLabel && (
                               <span className="px-2.5 py-0.5 rounded-lg text-[11px] font-black bg-indigo-500/15 text-indigo-400 tabular-nums">
-                                {rtl ? 'المدة:' : 'Duration:'} {workedLabel}
+                                {rtl ? 'مدة الدخول:' : 'Check-in time:'}{' '}
+                                {workedLabel}
                               </span>
                             )}
                           </div>
@@ -3000,11 +3107,11 @@ export default function RestaurantStaffPortalPage() {
 
               <button
                 type="button"
-                disabled={actionBusy}
+                disabled={isPunchBusy}
                 onClick={handleConfirmFaceVerification}
                 className="flex-1 py-2.5 px-3 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 text-white text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
               >
-                {actionBusy && (
+                {isPunchBusy && (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden />
                 )}
                 <span className="truncate">

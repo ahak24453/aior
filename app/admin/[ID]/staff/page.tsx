@@ -33,6 +33,8 @@ import {
   Plane,
   ExternalLink,
   Link2,
+  QrCode,
+  Download,
   Check,
   BellRing,
   ArrowRightCircle,
@@ -43,7 +45,7 @@ import {
 } from 'lucide-react';
 
 /* ============================================================
-   TYPES & CONSTANTS (MATCHING public.restaurant_staff)
+   TYPES & CONSTANTS (MATCHING public.restaurant_staff & restaurants)
    ============================================================ */
 type LangCode = 'ar' | 'en' | 'es' | 'fr' | 'ru';
 type StaffRole = 'chef' | 'waiter' | 'cashier';
@@ -59,6 +61,18 @@ type WeekDayKey =
   | 'friday'
   | 'saturday'
   | 'sunday';
+
+interface RestaurantRecord {
+  id: string;
+  owner_id: string;
+  slug: string | null;
+  name: string;
+  logo_url: string | null;
+  currency_code: string;
+  is_active: boolean;
+  timezone: string;
+  checkin_checkout_range_meters: number;
+}
 
 interface StaffMember {
   id: string;
@@ -387,17 +401,31 @@ export default function StaffManagementPage() {
   }, [params?.id, params?.ID, pathname]);
 
   const [restaurantUuid, setRestaurantUuid] = useState<string>('');
+  const [restaurantSlug, setRestaurantSlug] = useState<string | null>(null);
   const activeRestaurantId = restaurantUuid || routeParamId;
+  const portalIdentifier = restaurantSlug || activeRestaurantId;
 
   const staffPortalPath = useMemo(
-    () => `/staff/${encodeURIComponent(activeRestaurantId)}`,
-    [activeRestaurantId]
+    () => `/staff/${encodeURIComponent(portalIdentifier)}`,
+    [portalIdentifier]
   );
 
-  const customerMenuPath = useMemo(
-    () => `/client/${encodeURIComponent(activeRestaurantId)}/menu`,
-    [activeRestaurantId]
-  );
+  const [fullTeamPortalUrl, setFullTeamPortalUrl] = useState<string>('');
+  const [qrModalOpen, setQrModalOpen] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (!portalIdentifier) return;
+    const base =
+      typeof window !== 'undefined' ? window.location.origin : '';
+    setFullTeamPortalUrl(`${base}${staffPortalPath}`);
+  }, [portalIdentifier, staffPortalPath]);
+
+  const qrImageUrl = useMemo(() => {
+    if (!fullTeamPortalUrl) return '';
+    return `https://api.qrserver.com/v1/create-qr-code/?size=300x300&margin=12&data=${encodeURIComponent(
+      fullTeamPortalUrl
+    )}`;
+  }, [fullTeamPortalUrl]);
 
   const [mounted, setMounted] = useState(false);
   const [accountLang, setAccountLang] = useState<LangCode>('en');
@@ -407,6 +435,8 @@ export default function StaffManagementPage() {
   >('team');
 
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
+  const [restaurantRecord, setRestaurantRecord] =
+    useState<RestaurantRecord | null>(null);
   const [restaurantName, setRestaurantName] = useState<string>('');
   const [restaurantLogoUrl, setRestaurantLogoUrl] = useState<string | null>(
     null
@@ -554,7 +584,9 @@ export default function StaffManagementPage() {
 
       let restoQuery = supabase
         .from('restaurants')
-        .select('id, name, logo_url, timezone, owner_id');
+        .select(
+          'id, owner_id, slug, name, logo_url, currency_code, is_active, timezone, checkin_checkout_range_meters'
+        );
 
       restoQuery = UUID_RE.test(routeParamId)
         ? restoQuery.eq('id', routeParamId)
@@ -571,9 +603,36 @@ export default function StaffManagementPage() {
         : '';
 
       setRestaurantUuid(resolvedUuid);
+      setRestaurantSlug(
+        typeof restoData?.slug === 'string' && restoData.slug.trim()
+          ? restoData.slug.trim()
+          : null
+      );
 
       let activeTz = DEFAULT_TIMEZONE;
       if (restoData) {
+        setRestaurantRecord({
+          id: String(restoData.id),
+          owner_id: String(restoData.owner_id ?? ''),
+          slug: typeof restoData.slug === 'string' ? restoData.slug : null,
+          name: typeof restoData.name === 'string' ? restoData.name : '',
+          logo_url:
+            typeof restoData.logo_url === 'string' && restoData.logo_url
+              ? restoData.logo_url
+              : null,
+          currency_code:
+            typeof restoData.currency_code === 'string'
+              ? restoData.currency_code
+              : 'USD',
+          is_active: Boolean(restoData.is_active),
+          timezone:
+            typeof restoData.timezone === 'string' && restoData.timezone.trim()
+              ? restoData.timezone.trim()
+              : DEFAULT_TIMEZONE,
+          checkin_checkout_range_meters: Number(
+            restoData.checkin_checkout_range_meters ?? 150
+          ),
+        });
         setRestaurantName(
           typeof restoData.name === 'string' ? restoData.name : ''
         );
@@ -760,6 +819,11 @@ export default function StaffManagementPage() {
     return map;
   }, [staffList]);
 
+  const activeStaffCount = useMemo(
+    () => staffList.filter((m) => m.is_active).length,
+    [staffList]
+  );
+
   const filteredStaff = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return staffList.filter((m) => {
@@ -847,21 +911,49 @@ export default function StaffManagementPage() {
     }
   };
 
-  const handleCopyMenuLink = () => {
-    if (!activeRestaurantId) return;
-    const fullUrl =
-      typeof window !== 'undefined'
-        ? `${window.location.origin}${customerMenuPath}`
-        : customerMenuPath;
+  const handleCopyTeamPortalLink = () => {
+    const targetUrl =
+      fullTeamPortalUrl ||
+      (typeof window !== 'undefined'
+        ? `${window.location.origin}${staffPortalPath}`
+        : staffPortalPath);
+    if (!targetUrl) return;
     copyText(
-      fullUrl,
-      rtl ? 'تم نسخ رابط المنيو.' : 'Menu link copied to clipboard.'
+      targetUrl,
+      rtl
+        ? 'تم نسخ رابط بوابة الفريق.'
+        : 'Team Portal Link copied to clipboard.'
     );
   };
 
   const handleOpenTeamPortal = () => {
-    if (!activeRestaurantId) return;
+    if (!portalIdentifier) return;
     window.open(staffPortalPath, '_blank', 'noopener,noreferrer');
+  };
+
+  const handleDownloadQrCode = async () => {
+    if (!qrImageUrl) return;
+    try {
+      const res = await fetch(qrImageUrl);
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `team-portal-qr-${portalIdentifier || 'restaurant'}.png`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      notify(
+        'success',
+        rtl ? 'تم تحميل رمز QR بنجاح.' : 'QR code downloaded.'
+      );
+    } catch {
+      notify(
+        'error',
+        rtl ? 'تعذر تحميل رمز QR.' : 'Failed to download QR code.'
+      );
+    }
   };
 
   /* ============================================================
@@ -1544,12 +1636,24 @@ export default function StaffManagementPage() {
           <div className="flex items-center gap-1 sm:gap-2 shrink-0">
             <button
               type="button"
-              onClick={handleCopyMenuLink}
-              title={rtl ? 'نسخ رابط المنيو' : 'Copy Menu Link'}
+              onClick={handleCopyTeamPortalLink}
+              title={rtl ? 'نسخ رابط بوابة الفريق' : 'Team Portal Link'}
               className="hidden md:inline-flex items-center gap-1.5 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 px-3 py-2.5 rounded-xl text-xs font-bold transition cursor-pointer shrink-0"
             >
               <Link2 className="w-3.5 h-3.5 text-indigo-500" aria-hidden />
-              <span>{rtl ? 'نسخ رابط المنيو' : 'Copy Menu Link'}</span>
+              <span>
+                {rtl ? 'رابط بوابة الفريق' : 'Team Portal Link'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setQrModalOpen(true)}
+              title={rtl ? 'رمز QR لبوابة الفريق' : 'Team Portal QR'}
+              className="inline-flex items-center gap-1.5 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 px-2.5 sm:px-3 py-2 sm:py-2.5 rounded-xl text-xs font-bold transition cursor-pointer shrink-0"
+            >
+              <QrCode className="w-3.5 h-3.5 text-indigo-500" aria-hidden />
+              <span className="hidden sm:inline">QR</span>
             </button>
 
             <button
@@ -2305,6 +2409,141 @@ export default function StaffManagementPage() {
           </div>
         )}
       </main>
+
+      {/* MODAL QR: TEAM PORTAL LINK & QR CONNECTED TO DB */}
+      {qrModalOpen && (
+        <div
+          className="fixed inset-0 z-[65] bg-black/70 backdrop-blur-md flex items-center justify-center p-3 sm:p-4"
+          onClick={() => setQrModalOpen(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            onClick={(e) => e.stopPropagation()}
+            className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-3xl max-w-md w-full p-5 sm:p-6 relative shadow-2xl space-y-4 max-h-[90dvh] overflow-y-auto"
+          >
+            <button
+              type="button"
+              onClick={() => setQrModalOpen(false)}
+              aria-label="Close"
+              className="absolute top-4 end-4 w-8 h-8 rounded-full bg-[rgb(var(--panel-2))] flex items-center justify-center cursor-pointer"
+            >
+              <X className="w-4 h-4" aria-hidden />
+            </button>
+
+            <div className="pe-8 space-y-1">
+              <div className="flex items-center gap-2">
+                <QrCode className="w-4 h-4 text-indigo-500 shrink-0" aria-hidden />
+                <h3 className="text-sm sm:text-base font-black">
+                  {rtl
+                    ? 'رمز QR ورابط بوابة الفريق'
+                    : 'Team Portal Link & QR'}
+                </h3>
+              </div>
+              <p className="text-xs text-[rgb(var(--muted))]">
+                {rtl
+                  ? 'يمكن لأعضاء الفريق مسح رمز QR أو فتح الرابط لتسجيل الدخول وتسجيل الحضور والانصراف.'
+                  : 'Staff can scan this QR code or open the link to access the team portal.'}
+              </p>
+            </div>
+
+            <div className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)] p-3 text-xs space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold text-[rgb(var(--muted))]">
+                  {rtl ? 'المطعم' : 'Restaurant'}
+                </span>
+                <span className="font-black truncate">
+                  {displayRestaurantName}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold text-[rgb(var(--muted))]">
+                  {rtl ? 'حالة المطعم' : 'Status'}
+                </span>
+                <span
+                  className={`px-2 py-0.5 rounded-lg text-[10px] font-black ${
+                    (restaurantRecord?.is_active ?? true)
+                      ? 'bg-emerald-500/15 text-emerald-500'
+                      : 'bg-rose-500/15 text-rose-500'
+                  }`}
+                >
+                  {(restaurantRecord?.is_active ?? true)
+                    ? rtl
+                      ? 'نشط'
+                      : 'Active'
+                    : rtl
+                    ? 'غير نشط'
+                    : 'Inactive'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold text-[rgb(var(--muted))]">
+                  {rtl ? 'الأعضاء النشطون' : 'Active Staff'}
+                </span>
+                <span className="font-mono font-black tabular-nums">
+                  {activeStaffCount} / {staffList.length}
+                </span>
+              </div>
+            </div>
+
+            <div className="flex flex-col items-center justify-center p-4 rounded-2xl bg-white border border-[rgb(var(--line)/0.1)]">
+              {qrImageUrl ? (
+                <img
+                  src={qrImageUrl}
+                  alt={`QR ${displayRestaurantName}`}
+                  className="w-52 h-52 object-contain"
+                />
+              ) : (
+                <div className="w-52 h-52 flex items-center justify-center text-xs text-neutral-500">
+                  {rtl ? 'جاري إنشاء الرمز...' : 'Generating QR...'}
+                </div>
+              )}
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-[11px] font-bold text-[rgb(var(--muted))]">
+                {rtl ? 'رابط بوابة الفريق' : 'Team Portal Link'}
+              </label>
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  readOnly
+                  value={fullTeamPortalUrl}
+                  className={readOnlyInputCls}
+                />
+                <button
+                  type="button"
+                  onClick={handleCopyTeamPortalLink}
+                  className="inline-flex items-center gap-1 bg-indigo-600 hover:bg-indigo-500 text-white px-3 py-2.5 rounded-xl text-xs font-black cursor-pointer shrink-0"
+                >
+                  <Copy className="w-3.5 h-3.5" aria-hidden />
+                  <span>{rtl ? 'نسخ' : 'Copy'}</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={handleDownloadQrCode}
+                className="inline-flex items-center justify-center gap-1.5 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 py-2.5 rounded-xl text-xs font-black transition cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5 text-indigo-500" aria-hidden />
+                <span>{rtl ? 'تحميل QR' : 'Download QR'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleOpenTeamPortal}
+                className="inline-flex items-center justify-center gap-1.5 bg-gradient-to-r from-indigo-600 to-violet-600 text-white py-2.5 rounded-xl text-xs font-black transition cursor-pointer"
+              >
+                <ExternalLink className="w-3.5 h-3.5" aria-hidden />
+                <span>{rtl ? 'فتح البوابة' : 'Open Portal'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* POPUP ALERT: APPROVED LEAVES / HOLIDAYS DURING 2-WEEK SCHEDULE */}
       {leaveAlertPopupOpen && twoWeekApprovedLeaves.length > 0 && (

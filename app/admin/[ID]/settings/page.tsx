@@ -149,16 +149,17 @@ const UI_TEXT: Record<
     restaurantName: 'اسم المطعم',
     restaurantNamePlaceholder: 'أدخل اسم المطعم',
     logo: 'اللوغو',
-    logoNotice: 'تنبيه: يجب أن يكون اللوغو مربعاً بصيغة JPG أو دائرياً بصيغة PNG.',
+    logoNotice:
+      'تنبيه: يجب أن يكون اللوغو مربعاً بصيغة JPG أو دائرياً بصيغة PNG.',
     regionSection: 'المنطقة والعملة والوقت المحلي ونطاق الحضور',
     localTime: 'الوقت المحلي:',
     country: 'البلد',
     currency: 'العملة',
     timezone: 'الوقت المحلي',
     rangeMeters: 'نطاق الدخول والخروج (م)',
-    restaurantLocation: 'Restaurant location',
-    locateMyRestaurant: 'Locate My Restaurant',
-    dragHint: 'اسحب الخريطة بالصبع أو اضغط Locate My Restaurant',
+    restaurantLocation: 'موقع المطعم على الخريطة',
+    locateMyRestaurant: 'تحديد موقع المطعم',
+    dragHint: 'اسحب الخريطة بالإصبع أو اضغط تحديد موقع المطعم',
     defaultPinLabel: 'موقع المطعم',
     workingHours: 'أوقات العمل اليومية',
     closed: 'مغلق',
@@ -170,10 +171,12 @@ const UI_TEXT: Record<
     restaurantNotFound: 'تعذر العثور على المطعم في قاعدة البيانات.',
     invalidId: 'معرف المطعم غير صالح.',
     enterName: 'يرجى إدخال اسم المطعم.',
-    invalidRange: 'نطاق الدخول والخروج يجب أن يكون بين 1 و 10000 متر.',
+    invalidRange:
+      'نطاق الدخول والخروج يجب أن يكون عدداً صحيحاً بين 1 و 10000 متر.',
     signInRequired: 'يجب تسجيل الدخول أولاً لحفظ إعدادات المطعم.',
     notOwner: 'ليس لديك صلاحية تعديل إعدادات هذا المطعم.',
-    rlsError: 'لم يتم حفظ التعديلات (تحقق من صلاحيات RLS على جدول restaurants).',
+    rlsError:
+      'لم يتم حفظ التعديلات (تحقق من صلاحيات RLS على جدول restaurants أو من تسجيل الدخول).',
   },
   en: {
     back: 'Back',
@@ -183,7 +186,8 @@ const UI_TEXT: Record<
     restaurantName: 'Restaurant Name',
     restaurantNamePlaceholder: 'Enter restaurant name',
     logo: 'Logo',
-    logoNotice: 'Notice: Logo must be square in JPG format or circular in PNG format.',
+    logoNotice:
+      'Notice: Logo must be square in JPG format or circular in PNG format.',
     regionSection: 'Region, Currency, Local Time & Range',
     localTime: 'Local Time:',
     country: 'Country',
@@ -204,7 +208,8 @@ const UI_TEXT: Record<
     restaurantNotFound: 'Restaurant record not found.',
     invalidId: 'Invalid restaurant ID.',
     enterName: 'Please enter restaurant name.',
-    invalidRange: 'Check in-out range must be an integer between 1 and 10000 meters.',
+    invalidRange:
+      'Check in-out range must be an integer between 1 and 10000 meters.',
     signInRequired: 'Please sign in first to save restaurant settings.',
     notOwner: 'You are not the owner of this restaurant.',
     rlsError: 'No row updated (check RLS policies on public.restaurants).',
@@ -217,7 +222,8 @@ const UI_TEXT: Record<
     restaurantName: 'Nom du restaurant',
     restaurantNamePlaceholder: 'Entrez le nom du restaurant',
     logo: 'Logo',
-    logoNotice: 'Remarque : le logo doit être carré en JPG ou circulaire en PNG.',
+    logoNotice:
+      'Remarque : le logo doit être carré en JPG ou circulaire en PNG.',
     regionSection: 'Pays, Devise, Heure locale et Zone',
     localTime: 'Heure locale :',
     country: 'Pays',
@@ -226,22 +232,26 @@ const UI_TEXT: Record<
     rangeMeters: 'Rayon check-in / check-out (m)',
     restaurantLocation: 'Restaurant location',
     locateMyRestaurant: 'Locate My Restaurant',
-    dragHint: 'Faites glisser la carte avec le doigt ou cliquez sur Locate My Restaurant',
+    dragHint:
+      'Faites glisser la carte avec le doigt ou cliquez sur Locate My Restaurant',
     defaultPinLabel: 'Restaurant',
     workingHours: 'Horaires d’ouverture',
     closed: 'Fermé',
     saveSettings: 'Enregistrer les paramètres',
     savingSuccess: 'Paramètres et coordonnées enregistrés dans la base.',
-    gpsUnsupported: 'La géolocalisation n’est pas prise en charge par ce navigateur.',
+    gpsUnsupported:
+      'La géolocalisation n’est pas prise en charge par ce navigateur.',
     gpsLocated: 'Position du restaurant localisée avec succès.',
     gpsDenied: 'Veuillez autoriser l’accès à la localisation.',
     restaurantNotFound: 'Restaurant introuvable dans la base de données.',
     invalidId: 'Identifiant du restaurant invalide.',
     enterName: 'Veuillez saisir le nom du restaurant.',
     invalidRange: 'Le rayon doit être compris entre 1 et 10000 mètres.',
-    signInRequired: 'Veuillez vous connecter pour enregistrer les paramètres.',
+    signInRequired:
+      'Veuillez vous connecter pour enregistrer les paramètres.',
     notOwner: 'Vous n’êtes pas le propriétaire de ce restaurant.',
-    rlsError: 'Aucune ligne mise à jour (vérifiez les politiques RLS sur restaurants).',
+    rlsError:
+      'Aucune ligne mise à jour (vérifiez les politiques RLS sur restaurants).',
   },
   es: {
     back: 'Volver',
@@ -251,7 +261,8 @@ const UI_TEXT: Record<
     restaurantName: 'Nombre del restaurante',
     restaurantNamePlaceholder: 'Introduce el nombre del restaurante',
     logo: 'Logo',
-    logoNotice: 'Aviso: el logo debe ser cuadrado en JPG o circular en PNG.',
+    logoNotice:
+      'Aviso: el logo debe ser cuadrado en JPG o circular en PNG.',
     regionSection: 'País, Moneda, Hora local y Rango',
     localTime: 'Hora local:',
     country: 'País',
@@ -275,7 +286,8 @@ const UI_TEXT: Record<
     invalidRange: 'El rango debe estar entre 1 y 10000 metros.',
     signInRequired: 'Inicia sesión primero para guardar los ajustes.',
     notOwner: 'No eres el propietario de este restaurante.',
-    rlsError: 'No se actualizó ninguna fila (revisa las políticas RLS en restaurants).',
+    rlsError:
+      'No se actualizó ninguna fila (revisa las políticas RLS en restaurants).',
   },
   pe: {
     back: 'Volver',
@@ -285,7 +297,8 @@ const UI_TEXT: Record<
     restaurantName: 'Nombre del restaurante',
     restaurantNamePlaceholder: 'Escribe el nombre del restaurante',
     logo: 'Logo',
-    logoNotice: 'Nota: el logo debe ser cuadrado en JPG o circular en PNG.',
+    logoNotice:
+      'Nota: el logo debe ser cuadrado en JPG o circular en PNG.',
     regionSection: 'País, Moneda, Hora local y Rango',
     localTime: 'Hora local:',
     country: 'País',
@@ -299,7 +312,8 @@ const UI_TEXT: Record<
     workingHours: 'Horario de atención',
     closed: 'Cerrado',
     saveSettings: 'Guardar configuración',
-    savingSuccess: 'Configuración y coordenadas guardadas correctamente.',
+    savingSuccess:
+      'Configuración y coordenadas guardadas correctamente.',
     gpsUnsupported: 'Tu navegador no soporta ubicación GPS.',
     gpsLocated: 'Ubicación del restaurante obtenida.',
     gpsDenied: 'Activa el permiso de ubicación.',
@@ -309,18 +323,61 @@ const UI_TEXT: Record<
     invalidRange: 'El rango debe ser entre 1 y 10000 metros.',
     signInRequired: 'Inicia sesión para guardar la configuración.',
     notOwner: 'No eres el dueño de este restaurante.',
-    rlsError: 'No se guardaron cambios (revisa las políticas RLS en restaurants).',
+    rlsError:
+      'No se guardaron cambios (revisa las políticas RLS en restaurants).',
   },
 };
 
 const DAY_LABELS: Record<WeekDayKey, Record<LangCode, string>> = {
-  monday: { ar: 'الإثنين', en: 'Monday', fr: 'Lundi', es: 'Lunes', pe: 'Lunes' },
-  tuesday: { ar: 'الثلاثاء', en: 'Tuesday', fr: 'Mardi', es: 'Martes', pe: 'Martes' },
-  wednesday: { ar: 'الأربعاء', en: 'Wednesday', fr: 'Mercredi', es: 'Miércoles', pe: 'Miércoles' },
-  thursday: { ar: 'الخميس', en: 'Thursday', fr: 'Jeudi', es: 'Jueves', pe: 'Jueves' },
-  friday: { ar: 'الجمعة', en: 'Friday', fr: 'Vendredi', es: 'Viernes', pe: 'Viernes' },
-  saturday: { ar: 'السبت', en: 'Saturday', fr: 'Samedi', es: 'Sábado', pe: 'Sábado' },
-  sunday: { ar: 'الأحد', en: 'Sunday', fr: 'Dimanche', es: 'Domingo', pe: 'Domingo' },
+  monday: {
+    ar: 'الإثنين',
+    en: 'Monday',
+    fr: 'Lundi',
+    es: 'Lunes',
+    pe: 'Lunes',
+  },
+  tuesday: {
+    ar: 'الثلاثاء',
+    en: 'Tuesday',
+    fr: 'Mardi',
+    es: 'Martes',
+    pe: 'Martes',
+  },
+  wednesday: {
+    ar: 'الأربعاء',
+    en: 'Wednesday',
+    fr: 'Mercredi',
+    es: 'Miércoles',
+    pe: 'Miércoles',
+  },
+  thursday: {
+    ar: 'الخميس',
+    en: 'Thursday',
+    fr: 'Jeudi',
+    es: 'Jueves',
+    pe: 'Jueves',
+  },
+  friday: {
+    ar: 'الجمعة',
+    en: 'Friday',
+    fr: 'Vendredi',
+    es: 'Viernes',
+    pe: 'Viernes',
+  },
+  saturday: {
+    ar: 'السبت',
+    en: 'Saturday',
+    fr: 'Samedi',
+    es: 'Sábado',
+    pe: 'Sábado',
+  },
+  sunday: {
+    ar: 'الأحد',
+    en: 'Sunday',
+    fr: 'Dimanche',
+    es: 'Domingo',
+    pe: 'Domingo',
+  },
 };
 
 const COUNTRIES: {
@@ -331,73 +388,145 @@ const COUNTRIES: {
 }[] = [
   {
     code: 'MA',
-    names: { ar: 'المغرب', en: 'Morocco', fr: 'Maroc', es: 'Marruecos', pe: 'Marruecos' },
+    names: {
+      ar: 'المغرب',
+      en: 'Morocco',
+      fr: 'Maroc',
+      es: 'Marruecos',
+      pe: 'Marruecos',
+    },
     defaultCurrency: 'MAD',
     defaultTimezone: 'Africa/Casablanca',
   },
   {
     code: 'SA',
-    names: { ar: 'السعودية', en: 'Saudi Arabia', fr: 'Arabie saoudite', es: 'Arabia Saudita', pe: 'Arabia Saudita' },
+    names: {
+      ar: 'السعودية',
+      en: 'Saudi Arabia',
+      fr: 'Arabie saoudite',
+      es: 'Arabia Saudita',
+      pe: 'Arabia Saudita',
+    },
     defaultCurrency: 'SAR',
     defaultTimezone: 'Asia/Riyadh',
   },
   {
     code: 'AE',
-    names: { ar: 'الإمارات', en: 'UAE', fr: 'Émirats arabes unis', es: 'EAU', pe: 'EAU' },
+    names: {
+      ar: 'الإمارات',
+      en: 'UAE',
+      fr: 'Émirats arabes unis',
+      es: 'EAU',
+      pe: 'EAU',
+    },
     defaultCurrency: 'AED',
     defaultTimezone: 'Asia/Dubai',
   },
   {
     code: 'EG',
-    names: { ar: 'مصر', en: 'Egypt', fr: 'Égypte', es: 'Egipto', pe: 'Egipto' },
+    names: {
+      ar: 'مصر',
+      en: 'Egypt',
+      fr: 'Égypte',
+      es: 'Egipto',
+      pe: 'Egipto',
+    },
     defaultCurrency: 'EGP',
     defaultTimezone: 'Africa/Cairo',
   },
   {
     code: 'QA',
-    names: { ar: 'قطر', en: 'Qatar', fr: 'Qatar', es: 'Catar', pe: 'Catar' },
+    names: {
+      ar: 'قطر',
+      en: 'Qatar',
+      fr: 'Qatar',
+      es: 'Catar',
+      pe: 'Catar',
+    },
     defaultCurrency: 'QAR',
     defaultTimezone: 'Asia/Qatar',
   },
   {
     code: 'KW',
-    names: { ar: 'الكويت', en: 'Kuwait', fr: 'Koweït', es: 'Kuwait', pe: 'Kuwait' },
+    names: {
+      ar: 'الكويت',
+      en: 'Kuwait',
+      fr: 'Koweït',
+      es: 'Kuwait',
+      pe: 'Kuwait',
+    },
     defaultCurrency: 'KWD',
     defaultTimezone: 'Asia/Kuwait',
   },
   {
     code: 'JO',
-    names: { ar: 'الأردن', en: 'Jordan', fr: 'Jordanie', es: 'Jordania', pe: 'Jordania' },
+    names: {
+      ar: 'الأردن',
+      en: 'Jordan',
+      fr: 'Jordanie',
+      es: 'Jordania',
+      pe: 'Jordania',
+    },
     defaultCurrency: 'JOD',
     defaultTimezone: 'Asia/Amman',
   },
   {
     code: 'FR',
-    names: { ar: 'فرنسا', en: 'France', fr: 'France', es: 'Francia', pe: 'Francia' },
+    names: {
+      ar: 'فرنسا',
+      en: 'France',
+      fr: 'France',
+      es: 'Francia',
+      pe: 'Francia',
+    },
     defaultCurrency: 'EUR',
     defaultTimezone: 'Europe/Paris',
   },
   {
     code: 'ES',
-    names: { ar: 'إسبانيا', en: 'Spain', fr: 'Espagne', es: 'España', pe: 'España' },
+    names: {
+      ar: 'إسبانيا',
+      en: 'Spain',
+      fr: 'Espagne',
+      es: 'España',
+      pe: 'España',
+    },
     defaultCurrency: 'EUR',
     defaultTimezone: 'Europe/Madrid',
   },
   {
     code: 'GB',
-    names: { ar: 'المملكة المتحدة', en: 'United Kingdom', fr: 'Royaume-Uni', es: 'Reino Unido', pe: 'Reino Unido' },
+    names: {
+      ar: 'المملكة المتحدة',
+      en: 'United Kingdom',
+      fr: 'Royaume-Uni',
+      es: 'Reino Unido',
+      pe: 'Reino Unido',
+    },
     defaultCurrency: 'GBP',
     defaultTimezone: 'Europe/London',
   },
   {
     code: 'US',
-    names: { ar: 'الولايات المتحدة', en: 'United States', fr: 'États-Unis', es: 'Estados Unidos', pe: 'Estados Unidos' },
+    names: {
+      ar: 'الولايات المتحدة',
+      en: 'United States',
+      fr: 'États-Unis',
+      es: 'Estados Unidos',
+      pe: 'Estados Unidos',
+    },
     defaultCurrency: 'USD',
     defaultTimezone: 'America/New_York',
   },
   {
     code: 'PE',
-    names: { ar: 'البيرو', en: 'Peru', fr: 'Pérou', es: 'Perú', pe: 'Perú' },
+    names: {
+      ar: 'البيرو',
+      en: 'Peru',
+      fr: 'Pérou',
+      es: 'Perú',
+      pe: 'Perú',
+    },
     defaultCurrency: 'PEN',
     defaultTimezone: 'America/Lima',
   },
@@ -457,7 +586,10 @@ function detectPreferredLang(countryCode?: string): LangCode {
   if (countryCode === 'ES') return 'es';
   if (countryCode === 'FR') return 'fr';
   if (countryCode === 'GB' || countryCode === 'US') return 'en';
-  if (countryCode && ['MA', 'SA', 'AE', 'EG', 'QA', 'KW', 'JO'].includes(countryCode)) {
+  if (
+    countryCode &&
+    ['MA', 'SA', 'AE', 'EG', 'QA', 'KW', 'JO'].includes(countryCode)
+  ) {
     return 'ar';
   }
 
@@ -562,6 +694,7 @@ function getSupabaseClient(): SupabaseClient | null {
 
   const client = createClient(url, key, {
     auth: {
+      storageKey: 'allinone-restaurant-auth',
       persistSession: true,
       autoRefreshToken: true,
       detectSessionInUrl: true,
@@ -594,6 +727,7 @@ export default function RestaurantSettingsPage() {
 
   const activeRestaurantId = restaurantUuid || routeParamId;
 
+  const [mounted, setMounted] = useState(false);
   const [lang, setLang] = useState<LangCode>('ar');
   const [theme, setTheme] = useState<'light' | 'dark'>('dark');
 
@@ -637,15 +771,23 @@ export default function RestaurantSettingsPage() {
   const activeMapCenter: ParsedCoords = coords ?? DEFAULT_COORDS;
 
   useEffect(() => {
+    setMounted(true);
     try {
       const savedTheme =
         (localStorage.getItem('theme') as 'light' | 'dark' | null) ?? 'dark';
       setTheme(savedTheme);
+      document.documentElement.classList.toggle('dark', savedTheme === 'dark');
       setLang(detectPreferredLang());
     } catch {
       // ignore
     }
   }, []);
+
+  useEffect(() => {
+    if (!mounted) return;
+    document.documentElement.lang = lang === 'pe' ? 'es' : lang;
+    document.documentElement.dir = isRtl ? 'rtl' : 'ltr';
+  }, [mounted, lang, isRtl]);
 
   const handleSelectLang = (nextLang: LangCode) => {
     setLang(nextLang);
@@ -671,6 +813,7 @@ export default function RestaurantSettingsPage() {
       } catch {
         // ignore
       }
+      document.documentElement.classList.toggle('dark', next === 'dark');
       return next;
     });
   };
@@ -899,9 +1042,15 @@ export default function RestaurantSettingsPage() {
 
     setSaving(true);
     try {
-      const {
+      let {
         data: { session },
       } = await supabase.auth.getSession();
+
+      if (!session) {
+        const refreshed = await supabase.auth.refreshSession();
+        session = refreshed.data.session;
+      }
+
       const userId =
         session?.user?.id ?? (await supabase.auth.getUser()).data.user?.id;
 
@@ -913,35 +1062,24 @@ export default function RestaurantSettingsPage() {
         throw new Error(t.notOwner);
       }
 
-      const updatePayload: {
-        name: string;
-        logo_url: string | null;
-        google_maps_url: string | null;
-        latitude: number | null;
-        longitude: number | null;
-        country_code: string;
-        currency_code: string;
-        timezone: string;
-        checkin_checkout_range_meters: number;
-        working_hours: WorkingHoursMap;
-      } = {
+      const updatePayload = {
         name: name.trim(),
         logo_url: logoUrl || null,
         google_maps_url: coords ? buildMapsCoordsLink(coords) : null,
-        latitude: coords ? coords.lat : null,
-        longitude: coords ? coords.lng : null,
+        latitude: coords ? Number(coords.lat) : null,
+        longitude: coords ? Number(coords.lng) : null,
         country_code: countryCode,
         currency_code: currencyCode,
         timezone,
         checkin_checkout_range_meters: parsedRange,
         working_hours: workingHours,
+        updated_at: new Date().toISOString(),
       };
 
       const { data: updatedRows, error } = await supabase
         .from('restaurants')
         .update(updatePayload)
         .eq('id', targetId)
-        .eq('owner_id', userId)
         .select('id');
 
       if (error) throw error;
@@ -998,49 +1136,48 @@ export default function RestaurantSettingsPage() {
 
   return (
     <div
-      dir={isRtl ? 'rtl' : 'ltr'}
+      dir={mounted && isRtl ? 'rtl' : 'ltr'}
+      suppressHydrationWarning
       className={`${
         theme === 'dark' ? 'dark' : ''
       } bg-[rgb(var(--bg))] text-[rgb(var(--fg))] min-h-dvh w-full max-w-full overflow-x-clip`}
     >
-      <style>{`
-        :root { --bg:247 248 250; --panel:255 255 255; --panel-2:244 245 248; --fg:10 12 20; --muted:92 100 112; --line:0 0 0; }
-        .dark { --bg:5 6 10; --panel:11 13 20; --panel-2:15 17 25; --fg:243 244 246; --muted:156 163 175; --line:255 255 255; }
-      `}</style>
-
-      <header className="sticky top-0 z-30 border-b border-[rgb(var(--line)/0.08)] bg-[rgb(var(--bg)/0.88)] backdrop-blur-xl">
-        <div className="max-w-4xl mx-auto px-3 sm:px-6 h-16 sm:h-20 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5 min-w-0">
+      <header className="sticky top-0 z-30 border-b border-[rgb(var(--line)/0.08)] bg-[rgb(var(--bg)/0.92)] backdrop-blur-xl">
+        <div className="max-w-4xl mx-auto px-2.5 sm:px-6 h-14 sm:h-20 flex items-center justify-between gap-2 min-w-0">
+          <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
             <button
               type="button"
               onClick={() => router.push(`/admin/${routeParamId}`)}
-              className="inline-flex items-center gap-1.5 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 px-3 py-2 rounded-xl text-xs font-bold transition cursor-pointer shrink-0"
+              className="inline-flex items-center gap-1 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 px-2.5 sm:px-3 py-2 rounded-xl text-xs font-bold transition cursor-pointer shrink-0"
             >
-              <ArrowLeft className="w-4 h-4 rtl:rotate-180" aria-hidden />
-              <span>{t.back}</span>
+              <ArrowLeft
+                className="w-4 h-4 rtl:rotate-180 shrink-0"
+                aria-hidden
+              />
+              <span className="hidden sm:inline">{t.back}</span>
             </button>
 
-            <div className="w-9 h-9 rounded-2xl bg-gradient-to-tr from-indigo-600 to-violet-500 flex items-center justify-center shadow-lg shadow-indigo-600/25 shrink-0">
+            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl sm:rounded-2xl bg-gradient-to-tr from-indigo-600 to-violet-500 flex items-center justify-center shadow-lg shadow-indigo-600/25 shrink-0">
               <Settings className="w-4 h-4 text-white" aria-hidden />
             </div>
 
             <div className="min-w-0 leading-[1.25]">
-              <h1 className="text-sm sm:text-base font-black truncate">
+              <h1 className="text-xs sm:text-base font-black truncate max-w-[125px] sm:max-w-[260px]">
                 {t.pageTitle}
               </h1>
-              <p className="text-[10px] text-[rgb(var(--muted))] font-mono truncate">
+              <p className="text-[10px] text-[rgb(var(--muted))] font-mono truncate max-w-[130px] sm:max-w-[280px]">
                 {restaurantSlug ? `${restaurantSlug} • ` : ''}
                 {activeRestaurantId}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <select
               aria-label="Language"
               value={lang}
               onChange={(e) => handleSelectLang(e.target.value as LangCode)}
-              className="px-2.5 py-2 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-xs font-black cursor-pointer"
+              className="px-2 sm:px-2.5 py-2 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-[11px] sm:text-xs font-black cursor-pointer shrink-0"
             >
               {LANGS.map((l) => (
                 <option key={l.code} value={l.code}>
@@ -1053,7 +1190,7 @@ export default function RestaurantSettingsPage() {
               type="button"
               onClick={toggleTheme}
               aria-label="Toggle theme"
-              className="w-9 h-9 flex items-center justify-center rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] transition cursor-pointer"
+              className="w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] transition cursor-pointer shrink-0"
             >
               {theme === 'dark' ? (
                 <Sun className="w-4 h-4" aria-hidden />
@@ -1065,7 +1202,7 @@ export default function RestaurantSettingsPage() {
         </div>
       </header>
 
-      <main className="max-w-4xl mx-auto px-3 sm:px-6 py-6 sm:py-8 space-y-6">
+      <main className="max-w-4xl mx-auto px-3 sm:px-6 py-5 sm:py-8 space-y-5 sm:space-y-6">
         {feedback && (
           <div
             role="status"
@@ -1080,7 +1217,7 @@ export default function RestaurantSettingsPage() {
             ) : (
               <AlertCircle className="w-4 h-4 shrink-0" aria-hidden />
             )}
-            <span>{feedback.text}</span>
+            <span className="break-words">{feedback.text}</span>
           </div>
         )}
 
@@ -1093,8 +1230,8 @@ export default function RestaurantSettingsPage() {
             <span>{t.loading}</span>
           </div>
         ) : (
-          <form onSubmit={handleSave} className="space-y-6">
-            <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-5 sm:p-6 space-y-4">
+          <form onSubmit={handleSave} className="space-y-5 sm:space-y-6">
+            <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-4 min-w-0">
               <h2 className="text-sm font-black">{t.basicIdentity}</h2>
 
               <div>
@@ -1127,7 +1264,7 @@ export default function RestaurantSettingsPage() {
               </div>
             </section>
 
-            <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-5 sm:p-6 space-y-4">
+            <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-4 min-w-0">
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <h2 className="text-sm font-black">{t.regionSection}</h2>
                 <span className="text-xs font-mono font-bold px-3 py-1 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] text-indigo-400 tabular-nums">
@@ -1135,10 +1272,13 @@ export default function RestaurantSettingsPage() {
                 </span>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                <div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+                <div className="min-w-0">
                   <label className="flex items-center gap-1.5 text-xs font-bold text-[rgb(var(--muted))] mb-1.5">
-                    <Globe className="w-3.5 h-3.5 text-indigo-500" aria-hidden />
+                    <Globe
+                      className="w-3.5 h-3.5 text-indigo-500 shrink-0"
+                      aria-hidden
+                    />
                     <span>{t.country}</span>
                   </label>
                   <select
@@ -1154,9 +1294,12 @@ export default function RestaurantSettingsPage() {
                   </select>
                 </div>
 
-                <div>
+                <div className="min-w-0">
                   <label className="flex items-center gap-1.5 text-xs font-bold text-[rgb(var(--muted))] mb-1.5">
-                    <Coins className="w-3.5 h-3.5 text-indigo-500" aria-hidden />
+                    <Coins
+                      className="w-3.5 h-3.5 text-indigo-500 shrink-0"
+                      aria-hidden
+                    />
                     <span>{t.currency}</span>
                   </label>
                   <select
@@ -1172,9 +1315,12 @@ export default function RestaurantSettingsPage() {
                   </select>
                 </div>
 
-                <div>
+                <div className="min-w-0">
                   <label className="flex items-center gap-1.5 text-xs font-bold text-[rgb(var(--muted))] mb-1.5">
-                    <Timer className="w-3.5 h-3.5 text-indigo-500" aria-hidden />
+                    <Timer
+                      className="w-3.5 h-3.5 text-indigo-500 shrink-0"
+                      aria-hidden
+                    />
                     <span>{t.timezone}</span>
                   </label>
                   <select
@@ -1190,9 +1336,12 @@ export default function RestaurantSettingsPage() {
                   </select>
                 </div>
 
-                <div>
+                <div className="min-w-0">
                   <label className="flex items-center gap-1.5 text-xs font-bold text-[rgb(var(--muted))] mb-1.5">
-                    <Radar className="w-3.5 h-3.5 text-indigo-500" aria-hidden />
+                    <Radar
+                      className="w-3.5 h-3.5 text-indigo-500 shrink-0"
+                      aria-hidden
+                    />
                     <span>{t.rangeMeters}</span>
                   </label>
                   <input
@@ -1209,9 +1358,9 @@ export default function RestaurantSettingsPage() {
             </section>
 
             {/* RESTAURANT LOCATION + INTERACTIVE MAP */}
-            <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-5 sm:p-6 space-y-3.5">
+            <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-3.5 min-w-0">
               <h2 className="text-sm font-black flex items-center gap-2">
-                <MapPin className="w-4 h-4 text-indigo-500" aria-hidden />
+                <MapPin className="w-4 h-4 text-indigo-500 shrink-0" aria-hidden />
                 <span>{t.restaurantLocation}</span>
               </h2>
 
@@ -1224,14 +1373,17 @@ export default function RestaurantSettingsPage() {
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black transition cursor-pointer disabled:opacity-60"
                   >
                     {locatingGps ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden />
+                      <Loader2
+                        className="w-3.5 h-3.5 animate-spin"
+                        aria-hidden
+                      />
                     ) : (
                       <Crosshair className="w-3.5 h-3.5" aria-hidden />
                     )}
                     <span>{t.locateMyRestaurant}</span>
                   </button>
 
-                  <span className="text-[11px] font-mono text-[rgb(var(--muted))] tabular-nums">
+                  <span className="text-[11px] font-mono text-[rgb(var(--muted))] tabular-nums break-all">
                     {coords
                       ? `Lat: ${coords.lat.toFixed(6)} | Lng: ${coords.lng.toFixed(6)}`
                       : t.dragHint}
@@ -1244,7 +1396,7 @@ export default function RestaurantSettingsPage() {
                   onPointerUp={handleMapPointerUp}
                   onPointerCancel={handleMapPointerUp}
                   style={{ touchAction: 'none' }}
-                  className="relative h-64 sm:h-72 w-full rounded-2xl overflow-hidden border border-[rgb(var(--line)/0.14)] bg-[rgb(var(--panel-2))] select-none cursor-grab active:cursor-grabbing"
+                  className="relative h-60 sm:h-72 w-full rounded-2xl overflow-hidden border border-[rgb(var(--line)/0.14)] bg-[rgb(var(--panel-2))] select-none cursor-grab active:cursor-grabbing"
                 >
                   <div className="absolute inset-0">
                     {mapTiles.map((tile) => (
@@ -1269,7 +1421,7 @@ export default function RestaurantSettingsPage() {
                   {/* CENTER PIN */}
                   <div className="pointer-events-none absolute inset-0 flex items-center justify-center z-10">
                     <div className="flex flex-col items-center -translate-y-4">
-                      <span className="px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-[10px] font-black shadow-lg mb-1">
+                      <span className="px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-[10px] font-black shadow-lg mb-1 max-w-[180px] truncate">
                         {name.trim() || t.defaultPinLabel}
                       </span>
                       <div className="w-5 h-5 rounded-full bg-indigo-600 border-2 border-white shadow-xl flex items-center justify-center">
@@ -1304,9 +1456,9 @@ export default function RestaurantSettingsPage() {
               </div>
             </section>
 
-            <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-5 sm:p-6 space-y-4">
+            <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-4 min-w-0">
               <h2 className="text-sm font-black flex items-center gap-2">
-                <Clock className="w-4 h-4 text-indigo-500" aria-hidden />
+                <Clock className="w-4 h-4 text-indigo-500 shrink-0" aria-hidden />
                 <span>{t.workingHours}</span>
               </h2>
 
@@ -1316,9 +1468,9 @@ export default function RestaurantSettingsPage() {
                   return (
                     <div
                       key={dayKey}
-                      className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)]"
+                      className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 p-3 rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)]"
                     >
-                      <label className="flex items-center gap-2.5 text-xs font-black cursor-pointer min-w-[120px]">
+                      <label className="flex items-center gap-2.5 text-xs font-black cursor-pointer min-w-[110px]">
                         <input
                           type="checkbox"
                           checked={slot.is_open}
@@ -1331,14 +1483,14 @@ export default function RestaurantSettingsPage() {
                       </label>
 
                       {slot.is_open ? (
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
                           <input
                             type="time"
                             value={slot.open}
                             onChange={(e) =>
                               updateDayHour(dayKey, { open: e.target.value })
                             }
-                            className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-xl px-3 py-1.5 text-xs font-bold"
+                            className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-xl px-2.5 sm:px-3 py-1.5 text-xs font-bold"
                           />
                           <span className="text-xs font-bold text-[rgb(var(--muted))]">
                             —
@@ -1349,7 +1501,7 @@ export default function RestaurantSettingsPage() {
                             onChange={(e) =>
                               updateDayHour(dayKey, { close: e.target.value })
                             }
-                            className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-xl px-3 py-1.5 text-xs font-bold"
+                            className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-xl px-2.5 sm:px-3 py-1.5 text-xs font-bold"
                           />
                         </div>
                       ) : (
