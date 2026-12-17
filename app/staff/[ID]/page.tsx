@@ -1430,7 +1430,9 @@ export default function RestaurantStaffPortalPage() {
         if (!rpcError && rpcData) {
           const candidate = Array.isArray(rpcData) ? rpcData[0] : rpcData;
           if (candidate) {
-            row = candidate;
+            row = candidate as Partial<StaffSessionMember> & {
+              restaurant_name?: string | null;
+            };
           }
         }
 
@@ -1446,7 +1448,9 @@ export default function RestaurantStaffPortalPage() {
             .maybeSingle();
 
           if (directErr) throw directErr;
-          row = directRow;
+          row = directRow as
+            | (Partial<StaffSessionMember> & { restaurant_name?: string | null })
+            | null;
         }
       }
 
@@ -1475,7 +1479,10 @@ export default function RestaurantStaffPortalPage() {
         return;
       }
 
-      if (row.is_active === false) {
+      const isActiveFlag =
+        typeof row.is_active === 'boolean' ? row.is_active : true;
+
+      if (!isActiveFlag) {
         notify(
           'error',
           rtl
@@ -1492,7 +1499,7 @@ export default function RestaurantStaffPortalPage() {
         role: (row.role as StaffRole) || 'waiter',
         phone: row.phone ?? null,
         username: String(row.username || cleanUser),
-        is_active: row.is_active !== false,
+        is_active: isActiveFlag,
         restaurant_name: row.restaurant_name || resolvedStoreTitle || null,
         preferred_language: lang,
       };
