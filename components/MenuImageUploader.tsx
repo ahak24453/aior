@@ -15,12 +15,15 @@ export interface MenuImageUploaderProps {
   value?: string | null;
   onChange?: (url: string) => void;
   bucket?: string;
-  folder?: string;
+  folder?: 'logos' | 'menu-images' | (string & {});
   label?: string;
   accept?: string;
   maxSizeMb?: number;
   className?: string;
 }
+
+const DEFAULT_BUCKET = 'restaurant-media';
+const DEFAULT_FOLDER = 'menu-images';
 
 function getUploaderSupabase(): SupabaseClient | null {
   if (typeof window === 'undefined') return null;
@@ -37,8 +40,8 @@ export default function MenuImageUploader({
   rtl = false,
   value,
   onChange,
-  bucket = 'restaurant-media',
-  folder = 'menu-images',
+  bucket = DEFAULT_BUCKET,
+  folder = DEFAULT_FOLDER,
   label,
   accept = 'image/*',
   maxSizeMb = 4,
@@ -88,14 +91,19 @@ export default function MenuImageUploader({
 
     setUploading(true);
     try {
+      const targetBucket = bucket?.trim() || DEFAULT_BUCKET;
+      const cleanFolder =
+        folder?.trim().replace(/^\/+|\/+$/g, '') || DEFAULT_FOLDER;
       const ext = file.name.split('.').pop()?.toLowerCase() || 'jpg';
-      const prefix = restaurantId ? `${folder}/${restaurantId}` : folder;
+      const prefix = restaurantId
+        ? `${cleanFolder}/${restaurantId}`
+        : cleanFolder;
       const filePath = `${prefix}/${Date.now()}-${Math.random()
         .toString(36)
         .slice(2, 8)}.${ext}`;
 
       const { error: uploadError } = await supabase.storage
-        .from(bucket)
+        .from(targetBucket)
         .upload(filePath, file, {
           cacheControl: '3600',
           upsert: false,
@@ -105,7 +113,7 @@ export default function MenuImageUploader({
       if (uploadError) throw uploadError;
 
       const { data: publicData } = supabase.storage
-        .from(bucket)
+        .from(targetBucket)
         .getPublicUrl(filePath);
 
       const url = publicData?.publicUrl || null;

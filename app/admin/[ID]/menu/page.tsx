@@ -67,7 +67,8 @@ interface MenuItem {
   sort_order: number;
 }
 
-const STORAGE_BUCKET = 'menu-images';
+const STORAGE_BUCKET = 'restaurant-media';
+const STORAGE_FOLDER = 'menu-images';
 
 const LANGS: { code: LangCode; label: string; short: string }[] = [
   { code: 'ar', label: 'العربية', short: 'AR' },
@@ -265,13 +266,13 @@ function fillEmptyItemLangs(
 }
 
 type GlobalWithSupabase = typeof globalThis & {
-  __allinone_supabase__?: SupabaseClient;
+  __allinone_supabase_default__?: SupabaseClient;
 };
 
 function getSupabaseClient(): SupabaseClient | null {
   if (typeof window === 'undefined') return null;
   const g = globalThis as GlobalWithSupabase;
-  if (g.__allinone_supabase__) return g.__allinone_supabase__;
+  if (g.__allinone_supabase_default__) return g.__allinone_supabase_default__;
 
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
   const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim();
@@ -279,35 +280,13 @@ function getSupabaseClient(): SupabaseClient | null {
 
   const client = createClient(url, key, {
     auth: {
-      storageKey: 'allinone-restaurant-auth',
       persistSession: true,
       autoRefreshToken: true,
       detectSessionInUrl: true,
     },
   });
-  g.__allinone_supabase__ = client;
+  g.__allinone_supabase_default__ = client;
   return client;
-}
-
-async function ensureActiveSession(
-  supabase: SupabaseClient
-): Promise<boolean> {
-  try {
-    const {
-      data: { session },
-    } = await supabase.auth.getSession();
-    if (session?.user) return true;
-
-    const { data: refreshed } = await supabase.auth.refreshSession();
-    if (refreshed?.session?.user) return true;
-
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-    return Boolean(user);
-  } catch {
-    return false;
-  }
 }
 
 const inputCls =
@@ -355,6 +334,7 @@ export default function MenuBuilderPage() {
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [loading, setLoading] = useState<boolean>(true);
   const [saving, setSaving] = useState<boolean>(false);
+  const [deletingImage, setDeletingImage] = useState<boolean>(false);
   const [feedback, setFeedback] = useState<{
     type: 'success' | 'error';
     text: string;
@@ -442,7 +422,7 @@ export default function MenuBuilderPage() {
     setFeedback({ type, text });
     window.setTimeout(() => {
       setFeedback((cur) => (cur?.text === text ? null : cur));
-    }, 4500);
+    }, 5000);
   }, []);
 
   const getFullCustomerMenuUrl = useCallback(() => {
@@ -490,6 +470,50 @@ export default function MenuBuilderPage() {
     },
     []
   );
+
+  const handleDeleteCurrentItemImage = async () => {
+    if (!itemImageUrl) return;
+    setDeletingImage(true);
+    try {
+      await deleteStorageImageIfExists(itemImageUrl);
+      if (itemImageUrl === initialItemImageUrl) {
+        setInitialItemImageUrl(null);
+      }
+      setItemImageUrl(null);
+
+      if (editingItem && resolvedRestaurantId) {
+        const supabase = getSupabaseClient();
+        if (supabase) {
+          await supabase
+            .from('menu_items')
+            .update({
+              image_url: null,
+              updated_at: new Date().toISOString(),
+            })
+            .eq('id', editingItem.id);
+
+          setItems((prev) =>
+            prev.map((m) =>
+              m.id === editingItem.id ? { ...m, image_url: null } : m
+            )
+          );
+        }
+      }
+
+      notify(
+        'success',
+        rtl ? 'تم حذف صورة الصنف من التخزين.' : 'Item image deleted from storage.'
+      );
+    } catch (err) {
+      notify(
+        'error',
+        (err as { message?: string })?.message ||
+          (rtl ? 'تعذر حذف الصورة.' : 'Failed to delete image.')
+      );
+    } finally {
+      setDeletingImage(false);
+    }
+  };
 
   const loadMenuData = useCallback(async () => {
     if (!resolvedRestaurantId) return;
@@ -659,6 +683,7 @@ export default function MenuBuilderPage() {
   }, [items, selectedCategoryId, searchQuery, accountLang, getItemTranslation]);
 
   const openNewCategoryModal = () => {
+    setFeedback(null);
     setMenuDropdownOpen(false);
     setQrModalOpen(false);
     setItemModalOpen(false);
@@ -669,6 +694,7 @@ export default function MenuBuilderPage() {
   };
 
   const openEditCategoryModal = (cat: MenuCategory) => {
+    setFeedback(null);
     setMenuDropdownOpen(false);
     setQrModalOpen(false);
     setItemModalOpen(false);
@@ -680,6 +706,8 @@ export default function MenuBuilderPage() {
 
   const saveCategory = async (e: FormEvent) => {
     e.preventDefault();
+    if (saving) return;
+
     const supabase = getSupabaseClient();
     if (!supabase) {
       notify('error', 'Supabase client is unavailable.');
@@ -714,26 +742,25 @@ export default function MenuBuilderPage() {
 
     setSaving(true);
     try {
-      const hasSession = await ensureActiveSession(supabase);
-      if (!hasSession) {
-        throw new Error(
-          rtl
-            ? 'يرجى تسجيل الدخول مرة أخرى لحفظ التعديلات.'
-            : 'Please sign in again to save changes.'
-        );
-      }
-
       if (editingCat) {
-        const { error } = await supabase
+        const { data: updatedCat, error } = await supabase
           .from('menu_categories')
           .update({
             title_i18n: catTitles,
             is_active: catActive,
           })
           .eq('id', editingCat.id)
-          .eq('restaurant_id', resolvedRestaurantId);
+          .select('id')
+          .maybeSingle();
 
         if (error) throw error;
+        if (!updatedCat) {
+          throw new Error(
+            rtl
+              ? 'لم يتم تحديث القسم (تحقق من صلاحيات RLS).'
+              : 'Category was not updated (check RLS policies).'
+          );
+        }
         notify('success', rtl ? 'تم تحديث القسم بنجاح.' : 'Category updated.');
       } else {
         const nextOrder =
@@ -790,8 +817,7 @@ export default function MenuBuilderPage() {
         const { error } = await supabase
           .from('menu_categories')
           .update({ sort_order: c.sort_order })
-          .eq('id', c.id)
-          .eq('restaurant_id', resolvedRestaurantId);
+          .eq('id', c.id);
         if (error) throw error;
       }
     } catch (err) {
@@ -813,8 +839,7 @@ export default function MenuBuilderPage() {
     const { error } = await supabase
       .from('menu_categories')
       .update({ is_active: nextVal })
-      .eq('id', cat.id)
-      .eq('restaurant_id', resolvedRestaurantId);
+      .eq('id', cat.id);
     if (error) {
       notify('error', error.message);
       await loadMenuData();
@@ -829,8 +854,7 @@ export default function MenuBuilderPage() {
       const { error } = await supabase
         .from('menu_categories')
         .delete()
-        .eq('id', cat.id)
-        .eq('restaurant_id', resolvedRestaurantId);
+        .eq('id', cat.id);
       if (error) throw error;
       if (selectedCategoryId === cat.id) setSelectedCategoryId('all');
       notify('success', rtl ? 'تم حذف القسم.' : 'Category deleted.');
@@ -846,6 +870,7 @@ export default function MenuBuilderPage() {
   };
 
   const openNewItemModal = () => {
+    setFeedback(null);
     setMenuDropdownOpen(false);
     setQrModalOpen(false);
     setCatModalOpen(false);
@@ -866,6 +891,7 @@ export default function MenuBuilderPage() {
   };
 
   const openEditItemModal = (item: MenuItem) => {
+    setFeedback(null);
     setMenuDropdownOpen(false);
     setQrModalOpen(false);
     setCatModalOpen(false);
@@ -883,18 +909,23 @@ export default function MenuBuilderPage() {
 
   const saveItem = async (e: FormEvent) => {
     e.preventDefault();
+    if (saving) return;
+
     const supabase = getSupabaseClient();
     if (!supabase) {
       notify('error', 'Supabase client is unavailable.');
       return;
     }
-    if (!resolvedRestaurantId) {
+
+    const targetRestaurantId = editingItem?.restaurant_id || resolvedRestaurantId;
+    if (!targetRestaurantId) {
       notify('error', 'Missing restaurant_id.');
       return;
     }
 
+    const normalizedTr = normalizeTranslations(itemTranslations);
     const hasAnyName = SUPPORTED_LANGS.some(
-      (l) => itemTranslations[l]?.name?.trim().length > 0
+      (l) => normalizedTr[l]?.name?.trim().length > 0
     );
     if (!hasAnyName) {
       notify(
@@ -907,6 +938,7 @@ export default function MenuBuilderPage() {
     const chosenCat = categories.find((c) => c.id === itemCategoryId) ?? null;
     const fallbackKey =
       chosenCat?.category_key ||
+      editingItem?.category_key ||
       (selectedCategoryId !== 'all'
         ? categories.find((c) => c.id === selectedCategoryId)?.category_key
         : categories[0]?.category_key) ||
@@ -919,61 +951,103 @@ export default function MenuBuilderPage() {
 
     setSaving(true);
     try {
-      const hasSession = await ensureActiveSession(supabase);
-      if (!hasSession) {
-        throw new Error(
-          rtl
-            ? 'يرجى تسجيل الدخول مرة أخرى لحفظ التعديلات.'
-            : 'Please sign in again to save changes.'
-        );
-      }
-
       const nextImageUrl = itemImageUrl?.trim() || null;
 
-      const payload = {
-        restaurant_id: resolvedRestaurantId,
-        category_id: chosenCat ? chosenCat.id : null,
-        category_key: fallbackKey,
-        price: numericPrice,
-        price_label: itemPriceLabel.trim() || null,
-        image_url: nextImageUrl,
-        translations: itemTranslations,
-        is_available: itemAvailable,
-      };
-
       if (editingItem) {
-        const { error } = await supabase
+        const updatePayload = {
+          category_id: chosenCat ? chosenCat.id : null,
+          category_key: fallbackKey,
+          price: numericPrice,
+          price_label: itemPriceLabel.trim() || null,
+          image_url: nextImageUrl,
+          translations: normalizedTr,
+          is_available: itemAvailable,
+          updated_at: new Date().toISOString(),
+        };
+
+        const { data: updatedRow, error } = await supabase
           .from('menu_items')
-          .update(payload)
+          .update(updatePayload)
           .eq('id', editingItem.id)
-          .eq('restaurant_id', resolvedRestaurantId);
+          .select()
+          .maybeSingle();
 
         if (error) throw error;
+        if (!updatedRow) {
+          throw new Error(
+            rtl
+              ? 'لم يتم تحديث الصنف (تحقق من صلاحيات RLS أو معرف الصنف).'
+              : 'Menu item was not updated (check RLS policies or item ID).'
+          );
+        }
 
         if (initialItemImageUrl && initialItemImageUrl !== nextImageUrl) {
           await deleteStorageImageIfExists(initialItemImageUrl);
         }
+
+        setItems((prev) =>
+          prev.map((m) =>
+            m.id === editingItem.id
+              ? {
+                  ...m,
+                  category_id: updatePayload.category_id,
+                  category_key: updatePayload.category_key,
+                  price: updatePayload.price,
+                  price_label: updatePayload.price_label,
+                  image_url: updatePayload.image_url,
+                  translations: normalizeTranslations(updatePayload.translations),
+                  is_available: updatePayload.is_available,
+                }
+              : m
+          )
+        );
 
         notify('success', rtl ? 'تم تحديث الصنف بنجاح.' : 'Menu item updated.');
       } else {
         const nextOrder =
           items.length > 0 ? Math.max(...items.map((m) => m.sort_order)) + 1 : 0;
 
-        const { error } = await supabase
+        const insertPayload = {
+          restaurant_id: targetRestaurantId,
+          category_id: chosenCat ? chosenCat.id : null,
+          category_key: fallbackKey,
+          price: numericPrice,
+          price_label: itemPriceLabel.trim() || null,
+          image_url: nextImageUrl,
+          translations: normalizedTr,
+          is_available: itemAvailable,
+          sort_order: nextOrder,
+        };
+
+        const { data: inserted, error } = await supabase
           .from('menu_items')
-          .insert({
-            ...payload,
-            sort_order: nextOrder,
-          })
+          .insert(insertPayload)
           .select()
           .single();
 
         if (error) throw error;
+        if (inserted) {
+          setItems((prev) => [
+            ...prev,
+            {
+              id: inserted.id,
+              restaurant_id: inserted.restaurant_id,
+              category_id: inserted.category_id,
+              category_key: inserted.category_key,
+              price: Number(inserted.price ?? 0),
+              price_label: inserted.price_label ?? null,
+              image_url: inserted.image_url ?? null,
+              translations: normalizeTranslations(inserted.translations),
+              is_available: Boolean(inserted.is_available),
+              sort_order: Number(inserted.sort_order ?? 0),
+            },
+          ]);
+        }
+
         notify('success', rtl ? 'تم حفظ الصنف بنجاح.' : 'Menu item saved.');
       }
 
       setItemModalOpen(false);
-      await loadMenuData();
     } catch (err) {
       notify(
         'error',
@@ -993,9 +1067,11 @@ export default function MenuBuilderPage() {
     );
     const { error } = await supabase
       .from('menu_items')
-      .update({ is_available: nextVal })
-      .eq('id', item.id)
-      .eq('restaurant_id', resolvedRestaurantId);
+      .update({
+        is_available: nextVal,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', item.id);
     if (error) {
       notify('error', error.message);
       await loadMenuData();
@@ -1010,14 +1086,13 @@ export default function MenuBuilderPage() {
       const { error } = await supabase
         .from('menu_items')
         .delete()
-        .eq('id', item.id)
-        .eq('restaurant_id', resolvedRestaurantId);
+        .eq('id', item.id);
       if (error) throw error;
 
       await deleteStorageImageIfExists(item.image_url);
 
+      setItems((prev) => prev.filter((m) => m.id !== item.id));
       notify('success', rtl ? 'تم حذف الصنف.' : 'Menu item deleted.');
-      await loadMenuData();
     } catch (err) {
       notify(
         'error',
@@ -1046,10 +1121,11 @@ export default function MenuBuilderPage() {
               onClick={() => router.push(`/admin/${resolvedRestaurantId}`)}
               className="inline-flex items-center gap-1 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 px-2.5 sm:px-3 py-2 rounded-xl text-xs font-bold transition cursor-pointer shrink-0"
             >
-              <ArrowLeft className="w-4 h-4 rtl:rotate-180 shrink-0" aria-hidden />
-              <span className="hidden sm:inline">
-                {rtl ? 'رجوع' : 'Back'}
-              </span>
+              <ArrowLeft
+                className="w-4 h-4 rtl:rotate-180 shrink-0"
+                aria-hidden
+              />
+              <span className="hidden sm:inline">{rtl ? 'رجوع' : 'Back'}</span>
             </button>
 
             {restaurantLogoUrl ? (
@@ -1158,7 +1234,7 @@ export default function MenuBuilderPage() {
       </header>
 
       <main className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-5 sm:py-8 space-y-5 sm:space-y-6">
-        {feedback && (
+        {feedback && !itemModalOpen && !catModalOpen && (
           <div
             role="status"
             className={`flex items-center gap-2.5 rounded-2xl px-4 py-3 text-xs font-bold border ${
@@ -1592,7 +1668,25 @@ export default function MenuBuilderPage() {
                 : 'New Category'}
             </h3>
 
-            <form onSubmit={saveCategory} className="space-y-4">
+            {feedback && (
+              <div
+                role="status"
+                className={`mb-4 flex items-center gap-2 rounded-2xl px-3.5 py-2.5 text-xs font-bold border ${
+                  feedback.type === 'success'
+                    ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-500'
+                    : 'bg-rose-500/10 border-rose-500/25 text-rose-500'
+                }`}
+              >
+                {feedback.type === 'success' ? (
+                  <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden />
+                ) : (
+                  <AlertCircle className="w-4 h-4 shrink-0" aria-hidden />
+                )}
+                <span className="break-words">{feedback.text}</span>
+              </div>
+            )}
+
+            <form onSubmit={saveCategory} noValidate className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded-2xl bg-[rgb(var(--panel-2)/0.5)] border border-[rgb(var(--line)/0.08)]">
                 <div className="min-w-0">
                   <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
@@ -1716,7 +1810,25 @@ export default function MenuBuilderPage() {
                 : 'New Menu Item'}
             </h3>
 
-            <form onSubmit={saveItem} className="space-y-4">
+            {feedback && (
+              <div
+                role="status"
+                className={`mb-4 flex items-center gap-2 rounded-2xl px-3.5 py-2.5 text-xs font-bold border ${
+                  feedback.type === 'success'
+                    ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-500'
+                    : 'bg-rose-500/10 border-rose-500/25 text-rose-500'
+                }`}
+              >
+                {feedback.type === 'success' ? (
+                  <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden />
+                ) : (
+                  <AlertCircle className="w-4 h-4 shrink-0" aria-hidden />
+                )}
+                <span className="break-words">{feedback.text}</span>
+              </div>
+            )}
+
+            <form onSubmit={saveItem} noValidate className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded-2xl bg-[rgb(var(--panel-2)/0.5)] border border-[rgb(var(--line)/0.08)]">
                 <div className="min-w-0">
                   <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
@@ -1736,7 +1848,7 @@ export default function MenuBuilderPage() {
                   <input
                     type="text"
                     readOnly
-                    value={resolvedRestaurantId}
+                    value={editingItem?.restaurant_id || resolvedRestaurantId}
                     className={readOnlyInputCls}
                   />
                 </div>
@@ -1771,7 +1883,6 @@ export default function MenuBuilderPage() {
                     type="number"
                     step="0.01"
                     min="0"
-                    required
                     value={itemPrice}
                     onChange={(e) => setItemPrice(e.target.value)}
                     className={inputCls}
@@ -1794,13 +1905,33 @@ export default function MenuBuilderPage() {
                 <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1.5">
                   {rtl ? 'صورة الصنف' : 'Item photo'}
                 </label>
-                <MenuImageUploader
-                  restaurantId={resolvedRestaurantId}
-                  currentImageUrl={itemImageUrl}
-                  onImageChange={setItemImageUrl}
-                  rtl={rtl}
-                  bucket={STORAGE_BUCKET}
-                />
+                <div className="flex items-center gap-3 flex-wrap">
+                  <MenuImageUploader
+                    restaurantId={editingItem?.restaurant_id || resolvedRestaurantId}
+                    currentImageUrl={itemImageUrl}
+                    onImageChange={setItemImageUrl}
+                    rtl={rtl}
+                    bucket={STORAGE_BUCKET}
+                    folder={STORAGE_FOLDER}
+                  />
+                  {itemImageUrl && (
+                    <button
+                      type="button"
+                      disabled={deletingImage}
+                      onClick={handleDeleteCurrentItemImage}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold text-rose-500 bg-rose-500/10 hover:bg-rose-500/15 transition cursor-pointer disabled:opacity-60"
+                    >
+                      {deletingImage ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden />
+                      ) : (
+                        <Trash2 className="w-3.5 h-3.5" aria-hidden />
+                      )}
+                      <span>
+                        {rtl ? 'حذف صورة المنتج' : 'Delete Product Image'}
+                      </span>
+                    </button>
+                  )}
+                </div>
               </div>
 
               <div className="space-y-3 pt-2 border-t border-[rgb(var(--line)/0.08)]">

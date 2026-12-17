@@ -30,6 +30,7 @@ import {
   Crosshair,
   Plus,
   Minus,
+  Trash2,
 } from 'lucide-react';
 import MenuImageUploader from '@/components/MenuImageUploader';
 import type { ParsedCoords } from '@/lib/googleMaps';
@@ -70,6 +71,9 @@ interface RestaurantRow {
   longitude: number | null;
   updated_at?: string;
 }
+
+const STORAGE_BUCKET = 'restaurant-media';
+const LOGO_FOLDER = 'logos';
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -114,6 +118,7 @@ const UI_TEXT: Record<
     restaurantName: string;
     restaurantNamePlaceholder: string;
     logo: string;
+    removeLogo: string;
     logoNotice: string;
     regionSection: string;
     localTime: string;
@@ -147,6 +152,7 @@ const UI_TEXT: Record<
     restaurantName: 'اسم المطعم',
     restaurantNamePlaceholder: 'أدخل اسم المطعم',
     logo: 'اللوغو',
+    removeLogo: 'إزالة اللوغو',
     logoNotice:
       'تنبيه: يجب أن يكون اللوغو مربعاً بصيغة JPG أو دائرياً بصيغة PNG.',
     regionSection: 'المنطقة والعملة والوقت المحلي ونطاق الحضور',
@@ -182,6 +188,7 @@ const UI_TEXT: Record<
     restaurantName: 'Restaurant Name',
     restaurantNamePlaceholder: 'Enter restaurant name',
     logo: 'Logo',
+    removeLogo: 'Remove Logo',
     logoNotice:
       'Notice: Logo must be square in JPG format or circular in PNG format.',
     regionSection: 'Region, Currency, Local Time & Range',
@@ -216,6 +223,7 @@ const UI_TEXT: Record<
     restaurantName: 'Nom du restaurant',
     restaurantNamePlaceholder: 'Entrez le nom du restaurant',
     logo: 'Logo',
+    removeLogo: 'Supprimer le logo',
     logoNotice:
       'Remarque : le logo doit être carré en JPG ou circulaire en PNG.',
     regionSection: 'Pays, Devise, Heure locale et Zone',
@@ -252,6 +260,7 @@ const UI_TEXT: Record<
     restaurantName: 'Nombre del restaurante',
     restaurantNamePlaceholder: 'Introduce el nombre del restaurante',
     logo: 'Logo',
+    removeLogo: 'Quitar logo',
     logoNotice:
       'Aviso: el logo debe ser cuadrado en JPG o circular en PNG.',
     regionSection: 'País, Moneda, Hora local y Rango',
@@ -286,6 +295,7 @@ const UI_TEXT: Record<
     restaurantName: 'Nombre del restaurante',
     restaurantNamePlaceholder: 'Escribe el nombre del restaurante',
     logo: 'Logo',
+    removeLogo: 'Quitar logo',
     logoNotice:
       'Nota: el logo debe ser cuadrado en JPG o circular en PNG.',
     regionSection: 'País, Moneda, Hora local y Rango',
@@ -644,6 +654,21 @@ function buildMapsCoordsLink(c: ParsedCoords): string {
   return `https://www.google.com/maps?q=${c.lat.toFixed(6)},${c.lng.toFixed(6)}`;
 }
 
+function extractStoragePath(
+  url: string | null | undefined,
+  bucketName: string
+): string | null {
+  if (!url) return null;
+  try {
+    const marker = `/storage/v1/object/public/${bucketName}/`;
+    const idx = url.indexOf(marker);
+    if (idx === -1) return null;
+    return decodeURIComponent(url.slice(idx + marker.length).split('?')[0]);
+  } catch {
+    return null;
+  }
+}
+
 function latLngToTile(lat: number, lng: number, zoom: number) {
   const n = Math.pow(2, zoom);
   const clampedLat = Math.max(-85.0511, Math.min(85.0511, lat));
@@ -722,6 +747,7 @@ export default function RestaurantSettingsPage() {
 
   const [name, setName] = useState('');
   const [logoUrl, setLogoUrl] = useState<string | null>(null);
+  const [initialLogoUrl, setInitialLogoUrl] = useState<string | null>(null);
   const [coords, setCoords] = useState<ParsedCoords | null>(null);
   const [mapZoom, setMapZoom] = useState<number>(16);
   const [locatingGps, setLocatingGps] = useState<boolean>(false);
@@ -810,6 +836,22 @@ export default function RestaurantSettingsPage() {
       setFeedback((cur) => (cur?.text === text ? null : cur));
     }, 5000);
   }, []);
+
+  const deleteStorageLogoIfExists = useCallback(
+    async (url: string | null | undefined) => {
+      const storagePath = extractStoragePath(url, STORAGE_BUCKET);
+      if (!storagePath) return;
+      const supabase = getSupabaseClient();
+      if (!supabase) return;
+      const { error } = await supabase.storage
+        .from(STORAGE_BUCKET)
+        .remove([storagePath]);
+      if (error) {
+        console.warn('Failed to remove old logo from bucket:', error.message);
+      }
+    },
+    []
+  );
 
   const applyNewCoords = useCallback((nextCoords: ParsedCoords) => {
     setCoords({
@@ -915,7 +957,12 @@ export default function RestaurantSettingsPage() {
       setRestaurantSlug(row.slug ?? null);
 
       setName(typeof row.name === 'string' ? row.name : '');
-      setLogoUrl(typeof row.logo_url === 'string' ? row.logo_url : null);
+      const currentLogo =
+        typeof row.logo_url === 'string' && row.logo_url
+          ? row.logo_url
+          : null;
+      setLogoUrl(currentLogo);
+      setInitialLogoUrl(currentLogo);
 
       if (
         typeof row.latitude === 'number' &&
@@ -1027,9 +1074,11 @@ export default function RestaurantSettingsPage() {
 
     setSaving(true);
     try {
+      const nextLogoUrl = logoUrl?.trim() || null;
+
       const updatePayload = {
         name: name.trim(),
-        logo_url: logoUrl || null,
+        logo_url: nextLogoUrl,
         google_maps_url: coords ? buildMapsCoordsLink(coords) : null,
         latitude: coords ? Number(coords.lat) : null,
         longitude: coords ? Number(coords.lng) : null,
@@ -1051,6 +1100,11 @@ export default function RestaurantSettingsPage() {
       if (!updatedRows || updatedRows.length === 0) {
         throw new Error(t.rlsError);
       }
+
+      if (initialLogoUrl && initialLogoUrl !== nextLogoUrl) {
+        await deleteStorageLogoIfExists(initialLogoUrl);
+      }
+      setInitialLogoUrl(nextLogoUrl);
 
       notify('success', t.savingSuccess);
       await loadSettings();
@@ -1220,12 +1274,26 @@ export default function RestaurantSettingsPage() {
                   <Info className="w-4 h-4 shrink-0 mt-0.5" aria-hidden />
                   <span>{t.logoNotice}</span>
                 </div>
-                <MenuImageUploader
-                  restaurantId={activeRestaurantId}
-                  currentImageUrl={logoUrl}
-                  onImageChange={setLogoUrl}
-                  rtl={isRtl}
-                />
+                <div className="flex items-center gap-3 flex-wrap">
+                  <MenuImageUploader
+                    restaurantId={activeRestaurantId}
+                    currentImageUrl={logoUrl}
+                    onImageChange={setLogoUrl}
+                    bucket={STORAGE_BUCKET}
+                    folder={LOGO_FOLDER}
+                    rtl={isRtl}
+                  />
+                  {logoUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setLogoUrl(null)}
+                      className="inline-flex items-center gap-1 px-3 py-2 rounded-xl text-xs font-bold text-rose-500 bg-rose-500/10 hover:bg-rose-500/15 transition cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" aria-hidden />
+                      <span>{t.removeLogo}</span>
+                    </button>
+                  )}
+                </div>
               </div>
             </section>
 
