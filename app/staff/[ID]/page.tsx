@@ -115,6 +115,9 @@ const FACE_REF_STORAGE_PREFIX = 'allinone_staff_face_ref_';
 const DEFAULT_RANGE_METERS = 150;
 const SHIFT_END_REMINDER_MS = 10 * 60 * 1000;
 
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
 const ROLE_LABELS: Record<StaffRole, { ar: string; en: string }> = {
   chef: { ar: 'طباخ', en: 'Chef' },
   waiter: { ar: 'نادل', en: 'Waiter' },
@@ -510,7 +513,7 @@ export default function RestaurantStaffPortalPage() {
   const params = useParams<{ id: string }>();
   const pathname = usePathname();
 
-  const resolvedRestaurantId = useMemo(() => {
+  const routeParamId = useMemo(() => {
     if (typeof params?.id === 'string' && params.id.trim()) {
       return params.id.trim();
     }
@@ -518,14 +521,52 @@ export default function RestaurantStaffPortalPage() {
     return match?.[1] ? decodeURIComponent(match[1]) : '';
   }, [params?.id, pathname]);
 
+  const [resolvedRestaurantId, setResolvedRestaurantId] = useState<string>(
+    UUID_REGEX.test(routeParamId) ? routeParamId : ''
+  );
+
+  useEffect(() => {
+    if (UUID_REGEX.test(routeParamId)) {
+      setResolvedRestaurantId(routeParamId);
+      return;
+    }
+    if (!routeParamId) {
+      setResolvedRestaurantId('');
+      return;
+    }
+    const supabase = getSupabaseClient();
+    if (!supabase) return;
+
+    let cancelled = false;
+    (async () => {
+      const { data } = await supabase
+        .from('restaurants')
+        .select('id, name')
+        .eq('slug', routeParamId)
+        .maybeSingle();
+      if (!cancelled && data?.id) {
+        setResolvedRestaurantId(String(data.id));
+        if (typeof data.name === 'string' && data.name.trim()) {
+          setRestaurantName(data.name.trim());
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [routeParamId]);
+
+  const storageScopeKey = resolvedRestaurantId || routeParamId;
+
   const sessionKey = useMemo(
-    () => `${SESSION_STORAGE_PREFIX}${resolvedRestaurantId}`,
-    [resolvedRestaurantId]
+    () => `${SESSION_STORAGE_PREFIX}${storageScopeKey}`,
+    [storageScopeKey]
   );
 
   const langKey = useMemo(
-    () => `${LANG_STORAGE_PREFIX}${resolvedRestaurantId}`,
-    [resolvedRestaurantId]
+    () => `${LANG_STORAGE_PREFIX}${storageScopeKey}`,
+    [storageScopeKey]
   );
 
   const [lang, setLang] = useState<LangCode>('ar');
@@ -613,8 +654,8 @@ export default function RestaurantStaffPortalPage() {
 
   const faceStorageKey = useCallback(
     (memberId: string) =>
-      `${FACE_REF_STORAGE_PREFIX}${resolvedRestaurantId}_${memberId}`,
-    [resolvedRestaurantId]
+      `${FACE_REF_STORAGE_PREFIX}${storageScopeKey}_${memberId}`,
+    [storageScopeKey]
   );
 
   const applyAndPersistLang = useCallback(
@@ -642,7 +683,7 @@ export default function RestaurantStaffPortalPage() {
       setTheme('dark');
     }
 
-    if (!resolvedRestaurantId) return;
+    if (!storageScopeKey) return;
     try {
       const savedLang = localStorage.getItem(langKey);
       if (isLangCode(savedLang)) {
@@ -651,7 +692,7 @@ export default function RestaurantStaffPortalPage() {
     } catch {
       // ignore
     }
-  }, [resolvedRestaurantId, langKey]);
+  }, [storageScopeKey, langKey]);
 
   useEffect(() => {
     document.documentElement.lang = lang;
@@ -709,7 +750,7 @@ export default function RestaurantStaffPortalPage() {
   );
 
   const loadRestaurantInfo = useCallback(async () => {
-    if (!resolvedRestaurantId) return;
+    if (!resolvedRestaurantId || !UUID_REGEX.test(resolvedRestaurantId)) return;
     const supabase = getSupabaseClient();
     if (!supabase) return;
 
@@ -758,7 +799,7 @@ export default function RestaurantStaffPortalPage() {
   }, [loadRestaurantInfo]);
 
   useEffect(() => {
-    if (!resolvedRestaurantId) return;
+    if (!resolvedRestaurantId || !UUID_REGEX.test(resolvedRestaurantId)) return;
     const supabase = getSupabaseClient();
     if (!supabase) return;
 
@@ -853,7 +894,8 @@ export default function RestaurantStaffPortalPage() {
 
   const loadMemberRecords = useCallback(
     async (member: StaffSessionMember) => {
-      if (!resolvedRestaurantId || member.restaurant_id !== resolvedRestaurantId) {
+      const targetRestId = resolvedRestaurantId || member.restaurant_id;
+      if (!targetRestId || member.restaurant_id !== targetRestId) {
         return;
       }
       const supabase = getSupabaseClient();
@@ -868,13 +910,13 @@ export default function RestaurantStaffPortalPage() {
           supabase
             .from('staff_attendance')
             .select('*')
-            .eq('restaurant_id', resolvedRestaurantId)
+            .eq('restaurant_id', targetRestId)
             .eq('staff_id', member.id)
             .order('work_date', { ascending: false }),
           supabase
             .from('staff_two_week_schedules')
             .select('*')
-            .eq('restaurant_id', resolvedRestaurantId)
+            .eq('restaurant_id', targetRestId)
             .eq('staff_id', member.id)
             .order('week_number', { ascending: true }),
         ]);
@@ -900,7 +942,7 @@ export default function RestaurantStaffPortalPage() {
   );
 
   useEffect(() => {
-    if (!resolvedRestaurantId) return;
+    if (!storageScopeKey) return;
     try {
       const raw = sessionStorage.getItem(sessionKey);
       if (raw) {
@@ -908,7 +950,7 @@ export default function RestaurantStaffPortalPage() {
         if (
           parsed?.id &&
           parsed?.username &&
-          parsed?.restaurant_id === resolvedRestaurantId
+          (!resolvedRestaurantId || parsed?.restaurant_id === resolvedRestaurantId)
         ) {
           setStaffMember(parsed);
           if (parsed.restaurant_name) {
@@ -925,7 +967,13 @@ export default function RestaurantStaffPortalPage() {
     } catch {
       // ignore
     }
-  }, [resolvedRestaurantId, sessionKey, faceStorageKey, loadMemberRecords]);
+  }, [
+    storageScopeKey,
+    resolvedRestaurantId,
+    sessionKey,
+    faceStorageKey,
+    loadMemberRecords,
+  ]);
 
   useEffect(() => {
     if (staffMember) {
@@ -943,7 +991,6 @@ export default function RestaurantStaffPortalPage() {
   const alreadyCheckedOut = Boolean(todayAttendance?.check_out);
   const isPunchBusy = actionBusy || activePunchType !== null;
 
-  // Live minute ticker while checked in and not yet checked out
   useEffect(() => {
     if (!staffMember || !todayAttendance?.check_in || todayAttendance?.check_out) {
       return;
@@ -964,7 +1011,6 @@ export default function RestaurantStaffPortalPage() {
     };
   }, [todayAttendance]);
 
-  // Elapsed / worked hours & minutes strictly from check_in to check_out (or now), excluding break times
   const todayWorkedMinutes = useMemo(() => {
     void clockTick;
     if (!todayAttendance?.check_in) return null;
@@ -1026,7 +1072,6 @@ export default function RestaurantStaffPortalPage() {
     return () => window.clearInterval(intervalId);
   }, [staffMember, todayScheduledEndTime, todayAttendance?.check_out]);
 
-  // Stop profile camera stream helper
   const stopProfileCamera = useCallback(() => {
     if (profileStreamRef.current) {
       profileStreamRef.current.getTracks().forEach((t) => t.stop());
@@ -1084,9 +1129,9 @@ export default function RestaurantStaffPortalPage() {
     setProfileCamOpen(false);
   };
 
-  // Open Profile Modal
   const openProfileModal = async () => {
-    if (!staffMember || !resolvedRestaurantId) return;
+    if (!staffMember) return;
+    const targetRestId = resolvedRestaurantId || staffMember.restaurant_id;
     setProfileName(staffMember.full_name || '');
     setProfilePhone(staffMember.phone || '');
     setProfilePassword('');
@@ -1098,12 +1143,12 @@ export default function RestaurantStaffPortalPage() {
     setProfileModalOpen(true);
 
     const supabase = getSupabaseClient();
-    if (supabase) {
+    if (supabase && targetRestId) {
       const { data } = await supabase
         .from('restaurant_staff')
         .select('full_name, phone, password_plain')
         .eq('id', staffMember.id)
-        .eq('restaurant_id', resolvedRestaurantId)
+        .eq('restaurant_id', targetRestId)
         .maybeSingle();
 
       if (data) {
@@ -1119,7 +1164,8 @@ export default function RestaurantStaffPortalPage() {
 
   const handleSaveProfile = async (e: FormEvent) => {
     e.preventDefault();
-    if (!staffMember || !resolvedRestaurantId) return;
+    if (!staffMember) return;
+    const targetRestId = resolvedRestaurantId || staffMember.restaurant_id;
     const trimmedName = profileName.trim();
     if (!trimmedName) {
       notify(
@@ -1162,7 +1208,7 @@ export default function RestaurantStaffPortalPage() {
         .from('restaurant_staff')
         .update(payload)
         .eq('id', staffMember.id)
-        .eq('restaurant_id', resolvedRestaurantId);
+        .eq('restaurant_id', targetRestId);
 
       if (error) throw error;
 
@@ -1318,7 +1364,7 @@ export default function RestaurantStaffPortalPage() {
   const handleLogin = async (e: FormEvent) => {
     e.preventDefault();
     const supabase = getSupabaseClient();
-    if (!supabase || !resolvedRestaurantId) {
+    if (!supabase || !storageScopeKey) {
       notify(
         'error',
         rtl
@@ -1342,16 +1388,69 @@ export default function RestaurantStaffPortalPage() {
 
     setSubmittingLogin(true);
     try {
-      const { data, error } = await supabase.rpc('staff_login', {
-        p_restaurant_id: resolvedRestaurantId,
-        p_username: cleanUser,
-        p_password: cleanPass,
-      });
+      let targetRestaurantId = UUID_REGEX.test(resolvedRestaurantId)
+        ? resolvedRestaurantId
+        : '';
+      let resolvedStoreTitle = restaurantName;
 
-      if (error) throw error;
+      if (!targetRestaurantId && routeParamId) {
+        if (UUID_REGEX.test(routeParamId)) {
+          targetRestaurantId = routeParamId;
+        } else {
+          const { data: restBySlug } = await supabase
+            .from('restaurants')
+            .select('id, name')
+            .eq('slug', routeParamId)
+            .maybeSingle();
 
-      const row = Array.isArray(data) ? data[0] : data;
-      if (!row || row.restaurant_id !== resolvedRestaurantId) {
+          if (restBySlug?.id) {
+            targetRestaurantId = String(restBySlug.id);
+            setResolvedRestaurantId(targetRestaurantId);
+            if (typeof restBySlug.name === 'string' && restBySlug.name.trim()) {
+              resolvedStoreTitle = restBySlug.name.trim();
+            }
+          }
+        }
+      }
+
+      let row:
+        | (Partial<StaffSessionMember> & { restaurant_name?: string | null })
+        | null = null;
+
+      if (targetRestaurantId) {
+        const { data: rpcData, error: rpcError } = await supabase.rpc(
+          'staff_login',
+          {
+            p_restaurant_id: targetRestaurantId,
+            p_username: cleanUser,
+            p_password: cleanPass,
+          }
+        );
+
+        if (!rpcError && rpcData) {
+          const candidate = Array.isArray(rpcData) ? rpcData[0] : rpcData;
+          if (candidate) {
+            row = candidate;
+          }
+        }
+
+        if (!row) {
+          const { data: directRow, error: directErr } = await supabase
+            .from('restaurant_staff')
+            .select(
+              'id, restaurant_id, full_name, role, phone, username, is_active'
+            )
+            .eq('restaurant_id', targetRestaurantId)
+            .ilike('username', cleanUser)
+            .eq('password_plain', cleanPass)
+            .maybeSingle();
+
+          if (directErr) throw directErr;
+          row = directRow;
+        }
+      }
+
+      if (!row || !row.id) {
         notify(
           'error',
           rtl
@@ -1361,7 +1460,22 @@ export default function RestaurantStaffPortalPage() {
         return;
       }
 
-      if (!row.is_active) {
+      if (
+        targetRestaurantId &&
+        row.restaurant_id &&
+        String(row.restaurant_id).toLowerCase() !==
+          targetRestaurantId.toLowerCase()
+      ) {
+        notify(
+          'error',
+          rtl
+            ? 'هذا الحساب تابع لمطعم آخر.'
+            : 'This staff account belongs to a different restaurant.'
+        );
+        return;
+      }
+
+      if (row.is_active === false) {
         notify(
           'error',
           rtl
@@ -1372,9 +1486,17 @@ export default function RestaurantStaffPortalPage() {
       }
 
       const member: StaffSessionMember = {
-        ...(row as StaffSessionMember),
+        id: String(row.id),
+        restaurant_id: String(row.restaurant_id || targetRestaurantId),
+        full_name: String(row.full_name || cleanUser),
+        role: (row.role as StaffRole) || 'waiter',
+        phone: row.phone ?? null,
+        username: String(row.username || cleanUser),
+        is_active: row.is_active !== false,
+        restaurant_name: row.restaurant_name || resolvedStoreTitle || null,
         preferred_language: lang,
       };
+
       setStaffMember(member);
       if (member.restaurant_name) {
         setRestaurantName(member.restaurant_name);
@@ -1457,17 +1579,18 @@ export default function RestaurantStaffPortalPage() {
     actionType: PunchActionType,
     verifiedFace: boolean
   ) => {
-    if (!staffMember || !resolvedRestaurantId) return;
+    if (!staffMember) return;
+    const targetRestId = resolvedRestaurantId || staffMember.restaurant_id;
+    if (!targetRestId) return;
     if (punchLockRef.current) return;
 
     const supabase = getSupabaseClient();
     if (!supabase) return;
 
-    // Fetch fresh attendance row from DB to guard against concurrent/duplicate punches
     const { data: latestRow } = await supabase
       .from('staff_attendance')
       .select('*')
-      .eq('restaurant_id', resolvedRestaurantId)
+      .eq('restaurant_id', targetRestId)
       .eq('staff_id', staffMember.id)
       .eq('work_date', todayStr)
       .maybeSingle();
@@ -1491,7 +1614,10 @@ export default function RestaurantStaffPortalPage() {
       return;
     }
 
-    if (actionType === 'check_out' && (!currentAtt?.check_in || hasCompletedCheckOut)) {
+    if (
+      actionType === 'check_out' &&
+      (!currentAtt?.check_in || hasCompletedCheckOut)
+    ) {
       notify(
         'error',
         rtl
@@ -1521,7 +1647,7 @@ export default function RestaurantStaffPortalPage() {
         .select(
           'latitude, longitude, google_maps_url, checkin_checkout_range_meters'
         )
-        .eq('id', resolvedRestaurantId)
+        .eq('id', targetRestId)
         .maybeSingle();
 
       const freshRange =
@@ -1612,11 +1738,11 @@ export default function RestaurantStaffPortalPage() {
               notes: nextNotes,
             })
             .eq('id', currentAtt.id)
-            .eq('restaurant_id', resolvedRestaurantId);
+            .eq('restaurant_id', targetRestId);
           if (error) throw error;
         } else {
           const { error } = await supabase.from('staff_attendance').insert({
-            restaurant_id: resolvedRestaurantId,
+            restaurant_id: targetRestId,
             staff_id: staffMember.id,
             work_date: todayStr,
             status: 'present',
@@ -1643,11 +1769,11 @@ export default function RestaurantStaffPortalPage() {
               notes: nextNotes,
             })
             .eq('id', currentAtt.id)
-            .eq('restaurant_id', resolvedRestaurantId);
+            .eq('restaurant_id', targetRestId);
           if (error) throw error;
         } else {
           const { error } = await supabase.from('staff_attendance').insert({
-            restaurant_id: resolvedRestaurantId,
+            restaurant_id: targetRestId,
             staff_id: staffMember.id,
             work_date: todayStr,
             status: 'present',
@@ -1678,11 +1804,11 @@ export default function RestaurantStaffPortalPage() {
               notes: nextNotes,
             })
             .eq('id', currentAtt.id)
-            .eq('restaurant_id', resolvedRestaurantId);
+            .eq('restaurant_id', targetRestId);
           if (error) throw error;
         } else {
           const { error } = await supabase.from('staff_attendance').insert({
-            restaurant_id: resolvedRestaurantId,
+            restaurant_id: targetRestId,
             staff_id: staffMember.id,
             work_date: todayStr,
             status: 'present',
@@ -1907,7 +2033,10 @@ export default function RestaurantStaffPortalPage() {
   );
 
   const displayStoreName =
-    restaurantName || staffMember?.restaurant_name || resolvedRestaurantId;
+    restaurantName ||
+    staffMember?.restaurant_name ||
+    resolvedRestaurantId ||
+    routeParamId;
 
   return (
     <div
@@ -2128,7 +2257,7 @@ export default function RestaurantStaffPortalPage() {
                 <input
                   type="text"
                   readOnly
-                  value={resolvedRestaurantId}
+                  value={resolvedRestaurantId || routeParamId}
                   className={`${readOnlyCls} font-mono text-[11px]`}
                 />
               </div>
@@ -2364,7 +2493,10 @@ export default function RestaurantStaffPortalPage() {
                   className="py-3 px-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black transition cursor-pointer flex items-center justify-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed min-w-0"
                 >
                   {activePunchType === 'check_in' ? (
-                    <Loader2 className="w-4 h-4 animate-spin shrink-0" aria-hidden />
+                    <Loader2
+                      className="w-4 h-4 animate-spin shrink-0"
+                      aria-hidden
+                    />
                   ) : (
                     <ScanFace className="w-4 h-4 shrink-0" aria-hidden />
                   )}
@@ -2386,7 +2518,10 @@ export default function RestaurantStaffPortalPage() {
                   className="py-3 px-3.5 rounded-2xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-black transition cursor-pointer flex items-center justify-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed min-w-0"
                 >
                   {activePunchType === 'break_toggle' ? (
-                    <Loader2 className="w-4 h-4 animate-spin shrink-0" aria-hidden />
+                    <Loader2
+                      className="w-4 h-4 animate-spin shrink-0"
+                      aria-hidden
+                    />
                   ) : (
                     <Coffee className="w-4 h-4 shrink-0" aria-hidden />
                   )}
@@ -2417,7 +2552,10 @@ export default function RestaurantStaffPortalPage() {
                   className="py-3 px-3.5 rounded-2xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-black transition cursor-pointer flex items-center justify-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed min-w-0"
                 >
                   {activePunchType === 'check_out' ? (
-                    <Loader2 className="w-4 h-4 animate-spin shrink-0" aria-hidden />
+                    <Loader2
+                      className="w-4 h-4 animate-spin shrink-0"
+                      aria-hidden
+                    />
                   ) : (
                     <ScanFace className="w-4 h-4 shrink-0" aria-hidden />
                   )}

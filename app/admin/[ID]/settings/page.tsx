@@ -136,8 +136,6 @@ const UI_TEXT: Record<
     invalidId: string;
     enterName: string;
     invalidRange: string;
-    signInRequired: string;
-    notOwner: string;
     rlsError: string;
   }
 > = {
@@ -173,10 +171,8 @@ const UI_TEXT: Record<
     enterName: 'يرجى إدخال اسم المطعم.',
     invalidRange:
       'نطاق الدخول والخروج يجب أن يكون عدداً صحيحاً بين 1 و 10000 متر.',
-    signInRequired: 'يجب تسجيل الدخول أولاً لحفظ إعدادات المطعم.',
-    notOwner: 'ليس لديك صلاحية تعديل إعدادات هذا المطعم.',
     rlsError:
-      'لم يتم حفظ التعديلات (تحقق من صلاحيات RLS على جدول restaurants أو من تسجيل الدخول).',
+      'لم يتم حفظ التعديلات (تحقق من صلاحيات RLS على جدول restaurants).',
   },
   en: {
     back: 'Back',
@@ -210,8 +206,6 @@ const UI_TEXT: Record<
     enterName: 'Please enter restaurant name.',
     invalidRange:
       'Check in-out range must be an integer between 1 and 10000 meters.',
-    signInRequired: 'Please sign in first to save restaurant settings.',
-    notOwner: 'You are not the owner of this restaurant.',
     rlsError: 'No row updated (check RLS policies on public.restaurants).',
   },
   fr: {
@@ -247,9 +241,6 @@ const UI_TEXT: Record<
     invalidId: 'Identifiant du restaurant invalide.',
     enterName: 'Veuillez saisir le nom du restaurant.',
     invalidRange: 'Le rayon doit être compris entre 1 et 10000 mètres.',
-    signInRequired:
-      'Veuillez vous connecter pour enregistrer les paramètres.',
-    notOwner: 'Vous n’êtes pas le propriétaire de ce restaurant.',
     rlsError:
       'Aucune ligne mise à jour (vérifiez les politiques RLS sur restaurants).',
   },
@@ -284,8 +275,6 @@ const UI_TEXT: Record<
     invalidId: 'ID de restaurante no válido.',
     enterName: 'Introduce el nombre del restaurante.',
     invalidRange: 'El rango debe estar entre 1 y 10000 metros.',
-    signInRequired: 'Inicia sesión primero para guardar los ajustes.',
-    notOwner: 'No eres el propietario de este restaurante.',
     rlsError:
       'No se actualizó ninguna fila (revisa las políticas RLS en restaurants).',
   },
@@ -321,8 +310,6 @@ const UI_TEXT: Record<
     invalidId: 'ID de restaurante inválido.',
     enterName: 'Ingresa el nombre del restaurante.',
     invalidRange: 'El rango debe ser entre 1 y 10000 metros.',
-    signInRequired: 'Inicia sesión para guardar la configuración.',
-    notOwner: 'No eres el dueño de este restaurante.',
     rlsError:
       'No se guardaron cambios (revisa las políticas RLS en restaurants).',
   },
@@ -723,7 +710,6 @@ export default function RestaurantSettingsPage() {
 
   const [restaurantUuid, setRestaurantUuid] = useState<string>('');
   const [restaurantSlug, setRestaurantSlug] = useState<string | null>(null);
-  const [ownerId, setOwnerId] = useState<string | null>(null);
 
   const activeRestaurantId = restaurantUuid || routeParamId;
 
@@ -920,14 +906,13 @@ export default function RestaurantSettingsPage() {
 
       if (!data) {
         setRestaurantUuid('');
-        notify('error', UI_TEXT[lang].restaurantNotFound);
+        notify('error', t.restaurantNotFound);
         return;
       }
 
       const row = data as RestaurantRow;
       setRestaurantUuid(String(row.id));
       setRestaurantSlug(row.slug ?? null);
-      setOwnerId(row.owner_id ?? null);
 
       setName(typeof row.name === 'string' ? row.name : '');
       setLogoUrl(typeof row.logo_url === 'string' ? row.logo_url : null);
@@ -983,7 +968,7 @@ export default function RestaurantSettingsPage() {
     } finally {
       setLoading(false);
     }
-  }, [routeParamId, lang, notify]);
+  }, [routeParamId, t.restaurantNotFound, notify]);
 
   useEffect(() => {
     loadSettings();
@@ -1042,26 +1027,6 @@ export default function RestaurantSettingsPage() {
 
     setSaving(true);
     try {
-      let {
-        data: { session },
-      } = await supabase.auth.getSession();
-
-      if (!session) {
-        const refreshed = await supabase.auth.refreshSession();
-        session = refreshed.data.session;
-      }
-
-      const userId =
-        session?.user?.id ?? (await supabase.auth.getUser()).data.user?.id;
-
-      if (!userId) {
-        throw new Error(t.signInRequired);
-      }
-
-      if (ownerId && ownerId !== userId) {
-        throw new Error(t.notOwner);
-      }
-
       const updatePayload = {
         name: name.trim(),
         logo_url: logoUrl || null,
