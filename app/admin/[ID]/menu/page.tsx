@@ -289,6 +289,27 @@ function getSupabaseClient(): SupabaseClient | null {
   return client;
 }
 
+async function ensureActiveSession(
+  supabase: SupabaseClient
+): Promise<boolean> {
+  try {
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+    if (session?.user) return true;
+
+    const { data: refreshed } = await supabase.auth.refreshSession();
+    if (refreshed?.session?.user) return true;
+
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    return Boolean(user);
+  } catch {
+    return false;
+  }
+}
+
 const inputCls =
   'w-full min-w-0 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] rounded-xl px-3.5 py-2.5 text-sm text-[rgb(var(--fg))] placeholder:text-[rgb(var(--muted))]/65 focus:outline-none focus:border-indigo-500/60 focus:ring-2 focus:ring-indigo-500/20 transition';
 
@@ -309,7 +330,7 @@ export default function MenuBuilderPage() {
   }, [params?.id, pathname]);
 
   const customerMenuPath = useMemo(
-    () => `/client/${encodeURIComponent(resolvedRestaurantId)}/menu`,
+    () => `/restaurant-menu/${encodeURIComponent(resolvedRestaurantId)}`,
     [resolvedRestaurantId]
   );
 
@@ -392,6 +413,18 @@ export default function MenuBuilderPage() {
     return () => document.removeEventListener('mousedown', handleOutside);
   }, [menuDropdownOpen]);
 
+  useEffect(() => {
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      setMenuDropdownOpen(false);
+      setQrModalOpen(false);
+      setCatModalOpen(false);
+      setItemModalOpen(false);
+    };
+    document.addEventListener('keydown', handleEsc);
+    return () => document.removeEventListener('keydown', handleEsc);
+  }, []);
+
   const toggleTheme = () => {
     setTheme((prev) => {
       const next = prev === 'dark' ? 'light' : 'dark';
@@ -405,12 +438,12 @@ export default function MenuBuilderPage() {
     });
   };
 
-  const notify = (type: 'success' | 'error', text: string) => {
+  const notify = useCallback((type: 'success' | 'error', text: string) => {
     setFeedback({ type, text });
     window.setTimeout(() => {
       setFeedback((cur) => (cur?.text === text ? null : cur));
     }, 4500);
-  };
+  }, []);
 
   const getFullCustomerMenuUrl = useCallback(() => {
     if (typeof window !== 'undefined') {
@@ -437,6 +470,8 @@ export default function MenuBuilderPage() {
 
   const handleOpenQrModal = () => {
     setMenuDropdownOpen(false);
+    setCatModalOpen(false);
+    setItemModalOpen(false);
     setQrModalOpen(true);
   };
 
@@ -565,22 +600,19 @@ export default function MenuBuilderPage() {
     } finally {
       setLoading(false);
     }
-  }, [resolvedRestaurantId]);
+  }, [resolvedRestaurantId, notify]);
 
   useEffect(() => {
     loadMenuData();
   }, [loadMenuData]);
 
-  const getCategoryTitle = useCallback(
-    (cat: MenuCategory, lang: LangCode) => {
-      const ordered: LangCode[] = [lang, 'en', 'ar', 'es', 'fr', 'ru'];
-      for (const k of ordered) {
-        if (cat.title_i18n[k]?.trim()) return cat.title_i18n[k].trim();
-      }
-      return cat.category_key;
-    },
-    []
-  );
+  const getCategoryTitle = useCallback((cat: MenuCategory, lang: LangCode) => {
+    const ordered: LangCode[] = [lang, 'en', 'ar', 'es', 'fr', 'ru'];
+    for (const k of ordered) {
+      if (cat.title_i18n[k]?.trim()) return cat.title_i18n[k].trim();
+    }
+    return cat.category_key;
+  }, []);
 
   const getItemTranslation = useCallback(
     (item: MenuItem, lang: LangCode): ItemTranslation => {
@@ -627,6 +659,9 @@ export default function MenuBuilderPage() {
   }, [items, selectedCategoryId, searchQuery, accountLang, getItemTranslation]);
 
   const openNewCategoryModal = () => {
+    setMenuDropdownOpen(false);
+    setQrModalOpen(false);
+    setItemModalOpen(false);
     setEditingCat(null);
     setCatTitles(emptyTitles());
     setCatActive(true);
@@ -634,6 +669,9 @@ export default function MenuBuilderPage() {
   };
 
   const openEditCategoryModal = (cat: MenuCategory) => {
+    setMenuDropdownOpen(false);
+    setQrModalOpen(false);
+    setItemModalOpen(false);
     setEditingCat(cat);
     setCatTitles({ ...cat.title_i18n });
     setCatActive(cat.is_active);
@@ -676,14 +714,12 @@ export default function MenuBuilderPage() {
 
     setSaving(true);
     try {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-      if (!session) {
+      const hasSession = await ensureActiveSession(supabase);
+      if (!hasSession) {
         throw new Error(
           rtl
-            ? 'يجب تسجيل الدخول لحفظ التعديلات.'
-            : 'Active user session is required to save.'
+            ? 'يرجى تسجيل الدخول مرة أخرى لحفظ التعديلات.'
+            : 'Please sign in again to save changes.'
         );
       }
 
@@ -810,6 +846,9 @@ export default function MenuBuilderPage() {
   };
 
   const openNewItemModal = () => {
+    setMenuDropdownOpen(false);
+    setQrModalOpen(false);
+    setCatModalOpen(false);
     const defaultCat =
       selectedCategoryId !== 'all'
         ? categories.find((c) => c.id === selectedCategoryId)
@@ -827,6 +866,9 @@ export default function MenuBuilderPage() {
   };
 
   const openEditItemModal = (item: MenuItem) => {
+    setMenuDropdownOpen(false);
+    setQrModalOpen(false);
+    setCatModalOpen(false);
     setEditingItem(item);
     setInitialItemImageUrl(item.image_url ?? null);
     setModalLangTab(accountLang);
@@ -877,14 +919,12 @@ export default function MenuBuilderPage() {
 
     setSaving(true);
     try {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-      if (!session) {
+      const hasSession = await ensureActiveSession(supabase);
+      if (!hasSession) {
         throw new Error(
           rtl
-            ? 'يجب تسجيل الدخول لحفظ التعديلات.'
-            : 'Active user session is required to save.'
+            ? 'يرجى تسجيل الدخول مرة أخرى لحفظ التعديلات.'
+            : 'Please sign in again to save changes.'
         );
       }
 
