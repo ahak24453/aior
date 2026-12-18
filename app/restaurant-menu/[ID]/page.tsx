@@ -128,7 +128,7 @@ const DICTIONARY: Record<LangCode, Dictionary> = {
     allCategories: 'الكل',
     noItems: 'لا توجد أطباق متاحة في هذا التصنيف حالياً.',
     loadingMenu: 'جاري تحميل قائمة الطعام...',
-    unavailableBadge: 'غير متوفر حالياً',
+    unavailableBadge: 'غير متوفر',
     loadError: 'تعذر تحميل بيانات المطعم أو القائمة.',
     notFound: 'المطعم غير موجود أو غير نشط.',
     viewDetails: 'عرض التفاصيل',
@@ -480,8 +480,8 @@ function buildMapsHref(restaurant: RestaurantRow | null): string | null {
 function BrandMark({
   logoUrl,
   name,
-  sizeClass = 'w-8 h-8 rounded-xl',
-  textClass = 'text-xs',
+  sizeClass = 'w-11 h-11 rounded-2xl',
+  textClass = 'text-sm',
 }: {
   logoUrl: string | null | undefined;
   name: string;
@@ -502,7 +502,7 @@ function BrandMark({
         src={logoUrl}
         alt={name}
         onError={() => setImgBroken(true)}
-        className={`${sizeClass} object-cover border border-[rgb(var(--line)/0.12)] shrink-0`}
+        className={`${sizeClass} object-cover border border-[rgb(var(--line)/0.14)] shrink-0 shadow-sm`}
       />
     );
   }
@@ -510,75 +510,9 @@ function BrandMark({
   return (
     <div
       aria-hidden
-      className={`${sizeClass} bg-indigo-500/15 border border-indigo-500/25 flex items-center justify-center shrink-0 font-black text-indigo-400 ${textClass}`}
+      className={`${sizeClass} bg-indigo-500/15 border border-indigo-500/25 flex items-center justify-center shrink-0 font-black text-indigo-500 dark:text-indigo-400 ${textClass}`}
     >
       {initial}
-    </div>
-  );
-}
-
-function ItemThumbnail({
-  imageUrl,
-  fallbackLogoUrl,
-  itemName,
-  restaurantName,
-}: {
-  imageUrl: string | null | undefined;
-  fallbackLogoUrl: string | null | undefined;
-  itemName: string;
-  restaurantName: string;
-}) {
-  const [imgBroken, setImgBroken] = useState(false);
-
-  useEffect(() => {
-    setImgBroken(false);
-  }, [imageUrl]);
-
-  if (imageUrl && !imgBroken) {
-    return (
-      <img
-        src={imageUrl}
-        alt={itemName}
-        onError={() => setImgBroken(true)}
-        className="w-20 h-20 rounded-xl object-cover border border-[rgb(var(--line)/0.12)] shrink-0"
-      />
-    );
-  }
-
-  return (
-    <BrandMark
-      logoUrl={fallbackLogoUrl}
-      name={restaurantName || itemName}
-      sizeClass="w-20 h-20 rounded-xl"
-      textClass="text-lg"
-    />
-  );
-}
-
-function ItemBadges({
-  badge,
-  isAvailable,
-  unavailableText,
-}: {
-  badge: string;
-  isAvailable: boolean;
-  unavailableText: string;
-}) {
-  if (!badge && isAvailable) return null;
-
-  return (
-    <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-      {badge && (
-        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-amber-500/15 text-amber-400 text-[10px] font-black">
-          <Sparkles className="w-3 h-3" aria-hidden />
-          <span>{badge}</span>
-        </span>
-      )}
-      {!isAvailable && (
-        <span className="px-2 py-0.5 rounded-lg bg-rose-500/15 text-rose-400 text-[10px] font-black">
-          {unavailableText}
-        </span>
-      )}
     </div>
   );
 }
@@ -609,14 +543,14 @@ function RestaurantInfoModal({
         role="dialog"
         aria-modal="true"
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-[390px] bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] rounded-3xl p-4 relative shadow-2xl space-y-4 max-h-[88dvh] overflow-y-auto"
+        className="w-full max-w-[400px] bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] rounded-3xl p-4 relative shadow-2xl space-y-4 max-h-[88dvh] overflow-y-auto"
       >
         <div className="flex items-center justify-between gap-2 pe-1">
           <div className="flex items-center gap-2.5 min-w-0">
             <BrandMark
               logoUrl={restaurant.logo_url}
               name={restaurant.name}
-              sizeClass="w-10 h-10 rounded-xl"
+              sizeClass="w-11 h-11 rounded-2xl"
               textClass="text-sm"
             />
             <div className="min-w-0">
@@ -624,7 +558,7 @@ function RestaurantInfoModal({
               {openStatus !== null && (
                 <span
                   className={`text-[10px] font-black ${
-                    openStatus ? 'text-emerald-400' : 'text-rose-400'
+                    openStatus ? 'text-emerald-500' : 'text-rose-500'
                   }`}
                 >
                   {openStatus ? t.openNow : t.closedNow}
@@ -645,7 +579,7 @@ function RestaurantInfoModal({
 
         <div className="space-y-2">
           <div className="flex items-center gap-1.5 text-xs font-black text-[rgb(var(--muted))]">
-            <Clock className="w-3.5 h-3.5 text-indigo-400" aria-hidden />
+            <Clock className="w-3.5 h-3.5 text-indigo-500" aria-hidden />
             <span>{t.workingHoursTitle}</span>
           </div>
 
@@ -664,7 +598,7 @@ function RestaurantInfoModal({
                   <span className="font-bold">{t.days[dayKey] || dayKey}</span>
                   <span
                     className={`font-black tabular-nums ${
-                      isDayOpen ? 'text-[rgb(var(--fg))]' : 'text-rose-400'
+                      isDayOpen ? 'text-[rgb(var(--fg))]' : 'text-rose-500'
                     }`}
                   >
                     {isDayOpen
@@ -679,7 +613,7 @@ function RestaurantInfoModal({
 
         <div className="space-y-2">
           <div className="flex items-center gap-1.5 text-xs font-black text-[rgb(var(--muted))]">
-            <MapPin className="w-3.5 h-3.5 text-indigo-400" aria-hidden />
+            <MapPin className="w-3.5 h-3.5 text-indigo-500" aria-hidden />
             <span>{t.locationTitle}</span>
           </div>
 
@@ -742,7 +676,7 @@ function MenuItemModal({
         role="dialog"
         aria-modal="true"
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-[390px] bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] rounded-3xl overflow-hidden shadow-2xl max-h-[90dvh] flex flex-col"
+        className="w-full max-w-[400px] bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] rounded-3xl overflow-hidden shadow-2xl max-h-[90dvh] flex flex-col"
       >
         <div className="relative w-full aspect-[4/3] bg-[rgb(var(--panel-2))] shrink-0 flex items-center justify-center overflow-hidden">
           {item.image_url && !imgBroken ? (
@@ -756,7 +690,7 @@ function MenuItemModal({
             <BrandMark
               logoUrl={restaurant?.logo_url}
               name={restaurant?.name || resolved.name}
-              sizeClass="w-20 h-20 rounded-2xl"
+              sizeClass="w-24 h-24 rounded-2xl"
               textClass="text-2xl"
             />
           )}
@@ -776,16 +710,24 @@ function MenuItemModal({
             <h2 className="text-base font-black leading-snug break-words">
               {resolved.name}
             </h2>
-            <span className="px-2.5 py-1 rounded-xl bg-indigo-500/15 text-indigo-400 text-xs font-black tabular-nums shrink-0">
+            <span className="px-2.5 py-1 rounded-xl bg-indigo-500/15 text-indigo-500 dark:text-indigo-400 text-xs font-black tabular-nums shrink-0">
               {resolved.priceText}
             </span>
           </div>
 
-          <ItemBadges
-            badge={resolved.badge}
-            isAvailable={item.is_available}
-            unavailableText={t.unavailableBadge}
-          />
+          <div className="flex flex-wrap items-center gap-1.5">
+            {resolved.badge && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-amber-500/15 text-amber-500 text-[10px] font-black">
+                <Sparkles className="w-3 h-3" aria-hidden />
+                <span>{resolved.badge}</span>
+              </span>
+            )}
+            {!item.is_available && (
+              <span className="px-2 py-0.5 rounded-lg bg-rose-500/15 text-rose-500 text-[10px] font-black">
+                {t.unavailableBadge}
+              </span>
+            )}
+          </div>
 
           {resolved.description && (
             <p className="text-xs text-[rgb(var(--muted))] leading-relaxed whitespace-pre-line">
@@ -798,10 +740,85 @@ function MenuItemModal({
           <button
             type="button"
             onClick={onClose}
-            className="w-full py-2.5 px-4 rounded-xl bg-[rgb(var(--panel-2))] hover:bg-[rgb(var(--line)/0.12)] border border-[rgb(var(--line)/0.12)] text-xs font-black transition cursor-pointer"
+            className="w-full py-2.5 px-4 rounded-xl bg-[rgb(var(--panel-2))] hover:bg-[rgb(var(--line)/0.1)] border border-[rgb(var(--line)/0.12)] text-xs font-black transition cursor-pointer"
           >
             {t.close}
           </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function CompactProductTile({
+  item,
+  resolved,
+  restaurant,
+  onSelect,
+  unavailableText,
+  viewDetailsText,
+}: {
+  item: MenuItemRow;
+  resolved: ResolvedItemContent;
+  restaurant: RestaurantRow;
+  onSelect: () => void;
+  unavailableText: string;
+  viewDetailsText: string;
+}) {
+  const [imgBroken, setImgBroken] = useState(false);
+
+  useEffect(() => {
+    setImgBroken(false);
+  }, [item.image_url]);
+
+  return (
+    <div
+      className={`group flex flex-col gap-2 min-w-0 ${
+        item.is_available ? '' : 'opacity-60'
+      }`}
+    >
+      <button
+        type="button"
+        onClick={onSelect}
+        aria-label={`${viewDetailsText}: ${resolved.name}`}
+        className="relative w-full aspect-square rounded-2xl overflow-hidden bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] hover:border-indigo-500/50 transition cursor-pointer flex items-center justify-center"
+      >
+        {item.image_url && !imgBroken ? (
+          <img
+            src={item.image_url}
+            alt={resolved.name}
+            onError={() => setImgBroken(true)}
+            className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
+          />
+        ) : (
+          <BrandMark
+            logoUrl={restaurant.logo_url}
+            name={restaurant.name || resolved.name}
+            sizeClass="w-12 h-12 rounded-xl"
+            textClass="text-sm"
+          />
+        )}
+
+        <span
+          aria-hidden
+          className="absolute bottom-1.5 end-1.5 w-6 h-6 rounded-lg bg-black/60 text-white flex items-center justify-center backdrop-blur-sm opacity-90 group-hover:bg-indigo-600 transition"
+        >
+          <Eye className="w-3.5 h-3.5" />
+        </span>
+
+        {!item.is_available && (
+          <span className="absolute top-1.5 start-1.5 px-1.5 py-0.5 rounded-md bg-rose-600/90 text-white text-[9px] font-black leading-none">
+            {unavailableText}
+          </span>
+        )}
+      </button>
+
+      <div className="space-y-0.5 px-0.5 min-w-0">
+        <h3 className="text-[11px] font-black leading-snug line-clamp-1">
+          {resolved.name}
+        </h3>
+        <div className="text-[10px] font-extrabold text-indigo-500 dark:text-indigo-400 tabular-nums truncate">
+          {resolved.priceText}
         </div>
       </div>
     </div>
@@ -838,10 +855,7 @@ export default function RestaurantMenuPage() {
   const [restaurant, setRestaurant] = useState<RestaurantRow | null>(null);
   const [categories, setCategories] = useState<MenuCategoryRow[]>([]);
   const [items, setItems] = useState<MenuItemRow[]>([]);
-  const [selectedCategory, setSelectedCategory] = useState<{
-    id: string | null;
-    key: string;
-  }>({ id: null, key: 'all' });
+  const [selectedCategoryKey, setSelectedCategoryKey] = useState<string>('all');
 
   const [infoModalOpen, setInfoModalOpen] = useState<boolean>(false);
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
@@ -853,15 +867,20 @@ export default function RestaurantMenuPage() {
   const rtl = lang === 'ar';
 
   useEffect(() => {
+    let resolvedTheme: 'light' | 'dark' = 'dark';
     try {
       const savedLang = localStorage.getItem(STORAGE_LANG_KEY);
       if (isValidLang(savedLang)) setLang(savedLang);
 
       const savedTheme = localStorage.getItem('theme');
-      if (savedTheme === 'light' || savedTheme === 'dark') setTheme(savedTheme);
+      if (savedTheme === 'light' || savedTheme === 'dark') {
+        resolvedTheme = savedTheme;
+      }
     } catch {
       // ignore
     }
+    setTheme(resolvedTheme);
+    document.documentElement.classList.toggle('dark', resolvedTheme === 'dark');
 
     const supabase = getSupabaseClient();
     if (!supabase) return;
@@ -920,6 +939,7 @@ export default function RestaurantMenuPage() {
       } catch {
         // ignore
       }
+      document.documentElement.classList.toggle('dark', next === 'dark');
       return next;
     });
   };
@@ -1059,15 +1079,51 @@ export default function RestaurantMenuPage() {
   const mapsHref = useMemo(() => buildMapsHref(restaurant), [restaurant]);
   const currencyCode = restaurant?.currency_code || 'USD';
 
-  const visibleItems = useMemo(() => {
-    if (selectedCategory.key === 'all') return items;
-    return items.filter((item) =>
-      selectedCategory.id
-        ? item.category_id === selectedCategory.id ||
-          item.category_key === selectedCategory.key
-        : item.category_key === selectedCategory.key
-    );
-  }, [items, selectedCategory]);
+  const groupedSections = useMemo(() => {
+    const usedItemIds = new Set<string>();
+
+    const sections = categories.map((cat) => {
+      const catItems = items.filter((item) => {
+        const matches =
+          item.category_id === cat.id ||
+          (!item.category_id && item.category_key === cat.category_key);
+        if (matches) usedItemIds.add(item.id);
+        return matches;
+      });
+      return {
+        id: cat.id,
+        key: cat.category_key,
+        title: pickLocalizedTitle(cat.title_i18n, lang, cat.category_key),
+        items: catItems,
+      };
+    });
+
+    const orphanItems = items.filter((item) => !usedItemIds.has(item.id));
+    if (orphanItems.length > 0) {
+      sections.push({
+        id: 'other',
+        key: 'other',
+        title: t.allCategories,
+        items: orphanItems,
+      });
+    }
+
+    if (selectedCategoryKey === 'all') {
+      return sections.filter((s) => s.items.length > 0);
+    }
+
+    return sections.filter((s) => s.key === selectedCategoryKey);
+  }, [categories, items, lang, selectedCategoryKey, t.allCategories]);
+
+  const handleSelectCategory = (key: string) => {
+    setSelectedCategoryKey(key);
+    if (key !== 'all') {
+      requestAnimationFrame(() => {
+        const el = document.getElementById(`category-${key}`);
+        el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+    }
+  };
 
   const activeItem = useMemo(
     () => items.find((i) => i.id === selectedItemId) ?? null,
@@ -1086,47 +1142,36 @@ export default function RestaurantMenuPage() {
       lang={lang}
       className={`${
         theme === 'dark' ? 'dark' : ''
-      } min-h-dvh w-full bg-[rgb(var(--bg))] text-[rgb(var(--fg))] flex justify-center`}
+      } min-h-dvh w-full bg-[rgb(var(--bg))] text-[rgb(var(--fg))] flex justify-center transition-colors duration-200`}
     >
       <style>{`
-        :root { --bg:241 244 249; --panel:255 255 255; --panel-2:245 247 251; --fg:12 15 24; --muted:95 103 118; --line:0 0 0; }
+        :root { --bg:241 244 249; --panel:255 255 255; --panel-2:244 246 250; --fg:12 15 24; --muted:95 103 118; --line:0 0 0; }
         .dark { --bg:6 8 13; --panel:13 16 25; --panel-2:19 23 36; --fg:244 246 250; --muted:152 161 178; --line:255 255 255; }
       `}</style>
 
-      <div className="w-full max-w-[430px] min-h-dvh bg-[rgb(var(--bg))] border-x border-[rgb(var(--line)/0.08)] flex flex-col shadow-2xl">
-        <header className="sticky top-0 z-30 bg-[rgb(var(--panel)/0.96)] backdrop-blur-xl border-b border-[rgb(var(--line)/0.08)] px-3 py-2 grid grid-cols-[auto_1fr_auto] items-center gap-2 min-w-0">
-          <div className="flex items-center shrink-0">
-            <button
-              type="button"
-              onClick={() => setInfoModalOpen(true)}
-              aria-label="Restaurant information"
-              className="w-8 h-8 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] flex items-center justify-center text-indigo-400 hover:border-indigo-500/40 transition cursor-pointer shrink-0"
-            >
-              <Info className="w-4 h-4" aria-hidden />
-            </button>
-          </div>
-
-          <div className="flex items-center justify-center gap-2 min-w-0 px-1">
+      <div className="w-full max-w-[460px] min-h-dvh bg-[rgb(var(--bg))] border-x border-[rgb(var(--line)/0.08)] flex flex-col shadow-2xl">
+        <header className="sticky top-0 z-30 bg-[rgb(var(--panel)/0.96)] backdrop-blur-xl border-b border-[rgb(var(--line)/0.08)] px-3.5 py-2.5 flex items-center justify-between gap-2 min-w-0">
+          <div className="flex items-center gap-2.5 min-w-0">
             <BrandMark
               logoUrl={restaurant?.logo_url}
               name={restaurant?.name || ''}
-              sizeClass="w-7 h-7 rounded-xl"
-              textClass="text-xs"
+              sizeClass="w-11 h-11 rounded-2xl"
+              textClass="text-sm"
             />
 
-            <div className="min-w-0 text-center">
-              <h1 className="text-xs font-black truncate leading-tight">
+            <div className="min-w-0">
+              <h1 className="text-sm font-black truncate leading-tight">
                 {restaurant?.name || ''}
               </h1>
               {openStatus !== null && (
                 <span
-                  className={`inline-flex items-center justify-center gap-1 text-[10px] font-black leading-tight ${
-                    openStatus ? 'text-emerald-400' : 'text-rose-400'
+                  className={`inline-flex items-center gap-1 text-[10px] font-black leading-tight ${
+                    openStatus ? 'text-emerald-500' : 'text-rose-500'
                   }`}
                 >
                   <span
                     className={`w-1.5 h-1.5 rounded-full ${
-                      openStatus ? 'bg-emerald-400' : 'bg-rose-400'
+                      openStatus ? 'bg-emerald-500' : 'bg-rose-500'
                     }`}
                   />
                   <span>{openStatus ? t.openNow : t.closedNow}</span>
@@ -1136,11 +1181,20 @@ export default function RestaurantMenuPage() {
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setInfoModalOpen(true)}
+              aria-label="Restaurant information"
+              className="w-8 h-8 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] flex items-center justify-center text-indigo-500 dark:text-indigo-400 hover:border-indigo-500/40 transition cursor-pointer shrink-0"
+            >
+              <Info className="w-4 h-4" aria-hidden />
+            </button>
+
             <select
               aria-label="Language"
               value={lang}
               onChange={(e) => handleLanguageChange(e.target.value as LangCode)}
-              className="px-2 py-1.5 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] text-[11px] font-black cursor-pointer max-w-[88px]"
+              className="px-2 py-1.5 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] text-[11px] font-black cursor-pointer max-w-[84px]"
             >
               {LANG_OPTIONS.map((opt) => (
                 <option key={opt.code} value={opt.code}>
@@ -1156,25 +1210,25 @@ export default function RestaurantMenuPage() {
               className="w-8 h-8 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] flex items-center justify-center text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] transition cursor-pointer shrink-0"
             >
               {theme === 'dark' ? (
-                <Sun className="w-4 h-4" aria-hidden />
+                <Sun className="w-4 h-4 text-amber-400" aria-hidden />
               ) : (
-                <Moon className="w-4 h-4" aria-hidden />
+                <Moon className="w-4 h-4 text-indigo-600" aria-hidden />
               )}
             </button>
           </div>
         </header>
 
-        <main className="flex-1 px-3.5 py-3.5 pb-8 space-y-4">
+        <main className="flex-1 px-3.5 py-3.5 pb-10 space-y-5">
           {loading ? (
             <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-10 flex items-center justify-center gap-2 text-xs font-bold text-[rgb(var(--muted))]">
               <Loader2
-                className="w-4 h-4 animate-spin text-indigo-400"
+                className="w-4 h-4 animate-spin text-indigo-500"
                 aria-hidden
               />
               <span>{t.loadingMenu}</span>
             </div>
           ) : errorMsg ? (
-            <div className="bg-rose-500/10 border border-rose-500/25 text-rose-400 rounded-2xl p-4 flex items-center gap-2 text-xs font-bold">
+            <div className="bg-rose-500/10 border border-rose-500/25 text-rose-500 rounded-2xl p-4 flex items-center gap-2 text-xs font-bold">
               <AlertCircle className="w-4 h-4 shrink-0" aria-hidden />
               <span>{errorMsg}</span>
             </div>
@@ -1184,12 +1238,12 @@ export default function RestaurantMenuPage() {
             </div>
           ) : (
             <>
-              <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+              <div className="sticky top-[64px] z-20 -mx-3.5 px-3.5 py-2 bg-[rgb(var(--bg)/0.92)] backdrop-blur-md border-b border-[rgb(var(--line)/0.06)] flex items-center gap-2 overflow-x-auto no-scrollbar">
                 <button
                   type="button"
-                  onClick={() => setSelectedCategory({ id: null, key: 'all' })}
-                  className={`px-3.5 py-2 rounded-xl text-xs font-black whitespace-nowrap transition cursor-pointer shrink-0 border ${
-                    selectedCategory.key === 'all'
+                  onClick={() => handleSelectCategory('all')}
+                  className={`px-3.5 py-1.5 rounded-xl text-xs font-black whitespace-nowrap transition cursor-pointer shrink-0 border ${
+                    selectedCategoryKey === 'all'
                       ? 'bg-indigo-600 text-white border-indigo-500 shadow-md shadow-indigo-600/25'
                       : 'bg-[rgb(var(--panel))] text-[rgb(var(--muted))] border-[rgb(var(--line)/0.1)] hover:text-[rgb(var(--fg))]'
                   }`}
@@ -1203,21 +1257,13 @@ export default function RestaurantMenuPage() {
                     lang,
                     cat.category_key
                   );
-                  const active =
-                    selectedCategory.id === cat.id ||
-                    (!selectedCategory.id &&
-                      selectedCategory.key === cat.category_key);
+                  const active = selectedCategoryKey === cat.category_key;
                   return (
                     <button
                       key={cat.id}
                       type="button"
-                      onClick={() =>
-                        setSelectedCategory({
-                          id: cat.id,
-                          key: cat.category_key,
-                        })
-                      }
-                      className={`px-3.5 py-2 rounded-xl text-xs font-black whitespace-nowrap transition cursor-pointer shrink-0 border ${
+                      onClick={() => handleSelectCategory(cat.category_key)}
+                      className={`px-3.5 py-1.5 rounded-xl text-xs font-black whitespace-nowrap transition cursor-pointer shrink-0 border ${
                         active
                           ? 'bg-indigo-600 text-white border-indigo-500 shadow-md shadow-indigo-600/25'
                           : 'bg-[rgb(var(--panel))] text-[rgb(var(--muted))] border-[rgb(var(--line)/0.1)] hover:text-[rgb(var(--fg))]'
@@ -1229,69 +1275,46 @@ export default function RestaurantMenuPage() {
                 })}
               </div>
 
-              {visibleItems.length === 0 ? (
-                <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-8 text-center text-xs text-[rgb(var(--muted))]">
+              {groupedSections.length === 0 ? (
+                <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-8 text-center text-xs text-[rgb(var(--muted))]">
                   {t.noItems}
                 </div>
               ) : (
-                <div className="space-y-3">
-                  {visibleItems.map((item) => {
-                    const resolved = resolveItemContent(
-                      item,
-                      lang,
-                      currencyCode
-                    );
+                <div className="space-y-6">
+                  {groupedSections.map((section) => (
+                    <section
+                      key={section.id}
+                      id={`category-${section.key}`}
+                      className="scroll-mt-28 bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 shadow-sm space-y-4"
+                    >
+                      <div className="pb-3 border-b border-[rgb(var(--line)/0.08)]">
+                        <h2 className="text-sm font-black tracking-tight">
+                          {section.title}
+                        </h2>
+                      </div>
 
-                    return (
-                      <article
-                        key={item.id}
-                        className={`bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-3 flex items-start gap-3 shadow-sm ${
-                          item.is_available ? '' : 'opacity-65'
-                        }`}
-                      >
-                        <ItemThumbnail
-                          imageUrl={item.image_url}
-                          fallbackLogoUrl={restaurant.logo_url}
-                          itemName={resolved.name}
-                          restaurantName={restaurant.name}
-                        />
-
-                        <div className="flex-1 min-w-0 space-y-1.5">
-                          <div className="flex items-start justify-between gap-2">
-                            <h2 className="text-sm font-black leading-snug break-words">
-                              {resolved.name}
-                            </h2>
-                            <span className="px-2 py-0.5 rounded-lg bg-indigo-500/15 text-indigo-400 text-xs font-black tabular-nums shrink-0">
-                              {resolved.priceText}
-                            </span>
-                          </div>
-
-                          {resolved.description && (
-                            <p className="text-[11px] text-[rgb(var(--muted))] leading-relaxed line-clamp-2">
-                              {resolved.description}
-                            </p>
-                          )}
-
-                          <div className="flex items-center justify-between gap-2 pt-0.5">
-                            <ItemBadges
-                              badge={resolved.badge}
-                              isAvailable={item.is_available}
+                      <div className="grid grid-cols-3 gap-3">
+                        {section.items.map((item) => {
+                          const resolved = resolveItemContent(
+                            item,
+                            lang,
+                            currencyCode
+                          );
+                          return (
+                            <CompactProductTile
+                              key={item.id}
+                              item={item}
+                              resolved={resolved}
+                              restaurant={restaurant}
+                              onSelect={() => setSelectedItemId(item.id)}
                               unavailableText={t.unavailableBadge}
+                              viewDetailsText={t.viewDetails}
                             />
-
-                            <button
-                              type="button"
-                              onClick={() => setSelectedItemId(item.id)}
-                              aria-label={`${t.viewDetails}: ${resolved.name}`}
-                              className="ms-auto w-8 h-8 rounded-xl bg-[rgb(var(--panel-2))] hover:bg-indigo-500/15 border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/35 text-[rgb(var(--muted))] hover:text-indigo-400 flex items-center justify-center transition cursor-pointer shrink-0"
-                            >
-                              <Eye className="w-4 h-4" aria-hidden />
-                            </button>
-                          </div>
-                        </div>
-                      </article>
-                    );
-                  })}
+                          );
+                        })}
+                      </div>
+                    </section>
+                  ))}
                 </div>
               )}
             </>

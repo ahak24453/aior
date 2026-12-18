@@ -10,6 +10,7 @@ import {
 } from 'react';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { useParams, usePathname, useRouter } from 'next/navigation';
+import QRCode from 'qrcode';
 import {
   ArrowLeft,
   Plus,
@@ -31,6 +32,8 @@ import {
   Copy,
   QrCode,
   ExternalLink,
+  Clock,
+  ShoppingBag,
 } from 'lucide-react';
 import MenuImageUploader from '@/components/MenuImageUploader';
 
@@ -62,6 +65,7 @@ interface MenuItem {
   price: number;
   price_label: string | null;
   image_url: string | null;
+  preparation_time_minutes: number;
   translations: TranslationsMap;
   is_available: boolean;
   sort_order: number;
@@ -69,6 +73,7 @@ interface MenuItem {
 
 const STORAGE_BUCKET = 'restaurant-media';
 const STORAGE_FOLDER = 'menu-images';
+const DEFAULT_PREP_MINUTES = 15;
 
 const LANGS: { code: LangCode; label: string; short: string }[] = [
   { code: 'ar', label: 'العربية', short: 'AR' },
@@ -108,6 +113,12 @@ function slugifyKey(raw: string): string {
       .replace(/[^a-z0-9]+/g, '_')
       .replace(/^_+|_+$/g, '') || 'category'
   );
+}
+
+function normalizePrepMinutes(raw: unknown): number {
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return DEFAULT_PREP_MINUTES;
+  return Math.min(1440, Math.max(0, Math.round(n)));
 }
 
 function normalizeTitles(raw: unknown): TitleI18nMap {
@@ -153,76 +164,48 @@ function extractStoragePath(
   }
 }
 
-function buildQrMatrix(text: string, size = 25): boolean[][] {
-  const matrix: boolean[][] = Array.from({ length: size }, () =>
-    Array.from({ length: size }, () => false)
-  );
+function RealQrCodeBox({ value }: { value: string }) {
+  const [dataUrl, setDataUrl] = useState<string>('');
+  const [failed, setFailed] = useState(false);
 
-  const drawFinder = (row: number, col: number) => {
-    for (let r = -1; r <= 7; r++) {
-      for (let c = -1; c <= 7; c++) {
-        const rr = row + r;
-        const cc = col + c;
-        if (rr < 0 || rr >= size || cc < 0 || cc >= size) continue;
-        const isBorder = r === -1 || r === 7 || c === -1 || c === 7;
-        const isOuter = r === 0 || r === 6 || c === 0 || c === 6;
-        const isInner = r >= 2 && r <= 4 && c >= 2 && c <= 4;
-        matrix[rr][cc] = !isBorder && (isOuter || isInner);
-      }
-    }
-  };
+  useEffect(() => {
+    let active = true;
+    setFailed(false);
 
-  drawFinder(0, 0);
-  drawFinder(0, size - 7);
-  drawFinder(size - 7, 0);
+    QRCode.toDataURL(value, {
+      width: 260,
+      margin: 2,
+      errorCorrectionLevel: 'M',
+      color: {
+        dark: '#020617',
+        light: '#ffffff',
+      },
+    })
+      .then((url) => {
+        if (active) setDataUrl(url);
+      })
+      .catch(() => {
+        if (active) setFailed(true);
+      });
 
-  let hash = 2166136261;
-  for (let i = 0; i < text.length; i++) {
-    hash ^= text.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
-  }
+    return () => {
+      active = false;
+    };
+  }, [value]);
 
-  for (let r = 0; r < size; r++) {
-    for (let c = 0; c < size; c++) {
-      const inTopLeft = r < 8 && c < 8;
-      const inTopRight = r < 8 && c >= size - 8;
-      const inBottomLeft = r >= size - 8 && c < 8;
-      if (inTopLeft || inTopRight || inBottomLeft) continue;
-
-      const charCode =
-        text.charCodeAt((r * size + c) % Math.max(1, text.length));
-      const mix =
-        ((hash >>> ((r + c) % 24)) ^
-          Math.imul(r + 3, 37) ^
-          Math.imul(c + 7, 73) ^
-          charCode) >>>
-        0;
-      matrix[r][c] = mix % 2 === 0;
-    }
-  }
-
-  return matrix;
-}
-
-function QrCodeBox({ value }: { value: string }) {
-  const matrix = useMemo(() => buildQrMatrix(value, 25), [value]);
   return (
     <div className="inline-flex flex-col items-center justify-center p-3.5 sm:p-4 rounded-2xl bg-white text-slate-950 border border-slate-200 shadow-inner">
-      <div
-        className="grid gap-[2px] w-40 h-40 sm:w-48 sm:h-48"
-        style={{
-          gridTemplateColumns: `repeat(${matrix.length}, minmax(0, 1fr))`,
-        }}
-      >
-        {matrix.map((row, rIdx) =>
-          row.map((cell, cIdx) => (
-            <span
-              key={`${rIdx}-${cIdx}`}
-              className={cell ? 'bg-slate-950' : 'bg-white'}
-            />
-          ))
-        )}
-      </div>
+      {dataUrl && !failed ? (
+        <img
+          src={dataUrl}
+          alt="QR Menu Code"
+          className="w-44 h-44 sm:w-52 sm:h-52 object-contain"
+        />
+      ) : (
+        <div className="w-44 h-44 sm:w-52 sm:h-52 flex items-center justify-center text-xs font-bold text-slate-500">
+          {failed ? 'QR Error' : 'Generating QR...'}
+        </div>
+      )}
     </div>
   );
 }
@@ -313,6 +296,11 @@ export default function MenuBuilderPage() {
     [resolvedRestaurantId]
   );
 
+  const ordersPlatformsPath = useMemo(
+    () => `/whatsapp-orders/${encodeURIComponent(resolvedRestaurantId)}`,
+    [resolvedRestaurantId]
+  );
+
   const [mounted, setMounted] = useState(false);
   const [accountLang, setAccountLang] = useState<LangCode>('en');
   const [modalLangTab, setModalLangTab] = useState<LangCode>('en');
@@ -320,6 +308,7 @@ export default function MenuBuilderPage() {
 
   const [menuDropdownOpen, setMenuDropdownOpen] = useState(false);
   const [qrModalOpen, setQrModalOpen] = useState(false);
+  const [ordersModalOpen, setOrdersModalOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement | null>(null);
 
   const [restaurantName, setRestaurantName] = useState<string>('');
@@ -353,6 +342,9 @@ export default function MenuBuilderPage() {
   const [itemCategoryId, setItemCategoryId] = useState<string>('');
   const [itemPrice, setItemPrice] = useState<string>('0');
   const [itemPriceLabel, setItemPriceLabel] = useState<string>('');
+  const [itemPrepMinutes, setItemPrepMinutes] = useState<string>(
+    String(DEFAULT_PREP_MINUTES)
+  );
   const [itemImageUrl, setItemImageUrl] = useState<string | null>(null);
   const [itemAvailable, setItemAvailable] = useState<boolean>(true);
   const [itemTranslations, setItemTranslations] =
@@ -398,6 +390,7 @@ export default function MenuBuilderPage() {
       if (e.key !== 'Escape') return;
       setMenuDropdownOpen(false);
       setQrModalOpen(false);
+      setOrdersModalOpen(false);
       setCatModalOpen(false);
       setItemModalOpen(false);
     };
@@ -432,24 +425,45 @@ export default function MenuBuilderPage() {
     return customerMenuPath;
   }, [customerMenuPath]);
 
-  const handleCopyCustomerMenu = async () => {
+  const getFullOrdersPlatformsUrl = useCallback(() => {
+    if (typeof window !== 'undefined') {
+      return `${window.location.origin}${ordersPlatformsPath}`;
+    }
+    return ordersPlatformsPath;
+  }, [ordersPlatformsPath]);
+
+  const handleCopyOrdersPlatformsLink = async () => {
     setMenuDropdownOpen(false);
-    const fullUrl = getFullCustomerMenuUrl();
+    const fullUrl = getFullOrdersPlatformsUrl();
     try {
       await navigator.clipboard.writeText(fullUrl);
       notify(
         'success',
         rtl
-          ? 'تم نسخ رابط منيو الزبون.'
-          : 'Customer menu link copied to clipboard.'
+          ? 'تم نسخ رابط الطلبات والمنصات.'
+          : 'Orders & Delivery Platforms link copied.'
       );
     } catch {
       notify('error', rtl ? 'تعذر نسخ الرابط.' : 'Failed to copy link.');
     }
   };
 
+  const handleOpenPlatform = () => {
+    setOrdersModalOpen(false);
+    router.push(ordersPlatformsPath);
+  };
+
+  const handleOpenOrdersModal = () => {
+    setMenuDropdownOpen(false);
+    setQrModalOpen(false);
+    setCatModalOpen(false);
+    setItemModalOpen(false);
+    setOrdersModalOpen(true);
+  };
+
   const handleOpenQrModal = () => {
     setMenuDropdownOpen(false);
+    setOrdersModalOpen(false);
     setCatModalOpen(false);
     setItemModalOpen(false);
     setQrModalOpen(true);
@@ -609,6 +623,9 @@ export default function MenuBuilderPage() {
         price: Number(m.price ?? 0),
         price_label: m.price_label ?? null,
         image_url: m.image_url ?? null,
+        preparation_time_minutes: normalizePrepMinutes(
+          m.preparation_time_minutes
+        ),
         translations: normalizeTranslations(m.translations),
         is_available: Boolean(m.is_available),
         sort_order: Number(m.sort_order ?? 0),
@@ -686,6 +703,7 @@ export default function MenuBuilderPage() {
     setFeedback(null);
     setMenuDropdownOpen(false);
     setQrModalOpen(false);
+    setOrdersModalOpen(false);
     setItemModalOpen(false);
     setEditingCat(null);
     setCatTitles(emptyTitles());
@@ -697,6 +715,7 @@ export default function MenuBuilderPage() {
     setFeedback(null);
     setMenuDropdownOpen(false);
     setQrModalOpen(false);
+    setOrdersModalOpen(false);
     setItemModalOpen(false);
     setEditingCat(cat);
     setCatTitles({ ...cat.title_i18n });
@@ -873,6 +892,7 @@ export default function MenuBuilderPage() {
     setFeedback(null);
     setMenuDropdownOpen(false);
     setQrModalOpen(false);
+    setOrdersModalOpen(false);
     setCatModalOpen(false);
     const defaultCat =
       selectedCategoryId !== 'all'
@@ -884,6 +904,7 @@ export default function MenuBuilderPage() {
     setItemCategoryId(defaultCat?.id ?? '');
     setItemPrice('0');
     setItemPriceLabel('');
+    setItemPrepMinutes(String(DEFAULT_PREP_MINUTES));
     setItemImageUrl(null);
     setItemAvailable(true);
     setItemTranslations(emptyTranslations());
@@ -894,6 +915,7 @@ export default function MenuBuilderPage() {
     setFeedback(null);
     setMenuDropdownOpen(false);
     setQrModalOpen(false);
+    setOrdersModalOpen(false);
     setCatModalOpen(false);
     setEditingItem(item);
     setInitialItemImageUrl(item.image_url ?? null);
@@ -901,6 +923,9 @@ export default function MenuBuilderPage() {
     setItemCategoryId(item.category_id ?? '');
     setItemPrice(String(item.price ?? 0));
     setItemPriceLabel(item.price_label ?? '');
+    setItemPrepMinutes(
+      String(normalizePrepMinutes(item.preparation_time_minutes))
+    );
     setItemImageUrl(item.image_url ?? null);
     setItemAvailable(item.is_available);
     setItemTranslations(normalizeTranslations(item.translations));
@@ -949,6 +974,8 @@ export default function MenuBuilderPage() {
       ? Math.max(0, Number(parsedNum.toFixed(2)))
       : 0;
 
+    const prepMinutes = normalizePrepMinutes(itemPrepMinutes);
+
     setSaving(true);
     try {
       const nextImageUrl = itemImageUrl?.trim() || null;
@@ -960,6 +987,7 @@ export default function MenuBuilderPage() {
           price: numericPrice,
           price_label: itemPriceLabel.trim() || null,
           image_url: nextImageUrl,
+          preparation_time_minutes: prepMinutes,
           translations: normalizedTr,
           is_available: itemAvailable,
           updated_at: new Date().toISOString(),
@@ -995,6 +1023,8 @@ export default function MenuBuilderPage() {
                   price: updatePayload.price,
                   price_label: updatePayload.price_label,
                   image_url: updatePayload.image_url,
+                  preparation_time_minutes:
+                    updatePayload.preparation_time_minutes,
                   translations: normalizeTranslations(updatePayload.translations),
                   is_available: updatePayload.is_available,
                 }
@@ -1014,6 +1044,7 @@ export default function MenuBuilderPage() {
           price: numericPrice,
           price_label: itemPriceLabel.trim() || null,
           image_url: nextImageUrl,
+          preparation_time_minutes: prepMinutes,
           translations: normalizedTr,
           is_available: itemAvailable,
           sort_order: nextOrder,
@@ -1037,6 +1068,9 @@ export default function MenuBuilderPage() {
               price: Number(inserted.price ?? 0),
               price_label: inserted.price_label ?? null,
               image_url: inserted.image_url ?? null,
+              preparation_time_minutes: normalizePrepMinutes(
+                inserted.preparation_time_minutes
+              ),
               translations: normalizeTranslations(inserted.translations),
               is_available: Boolean(inserted.is_available),
               sort_order: Number(inserted.sort_order ?? 0),
@@ -1168,19 +1202,19 @@ export default function MenuBuilderPage() {
               {menuDropdownOpen && (
                 <div
                   role="menu"
-                  className="absolute end-0 mt-2 w-52 sm:w-56 rounded-2xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] shadow-2xl p-1.5 z-50 space-y-1"
+                  className="absolute end-0 mt-2 w-60 rounded-2xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] shadow-2xl p-1.5 z-50 space-y-1"
                 >
                   <button
                     type="button"
                     role="menuitem"
-                    onClick={handleCopyCustomerMenu}
+                    onClick={handleOpenOrdersModal}
                     className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-bold text-start hover:bg-[rgb(var(--panel-2))] transition cursor-pointer"
                   >
-                    <Copy
+                    <ShoppingBag
                       className="w-4 h-4 text-indigo-500 shrink-0"
                       aria-hidden
                     />
-                    <span className="truncate">Copy Customer Menu</span>
+                    <span className="truncate">Orders & Delivery Platforms</span>
                   </button>
 
                   <button
@@ -1193,7 +1227,7 @@ export default function MenuBuilderPage() {
                       className="w-4 h-4 text-emerald-500 shrink-0"
                       aria-hidden
                     />
-                    <span className="truncate">Scan QR Menu</span>
+                    <span className="truncate">Customer QR Menu</span>
                   </button>
                 </div>
               )}
@@ -1482,6 +1516,9 @@ export default function MenuBuilderPage() {
                     const catLabel = catObj
                       ? getCategoryTitle(catObj, accountLang)
                       : item.category_key;
+                    const prepMins = normalizePrepMinutes(
+                      item.preparation_time_minutes
+                    );
 
                     return (
                       <article
@@ -1508,8 +1545,12 @@ export default function MenuBuilderPage() {
                             <h3 className="text-sm font-black truncate">
                               {tr.name}
                             </h3>
-                            <div className="text-[11px] text-[rgb(var(--muted))] mt-0.5 truncate">
-                              {catLabel}
+                            <div className="flex items-center gap-2 flex-wrap text-[11px] text-[rgb(var(--muted))] mt-0.5">
+                              <span className="truncate">{catLabel}</span>
+                              <span className="inline-flex items-center gap-1 font-bold text-amber-500 tabular-nums shrink-0">
+                                <Clock className="w-3 h-3" aria-hidden />
+                                {prepMins} {rtl ? 'د' : 'min'}
+                              </span>
                             </div>
                             {tr.description && (
                               <p className="text-xs text-[rgb(var(--muted))] mt-1.5 line-clamp-2 leading-[1.55]">
@@ -1579,6 +1620,61 @@ export default function MenuBuilderPage() {
         )}
       </main>
 
+      {ordersModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-center justify-center p-3 sm:p-4"
+          onClick={() => setOrdersModalOpen(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            onClick={(e) => e.stopPropagation()}
+            className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-3xl max-w-sm w-full p-5 sm:p-6 relative shadow-2xl space-y-4"
+          >
+            <button
+              type="button"
+              onClick={() => setOrdersModalOpen(false)}
+              aria-label="Close"
+              className="absolute top-4 end-4 w-8 h-8 rounded-full bg-[rgb(var(--panel-2))] flex items-center justify-center cursor-pointer"
+            >
+              <X className="w-4 h-4" aria-hidden />
+            </button>
+
+            <div className="space-y-1 pe-8">
+              <h3 className="text-base font-black">
+                Orders & Delivery Platforms
+              </h3>
+              <p className="text-[11px] text-[rgb(var(--muted))] font-mono break-all">
+                {getFullOrdersPlatformsUrl()}
+              </p>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={handleCopyOrdersPlatformsLink}
+                className="inline-flex items-center justify-center gap-1.5 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 py-2.5 rounded-xl text-xs font-bold transition cursor-pointer"
+              >
+                <Copy
+                  className="w-3.5 h-3.5 text-indigo-500 shrink-0"
+                  aria-hidden
+                />
+                <span className="truncate">Copy Link</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleOpenPlatform}
+                className="inline-flex items-center justify-center gap-1.5 bg-gradient-to-r from-indigo-600 to-violet-600 text-white py-2.5 rounded-xl text-xs font-black transition cursor-pointer"
+              >
+                <ExternalLink className="w-3.5 h-3.5 shrink-0" aria-hidden />
+                <span className="truncate">Open Platform</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {qrModalOpen && (
         <div
           className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-center justify-center p-3 sm:p-4"
@@ -1600,20 +1696,30 @@ export default function MenuBuilderPage() {
             </button>
 
             <div className="space-y-1 pe-6">
-              <h3 className="text-base sm:text-lg font-black">Scan QR Menu</h3>
+              <h3 className="text-base sm:text-lg font-black"> Customer Menu</h3>
               <p className="text-[11px] text-[rgb(var(--muted))] font-mono break-all">
                 {getFullCustomerMenuUrl()}
               </p>
             </div>
 
             <div className="flex justify-center">
-              <QrCodeBox value={getFullCustomerMenuUrl()} />
+              <RealQrCodeBox value={getFullCustomerMenuUrl()} />
             </div>
 
             <div className="grid grid-cols-2 gap-2.5 pt-1">
               <button
                 type="button"
-                onClick={handleCopyCustomerMenu}
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(getFullCustomerMenuUrl());
+                    notify(
+                      'success',
+                      rtl ? 'تم نسخ رابط المنيو.' : 'Menu link copied.'
+                    );
+                  } catch {
+                    notify('error', rtl ? 'تعذر نسخ الرابط.' : 'Copy failed.');
+                  }
+                }}
                 className="inline-flex items-center justify-center gap-1.5 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 py-2.5 rounded-xl text-xs font-bold transition cursor-pointer"
               >
                 <Copy
@@ -1890,15 +1996,45 @@ export default function MenuBuilderPage() {
                 </div>
               </div>
 
-              <div>
-                <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1.5">
-                  {rtl ? 'تسمية السعر' : 'Price label'}
-                </label>
-                <input
-                  value={itemPriceLabel}
-                  onChange={(e) => setItemPriceLabel(e.target.value)}
-                  className={inputCls}
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="min-w-0">
+                  <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1.5">
+                    {rtl ? 'تسمية السعر' : 'Price label'}
+                  </label>
+                  <input
+                    value={itemPriceLabel}
+                    onChange={(e) => setItemPriceLabel(e.target.value)}
+                    className={inputCls}
+                  />
+                </div>
+
+                <div className="min-w-0">
+                  <label className="flex items-center gap-1.5 text-[11px] font-bold text-[rgb(var(--muted))] mb-1.5">
+                    <Clock
+                      className="w-3.5 h-3.5 text-amber-500 shrink-0"
+                      aria-hidden
+                    />
+                    <span>
+                      {rtl
+                        ? 'مدة التحضير (بالدقائق)'
+                        : 'Preparation Time (minutes)'}
+                    </span>
+                  </label>
+                  <div className="relative flex items-center">
+                    <input
+                      type="number"
+                      step="1"
+                      min="0"
+                      max="1440"
+                      value={itemPrepMinutes}
+                      onChange={(e) => setItemPrepMinutes(e.target.value)}
+                      className={`${inputCls} pe-14 tabular-nums`}
+                    />
+                    <span className="pointer-events-none absolute end-3 text-[11px] font-black text-[rgb(var(--muted))]">
+                      {rtl ? 'دقائق' : 'min'}
+                    </span>
+                  </div>
+                </div>
               </div>
 
               <div>
@@ -1907,7 +2043,9 @@ export default function MenuBuilderPage() {
                 </label>
                 <div className="flex items-center gap-3 flex-wrap">
                   <MenuImageUploader
-                    restaurantId={editingItem?.restaurant_id || resolvedRestaurantId}
+                    restaurantId={
+                      editingItem?.restaurant_id || resolvedRestaurantId
+                    }
                     currentImageUrl={itemImageUrl}
                     onImageChange={setItemImageUrl}
                     rtl={rtl}
@@ -1922,7 +2060,10 @@ export default function MenuBuilderPage() {
                       className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold text-rose-500 bg-rose-500/10 hover:bg-rose-500/15 transition cursor-pointer disabled:opacity-60"
                     >
                       {deletingImage ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden />
+                        <Loader2
+                          className="w-3.5 h-3.5 animate-spin"
+                          aria-hidden
+                        />
                       ) : (
                         <Trash2 className="w-3.5 h-3.5" aria-hidden />
                       )}
@@ -1947,9 +2088,7 @@ export default function MenuBuilderPage() {
                   >
                     <CopyCheck className="w-3 h-3 shrink-0" aria-hidden />
                     <span>
-                      {rtl
-                        ? 'نسخ للحقول الفارغة'
-                        : 'Copy to empty languages'}
+                      {rtl ? 'نسخ للحقول الفارغة' : 'Copy to empty languages'}
                     </span>
                   </button>
 

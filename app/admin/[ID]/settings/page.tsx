@@ -31,6 +31,10 @@ import {
   Plus,
   Minus,
   Trash2,
+  MessageCircle,
+  Bike,
+  ExternalLink,
+  Phone,
 } from 'lucide-react';
 import MenuImageUploader from '@/components/MenuImageUploader';
 import type { ParsedCoords } from '@/lib/googleMaps';
@@ -54,6 +58,12 @@ interface DayWorkingHours {
 
 type WorkingHoursMap = Record<WeekDayKey, DayWorkingHours>;
 
+interface DeliveryPlatformItem {
+  id: string;
+  name: string;
+  url: string;
+}
+
 interface RestaurantRow {
   id: string;
   owner_id: string;
@@ -69,6 +79,11 @@ interface RestaurantRow {
   google_maps_url: string | null;
   latitude: number | null;
   longitude: number | null;
+  accepts_whatsapp_orders: boolean;
+  has_company_delivery: boolean;
+  delivery_platform_name: string | null;
+  delivery_platform_url: string | null;
+  whatsapp_phone: string | null;
   updated_at?: string;
 }
 
@@ -126,6 +141,24 @@ const UI_TEXT: Record<
     currency: string;
     timezone: string;
     rangeMeters: string;
+    ordersSection: string;
+    acceptsWhatsappOrders: string;
+    readyToAcceptOrder: string;
+    busyStatus: string;
+    acceptsWhatsappOrdersHint: string;
+    whatsappPhone: string;
+    whatsappPhonePlaceholder: string;
+    hasCompanyDelivery: string;
+    onLabel: string;
+    offLabel: string;
+    hasCompanyDeliveryHint: string;
+    deliveryPlatformsTitle: string;
+    addDeliveryPlatform: string;
+    removePlatform: string;
+    deliveryPlatformName: string;
+    deliveryPlatformNamePlaceholder: string;
+    deliveryPlatformUrl: string;
+    deliveryPlatformUrlPlaceholder: string;
     restaurantLocation: string;
     locateMyRestaurant: string;
     dragHint: string;
@@ -161,6 +194,26 @@ const UI_TEXT: Record<
     currency: 'العملة',
     timezone: 'الوقت المحلي',
     rangeMeters: 'نطاق الدخول والخروج (م)',
+    ordersSection: 'طلبات الواتساب والتوصيل',
+    acceptsWhatsappOrders: 'طلبات الواتساب',
+    readyToAcceptOrder: 'Ready to accept order',
+    busyStatus: 'Busy',
+    acceptsWhatsappOrdersHint:
+      'عند التحويل إلى Busy يتم تعطيل أزرار طلب الواتساب للزبناء.',
+    whatsappPhone: 'رقم واتساب المطعم',
+    whatsappPhonePlaceholder: '+212 6XX XX XX XX',
+    hasCompanyDelivery: 'Company-managed delivery',
+    onLabel: 'ON',
+    offLabel: 'OFF',
+    hasCompanyDeliveryHint:
+      'عند التفعيل يكون التوصيل عبر الشركة؛ وعند الإيقاف تظهر منصات التوصيل الخارجية.',
+    deliveryPlatformsTitle: 'منصات التوصيل الخارجية',
+    addDeliveryPlatform: 'Add delivery platform',
+    removePlatform: 'حذف',
+    deliveryPlatformName: 'اسم المنصة',
+    deliveryPlatformNamePlaceholder: 'مثال: Uber Eats, Glovo',
+    deliveryPlatformUrl: 'رابط المنصة',
+    deliveryPlatformUrlPlaceholder: 'https://www.ubereats.com/...',
     restaurantLocation: 'موقع المطعم على الخريطة',
     locateMyRestaurant: 'تحديد موقع المطعم',
     dragHint: 'اسحب الخريطة بالإصبع أو اضغط تحديد موقع المطعم',
@@ -197,6 +250,26 @@ const UI_TEXT: Record<
     currency: 'Currency',
     timezone: 'Local Timezone',
     rangeMeters: 'Check in-out range (m)',
+    ordersSection: 'WhatsApp Orders & Delivery',
+    acceptsWhatsappOrders: 'WhatsApp Orders',
+    readyToAcceptOrder: 'Ready to accept order',
+    busyStatus: 'Busy',
+    acceptsWhatsappOrdersHint:
+      'When set to Busy, WhatsApp order buttons are disabled for customers.',
+    whatsappPhone: 'Restaurant WhatsApp Number',
+    whatsappPhonePlaceholder: '+1 555 000 0000',
+    hasCompanyDelivery: 'Company-managed delivery',
+    onLabel: 'ON',
+    offLabel: 'OFF',
+    hasCompanyDeliveryHint:
+      'When ON, delivery is company-managed; when OFF, external delivery platforms are shown.',
+    deliveryPlatformsTitle: 'Delivery Platforms',
+    addDeliveryPlatform: 'Add delivery platform',
+    removePlatform: 'Remove',
+    deliveryPlatformName: 'Platform Name',
+    deliveryPlatformNamePlaceholder: 'e.g. Uber Eats, Glovo',
+    deliveryPlatformUrl: 'Platform URL',
+    deliveryPlatformUrlPlaceholder: 'https://www.ubereats.com/...',
     restaurantLocation: 'Restaurant location',
     locateMyRestaurant: 'Locate My Restaurant',
     dragHint: 'Drag map with finger or click Locate My Restaurant',
@@ -232,6 +305,26 @@ const UI_TEXT: Record<
     currency: 'Devise',
     timezone: 'Fuseau horaire',
     rangeMeters: 'Rayon check-in / check-out (m)',
+    ordersSection: 'Commandes WhatsApp & Livraison',
+    acceptsWhatsappOrders: 'Commandes WhatsApp',
+    readyToAcceptOrder: 'Ready to accept order',
+    busyStatus: 'Busy',
+    acceptsWhatsappOrdersHint:
+      'En mode Busy, les boutons WhatsApp sont désactivés pour les clients.',
+    whatsappPhone: 'Numéro WhatsApp du restaurant',
+    whatsappPhonePlaceholder: '+33 6 00 00 00 00',
+    hasCompanyDelivery: 'Company-managed delivery',
+    onLabel: 'ON',
+    offLabel: 'OFF',
+    hasCompanyDeliveryHint:
+      'Sur ON, livraison interne ; sur OFF, plateformes de livraison externes.',
+    deliveryPlatformsTitle: 'Plateformes de livraison',
+    addDeliveryPlatform: 'Add delivery platform',
+    removePlatform: 'Supprimer',
+    deliveryPlatformName: 'Nom de la plateforme',
+    deliveryPlatformNamePlaceholder: 'Ex. Uber Eats, Glovo',
+    deliveryPlatformUrl: 'Lien de la plateforme',
+    deliveryPlatformUrlPlaceholder: 'https://www.ubereats.com/...',
     restaurantLocation: 'Restaurant location',
     locateMyRestaurant: 'Locate My Restaurant',
     dragHint:
@@ -269,6 +362,26 @@ const UI_TEXT: Record<
     currency: 'Moneda',
     timezone: 'Zona horaria',
     rangeMeters: 'Rango de check-in / check-out (m)',
+    ordersSection: 'Pedidos WhatsApp y Delivery',
+    acceptsWhatsappOrders: 'Pedidos WhatsApp',
+    readyToAcceptOrder: 'Ready to accept order',
+    busyStatus: 'Busy',
+    acceptsWhatsappOrdersHint:
+      'En Busy, los botones de WhatsApp quedan desactivados para clientes.',
+    whatsappPhone: 'Teléfono WhatsApp del local',
+    whatsappPhonePlaceholder: '+51 900 000 000',
+    hasCompanyDelivery: 'Company-managed delivery',
+    onLabel: 'ON',
+    offLabel: 'OFF',
+    hasCompanyDeliveryHint:
+      'En ON, delivery propio; en OFF, se muestran plataformas externas.',
+    deliveryPlatformsTitle: 'Plataformas de delivery',
+    addDeliveryPlatform: 'Add delivery platform',
+    removePlatform: 'Eliminar',
+    deliveryPlatformName: 'Nombre de plataforma',
+    deliveryPlatformNamePlaceholder: 'Ej. Uber Eats, Glovo',
+    deliveryPlatformUrl: 'Enlace de plataforma',
+    deliveryPlatformUrlPlaceholder: 'https://www.ubereats.com/...',
     restaurantLocation: 'Restaurant location',
     locateMyRestaurant: 'Locate My Restaurant',
     dragHint: 'Arrastra el mapa con el dedo o pulsa Locate My Restaurant',
@@ -304,6 +417,26 @@ const UI_TEXT: Record<
     currency: 'Moneda',
     timezone: 'Zona horaria',
     rangeMeters: 'Rango check-in / check-out (m)',
+    ordersSection: 'Pedidos WhatsApp y Delivery',
+    acceptsWhatsappOrders: 'Pedidos WhatsApp',
+    readyToAcceptOrder: 'Ready to accept order',
+    busyStatus: 'Busy',
+    acceptsWhatsappOrdersHint:
+      'En Busy, los botones de WhatsApp se desactivan para clientes.',
+    whatsappPhone: 'WhatsApp del local',
+    whatsappPhonePlaceholder: '+51 900 000 000',
+    hasCompanyDelivery: 'Company-managed delivery',
+    onLabel: 'ON',
+    offLabel: 'OFF',
+    hasCompanyDeliveryHint:
+      'En ON, delivery propio; en OFF, plataformas externas como Rappi/Uber Eats.',
+    deliveryPlatformsTitle: 'Plataformas de delivery',
+    addDeliveryPlatform: 'Add delivery platform',
+    removePlatform: 'Quitar',
+    deliveryPlatformName: 'Nombre de plataforma',
+    deliveryPlatformNamePlaceholder: 'Ej. Uber Eats, Glovo, Rappi',
+    deliveryPlatformUrl: 'Enlace de plataforma',
+    deliveryPlatformUrlPlaceholder: 'https://www.ubereats.com/...',
     restaurantLocation: 'Restaurant location',
     locateMyRestaurant: 'Locate My Restaurant',
     dragHint: 'Mueve el mapa con el dedo o toca Locate My Restaurant',
@@ -559,6 +692,48 @@ const TIMEZONES: { value: string; label: string }[] = [
   { value: 'UTC', label: 'UTC (GMT+0)' },
 ];
 
+function createPlatformId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `plat_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function parseDeliveryPlatforms(
+  rawName: string | null | undefined,
+  rawUrl: string | null | undefined
+): DeliveryPlatformItem[] {
+  const nameStr = (rawName ?? '').trim();
+  const urlStr = (rawUrl ?? '').trim();
+
+  if (nameStr.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(nameStr);
+      if (Array.isArray(parsed)) {
+        const list = parsed
+          .map((entry, i) => ({
+            id:
+              entry && typeof entry.id === 'string' && entry.id
+                ? entry.id
+                : `plat_${i}`,
+            name: entry && typeof entry.name === 'string' ? entry.name : '',
+            url: entry && typeof entry.url === 'string' ? entry.url : '',
+          }))
+          .filter((p) => p.name || p.url);
+        if (list.length > 0) return list;
+      }
+    } catch {
+      // fallback to plain string
+    }
+  }
+
+  if (nameStr || urlStr) {
+    return [{ id: 'plat_0', name: nameStr, url: urlStr }];
+  }
+
+  return [];
+}
+
 function detectPreferredLang(countryCode?: string): LangCode {
   if (typeof window !== 'undefined') {
     const saved =
@@ -719,6 +894,37 @@ function getSupabaseClient(): SupabaseClient | null {
 const inputCls =
   'w-full min-w-0 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] rounded-xl px-3.5 py-2.5 text-sm text-[rgb(var(--fg))] placeholder:text-[rgb(var(--muted))]/65 focus:outline-none focus:border-indigo-500/60 focus:ring-2 focus:ring-indigo-500/20 transition';
 
+function SlideToggle({
+  checked,
+  onChange,
+  ariaLabel,
+  activeColorClass = 'bg-emerald-500',
+}: {
+  checked: boolean;
+  onChange: (next: boolean) => void;
+  ariaLabel: string;
+  activeColorClass?: string;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={ariaLabel}
+      onClick={() => onChange(!checked)}
+      className={`relative inline-flex h-7 w-13 shrink-0 items-center rounded-full p-0.5 transition-colors duration-200 cursor-pointer focus:outline-none focus:ring-2 focus:ring-indigo-500/40 ${
+        checked ? activeColorClass : 'bg-rose-500/85'
+      }`}
+    >
+      <span
+        className={`inline-block h-6 w-6 rounded-full bg-white shadow-md transition-transform duration-200 ${
+          checked ? 'translate-x-6 rtl:-translate-x-6' : 'translate-x-0'
+        }`}
+      />
+    </button>
+  );
+}
+
 export default function RestaurantSettingsPage() {
   const params = useParams<{ id?: string; ID?: string }>();
   const pathname = usePathname();
@@ -772,6 +978,14 @@ export default function RestaurantSettingsPage() {
   const [workingHours, setWorkingHours] = useState<WorkingHoursMap>(
     normalizeWorkingHours(DEFAULT_WORKING_HOURS)
   );
+
+  // WhatsApp Orders & Delivery settings
+  const [acceptsWhatsappOrders, setAcceptsWhatsappOrders] = useState(true);
+  const [whatsappPhone, setWhatsappPhone] = useState('');
+  const [hasCompanyDelivery, setHasCompanyDelivery] = useState(true);
+  const [deliveryPlatforms, setDeliveryPlatforms] = useState<
+    DeliveryPlatformItem[]
+  >([]);
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -936,7 +1150,7 @@ export default function RestaurantSettingsPage() {
       let query = supabase
         .from('restaurants')
         .select(
-          'id, owner_id, slug, name, logo_url, currency_code, is_active, working_hours, checkin_checkout_range_meters, country_code, timezone, google_maps_url, latitude, longitude, updated_at'
+          'id, owner_id, slug, name, logo_url, currency_code, is_active, working_hours, checkin_checkout_range_meters, country_code, timezone, google_maps_url, latitude, longitude, accepts_whatsapp_orders, has_company_delivery, delivery_platform_name, delivery_platform_url, whatsapp_phone, updated_at'
         );
 
       query = UUID_RE.test(routeParamId)
@@ -1007,6 +1221,23 @@ export default function RestaurantSettingsPage() {
         String(row.checkin_checkout_range_meters ?? 150)
       );
       setWorkingHours(normalizeWorkingHours(row.working_hours));
+
+      setAcceptsWhatsappOrders(
+        typeof row.accepts_whatsapp_orders === 'boolean'
+          ? row.accepts_whatsapp_orders
+          : true
+      );
+      setWhatsappPhone(
+        typeof row.whatsapp_phone === 'string' ? row.whatsapp_phone : ''
+      );
+      setHasCompanyDelivery(
+        typeof row.has_company_delivery === 'boolean'
+          ? row.has_company_delivery
+          : true
+      );
+      setDeliveryPlatforms(
+        parseDeliveryPlatforms(row.delivery_platform_name, row.delivery_platform_url)
+      );
     } catch (err) {
       notify(
         'error',
@@ -1043,6 +1274,26 @@ export default function RestaurantSettingsPage() {
     }));
   };
 
+  const handleAddDeliveryPlatform = () => {
+    setDeliveryPlatforms((prev) => [
+      ...prev,
+      { id: createPlatformId(), name: '', url: '' },
+    ]);
+  };
+
+  const handleUpdateDeliveryPlatform = (
+    id: string,
+    patch: Partial<DeliveryPlatformItem>
+  ) => {
+    setDeliveryPlatforms((prev) =>
+      prev.map((p) => (p.id === id ? { ...p, ...patch } : p))
+    );
+  };
+
+  const handleRemoveDeliveryPlatform = (id: string) => {
+    setDeliveryPlatforms((prev) => prev.filter((p) => p.id !== id));
+  };
+
   const handleSave = async (e: FormEvent) => {
     e.preventDefault();
     const supabase = getSupabaseClient();
@@ -1076,6 +1327,25 @@ export default function RestaurantSettingsPage() {
     try {
       const nextLogoUrl = logoUrl?.trim() || null;
 
+      const cleanedPlatforms = deliveryPlatforms
+        .map((p) => ({
+          id: p.id,
+          name: p.name.trim(),
+          url: p.url.trim(),
+        }))
+        .filter((p) => p.name || p.url);
+
+      const primaryPlatform = cleanedPlatforms[0] ?? null;
+      const serializedPlatformsName =
+        cleanedPlatforms.length > 1
+          ? JSON.stringify(
+              cleanedPlatforms.map(({ name: pName, url: pUrl }) => ({
+                name: pName,
+                url: pUrl,
+              }))
+            )
+          : primaryPlatform?.name || null;
+
       const updatePayload = {
         name: name.trim(),
         logo_url: nextLogoUrl,
@@ -1087,6 +1357,11 @@ export default function RestaurantSettingsPage() {
         timezone,
         checkin_checkout_range_meters: parsedRange,
         working_hours: workingHours,
+        accepts_whatsapp_orders: acceptsWhatsappOrders,
+        whatsapp_phone: whatsappPhone.trim() || null,
+        has_company_delivery: hasCompanyDelivery,
+        delivery_platform_name: serializedPlatformsName,
+        delivery_platform_url: primaryPlatform?.url || null,
         updated_at: new Date().toISOString(),
       };
 
@@ -1388,6 +1663,185 @@ export default function RestaurantSettingsPage() {
                   />
                 </div>
               </div>
+            </section>
+
+            {/* WHATSAPP ORDERS & DELIVERY */}
+            <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-4 min-w-0">
+              <h2 className="text-sm font-black flex items-center gap-2">
+                <MessageCircle
+                  className="w-4 h-4 text-emerald-500 shrink-0"
+                  aria-hidden
+                />
+                <span>{t.ordersSection}</span>
+              </h2>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="flex items-start justify-between gap-3 p-3.5 rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)]">
+                  <div className="space-y-1 min-w-0">
+                    <div className="text-xs font-black">
+                      {t.acceptsWhatsappOrders}
+                    </div>
+                    <span
+                      className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-black ${
+                        acceptsWhatsappOrders
+                          ? 'bg-emerald-500/15 text-emerald-500'
+                          : 'bg-rose-500/15 text-rose-500'
+                      }`}
+                    >
+                      {acceptsWhatsappOrders
+                        ? t.readyToAcceptOrder
+                        : t.busyStatus}
+                    </span>
+                    <p className="text-[11px] text-[rgb(var(--muted))] leading-snug">
+                      {t.acceptsWhatsappOrdersHint}
+                    </p>
+                  </div>
+                  <SlideToggle
+                    checked={acceptsWhatsappOrders}
+                    onChange={setAcceptsWhatsappOrders}
+                    ariaLabel={t.acceptsWhatsappOrders}
+                    activeColorClass="bg-emerald-500"
+                  />
+                </div>
+
+                <div className="flex items-start justify-between gap-3 p-3.5 rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)]">
+                  <div className="space-y-1 min-w-0">
+                    <div className="text-xs font-black flex items-center gap-1.5">
+                      <Bike className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+                      <span>{t.hasCompanyDelivery}</span>
+                    </div>
+                    <span
+                      className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-black ${
+                        hasCompanyDelivery
+                          ? 'bg-emerald-500/15 text-emerald-500'
+                          : 'bg-rose-500/15 text-rose-500'
+                      }`}
+                    >
+                      {hasCompanyDelivery ? t.onLabel : t.offLabel}
+                    </span>
+                    <p className="text-[11px] text-[rgb(var(--muted))] leading-snug">
+                      {t.hasCompanyDeliveryHint}
+                    </p>
+                  </div>
+                  <SlideToggle
+                    checked={hasCompanyDelivery}
+                    onChange={setHasCompanyDelivery}
+                    ariaLabel={t.hasCompanyDelivery}
+                    activeColorClass="bg-emerald-500"
+                  />
+                </div>
+              </div>
+
+              <div className="max-w-md min-w-0">
+                <label className="flex items-center gap-1.5 text-xs font-bold text-[rgb(var(--muted))] mb-1.5">
+                  <Phone
+                    className="w-3.5 h-3.5 text-emerald-500 shrink-0"
+                    aria-hidden
+                  />
+                  <span>{t.whatsappPhone}</span>
+                </label>
+                <input
+                  type="tel"
+                  value={whatsappPhone}
+                  onChange={(e) => setWhatsappPhone(e.target.value)}
+                  placeholder={t.whatsappPhonePlaceholder}
+                  className={inputCls}
+                />
+              </div>
+
+              {!hasCompanyDelivery && (
+                <div className="space-y-3 pt-1">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <h3 className="text-xs font-black text-[rgb(var(--muted))]">
+                      {t.deliveryPlatformsTitle}
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={handleAddDeliveryPlatform}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black transition cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" aria-hidden />
+                      <span>{t.addDeliveryPlatform}</span>
+                    </button>
+                  </div>
+
+                  {deliveryPlatforms.length === 0 ? (
+                    <div className="rounded-2xl border border-dashed border-[rgb(var(--line)/0.16)] p-4 text-center text-xs text-[rgb(var(--muted))]">
+                      <button
+                        type="button"
+                        onClick={handleAddDeliveryPlatform}
+                        className="inline-flex items-center gap-1.5 text-indigo-400 font-black hover:underline cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" aria-hidden />
+                        <span>{t.addDeliveryPlatform}</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="space-y-2.5">
+                      {deliveryPlatforms.map((platform) => (
+                        <div
+                          key={platform.id}
+                          className="grid grid-cols-1 sm:grid-cols-[1fr_1.4fr_auto] gap-2.5 p-3 rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)] items-end"
+                        >
+                          <div className="min-w-0">
+                            <label className="flex items-center gap-1 text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                              <Bike
+                                className="w-3 h-3 text-indigo-500 shrink-0"
+                                aria-hidden
+                              />
+                              <span>{t.deliveryPlatformName}</span>
+                            </label>
+                            <input
+                              type="text"
+                              value={platform.name}
+                              onChange={(e) =>
+                                handleUpdateDeliveryPlatform(platform.id, {
+                                  name: e.target.value,
+                                })
+                              }
+                              placeholder={t.deliveryPlatformNamePlaceholder}
+                              className={inputCls}
+                            />
+                          </div>
+
+                          <div className="min-w-0">
+                            <label className="flex items-center gap-1 text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                              <ExternalLink
+                                className="w-3 h-3 text-indigo-500 shrink-0"
+                                aria-hidden
+                              />
+                              <span>{t.deliveryPlatformUrl}</span>
+                            </label>
+                            <input
+                              type="url"
+                              value={platform.url}
+                              onChange={(e) =>
+                                handleUpdateDeliveryPlatform(platform.id, {
+                                  url: e.target.value,
+                                })
+                              }
+                              placeholder={t.deliveryPlatformUrlPlaceholder}
+                              className={inputCls}
+                            />
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleRemoveDeliveryPlatform(platform.id)
+                            }
+                            aria-label={t.removePlatform}
+                            className="h-[42px] px-3 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-500 text-xs font-bold inline-flex items-center justify-center gap-1 transition cursor-pointer shrink-0"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" aria-hidden />
+                            <span className="sm:hidden">{t.removePlatform}</span>
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
             </section>
 
             {/* RESTAURANT LOCATION + INTERACTIVE MAP */}
