@@ -28,7 +28,6 @@ import {
   TrendingUp,
   UserCheck,
   Receipt,
-  Sparkles,
   ShieldCheck,
   ChevronDown,
   Eye,
@@ -37,7 +36,6 @@ import {
   ChevronRight,
   Compass,
   ChefHat,
-  Smartphone,
   Moon,
   Sun,
   ArrowUp,
@@ -49,7 +47,6 @@ import {
   LayoutDashboard,
   BarChart3,
   Building2,
-  SlidersHorizontal,
   Tag,
   HelpCircle,
   LogIn,
@@ -59,6 +56,7 @@ import {
   Timer,
   Store,
   CalendarCheck,
+  UtensilsCrossed,
 } from 'lucide-react';
 
 /* ============================================================
@@ -85,6 +83,27 @@ function getSupabaseClient(): SupabaseClient | null {
   });
 
   return cachedSupabase;
+}
+
+/* ============================================================
+   TYPES FOR PUBLIC.RESTAURANTS MARQUEE & PUBLIC.PROFILES
+   ============================================================ */
+interface PublicRestaurantTickerItem {
+  id: string;
+  name: string;
+  logo_url: string | null;
+  country_code: string;
+  slug: string | null;
+}
+
+interface ProfileRow {
+  id: string;
+  email: string | null;
+  full_name: string;
+  mobile_number: string | null;
+  account_type: string;
+  user_id_code: string | null;
+  preferred_language: string;
 }
 
 /* ============================================================
@@ -298,6 +317,23 @@ const WORLD_COUNTRIES: CountryOption[] = [
   { code: 'ZW', label: 'Zimbabwe', currency: 'ZWL', timezone: 'Africa/Harare' },
 ];
 
+const COUNTRY_NAME_BY_CODE = new Map(
+  WORLD_COUNTRIES.map((c) => [c.code.toUpperCase(), c.label])
+);
+
+function getCountryFlagEmoji(code: string): string {
+  const clean = code.trim().toUpperCase();
+  if (!/^[A-Z]{2}$/.test(clean)) return '🌍';
+  return String.fromCodePoint(
+    ...Array.from(clean).map((ch) => 127397 + ch.charCodeAt(0))
+  );
+}
+
+function getCountryDisplayLabel(code: string): string {
+  const clean = (code || 'US').trim().toUpperCase();
+  return COUNTRY_NAME_BY_CODE.get(clean) || clean;
+}
+
 const WORLD_CURRENCIES: { code: string; label: string }[] = Array.from(
   new Map(
     WORLD_COUNTRIES.map((c) => [
@@ -339,17 +375,15 @@ const en = {
     'Command every margin, shift, and guest touchpoint with surgical clarity — uniting high-velocity POS, real-time inventory, live P&L, finance, staff, and suppliers with a bespoke guest experience for menus, reservations, and loyalty.',
   hero_cta: 'Start free trial',
   hero_demo: 'Explore modules',
-  hero_note: 'No credit card required · Cancel anytime',
-  trust_label: 'Trusted by high-performing restaurants & cafés in 40+ countries',
+  trust_label: 'Active restaurants on AIOR',
+  trust_empty: 'Active restaurants will appear here automatically.',
 
   stat_1_label: 'Active venues',
   stat_2_label: 'Lower food costs',
   stat_3_label: 'Uptime SLA',
   stat_4_label: 'Human support',
 
-  feat_title: 'One suite. Every operation.',
-  feat_subtitle:
-    'Replace fragmented software and spreadsheets with a unified hospitality operating system engineered for speed and margin control.',
+  feat_title: 'All in one platforme',
   feat_1_title: 'Smart POS & Digital Menus',
   feat_1_desc:
     'Lightning-fast point of sale with real-time digital menus, split bills, and instant QR ordering.',
@@ -407,20 +441,6 @@ const en = {
   compare_4: 'Live P&L without spreadsheets',
   compare_5: 'One login for the whole team',
 
-  roi_title: 'Estimate your monthly savings',
-  roi_subtitle:
-    'Configure your restaurant metrics to model revenue throughput and operational savings.',
-  roi_tables: 'Tables count',
-  roi_ticket: 'Avg. ticket ($)',
-  roi_days: 'Open days / month',
-  roi_hours: 'Operating hours / day',
-  roi_customers: 'Customers per table',
-  roi_time: 'Avg. time per customer (min)',
-  roi_revenue: 'Est. monthly revenue',
-  roi_saving: 'Est. monthly savings',
-  roi_note:
-    'Based on table-turnover throughput modeling & an 8% operational efficiency gain.',
-
   pricing_title: 'Billing starting from Feb 1, 2027',
   pricing_subtitle:
     'Full platform access at $0 before launch billing begins on Feb 1, 2027 — lock in early onboarding now.',
@@ -451,11 +471,6 @@ const en = {
     'Billing starts from Feb 1, 2027. Until then, you can onboard your venue and test every module free.',
   faq_5_q: 'Can I cancel anytime?',
   faq_5_a: 'Yes. Cancel in one click with zero lock-in contracts.',
-
-  cta_title: 'Ready to run smarter?',
-  cta_desc: 'Join modern hospitality teams managing every margin on one platform.',
-  cta_button: 'Start free trial',
-  cta_note: 'Billing starting from Feb 1, 2027 · No credit card',
 
   modal_login_title: 'Welcome back',
   modal_signup_title: 'Create your account',
@@ -532,8 +547,7 @@ const en = {
   mock_orders: 'Orders',
   mock_foodcost: 'Food cost',
 
-  footer_text:
-    'AIOR Operation System for modern restaurants and franchises.',
+  footer_text: 'AIOR Operation System for modern restaurants and franchises.',
   footer_rights: 'All rights reserved.',
   footer_product: 'Product',
   footer_company: 'Company',
@@ -556,7 +570,9 @@ const fr: Shape = {
     'Pilotez vos marges, équipes et parcours clients avec précision : caisse POS, stock temps réel, P&L en direct, finance et fournisseurs, unis à une app dédiée pour menus, réservations et fidélité.',
   hero_cta: "Démarrer l'essai",
   hero_demo: 'Explorer les modules',
-  plat_title: 'Trois apps dans un seul système',
+  trust_label: 'Restaurants actifs sur AIOR',
+  feat_title: 'All in one platforme',
+  plat_title: 'Three apps in one system',
   plat_resto_title: 'Pour votre restaurant',
   plat_resto_1: 'POS, stock, P&L en direct & finance',
   plat_resto_2: 'Gestion équipe, rôles & factures fournisseurs',
@@ -603,6 +619,8 @@ const ru: Shape = {
     'Контролируйте маржу, смены и путь гостя: POS, склад в реальном времени, live P&L, финансы и поставщики плюс гостевое приложение для меню, бронирования и лояльности.',
   hero_cta: 'Начать бесплатно',
   hero_demo: 'Посмотреть модули',
+  trust_label: 'Активные рестораны на AIOR',
+  feat_title: 'All in one platforme',
   plat_title: 'Три приложения в одной системе',
   plat_resto_title: 'Для вашего ресторана',
   plat_resto_1: 'POS, склад, live P&L и финансы',
@@ -650,15 +668,13 @@ const ar: Shape = {
     'تحكّم في الهوامش والورديات وتجربة الضيف بدقة عالية — عبر منظومة تجمع نقاط البيع السريعة، المخزون اللحظي، P&L المباشر، المالية، الموظفين والموردين مع تجربة متكاملة للمنيو والحجوزات والولاء.',
   hero_cta: 'ابدأ التجربة المجانية',
   hero_demo: 'استكشف الوحدات',
-  hero_note: 'بدون بطاقة · إلغاء في أي وقت',
-  trust_label: 'يثق بنا مطاعم ومقاهٍ في أكثر من 40 دولة',
+  trust_label: 'المطاعم النشطة على AIOR',
+  trust_empty: 'ستظهر المطاعم المسجلة في قاعدة البيانات هنا تلقائياً.',
   stat_1_label: 'منشأة نشطة',
   stat_2_label: 'انخفاض تكاليف الطعام',
   stat_3_label: 'جهوزية النظام',
   stat_4_label: 'دعم بشري',
-  feat_title: 'منظومة واحدة. كل العمليات.',
-  feat_subtitle:
-    'استغنِ عن الأدوات المتفرقة والجداول بمنصة تشغيل متكاملة مصممة لسرعة الضيافة وضبط الهوامش.',
+  feat_title: 'All in one platforme',
   feat_1_title: 'نقاط بيع ومنيو رقمي',
   feat_1_desc: 'كاشير فائق السرعة مع منيو رقمي، تقسيم الفواتير، وطلب عبر QR.',
   feat_2_title: 'إدارة المخزون',
@@ -702,17 +718,6 @@ const ar: Shape = {
   compare_3: 'تطبيق الزبون: منيو وحجوزات وولاء',
   compare_4: 'أرباح فورية بلا جداول',
   compare_5: 'دخول واحد لكل الفريق',
-  roi_title: 'احسب وفرك الشهري بدقة',
-  roi_subtitle: 'اضبط إعدادات مطعمك لحساب العائدات والوفر التشغيلي.',
-  roi_tables: 'عدد الطاولات',
-  roi_ticket: 'متوسط الفاتورة ($)',
-  roi_days: 'أيام العمل / شهر',
-  roi_hours: 'ساعات عمل المطعم / يوم',
-  roi_customers: 'عدد الزبناء لكل طاولة',
-  roi_time: 'الوقت الإجمالي لكل زبون (دقيقة)',
-  roi_revenue: 'الإيراد الشهري المتوقع',
-  roi_saving: 'الوفر الشهري المتوقع',
-  roi_note: 'بناءً على حساب الطاقة الاستيعابية وتحسين الكفاءة بنسبة 8%.',
   pricing_title: 'تبدأ الفوترة من 1 فبراير 2027',
   pricing_subtitle:
     'وصول كامل مجاناً قبل بدء الفوترة في 1 فبراير 2027 — جهّز مطعمك مبكراً.',
@@ -739,10 +744,6 @@ const ar: Shape = {
   faq_4_a: 'تبدأ الفوترة من 1 فبراير 2027، وقبلها يمكنك تهيئة مطعمك مجاناً.',
   faq_5_q: 'هل يمكن الإلغاء؟',
   faq_5_a: 'نعم، بنقرة واحدة وبدون التزام.',
-  cta_title: 'جاهز لإدارة أذكى؟',
-  cta_desc: 'انضم لفرق الضيافة التي تدير كل هوامشها من منصة واحدة.',
-  cta_button: 'ابدأ التجربة المجانية',
-  cta_note: 'تبدأ الفوترة من 1 فبراير 2027 · بدون بطاقة',
   modal_login_title: 'مرحباً بعودتك',
   modal_signup_title: 'أنشئ حسابك',
   modal_login_sub: 'أدخل بياناتك للدخول إلى لوحة التحكم.',
@@ -802,6 +803,8 @@ const es: Shape = {
     'Controla márgenes, turnos y experiencia del cliente: POS de alta velocidad, inventario en tiempo real, P&L en vivo, finanzas y proveedores junto con una app para menús, reservas y fidelidad.',
   hero_cta: 'Prueba gratis',
   hero_demo: 'Explorar módulos',
+  trust_label: 'Restaurantes activos en AIOR',
+  feat_title: 'All in one platforme',
   plat_title: 'Tres apps en un sistema',
   plat_resto_title: 'Para tu restaurante',
   plat_resto_1: 'POS, inventario, P&L en vivo y finanzas',
@@ -852,11 +855,12 @@ type T = (k: TranslationKey) => string;
    PENDING SIGNUP DRAFT (FOR EMAIL-CONFIRMATION FLOW)
    ============================================================ */
 type Mode = 'none' | 'login' | 'signup' | 'forgot';
-type AccountType = 'restaurant' | 'client';
+type AccountType = 'restaurant' | 'client' | 'AIOR_Owner';
+type SignupAccountType = 'restaurant' | 'client';
 
 interface PendingSignupDraft {
   email: string;
-  accountType: AccountType;
+  accountType: SignupAccountType;
   fullName: string;
   mobile: string;
   restaurantName: string;
@@ -896,6 +900,62 @@ function clearPendingDraft() {
   } catch {
     // ignore
   }
+}
+
+/* ============================================================
+   PROFILE & OWNER IDENTITY CHECK (public.profiles)
+   ============================================================ */
+const OWNER_EMAILS = new Set(
+  (process.env.NEXT_PUBLIC_AIOR_OWNER_EMAIL ?? '')
+    .split(',')
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean)
+);
+
+function normalizeAccountType(value: unknown): AccountType {
+  if (typeof value === 'string') {
+    const normalized = value.trim().toLowerCase();
+    if (normalized === 'aior_owner') return 'AIOR_Owner';
+    if (normalized === 'client') return 'client';
+  }
+  return 'restaurant';
+}
+
+function isPlatformOwnerIdentity(
+  profile: ProfileRow | null,
+  authEmail?: string | null
+): boolean {
+  if (profile && normalizeAccountType(profile.account_type) === 'AIOR_Owner') {
+    return true;
+  }
+  const normalizedAuthEmail = authEmail?.trim().toLowerCase() ?? '';
+  const normalizedProfileEmail = profile?.email?.trim().toLowerCase() ?? '';
+  if (OWNER_EMAILS.size > 0) {
+    if (
+      (normalizedAuthEmail && OWNER_EMAILS.has(normalizedAuthEmail)) ||
+      (normalizedProfileEmail && OWNER_EMAILS.has(normalizedProfileEmail))
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+async function getProfileRecord(
+  supabase: SupabaseClient,
+  userId: string
+): Promise<ProfileRow | null> {
+  const { data, error } = await supabase
+    .from('profiles')
+    .select(
+      'id, email, full_name, mobile_number, account_type, user_id_code, preferred_language'
+    )
+    .eq('id', userId)
+    .limit(1)
+    .maybeSingle();
+
+  if (error || !data) return null;
+  return data as ProfileRow;
 }
 
 /* ============================================================
@@ -1086,6 +1146,92 @@ function passwordStrength(pw: string): 1 | 2 | 3 | 4 {
   if (/\d/.test(pw)) s++;
   if (/[^A-Za-z0-9]/.test(pw) && pw.length >= 10) s++;
   return Math.max(1, Math.min(s, 4)) as 1 | 2 | 3 | 4;
+}
+
+/* ============================================================
+   RESTAURANTS MARQUEE (LEFT -> RIGHT FROM SUPABASE)
+   ============================================================ */
+function RestaurantsMarquee({
+  restaurants,
+  loading,
+  label,
+  emptyText,
+}: {
+  restaurants: PublicRestaurantTickerItem[];
+  loading: boolean;
+  label: string;
+  emptyText: string;
+}) {
+  const repeatedItems = useMemo(() => {
+    if (!restaurants.length) return [];
+    const minCount = 10;
+    const base = [...restaurants];
+    while (base.length < minCount) {
+      base.push(...restaurants);
+    }
+    return [...base, ...base];
+  }, [restaurants]);
+
+  return (
+    <div className="mt-10 sm:mt-14 w-full min-w-0">
+      <p className="text-[10px] sm:text-[11px] uppercase tracking-[0.14em] font-bold text-[rgb(var(--muted))] leading-[1.6] text-center mb-4">
+        {label}
+      </p>
+
+      {loading ? (
+        <div className="flex items-center justify-center gap-2 py-4 text-xs text-[rgb(var(--muted))]">
+          <Loader2 className="w-4 h-4 animate-spin text-indigo-500" aria-hidden />
+        </div>
+      ) : restaurants.length === 0 ? (
+        <p className="text-center text-xs text-[rgb(var(--muted))] py-2">
+          {emptyText}
+        </p>
+      ) : (
+        <div
+          dir="ltr"
+          className="relative w-full overflow-hidden rounded-2xl border border-[rgb(var(--line)/0.1)] bg-[rgb(var(--panel)/0.65)] py-3 [mask-image:linear-gradient(to_right,transparent,black_8%,black_92%,transparent)]"
+        >
+          <div className="aior-marquee-ltr flex w-max items-center gap-3 px-2 hover:[animation-play-state:paused]">
+            {repeatedItems.map((item, idx) => {
+              const flag = getCountryFlagEmoji(item.country_code);
+              const countryLabel = getCountryDisplayLabel(item.country_code);
+              return (
+                <div
+                  key={`${item.id}-${idx}`}
+                  className="flex items-center gap-2.5 shrink-0 rounded-xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] px-3.5 py-2 shadow-sm"
+                >
+                  {item.logo_url ? (
+                    <img
+                      src={item.logo_url}
+                      alt={item.name}
+                      className="w-7 h-7 rounded-lg object-cover border border-[rgb(var(--line)/0.12)] shrink-0"
+                    />
+                  ) : (
+                    <div className="w-7 h-7 rounded-lg bg-indigo-500/15 border border-indigo-500/25 flex items-center justify-center shrink-0">
+                      <UtensilsCrossed
+                        className="w-3.5 h-3.5 text-indigo-400"
+                        aria-hidden
+                      />
+                    </div>
+                  )}
+
+                  <div className="text-left min-w-0">
+                    <div className="text-xs font-black text-[rgb(var(--fg))] leading-tight whitespace-nowrap">
+                      {item.name}
+                    </div>
+                    <div className="text-[10px] text-[rgb(var(--muted))] font-semibold leading-tight whitespace-nowrap flex items-center gap-1 mt-0.5">
+                      <span aria-hidden>{flag}</span>
+                      <span>{countryLabel}</span>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }
 
 /* ============================================================
@@ -1356,7 +1502,7 @@ function Field({
 }
 
 /* ============================================================
-   AUTH MODAL (CONNECTED TO public.restaurants & public.clients)
+   AUTH MODAL (CONNECTED TO public.profiles, public.restaurants & public.clients)
    ============================================================ */
 const mapError = (msg: string): TranslationKey => {
   if (/invalid login/i.test(msg)) return 'err_bad_credentials';
@@ -1384,12 +1530,14 @@ function AuthModal({
   lang,
   setLang,
   t,
+  onRestaurantSynced,
 }: {
   mode: Mode;
   setMode: (m: Mode) => void;
   lang: Language;
   setLang: (l: Language) => void;
   t: T;
+  onRestaurantSynced?: () => void;
 }) {
   const router = useRouter();
   const open = mode !== 'none';
@@ -1401,7 +1549,7 @@ function AuthModal({
   const [successKey, setSuccessKey] = useState<TranslationKey | null>(null);
   const [loginCountdown, setLoginCountdown] = useState<number | null>(null);
 
-  const [accountType, setAccountType] = useState<AccountType>('restaurant');
+  const [accountType, setAccountType] = useState<SignupAccountType>('restaurant');
   const [showPass, setShowPass] = useState(false);
   const [agree, setAgree] = useState(true);
 
@@ -1510,9 +1658,17 @@ function AuthModal({
 
   const syncUserRecord = async (
     supabase: SupabaseClient,
-    user: { id: string },
+    user: { id: string; email?: string | null },
     payload: PendingSignupDraft
   ) => {
+    const profileCheck = await getProfileRecord(supabase, user.id);
+    if (isPlatformOwnerIdentity(profileCheck, user.email)) {
+      clearPendingDraft();
+      setMode('none');
+      router.push('/billing');
+      return;
+    }
+
     const validLang: Language = locales[payload.preferredLang]
       ? payload.preferredLang
       : 'en';
@@ -1546,6 +1702,7 @@ function AuthModal({
           .eq('owner_id', user.id);
 
         if (updErr) throw updErr;
+        onRestaurantSynced?.();
         setMode('none');
         router.push(`/admin/${existingResto.id}`);
         return;
@@ -1567,6 +1724,7 @@ function AuthModal({
         .single();
 
       if (insErr) throw insErr;
+      onRestaurantSynced?.();
       setMode('none');
       router.push(`/admin/${createdResto.id}`);
       return;
@@ -1663,21 +1821,40 @@ function AuthModal({
         if (error) throw error;
 
         if (data.user) {
+          const profile = await getProfileRecord(supabase, data.user.id);
+          const ownerDetected = isPlatformOwnerIdentity(profile, data.user.email);
+
+          if (ownerDetected) {
+            clearPendingDraft();
+            setSuccessKey('success_login');
+            setMode('none');
+            router.push('/billing');
+            return;
+          }
+
+          const profileType = profile
+            ? normalizeAccountType(profile.account_type)
+            : null;
           const savedDraft = loadPendingDraft(trimmedEmail);
           const meta = data.user.user_metadata ?? {};
-          const resolvedType: AccountType =
-            savedDraft?.accountType ??
-            (meta.account_type === 'client' ? 'client' : 'restaurant');
+          const normalizedMetaType = normalizeAccountType(meta.account_type);
+          const resolvedType: SignupAccountType =
+            profileType === 'client' || profileType === 'restaurant'
+              ? profileType
+              : savedDraft?.accountType ??
+                (normalizedMetaType === 'client' ? 'client' : 'restaurant');
 
           const draftToSync: PendingSignupDraft = savedDraft ?? {
-            email: trimmedEmail,
+            email: profile?.email ?? data.user.email ?? trimmedEmail,
             accountType: resolvedType,
             fullName:
-              typeof meta.full_name === 'string' ? meta.full_name : '',
+              profile?.full_name ||
+              (typeof meta.full_name === 'string' ? meta.full_name : ''),
             mobile:
-              typeof meta.mobile_number === 'string'
+              profile?.mobile_number ||
+              (typeof meta.mobile_number === 'string'
                 ? meta.mobile_number
-                : '',
+                : ''),
             restaurantName:
               typeof meta.restaurant_name === 'string' &&
               meta.restaurant_name.trim()
@@ -1694,8 +1871,11 @@ function AuthModal({
                 ? meta.timezone
                 : 'America/New_York',
             preferredLang:
-              typeof meta.preferred_language === 'string' &&
-              locales[meta.preferred_language as Language]
+              profile?.preferred_language &&
+              locales[profile.preferred_language as Language]
+                ? (profile.preferred_language as Language)
+                : typeof meta.preferred_language === 'string' &&
+                  locales[meta.preferred_language as Language]
                 ? (meta.preferred_language as Language)
                 : lang,
           };
@@ -2263,6 +2443,11 @@ export default function AllInOneRestaurantPlatform() {
   const { theme, toggle: toggleTheme } = useTheme();
   const rtl = isRtl(lang);
 
+  const [restaurantsTicker, setRestaurantsTicker] = useState<
+    PublicRestaurantTickerItem[]
+  >([]);
+  const [loadingRestaurants, setLoadingRestaurants] = useState<boolean>(true);
+
   const t = useMemo<T>(
     () => (k) => locales[lang]?.[k] ?? locales.en[k] ?? k,
     [lang]
@@ -2271,18 +2456,33 @@ export default function AllInOneRestaurantPlatform() {
   const progress = useScrollProgress();
   const showBackTop = useScrolled(600);
 
-  // ROI Calculator States
-  const [tables, setTables] = useState(20);
-  const [ticket, setTicket] = useState(25);
-  const [days, setDays] = useState(26);
-  const [opHours, setOpHours] = useState(12);
-  const [customersPerTable, setCustomersPerTable] = useState(4);
-  const [avgTimeMin, setAvgTimeMin] = useState(60);
+  const fetchRestaurantsTicker = useCallback(async () => {
+    const supabase = getSupabaseClient();
+    if (!supabase) {
+      setLoadingRestaurants(false);
+      return;
+    }
 
-  const turnsPerDay = (opHours * 60) / Math.max(15, avgTimeMin);
-  const dailyRevenue = tables * customersPerTable * turnsPerDay * ticket;
-  const revenue = Math.round(dailyRevenue * days);
-  const saving = Math.round(revenue * 0.08);
+    setLoadingRestaurants(true);
+    try {
+      const { data, error } = await supabase
+        .from('restaurants')
+        .select('id, name, logo_url, country_code, slug')
+        .eq('is_active', true)
+        .order('created_at', { ascending: false })
+        .limit(50);
+
+      if (!error && data) {
+        setRestaurantsTicker(data as PublicRestaurantTickerItem[]);
+      }
+    } finally {
+      setLoadingRestaurants(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchRestaurantsTicker();
+  }, [fetchRestaurantsTicker]);
 
   useEffect(() => {
     if (!mounted) return;
@@ -2311,7 +2511,7 @@ export default function AllInOneRestaurantPlatform() {
     { icon: TrendingUp, c: 'emerald', t: 'feat_3_title', d: 'feat_3_desc' },
     { icon: UserCheck, c: 'amber', t: 'feat_4_title', d: 'feat_4_desc' },
     { icon: Receipt, c: 'pink', t: 'feat_5_title', d: 'feat_5_desc' },
-    { icon: Sparkles, c: 'blue', t: 'feat_6_title', d: 'feat_6_desc' },
+    { icon: Menu, c: 'blue', t: 'feat_6_title', d: 'feat_6_desc' },
   ] as const;
 
   const colorMap: Record<string, string> = {
@@ -2330,6 +2530,23 @@ export default function AllInOneRestaurantPlatform() {
         theme === 'dark' ? 'dark' : ''
       } bg-[rgb(var(--bg))] text-[rgb(var(--fg))] min-h-dvh w-full max-w-full overflow-x-clip selection:bg-indigo-600 selection:text-white`}
     >
+      <style>{`
+        @keyframes aiorMarqueeLtr {
+          0% { transform: translate3d(-50%, 0, 0); }
+          100% { transform: translate3d(0%, 0, 0); }
+        }
+        .aior-marquee-ltr {
+          animation: aiorMarqueeLtr 34s linear infinite;
+          will-change: transform;
+        }
+        @media (prefers-reduced-motion: reduce) {
+          .aior-marquee-ltr {
+            animation: none;
+            transform: none;
+          }
+        }
+      `}</style>
+
       {/* Top Scroll Progress */}
       <div className="fixed top-0 inset-x-0 h-0.5 z-[60]" aria-hidden>
         <div
@@ -2346,7 +2563,7 @@ export default function AllInOneRestaurantPlatform() {
       </a>
 
       {/* HEADER */}
-      <header className="sticky top-0 z-40 border-b border-[rgb(var(--line)/0.08)] bg-[rgb(var(--bg)/0.88)] backdrop-blur-xl">
+      <header className="sticky top-0 z-40 border-b border-[rgb(var(--line)/0.08)] bg-[rgb(var(--bg)/0.92)] backdrop-blur-xl">
         <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-16 sm:h-20 flex items-center justify-between gap-2 min-w-0">
           <a href="#" className="flex items-center gap-2 sm:gap-3 min-w-0">
             <img
@@ -2386,7 +2603,7 @@ export default function AllInOneRestaurantPlatform() {
             </a>
           </nav>
 
-          <div className="flex items-center gap-1 sm:gap-2.5 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
             <ThemeToggle
               theme={theme}
               toggle={toggleTheme}
@@ -2396,14 +2613,14 @@ export default function AllInOneRestaurantPlatform() {
             <button
               type="button"
               onClick={() => setMode('login')}
-              className="hidden sm:inline-block text-xs font-bold text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] px-2 py-2 cursor-pointer whitespace-nowrap"
+              className="text-[11px] sm:text-xs font-bold text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] px-2 py-2 cursor-pointer whitespace-nowrap"
             >
               {t('login')}
             </button>
             <button
               type="button"
               onClick={() => setMode('signup')}
-              className="hidden sm:inline-flex bg-indigo-600 hover:bg-indigo-500 active:scale-95 text-white px-4 py-2.5 rounded-xl text-xs font-black shadow-lg shadow-indigo-600/25 transition cursor-pointer whitespace-nowrap"
+              className="bg-indigo-600 hover:bg-indigo-500 active:scale-95 text-white px-2.5 sm:px-4 py-2 sm:py-2.5 rounded-xl text-[11px] sm:text-xs font-black shadow-lg shadow-indigo-600/25 transition cursor-pointer whitespace-nowrap"
             >
               {t('signup')}
             </button>
@@ -2440,28 +2657,6 @@ export default function AllInOneRestaurantPlatform() {
                 {t(k as TranslationKey)}
               </a>
             ))}
-            <div className="pt-2 flex items-center gap-3 border-t border-[rgb(var(--line)/0.08)]">
-              <button
-                type="button"
-                onClick={() => {
-                  setMode('login');
-                  setMobileOpen(false);
-                }}
-                className="text-xs font-black text-indigo-500 py-2 cursor-pointer"
-              >
-                {t('login')}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMode('signup');
-                  setMobileOpen(false);
-                }}
-                className="text-xs font-black bg-indigo-600 text-white px-3.5 py-2 rounded-xl cursor-pointer"
-              >
-                {t('signup')}
-              </button>
-            </div>
           </nav>
         )}
       </header>
@@ -2511,9 +2706,6 @@ export default function AllInOneRestaurantPlatform() {
                 <span>{t('hero_demo')}</span>
               </a>
             </div>
-            <p className="mt-3.5 text-[11px] text-[rgb(var(--muted))] font-semibold leading-[1.5]">
-              {t('hero_note')}
-            </p>
           </Reveal>
 
           <Reveal delay={240}>
@@ -2529,7 +2721,7 @@ export default function AllInOneRestaurantPlatform() {
                       className="w-3 h-3 text-emerald-500 shrink-0"
                       aria-hidden
                     />
-                    <span className="truncate">app.aior.restaurant</span>
+                    <span className="truncate">www.aior.vercel.app</span>
                   </div>
                 </div>
 
@@ -2552,7 +2744,7 @@ export default function AllInOneRestaurantPlatform() {
                       { label: 'Finance', Icon: TrendingUp },
                       { label: 'Staff', Icon: UserCheck },
                       { label: 'Suppliers', Icon: Receipt },
-                      { label: 'Loyalty', Icon: Sparkles },
+                      { label: 'Loyalty', Icon: Menu },
                     ].map(({ label, Icon }, i) => (
                       <div
                         key={label}
@@ -2636,9 +2828,12 @@ export default function AllInOneRestaurantPlatform() {
           </Reveal>
 
           <Reveal delay={300}>
-            <p className="mt-10 sm:mt-12 text-[10px] sm:text-[11px] uppercase tracking-[0.14em] font-bold text-[rgb(var(--muted))] leading-[1.6] break-words">
-              {t('trust_label')}
-            </p>
+            <RestaurantsMarquee
+              restaurants={restaurantsTicker}
+              loading={loadingRestaurants}
+              label={t('trust_label')}
+              emptyText={t('trust_empty')}
+            />
           </Reveal>
         </div>
       </section>
@@ -2666,9 +2861,6 @@ export default function AllInOneRestaurantPlatform() {
             <h2 className="text-2xl sm:text-4xl lg:text-5xl font-black tracking-tight leading-[1.25] break-words">
               {t('feat_title')}
             </h2>
-            <p className="text-[rgb(var(--muted))] text-xs sm:text-base mt-3 sm:mt-4 max-w-2xl mx-auto leading-[1.7] break-words">
-              {t('feat_subtitle')}
-            </p>
           </Reveal>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
@@ -2816,24 +3008,24 @@ export default function AllInOneRestaurantPlatform() {
         </div>
       </section>
 
-      {/* COMPARISON + ROI */}
+      {/* COMPARISON */}
       <section className="py-16 sm:py-24 px-4 bg-[rgb(var(--panel)/0.3)] border-y border-[rgb(var(--line)/0.08)]">
-        <div className="max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-10">
+        <div className="max-w-5xl mx-auto">
           <Reveal className="min-w-0">
-            <h2 className="text-xl sm:text-3xl font-black tracking-tight mb-5 sm:mb-6 leading-[1.3] break-words">
+            <h2 className="text-xl sm:text-3xl font-black tracking-tight mb-5 sm:mb-6 leading-[1.3] break-words text-center">
               {t('compare_title')}
             </h2>
             <div className="overflow-x-auto rounded-2xl border border-[rgb(var(--line)/0.1)] bg-[rgb(var(--panel))]">
               <table className="w-full min-w-[300px] border-collapse">
                 <thead>
                   <tr className="text-[10px] sm:text-[11px] font-black uppercase tracking-wide bg-[rgb(var(--panel-2))]">
-                    <th className="p-3 text-start text-[rgb(var(--muted))] leading-[1.35]">
+                    <th className="p-3.5 sm:p-4 text-start text-[rgb(var(--muted))] leading-[1.35]">
                       {t('compare_col_feature')}
                     </th>
-                    <th className="p-3 text-center text-indigo-500 leading-[1.35] w-20 sm:w-28">
+                    <th className="p-3.5 sm:p-4 text-center text-indigo-500 leading-[1.35] w-24 sm:w-36">
                       {t('compare_col_us')}
                     </th>
-                    <th className="p-3 text-center text-[rgb(var(--muted))] leading-[1.35] w-20 sm:w-28">
+                    <th className="p-3.5 sm:p-4 text-center text-[rgb(var(--muted))] leading-[1.35] w-24 sm:w-36">
                       {t('compare_col_them')}
                     </th>
                   </tr>
@@ -2842,20 +3034,20 @@ export default function AllInOneRestaurantPlatform() {
                   {[1, 2, 3, 4, 5].map((r) => (
                     <tr
                       key={r}
-                      className="text-xs border-t border-[rgb(var(--line)/0.08)]"
+                      className="text-xs sm:text-sm border-t border-[rgb(var(--line)/0.08)]"
                     >
-                      <td className="p-3 text-[rgb(var(--muted))] font-medium leading-[1.45] break-words">
+                      <td className="p-3.5 sm:p-4 text-[rgb(var(--muted))] font-medium leading-[1.45] break-words">
                         {t(`compare_${r}` as TranslationKey)}
                       </td>
-                      <td className="p-3 text-center">
+                      <td className="p-3.5 sm:p-4 text-center">
                         <CheckCircle2
-                          className="w-4 h-4 text-emerald-500 inline-block shrink-0"
+                          className="w-4 h-4 sm:w-5 sm:h-5 text-emerald-500 inline-block shrink-0"
                           aria-hidden
                         />
                       </td>
-                      <td className="p-3 text-center">
+                      <td className="p-3.5 sm:p-4 text-center">
                         <X
-                          className="w-4 h-4 text-rose-500/70 inline-block shrink-0"
+                          className="w-4 h-4 sm:w-5 sm:h-5 text-rose-500/70 inline-block shrink-0"
                           aria-hidden
                         />
                       </td>
@@ -2863,120 +3055,6 @@ export default function AllInOneRestaurantPlatform() {
                   ))}
                 </tbody>
               </table>
-            </div>
-          </Reveal>
-
-          <Reveal delay={120} className="min-w-0">
-            <div className="flex items-center gap-2.5 mb-2">
-              <SlidersHorizontal
-                className="w-5 h-5 text-indigo-500 shrink-0"
-                aria-hidden
-              />
-              <h2 className="text-xl sm:text-3xl font-black tracking-tight leading-[1.3] break-words">
-                {t('roi_title')}
-              </h2>
-            </div>
-            <p className="text-[rgb(var(--muted))] text-xs sm:text-sm mb-5 sm:mb-6 leading-[1.65] break-words">
-              {t('roi_subtitle')}
-            </p>
-            <div className="space-y-4 bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-4 sm:p-6">
-              {[
-                {
-                  label: 'roi_tables',
-                  val: tables,
-                  set: setTables,
-                  min: 5,
-                  max: 120,
-                  suf: '',
-                },
-                {
-                  label: 'roi_ticket',
-                  val: ticket,
-                  set: setTicket,
-                  min: 5,
-                  max: 200,
-                  suf: '$',
-                },
-                {
-                  label: 'roi_days',
-                  val: days,
-                  set: setDays,
-                  min: 10,
-                  max: 31,
-                  suf: '',
-                },
-                {
-                  label: 'roi_hours',
-                  val: opHours,
-                  set: setOpHours,
-                  min: 6,
-                  max: 24,
-                  suf: 'h',
-                },
-                {
-                  label: 'roi_customers',
-                  val: customersPerTable,
-                  set: setCustomersPerTable,
-                  min: 1,
-                  max: 12,
-                  suf: '',
-                },
-                {
-                  label: 'roi_time',
-                  val: avgTimeMin,
-                  set: setAvgTimeMin,
-                  min: 20,
-                  max: 180,
-                  suf: 'm',
-                },
-              ].map((s) => (
-                <div key={s.label}>
-                  <div className="flex items-baseline justify-between gap-2 text-xs font-bold mb-1.5">
-                    <label
-                      htmlFor={s.label}
-                      className="leading-[1.4] break-words"
-                    >
-                      {t(s.label as TranslationKey)}
-                    </label>
-                    <span className="text-indigo-500 font-mono shrink-0 tabular-nums">
-                      {s.val}
-                      {s.suf}
-                    </span>
-                  </div>
-                  <input
-                    id={s.label}
-                    type="range"
-                    min={s.min}
-                    max={s.max}
-                    value={s.val}
-                    onChange={(e) => s.set(Number(e.target.value))}
-                    className="w-full accent-indigo-600 cursor-pointer"
-                  />
-                </div>
-              ))}
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-4 border-t border-[rgb(var(--line)/0.08)]">
-                <div>
-                  <div className="text-[10px] text-[rgb(var(--muted))] font-bold uppercase leading-[1.4]">
-                    {t('roi_revenue')}
-                  </div>
-                  <div className="text-lg font-black text-[rgb(var(--fg))] tabular-nums">
-                    ${revenue.toLocaleString('en-US')}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[10px] text-[rgb(var(--muted))] font-bold uppercase leading-[1.4]">
-                    {t('roi_saving')}
-                  </div>
-                  <div className="text-lg font-black text-emerald-500 tabular-nums">
-                    ${saving.toLocaleString('en-US')}
-                  </div>
-                </div>
-              </div>
-
-              <p className="text-[10px] text-[rgb(var(--muted))] leading-[1.6] break-words">
-                {t('roi_note')}
-              </p>
             </div>
           </Reveal>
         </div>
@@ -3076,40 +3154,8 @@ export default function AllInOneRestaurantPlatform() {
         </div>
       </section>
 
-      {/* CTA */}
-      <section className="py-16 sm:py-24 px-4">
-        <Reveal className="max-w-5xl mx-auto">
-          <div className="relative overflow-hidden rounded-3xl sm:rounded-[2rem] border border-[rgb(var(--line)/0.1)] bg-gradient-to-br from-indigo-600/10 via-transparent to-violet-600/10 p-6 sm:p-14 text-center">
-            <ShieldCheck
-              className="w-9 h-9 sm:w-10 sm:h-10 text-indigo-500 mx-auto mb-4 sm:mb-5"
-              aria-hidden
-            />
-            <h2 className="text-2xl sm:text-4xl font-black tracking-tight leading-[1.25] break-words">
-              {t('cta_title')}
-            </h2>
-            <p className="text-[rgb(var(--muted))] text-xs sm:text-base mt-3 sm:mt-4 max-w-xl mx-auto leading-[1.7] break-words">
-              {t('cta_desc')}
-            </p>
-            <button
-              type="button"
-              onClick={() => setMode('signup')}
-              className="mt-6 sm:mt-8 w-full sm:w-auto bg-[rgb(var(--fg))] text-[rgb(var(--bg))] hover:opacity-90 active:scale-95 px-7 sm:px-8 py-3.5 sm:py-4 rounded-2xl font-black text-sm shadow-xl transition inline-flex items-center justify-center gap-2 cursor-pointer leading-[1.3]"
-            >
-              <span>{t('cta_button')}</span>
-              <ArrowRight
-                className="w-4 h-4 rtl:rotate-180 shrink-0"
-                aria-hidden
-              />
-            </button>
-            <p className="mt-3.5 text-[11px] text-[rgb(var(--muted))] font-semibold leading-[1.5]">
-              {t('cta_note')}
-            </p>
-          </div>
-        </Reveal>
-      </section>
-
       {/* FOOTER */}
-      <footer className="border-t border-[rgb(var(--line)/0.08)] bg-[rgb(var(--panel)/0.5)] px-4 pt-12 sm:pt-14 pb-28 sm:pb-10">
+      <footer className="border-t border-[rgb(var(--line)/0.08)] bg-[rgb(var(--panel)/0.5)] px-4 pt-12 sm:pt-14 pb-24 sm:pb-10">
         <div className="max-w-7xl mx-auto">
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-8 mb-10 sm:mb-12">
             <div className="sm:col-span-2">
@@ -3192,6 +3238,7 @@ export default function AllInOneRestaurantPlatform() {
         lang={lang}
         setLang={setLang}
         t={t}
+        onRestaurantSynced={fetchRestaurantsTicker}
       />
     </div>
   );

@@ -28,6 +28,10 @@ import {
   ArrowRight,
   ArrowLeft,
 } from 'lucide-react';
+import {
+  SubscriptionGate,
+  type SubscriptionState,
+} from '@/components/subscription/SubscriptionGate';
 
 type LangCode = 'en' | 'fr' | 'es' | 'ru' | 'ar';
 type ReservationStatus = 'pending' | 'confirmed' | 'cancelled' | 'completed';
@@ -605,7 +609,8 @@ export default function RestaurantReservationsPage({
     [timeZone]
   );
 
-  const adminBackHref = useMemo(() => {
+  const routeRestaurantId = useMemo(() => {
+    const fromProp = propRestaurantId?.trim();
     const rawParam =
       params?.id ??
       params?.ID ??
@@ -613,14 +618,31 @@ export default function RestaurantReservationsPage({
       params?.restaurantId ??
       Object.values(params ?? {})[0];
     const fromRoute = Array.isArray(rawParam) ? rawParam[0] : rawParam;
-    const target = (
-      fromRoute ||
-      restaurant?.id ||
-      propRestaurantId ||
-      ''
-    ).trim();
+    const fromQuery =
+      searchParams?.get('restaurantId') ?? searchParams?.get('id');
+    return (fromProp || fromRoute || fromQuery || '').trim();
+  }, [propRestaurantId, params, searchParams]);
+
+  const activeRestaurantId = restaurant?.id || routeRestaurantId;
+
+  const adminBackHref = useMemo(() => {
+    const target = (activeRestaurantId || '').trim();
     return target ? `/admin/${target}` : '/admin';
-  }, [params, restaurant?.id, propRestaurantId]);
+  }, [activeRestaurantId]);
+
+  const handleSubscriptionState = useCallback((state: SubscriptionState) => {
+    const normalized = normalizeLang(state.language);
+    setRestaurantLang(normalized);
+    setRestaurant((prev) =>
+      prev
+        ? {
+            ...prev,
+            name: state.restaurantName || prev.name,
+            preferred_language: state.language,
+          }
+        : prev
+    );
+  }, []);
 
   useEffect(() => {
     document.documentElement.lang = restaurantLang;
@@ -663,18 +685,7 @@ export default function RestaurantReservationsPage({
 
   const resolveRestaurant = useCallback(
     async (supabase: SupabaseClient): Promise<RestaurantMeta | null> => {
-      const fromProp = propRestaurantId?.trim();
-      const rawParam =
-        params?.id ??
-        params?.ID ??
-        params?.slug ??
-        params?.restaurantId ??
-        Object.values(params ?? {})[0];
-      const fromRoute = Array.isArray(rawParam) ? rawParam[0] : rawParam;
-      const fromQuery =
-        searchParams?.get('restaurantId') ?? searchParams?.get('id');
-
-      const candidate = (fromProp || fromRoute || fromQuery || '').trim();
+      const candidate = routeRestaurantId;
       const selectCols =
         'id, owner_id, slug, name, logo_url, timezone, preferred_language';
 
@@ -728,7 +739,7 @@ export default function RestaurantReservationsPage({
 
       return null;
     },
-    [propRestaurantId, params, searchParams]
+    [routeRestaurantId]
   );
 
   const loadReservationsData = useCallback(async () => {
@@ -755,7 +766,6 @@ export default function RestaurantReservationsPage({
       const tz = rest.timezone || 'Africa/Casablanca';
       const currentTodayKey = getZonedDateKey(new Date().toISOString(), tz);
 
-      // اللغة المفضلة للمطعم أولاً ثم fallback لملف صاحب المطعم
       let resolvedLang: LangCode = 'ar';
       if (rest.preferred_language) {
         resolvedLang = normalizeLang(rest.preferred_language);
@@ -1012,705 +1022,733 @@ export default function RestaurantReservationsPage({
       dir={isRtl ? 'rtl' : 'ltr'}
       className="min-h-dvh w-full overflow-x-clip bg-[#06080d] text-[#f4f6fa]"
     >
-      <div className="mx-auto w-full max-w-[1200px] min-h-dvh px-3 sm:px-6 lg:px-8 py-4 sm:py-6 pb-14 space-y-5">
-        {/* HEADER */}
-        <header className="flex items-center justify-between gap-2.5 bg-[#0d1019] border border-white/10 rounded-2xl px-3.5 sm:px-5 py-3 min-w-0">
-          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+      <SubscriptionGate
+        restaurantId={activeRestaurantId}
+        paymentHref={
+          activeRestaurantId
+            ? `/admin/${encodeURIComponent(activeRestaurantId)}/payment`
+            : '/admin'
+        }
+        onStateChange={handleSubscriptionState}
+      >
+        <div className="mx-auto w-full max-w-[1200px] min-h-dvh px-3 sm:px-6 lg:px-8 py-4 sm:py-6 pb-14 space-y-5">
+          {/* HEADER */}
+          <header className="flex items-center justify-between gap-2.5 bg-[#0d1019] border border-white/10 rounded-2xl px-3.5 sm:px-5 py-3 min-w-0">
+            <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+              <button
+                type="button"
+                onClick={() => router.push(adminBackHref)}
+                className="h-9 px-3 rounded-xl bg-[#131724] border border-white/15 hover:border-indigo-500/60 transition inline-flex items-center gap-1.5 text-xs font-black cursor-pointer shrink-0"
+              >
+                {isRtl ? (
+                  <ArrowRight className="w-4 h-4 text-indigo-400" aria-hidden />
+                ) : (
+                  <ArrowLeft className="w-4 h-4 text-indigo-400" aria-hidden />
+                )}
+                <span>{t.back}</span>
+              </button>
+
+              {restaurant?.logo_url ? (
+                <img
+                  src={restaurant.logo_url}
+                  alt={restaurant.name}
+                  className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl object-cover border border-white/15 shrink-0"
+                />
+              ) : (
+                <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-indigo-500/15 border border-indigo-400/30 flex items-center justify-center shrink-0">
+                  <UtensilsCrossed
+                    className="w-5 h-5 text-indigo-400"
+                    aria-hidden
+                  />
+                </div>
+              )}
+
+              <div className="min-w-0">
+                <h1 className="text-sm sm:text-lg font-black truncate">
+                  {restaurant?.name || t.pageTitle}
+                </h1>
+                <p className="text-[11px] text-[#98a1b2] truncate hidden sm:block">
+                  {t.pageTitle}
+                </p>
+              </div>
+            </div>
+
             <button
               type="button"
-              onClick={() => router.push(adminBackHref)}
-              className="h-9 px-3 rounded-xl bg-[#131724] border border-white/15 hover:border-indigo-500/60 transition inline-flex items-center gap-1.5 text-xs font-black cursor-pointer shrink-0"
+              onClick={loadReservationsData}
+              disabled={loading}
+              aria-label={t.refresh}
+              className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-[#131724] border border-white/15 flex items-center justify-center hover:border-indigo-500/60 transition cursor-pointer shrink-0 disabled:opacity-60"
             >
-              {isRtl ? (
-                <ArrowRight className="w-4 h-4 text-indigo-400" aria-hidden />
-              ) : (
-                <ArrowLeft className="w-4 h-4 text-indigo-400" aria-hidden />
-              )}
-              <span>{t.back}</span>
-            </button>
-
-            {restaurant?.logo_url ? (
-              <img
-                src={restaurant.logo_url}
-                alt={restaurant.name}
-                className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl object-cover border border-white/15 shrink-0"
+              <RefreshCw
+                className={`w-4 h-4 text-indigo-400 ${
+                  loading ? 'animate-spin' : ''
+                }`}
+                aria-hidden
               />
-            ) : (
-              <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-indigo-500/15 border border-indigo-400/30 flex items-center justify-center shrink-0">
-                <UtensilsCrossed
-                  className="w-5 h-5 text-indigo-400"
-                  aria-hidden
-                />
-              </div>
-            )}
+            </button>
+          </header>
 
-            <div className="min-w-0">
-              <h1 className="text-sm sm:text-lg font-black truncate">
-                {restaurant?.name || t.pageTitle}
-              </h1>
-              <p className="text-[11px] text-[#98a1b2] truncate hidden sm:block">
-                {t.pageTitle}
-              </p>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={loadReservationsData}
-            disabled={loading}
-            aria-label={t.refresh}
-            className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-[#131724] border border-white/15 flex items-center justify-center hover:border-indigo-500/60 transition cursor-pointer shrink-0 disabled:opacity-60"
-          >
-            <RefreshCw
-              className={`w-4 h-4 text-indigo-400 ${
-                loading ? 'animate-spin' : ''
+          {/* TOAST */}
+          {toast && (
+            <div
+              role="status"
+              className={`flex items-center gap-2 rounded-2xl px-4 py-2.5 text-xs font-bold border ${
+                toast.type === 'success'
+                  ? 'bg-emerald-500/12 border-emerald-500/30 text-emerald-300'
+                  : 'bg-rose-500/12 border-rose-500/30 text-rose-300'
               }`}
-              aria-hidden
-            />
-          </button>
-        </header>
+            >
+              {toast.type === 'success' ? (
+                <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden />
+              ) : (
+                <AlertCircle className="w-4 h-4 shrink-0" aria-hidden />
+              )}
+              <span className="break-words">{toast.text}</span>
+            </div>
+          )}
 
-        {/* TOAST */}
-        {toast && (
-          <div
-            role="status"
-            className={`flex items-center gap-2 rounded-2xl px-4 py-2.5 text-xs font-bold border ${
-              toast.type === 'success'
-                ? 'bg-emerald-500/12 border-emerald-500/30 text-emerald-300'
-                : 'bg-rose-500/12 border-rose-500/30 text-rose-300'
-            }`}
-          >
-            {toast.type === 'success' ? (
-              <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden />
-            ) : (
-              <AlertCircle className="w-4 h-4 shrink-0" aria-hidden />
-            )}
-            <span className="break-words">{toast.text}</span>
-          </div>
-        )}
+          {/* MAIN GRID */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+            {/* LEFT / TOP COLUMN */}
+            <div className="lg:col-span-5 space-y-5 min-w-0">
+              {/* NEXT RESERVATIONS */}
+              <section className="rounded-3xl bg-gradient-to-br from-indigo-600/20 via-[#0d1019] to-violet-600/15 border border-indigo-500/35 p-4 sm:p-5 shadow-xl space-y-3 min-w-0">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="inline-flex items-center gap-2 text-xs sm:text-sm font-black text-indigo-300">
+                    <CalendarClock
+                      className="w-4 h-4 text-indigo-400 shrink-0"
+                      aria-hidden
+                    />
+                    <span>{t.nextReservations}</span>
+                  </div>
 
-        {/* MAIN GRID */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-          {/* LEFT / TOP COLUMN */}
-          <div className="lg:col-span-5 space-y-5 min-w-0">
-            {/* NEXT RESERVATIONS */}
-            <section className="rounded-3xl bg-gradient-to-br from-indigo-600/20 via-[#0d1019] to-violet-600/15 border border-indigo-500/35 p-4 sm:p-5 shadow-xl space-y-3 min-w-0">
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <div className="inline-flex items-center gap-2 text-xs sm:text-sm font-black text-indigo-300">
-                  <CalendarClock
-                    className="w-4 h-4 text-indigo-400 shrink-0"
-                    aria-hidden
-                  />
-                  <span>{t.nextReservations}</span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[11px] font-bold text-[#98a1b2] tabular-nums me-1">
+                      {safeNextPage + 1}/{totalNextPages}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={safeNextPage <= 0}
+                      onClick={() =>
+                        setNextPageIndex((p) => Math.max(0, p - 1))
+                      }
+                      aria-label={t.prev}
+                      className="h-7 px-2 rounded-lg bg-[#131724] border border-white/15 text-[11px] font-bold inline-flex items-center gap-0.5 hover:border-indigo-500/60 cursor-pointer disabled:opacity-35"
+                    >
+                      {isRtl ? (
+                        <ChevronRight className="w-3.5 h-3.5" aria-hidden />
+                      ) : (
+                        <ChevronLeft className="w-3.5 h-3.5" aria-hidden />
+                      )}
+                      <span>{t.prev}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={safeNextPage >= totalNextPages - 1}
+                      onClick={() =>
+                        setNextPageIndex((p) =>
+                          Math.min(totalNextPages - 1, p + 1)
+                        )
+                      }
+                      aria-label={t.next}
+                      className="h-7 px-2 rounded-lg bg-[#131724] border border-white/15 text-[11px] font-bold inline-flex items-center gap-0.5 hover:border-indigo-500/60 cursor-pointer disabled:opacity-35"
+                    >
+                      <span>{t.next}</span>
+                      {isRtl ? (
+                        <ChevronLeft className="w-3.5 h-3.5" aria-hidden />
+                      ) : (
+                        <ChevronRight className="w-3.5 h-3.5" aria-hidden />
+                      )}
+                    </button>
+                  </div>
                 </div>
 
-                <div className="flex items-center gap-1.5">
-                  <span className="text-[11px] font-bold text-[#98a1b2] tabular-nums me-1">
-                    {safeNextPage + 1}/{totalNextPages}
+                {loading ? (
+                  <div className="py-6 flex items-center justify-center gap-2 text-xs text-[#98a1b2]">
+                    <Loader2
+                      className="w-4 h-4 animate-spin text-indigo-400"
+                      aria-hidden
+                    />
+                    <span>{t.loading}</span>
+                  </div>
+                ) : visibleNextReservations.length === 0 ? (
+                  <div className="py-5 text-center text-xs text-[#98a1b2] font-bold">
+                    {t.noUpcoming}
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    {visibleNextReservations.map((res, idx) => {
+                      const globalIndex = safeNextPage * NEXT_PAGE_SIZE + idx;
+                      const cd = formatCountdown(
+                        res.reserved_at,
+                        nowMs,
+                        t.now
+                      );
+                      const isBusy =
+                        deletingId === res.id || savingId === res.id;
+
+                      return (
+                        <div
+                          key={res.id}
+                          className="rounded-2xl bg-black/35 border border-white/10 p-3.5 space-y-2.5 min-w-0"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="w-6 h-6 rounded-lg bg-indigo-500/20 text-indigo-300 text-[11px] font-black flex items-center justify-center shrink-0 tabular-nums">
+                                {globalIndex + 1}
+                              </span>
+                              <h2 className="text-sm font-black truncate">
+                                {res.guest_name}
+                              </h2>
+                            </div>
+
+                            <div
+                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-black tabular-nums border shrink-0 ${
+                                cd.isNow
+                                  ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40 animate-pulse'
+                                  : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                              }`}
+                            >
+                              <Timer className="w-3 h-3" aria-hidden />
+                              <span>{cd.label}</span>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#cbd5e1]">
+                            <span className="truncate">
+                              {getZonedDateTimeLabel(
+                                res.reserved_at,
+                                timeZone,
+                                locale
+                              )}
+                            </span>
+                            <span className="font-bold tabular-nums shrink-0">
+                              {res.party_size} {t.people}
+                            </span>
+                            <span
+                              className={`px-2 py-0.5 rounded-lg text-[10px] font-black border shrink-0 ${
+                                STATUS_BADGE_CLS[res.status]
+                              }`}
+                            >
+                              {t.statuses[res.status]}
+                            </span>
+                          </div>
+
+                          <div className="grid grid-cols-3 gap-1.5 pt-0.5">
+                            <button
+                              type="button"
+                              onClick={() => openProfileModal(res)}
+                              className="py-2 px-2 rounded-xl bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-400/30 text-indigo-200 text-[11px] font-black inline-flex items-center justify-center gap-1 cursor-pointer"
+                            >
+                              <Eye
+                                className="w-3.5 h-3.5 shrink-0"
+                                aria-hidden
+                              />
+                              <span className="truncate">{t.viewProfile}</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() =>
+                                handleAttendanceDecision(res, true)
+                              }
+                              className="py-2 px-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-black inline-flex items-center justify-center gap-1 cursor-pointer disabled:opacity-60"
+                            >
+                              {deletingId === res.id ? (
+                                <Loader2
+                                  className="w-3.5 h-3.5 animate-spin shrink-0"
+                                  aria-hidden
+                                />
+                              ) : (
+                                <UserCheck
+                                  className="w-3.5 h-3.5 shrink-0"
+                                  aria-hidden
+                                />
+                              )}
+                              <span className="truncate">{t.attend}</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() =>
+                                handleAttendanceDecision(res, false)
+                              }
+                              className="py-2 px-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-black inline-flex items-center justify-center gap-1 cursor-pointer disabled:opacity-60"
+                            >
+                              {deletingId === res.id ? (
+                                <Loader2
+                                  className="w-3.5 h-3.5 animate-spin shrink-0"
+                                  aria-hidden
+                                />
+                              ) : (
+                                <UserX
+                                  className="w-3.5 h-3.5 shrink-0"
+                                  aria-hidden
+                                />
+                              )}
+                              <span className="truncate">{t.noShow}</span>
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+
+              {/* CALENDAR */}
+              <section className="bg-[#0d1019] border border-white/10 rounded-3xl p-4 sm:p-5 space-y-3 min-w-0">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="inline-flex items-center gap-2 text-sm font-black min-w-0">
+                    <Calendar
+                      className="w-4 h-4 text-emerald-400 shrink-0"
+                      aria-hidden
+                    />
+                    <span className="truncate">{monthTitle}</span>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      aria-label="Previous month"
+                      onClick={() =>
+                        setMonthCursor(
+                          (prev) =>
+                            new Date(prev.getFullYear(), prev.getMonth() - 1, 1)
+                        )
+                      }
+                      className="w-8 h-8 rounded-xl bg-[#131724] border border-white/10 flex items-center justify-center hover:border-indigo-500/50 cursor-pointer"
+                    >
+                      {isRtl ? (
+                        <ChevronRight className="w-4 h-4" aria-hidden />
+                      ) : (
+                        <ChevronLeft className="w-4 h-4" aria-hidden />
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Next month"
+                      onClick={() =>
+                        setMonthCursor(
+                          (prev) =>
+                            new Date(prev.getFullYear(), prev.getMonth() + 1, 1)
+                        )
+                      }
+                      className="w-8 h-8 rounded-xl bg-[#131724] border border-white/10 flex items-center justify-center hover:border-indigo-500/50 cursor-pointer"
+                    >
+                      {isRtl ? (
+                        <ChevronLeft className="w-4 h-4" aria-hidden />
+                      ) : (
+                        <ChevronRight className="w-4 h-4" aria-hidden />
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-7 gap-1 text-center text-[10px] font-bold text-[#98a1b2]">
+                  {t.weekdays.map((d) => (
+                    <div key={d} className="py-1">
+                      {d}
+                    </div>
+                  ))}
+                </div>
+
+                <div className="grid grid-cols-7 gap-1.5">
+                  {calendarCells.map((cell, idx) => {
+                    if (!cell.key || cell.dayNumber === null) {
+                      return <div key={`empty-${idx}`} className="h-10" />;
+                    }
+                    const count = countsByDate.get(cell.key) ?? 0;
+                    const isSelected =
+                      cell.key === (selectedDateKey || todayKey);
+                    const hasReservations = count > 0;
+
+                    return (
+                      <button
+                        key={cell.key}
+                        type="button"
+                        onClick={() => setSelectedDateKey(cell.key!)}
+                        className={`h-10 rounded-xl flex flex-col items-center justify-center text-xs font-black transition relative cursor-pointer border ${
+                          isSelected
+                            ? 'bg-indigo-600 text-white border-indigo-300 ring-2 ring-emerald-400/50'
+                            : hasReservations
+                            ? 'bg-emerald-500/25 text-emerald-200 border-emerald-400/60 hover:bg-emerald-500/35'
+                            : cell.isPast
+                            ? 'bg-white/[0.02] text-white/35 border-transparent hover:border-white/10'
+                            : cell.isToday
+                            ? 'bg-white/10 text-white border-white/25'
+                            : 'bg-[#131724] text-[#f4f6fa] border-white/5 hover:border-indigo-500/40'
+                        }`}
+                      >
+                        <span className="tabular-nums">{cell.dayNumber}</span>
+                        {hasReservations && (
+                          <span className="text-[9px] leading-none font-black text-emerald-300 tabular-nums">
+                            {count}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+            </div>
+
+            {/* RIGHT / BOTTOM COLUMN */}
+            <section className="lg:col-span-7 space-y-3 min-w-0">
+              <div className="flex items-center justify-between gap-2 px-1 flex-wrap">
+                <h2 className="text-sm sm:text-base font-black">
+                  {t.dayReservations}{' '}
+                  <span className="text-emerald-400 tabular-nums">
+                    {selectedDateKey || todayKey}
                   </span>
-                  <button
-                    type="button"
-                    disabled={safeNextPage <= 0}
-                    onClick={() =>
-                      setNextPageIndex((p) => Math.max(0, p - 1))
-                    }
-                    aria-label={t.prev}
-                    className="h-7 px-2 rounded-lg bg-[#131724] border border-white/15 text-[11px] font-bold inline-flex items-center gap-0.5 hover:border-indigo-500/60 cursor-pointer disabled:opacity-35"
-                  >
-                    {isRtl ? (
-                      <ChevronRight className="w-3.5 h-3.5" aria-hidden />
-                    ) : (
-                      <ChevronLeft className="w-3.5 h-3.5" aria-hidden />
-                    )}
-                    <span>{t.prev}</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={safeNextPage >= totalNextPages - 1}
-                    onClick={() =>
-                      setNextPageIndex((p) =>
-                        Math.min(totalNextPages - 1, p + 1)
-                      )
-                    }
-                    aria-label={t.next}
-                    className="h-7 px-2 rounded-lg bg-[#131724] border border-white/15 text-[11px] font-bold inline-flex items-center gap-0.5 hover:border-indigo-500/60 cursor-pointer disabled:opacity-35"
-                  >
-                    <span>{t.next}</span>
-                    {isRtl ? (
-                      <ChevronLeft className="w-3.5 h-3.5" aria-hidden />
-                    ) : (
-                      <ChevronRight className="w-3.5 h-3.5" aria-hidden />
-                    )}
-                  </button>
-                </div>
+                </h2>
+                <span className="text-xs font-bold text-[#98a1b2] tabular-nums">
+                  {dayReservations.length} {t.reservationCount}
+                </span>
               </div>
 
-              {loading ? (
-                <div className="py-6 flex items-center justify-center gap-2 text-xs text-[#98a1b2]">
-                  <Loader2
-                    className="w-4 h-4 animate-spin text-indigo-400"
-                    aria-hidden
-                  />
-                  <span>{t.loading}</span>
+              {errorMsg ? (
+                <div className="bg-rose-500/10 border border-rose-500/25 text-rose-300 rounded-2xl p-4 text-xs font-bold flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" aria-hidden />
+                  <span className="break-words">{errorMsg}</span>
                 </div>
-              ) : visibleNextReservations.length === 0 ? (
-                <div className="py-5 text-center text-xs text-[#98a1b2] font-bold">
-                  {t.noUpcoming}
+              ) : dayReservations.length === 0 ? (
+                <div className="bg-[#0d1019] border border-white/10 rounded-2xl p-8 text-center text-xs text-[#98a1b2] font-bold">
+                  {t.noDayReservations}
                 </div>
               ) : (
-                <div className="space-y-2.5">
-                  {visibleNextReservations.map((res, idx) => {
-                    const globalIndex = safeNextPage * NEXT_PAGE_SIZE + idx;
-                    const cd = formatCountdown(res.reserved_at, nowMs, t.now);
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {dayReservations.map((res) => {
+                    const draftStatus = draftStatuses[res.id] ?? res.status;
                     const isBusy =
                       deletingId === res.id || savingId === res.id;
 
                     return (
-                      <div
+                      <article
                         key={res.id}
-                        className="rounded-2xl bg-black/35 border border-white/10 p-3.5 space-y-2.5 min-w-0"
+                        className="bg-[#0d1019] border border-white/10 rounded-2xl p-4 space-y-3 min-w-0"
                       >
-                        <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-start justify-between gap-2">
                           <div className="flex items-center gap-2 min-w-0">
-                            <span className="w-6 h-6 rounded-lg bg-indigo-500/20 text-indigo-300 text-[11px] font-black flex items-center justify-center shrink-0 tabular-nums">
-                              {globalIndex + 1}
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-500/15 text-emerald-300 text-xs font-black tabular-nums shrink-0">
+                              <Clock className="w-3.5 h-3.5" aria-hidden />
+                              {getZonedTimeLabel(res.reserved_at, timeZone)}
                             </span>
-                            <h2 className="text-sm font-black truncate">
+                            <h3 className="text-sm font-black truncate">
                               {res.guest_name}
-                            </h2>
+                            </h3>
                           </div>
 
-                          <div
-                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-black tabular-nums border shrink-0 ${
-                              cd.isNow
-                                ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40 animate-pulse'
-                                : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
-                            }`}
-                          >
-                            <Timer className="w-3 h-3" aria-hidden />
-                            <span>{cd.label}</span>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => openProfileModal(res)}
+                              aria-label={t.viewProfile}
+                              title={t.viewProfile}
+                              className="w-8 h-8 rounded-xl bg-indigo-500/15 border border-indigo-400/30 text-indigo-300 flex items-center justify-center hover:bg-indigo-500/25 cursor-pointer"
+                            >
+                              <Eye className="w-4 h-4" aria-hidden />
+                            </button>
+                            <span
+                              className={`px-2 py-1 rounded-lg text-[10px] font-black border ${
+                                STATUS_BADGE_CLS[res.status]
+                              }`}
+                            >
+                              {t.statuses[res.status]}
+                            </span>
                           </div>
                         </div>
 
-                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#cbd5e1]">
-                          <span className="truncate">
-                            {getZonedDateTimeLabel(
-                              res.reserved_at,
-                              timeZone,
-                              locale
-                            )}
-                          </span>
-                          <span className="font-bold tabular-nums shrink-0">
-                            {res.party_size} {t.people}
-                          </span>
-                          <span
-                            className={`px-2 py-0.5 rounded-lg text-[10px] font-black border shrink-0 ${
-                              STATUS_BADGE_CLS[res.status]
-                            }`}
-                          >
-                            {t.statuses[res.status]}
-                          </span>
+                        <div className="grid grid-cols-2 gap-2 text-xs text-[#cbd5e1]">
+                          <div className="bg-[#131724] rounded-xl px-3 py-2 flex items-center gap-2 min-w-0">
+                            <Phone
+                              className="w-3.5 h-3.5 text-indigo-400 shrink-0"
+                              aria-hidden
+                            />
+                            <span className="truncate tabular-nums" dir="ltr">
+                              {res.guest_phone || '—'}
+                            </span>
+                          </div>
+
+                          <div className="bg-[#131724] rounded-xl px-3 py-2 flex items-center gap-2 min-w-0">
+                            <Users
+                              className="w-3.5 h-3.5 text-emerald-400 shrink-0"
+                              aria-hidden
+                            />
+                            <span className="font-bold tabular-nums truncate">
+                              {res.party_size} {t.people}
+                            </span>
+                          </div>
                         </div>
 
-                        <div className="grid grid-cols-3 gap-1.5 pt-0.5">
-                          <button
-                            type="button"
-                            onClick={() => openProfileModal(res)}
-                            className="py-2 px-2 rounded-xl bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-400/30 text-indigo-200 text-[11px] font-black inline-flex items-center justify-center gap-1 cursor-pointer"
+                        {res.notes && (
+                          <div className="bg-[#131724] rounded-xl px-3 py-2 text-xs text-[#98a1b2] flex items-start gap-2">
+                            <FileText
+                              className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5"
+                              aria-hidden
+                            />
+                            <span className="break-words">{res.notes}</span>
+                          </div>
+                        )}
+
+                        <div className="flex items-center gap-2">
+                          <select
+                            aria-label={t.status}
+                            value={draftStatus}
+                            disabled={isBusy}
+                            onChange={(e) =>
+                              setDraftStatuses((prev) => ({
+                                ...prev,
+                                [res.id]: e.target.value as ReservationStatus,
+                              }))
+                            }
+                            className="flex-1 min-w-0 bg-[#131724] border border-white/15 rounded-xl px-3 py-2 text-xs font-bold text-[#f4f6fa] focus:outline-none focus:border-indigo-500"
                           >
-                            <Eye className="w-3.5 h-3.5 shrink-0" aria-hidden />
-                            <span className="truncate">{t.viewProfile}</span>
-                          </button>
+                            {STATUS_OPTIONS.map((st) => (
+                              <option key={st} value={st}>
+                                {t.statuses[st]}
+                              </option>
+                            ))}
+                          </select>
 
                           <button
                             type="button"
                             disabled={isBusy}
-                            onClick={() => handleAttendanceDecision(res, true)}
-                            className="py-2 px-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-black inline-flex items-center justify-center gap-1 cursor-pointer disabled:opacity-60"
+                            onClick={() => handleSaveStatus(res, draftStatus)}
+                            className="py-2 px-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 shrink-0"
                           >
-                            {deletingId === res.id ? (
+                            {savingId === res.id ? (
                               <Loader2
-                                className="w-3.5 h-3.5 animate-spin shrink-0"
+                                className="w-3.5 h-3.5 animate-spin"
                                 aria-hidden
                               />
                             ) : (
-                              <UserCheck
-                                className="w-3.5 h-3.5 shrink-0"
+                              <Save className="w-3.5 h-3.5" aria-hidden />
+                            )}
+                            <span>
+                              {savingId === res.id ? t.saving : t.save}
+                            </span>
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2 pt-0.5">
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleAttendanceDecision(res, true)}
+                            className="py-2 px-3 rounded-xl bg-emerald-600/90 hover:bg-emerald-500 text-white text-xs font-black inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+                          >
+                            {deletingId === res.id ? (
+                              <Loader2
+                                className="w-3.5 h-3.5 animate-spin"
                                 aria-hidden
                               />
+                            ) : (
+                              <UserCheck className="w-3.5 h-3.5" aria-hidden />
                             )}
-                            <span className="truncate">{t.attend}</span>
+                            <span className="truncate">{t.guestAttend}</span>
                           </button>
 
                           <button
                             type="button"
                             disabled={isBusy}
                             onClick={() => handleAttendanceDecision(res, false)}
-                            className="py-2 px-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-black inline-flex items-center justify-center gap-1 cursor-pointer disabled:opacity-60"
+                            className="py-2 px-3 rounded-xl bg-rose-600/90 hover:bg-rose-500 text-white text-xs font-black inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
                           >
                             {deletingId === res.id ? (
                               <Loader2
-                                className="w-3.5 h-3.5 animate-spin shrink-0"
+                                className="w-3.5 h-3.5 animate-spin"
                                 aria-hidden
                               />
                             ) : (
-                              <UserX
-                                className="w-3.5 h-3.5 shrink-0"
-                                aria-hidden
-                              />
+                              <UserX className="w-3.5 h-3.5" aria-hidden />
                             )}
-                            <span className="truncate">{t.noShow}</span>
+                            <span className="truncate">{t.guestNotAttend}</span>
                           </button>
                         </div>
-                      </div>
+                      </article>
                     );
                   })}
                 </div>
               )}
             </section>
-
-            {/* CALENDAR */}
-            <section className="bg-[#0d1019] border border-white/10 rounded-3xl p-4 sm:p-5 space-y-3 min-w-0">
-              <div className="flex items-center justify-between gap-2">
-                <div className="inline-flex items-center gap-2 text-sm font-black min-w-0">
-                  <Calendar
-                    className="w-4 h-4 text-emerald-400 shrink-0"
-                    aria-hidden
-                  />
-                  <span className="truncate">{monthTitle}</span>
-                </div>
-
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    aria-label="Previous month"
-                    onClick={() =>
-                      setMonthCursor(
-                        (prev) =>
-                          new Date(prev.getFullYear(), prev.getMonth() - 1, 1)
-                      )
-                    }
-                    className="w-8 h-8 rounded-xl bg-[#131724] border border-white/10 flex items-center justify-center hover:border-indigo-500/50 cursor-pointer"
-                  >
-                    {isRtl ? (
-                      <ChevronRight className="w-4 h-4" aria-hidden />
-                    ) : (
-                      <ChevronLeft className="w-4 h-4" aria-hidden />
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="Next month"
-                    onClick={() =>
-                      setMonthCursor(
-                        (prev) =>
-                          new Date(prev.getFullYear(), prev.getMonth() + 1, 1)
-                      )
-                    }
-                    className="w-8 h-8 rounded-xl bg-[#131724] border border-white/10 flex items-center justify-center hover:border-indigo-500/50 cursor-pointer"
-                  >
-                    {isRtl ? (
-                      <ChevronLeft className="w-4 h-4" aria-hidden />
-                    ) : (
-                      <ChevronRight className="w-4 h-4" aria-hidden />
-                    )}
-                  </button>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-7 gap-1 text-center text-[10px] font-bold text-[#98a1b2]">
-                {t.weekdays.map((d) => (
-                  <div key={d} className="py-1">
-                    {d}
-                  </div>
-                ))}
-              </div>
-
-              <div className="grid grid-cols-7 gap-1.5">
-                {calendarCells.map((cell, idx) => {
-                  if (!cell.key || cell.dayNumber === null) {
-                    return <div key={`empty-${idx}`} className="h-10" />;
-                  }
-                  const count = countsByDate.get(cell.key) ?? 0;
-                  const isSelected =
-                    cell.key === (selectedDateKey || todayKey);
-                  const hasReservations = count > 0;
-
-                  return (
-                    <button
-                      key={cell.key}
-                      type="button"
-                      onClick={() => setSelectedDateKey(cell.key!)}
-                      className={`h-10 rounded-xl flex flex-col items-center justify-center text-xs font-black transition relative cursor-pointer border ${
-                        isSelected
-                          ? 'bg-indigo-600 text-white border-indigo-300 ring-2 ring-emerald-400/50'
-                          : hasReservations
-                          ? 'bg-emerald-500/25 text-emerald-200 border-emerald-400/60 hover:bg-emerald-500/35'
-                          : cell.isPast
-                          ? 'bg-white/[0.02] text-white/35 border-transparent hover:border-white/10'
-                          : cell.isToday
-                          ? 'bg-white/10 text-white border-white/25'
-                          : 'bg-[#131724] text-[#f4f6fa] border-white/5 hover:border-indigo-500/40'
-                      }`}
-                    >
-                      <span className="tabular-nums">{cell.dayNumber}</span>
-                      {hasReservations && (
-                        <span className="text-[9px] leading-none font-black text-emerald-300 tabular-nums">
-                          {count}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            </section>
           </div>
-
-          {/* RIGHT / BOTTOM COLUMN */}
-          <section className="lg:col-span-7 space-y-3 min-w-0">
-            <div className="flex items-center justify-between gap-2 px-1 flex-wrap">
-              <h2 className="text-sm sm:text-base font-black">
-                {t.dayReservations}{' '}
-                <span className="text-emerald-400 tabular-nums">
-                  {selectedDateKey || todayKey}
-                </span>
-              </h2>
-              <span className="text-xs font-bold text-[#98a1b2] tabular-nums">
-                {dayReservations.length} {t.reservationCount}
-              </span>
-            </div>
-
-            {errorMsg ? (
-              <div className="bg-rose-500/10 border border-rose-500/25 text-rose-300 rounded-2xl p-4 text-xs font-bold flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0" aria-hidden />
-                <span className="break-words">{errorMsg}</span>
-              </div>
-            ) : dayReservations.length === 0 ? (
-              <div className="bg-[#0d1019] border border-white/10 rounded-2xl p-8 text-center text-xs text-[#98a1b2] font-bold">
-                {t.noDayReservations}
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                {dayReservations.map((res) => {
-                  const draftStatus = draftStatuses[res.id] ?? res.status;
-                  const isBusy = deletingId === res.id || savingId === res.id;
-
-                  return (
-                    <article
-                      key={res.id}
-                      className="bg-[#0d1019] border border-white/10 rounded-2xl p-4 space-y-3 min-w-0"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-500/15 text-emerald-300 text-xs font-black tabular-nums shrink-0">
-                            <Clock className="w-3.5 h-3.5" aria-hidden />
-                            {getZonedTimeLabel(res.reserved_at, timeZone)}
-                          </span>
-                          <h3 className="text-sm font-black truncate">
-                            {res.guest_name}
-                          </h3>
-                        </div>
-
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => openProfileModal(res)}
-                            aria-label={t.viewProfile}
-                            title={t.viewProfile}
-                            className="w-8 h-8 rounded-xl bg-indigo-500/15 border border-indigo-400/30 text-indigo-300 flex items-center justify-center hover:bg-indigo-500/25 cursor-pointer"
-                          >
-                            <Eye className="w-4 h-4" aria-hidden />
-                          </button>
-                          <span
-                            className={`px-2 py-1 rounded-lg text-[10px] font-black border ${
-                              STATUS_BADGE_CLS[res.status]
-                            }`}
-                          >
-                            {t.statuses[res.status]}
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="grid grid-cols-2 gap-2 text-xs text-[#cbd5e1]">
-                        <div className="bg-[#131724] rounded-xl px-3 py-2 flex items-center gap-2 min-w-0">
-                          <Phone
-                            className="w-3.5 h-3.5 text-indigo-400 shrink-0"
-                            aria-hidden
-                          />
-                          <span className="truncate tabular-nums" dir="ltr">
-                            {res.guest_phone || '—'}
-                          </span>
-                        </div>
-
-                        <div className="bg-[#131724] rounded-xl px-3 py-2 flex items-center gap-2 min-w-0">
-                          <Users
-                            className="w-3.5 h-3.5 text-emerald-400 shrink-0"
-                            aria-hidden
-                          />
-                          <span className="font-bold tabular-nums truncate">
-                            {res.party_size} {t.people}
-                          </span>
-                        </div>
-                      </div>
-
-                      {res.notes && (
-                        <div className="bg-[#131724] rounded-xl px-3 py-2 text-xs text-[#98a1b2] flex items-start gap-2">
-                          <FileText
-                            className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5"
-                            aria-hidden
-                          />
-                          <span className="break-words">{res.notes}</span>
-                        </div>
-                      )}
-
-                      <div className="flex items-center gap-2">
-                        <select
-                          aria-label={t.status}
-                          value={draftStatus}
-                          disabled={isBusy}
-                          onChange={(e) =>
-                            setDraftStatuses((prev) => ({
-                              ...prev,
-                              [res.id]: e.target.value as ReservationStatus,
-                            }))
-                          }
-                          className="flex-1 min-w-0 bg-[#131724] border border-white/15 rounded-xl px-3 py-2 text-xs font-bold text-[#f4f6fa] focus:outline-none focus:border-indigo-500"
-                        >
-                          {STATUS_OPTIONS.map((st) => (
-                            <option key={st} value={st}>
-                              {t.statuses[st]}
-                            </option>
-                          ))}
-                        </select>
-
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() => handleSaveStatus(res, draftStatus)}
-                          className="py-2 px-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 shrink-0"
-                        >
-                          {savingId === res.id ? (
-                            <Loader2
-                              className="w-3.5 h-3.5 animate-spin"
-                              aria-hidden
-                            />
-                          ) : (
-                            <Save className="w-3.5 h-3.5" aria-hidden />
-                          )}
-                          <span>{savingId === res.id ? t.saving : t.save}</span>
-                        </button>
-                      </div>
-
-                      <div className="grid grid-cols-2 gap-2 pt-0.5">
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() => handleAttendanceDecision(res, true)}
-                          className="py-2 px-3 rounded-xl bg-emerald-600/90 hover:bg-emerald-500 text-white text-xs font-black inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
-                        >
-                          {deletingId === res.id ? (
-                            <Loader2
-                              className="w-3.5 h-3.5 animate-spin"
-                              aria-hidden
-                            />
-                          ) : (
-                            <UserCheck className="w-3.5 h-3.5" aria-hidden />
-                          )}
-                          <span className="truncate">{t.guestAttend}</span>
-                        </button>
-
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() => handleAttendanceDecision(res, false)}
-                          className="py-2 px-3 rounded-xl bg-rose-600/90 hover:bg-rose-500 text-white text-xs font-black inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
-                        >
-                          {deletingId === res.id ? (
-                            <Loader2
-                              className="w-3.5 h-3.5 animate-spin"
-                              aria-hidden
-                            />
-                          ) : (
-                            <UserX className="w-3.5 h-3.5" aria-hidden />
-                          )}
-                          <span className="truncate">{t.guestNotAttend}</span>
-                        </button>
-                      </div>
-                    </article>
-                  );
-                })}
-              </div>
-            )}
-          </section>
         </div>
-      </div>
 
-      {/* VIEW PROFILE MODAL */}
-      {profileReservation && (
-        <div
-          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
-          onClick={() => setProfileReservation(null)}
-        >
+        {/* VIEW PROFILE MODAL */}
+        {profileReservation && (
           <div
-            role="dialog"
-            aria-modal="true"
-            dir={isRtl ? 'rtl' : 'ltr'}
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-3xl bg-[#0d1019] border border-white/15 p-5 space-y-4 shadow-2xl max-h-[90dvh] overflow-y-auto"
+            className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
+            onClick={() => setProfileReservation(null)}
           >
-            <div className="flex items-center justify-between gap-2">
-              <div className="inline-flex items-center gap-2 text-base font-black">
-                <User className="w-4 h-4 text-indigo-400" aria-hidden />
-                <span>{t.modalTitle}</span>
-              </div>
-              <button
-                type="button"
-                aria-label={t.close}
-                onClick={() => setProfileReservation(null)}
-                className="w-8 h-8 rounded-full bg-[#131724] flex items-center justify-center cursor-pointer shrink-0"
-              >
-                <X className="w-4 h-4" aria-hidden />
-              </button>
-            </div>
-
-            <div className="rounded-2xl bg-[#131724] border border-white/10 p-3.5 space-y-2 text-xs">
-              <div className="text-[11px] font-black text-indigo-300">
-                {t.clientSection}
-              </div>
-              <div className="flex justify-between gap-2">
-                <span className="text-[#98a1b2]">{t.fullName}:</span>
-                <span className="font-bold text-end">
-                  {selectedClientProfile?.full_name ||
-                    profileReservation.guest_name}
-                </span>
-              </div>
-              <div className="flex justify-between gap-2">
-                <span className="text-[#98a1b2]">{t.phone}:</span>
-                <span className="font-bold tabular-nums" dir="ltr">
-                  {selectedClientProfile?.mobile_number ||
-                    profileReservation.guest_phone ||
-                    '—'}
-                </span>
-              </div>
-              <div className="flex justify-between gap-2">
-                <span className="text-[#98a1b2]">{t.preferredLang}:</span>
-                <span className="font-bold">
-                  {selectedClientProfile?.preferred_language
-                    ? UI_TEXT[
-                        normalizeLang(selectedClientProfile.preferred_language)
-                      ].langLabel
-                    : '—'}
-                </span>
-              </div>
-            </div>
-
-            <div className="rounded-2xl bg-[#131724] border border-white/10 p-3.5 space-y-2 text-xs">
-              <div className="text-[11px] font-black text-emerald-300">
-                {t.reservationSection}
-              </div>
-              <div className="flex justify-between gap-2">
-                <span className="text-[#98a1b2]">{t.dateTime}:</span>
-                <span className="font-bold text-end">
-                  {getZonedDateTimeLabel(
-                    profileReservation.reserved_at,
-                    timeZone,
-                    locale
-                  )}
-                </span>
-              </div>
-              <div className="flex justify-between gap-2">
-                <span className="text-[#98a1b2]">{t.partySize}:</span>
-                <span className="font-bold tabular-nums">
-                  {profileReservation.party_size}
-                </span>
-              </div>
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[#98a1b2]">{t.status}:</span>
-                <select
-                  aria-label={t.status}
-                  value={modalStatus}
-                  disabled={
-                    savingId === profileReservation.id ||
-                    deletingId === profileReservation.id
-                  }
-                  onChange={(e) =>
-                    setModalStatus(e.target.value as ReservationStatus)
-                  }
-                  className="bg-[#0d1019] border border-white/15 rounded-xl px-2.5 py-1.5 text-xs font-bold text-[#f4f6fa] focus:outline-none focus:border-indigo-500"
-                >
-                  {STATUS_OPTIONS.map((st) => (
-                    <option key={st} value={st}>
-                      {t.statuses[st]}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="flex justify-between gap-2">
-                <span className="text-[#98a1b2]">{t.notes}:</span>
-                <span className="font-bold text-end break-words">
-                  {profileReservation.notes || '—'}
-                </span>
-              </div>
-              <div className="flex justify-between gap-2 font-mono text-[10px] text-[#98a1b2]">
-                <span className="inline-flex items-center gap-1 shrink-0">
-                  <Mail className="w-3 h-3" aria-hidden /> {t.createdAt}:
-                </span>
-                <span className="text-end">
-                  {new Date(profileReservation.created_at).toLocaleString(locale)}
-                </span>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              disabled={
-                savingId === profileReservation.id ||
-                deletingId === profileReservation.id
-              }
-              onClick={() => handleSaveStatus(profileReservation, modalStatus)}
-              className="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+            <div
+              role="dialog"
+              aria-modal="true"
+              dir={isRtl ? 'rtl' : 'ltr'}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md rounded-3xl bg-[#0d1019] border border-white/15 p-5 space-y-4 shadow-2xl max-h-[90dvh] overflow-y-auto"
             >
-              {savingId === profileReservation.id ? (
-                <Loader2 className="w-4 h-4 animate-spin" aria-hidden />
-              ) : (
-                <Save className="w-4 h-4" aria-hidden />
-              )}
-              <span>
-                {savingId === profileReservation.id ? t.saving : t.save}
-              </span>
-            </button>
+              <div className="flex items-center justify-between gap-2">
+                <div className="inline-flex items-center gap-2 text-base font-black">
+                  <User className="w-4 h-4 text-indigo-400" aria-hidden />
+                  <span>{t.modalTitle}</span>
+                </div>
+                <button
+                  type="button"
+                  aria-label={t.close}
+                  onClick={() => setProfileReservation(null)}
+                  className="w-8 h-8 rounded-full bg-[#131724] flex items-center justify-center cursor-pointer shrink-0"
+                >
+                  <X className="w-4 h-4" aria-hidden />
+                </button>
+              </div>
 
-            <div className="grid grid-cols-2 gap-2">
+              <div className="rounded-2xl bg-[#131724] border border-white/10 p-3.5 space-y-2 text-xs">
+                <div className="text-[11px] font-black text-indigo-300">
+                  {t.clientSection}
+                </div>
+                <div className="flex justify-between gap-2">
+                  <span className="text-[#98a1b2]">{t.fullName}:</span>
+                  <span className="font-bold text-end">
+                    {selectedClientProfile?.full_name ||
+                      profileReservation.guest_name}
+                  </span>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <span className="text-[#98a1b2]">{t.phone}:</span>
+                  <span className="font-bold tabular-nums" dir="ltr">
+                    {selectedClientProfile?.mobile_number ||
+                      profileReservation.guest_phone ||
+                      '—'}
+                  </span>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <span className="text-[#98a1b2]">{t.preferredLang}:</span>
+                  <span className="font-bold">
+                    {selectedClientProfile?.preferred_language
+                      ? UI_TEXT[
+                          normalizeLang(selectedClientProfile.preferred_language)
+                        ].langLabel
+                      : '—'}
+                  </span>
+                </div>
+              </div>
+
+              <div className="rounded-2xl bg-[#131724] border border-white/10 p-3.5 space-y-2 text-xs">
+                <div className="text-[11px] font-black text-emerald-300">
+                  {t.reservationSection}
+                </div>
+                <div className="flex justify-between gap-2">
+                  <span className="text-[#98a1b2]">{t.dateTime}:</span>
+                  <span className="font-bold text-end">
+                    {getZonedDateTimeLabel(
+                      profileReservation.reserved_at,
+                      timeZone,
+                      locale
+                    )}
+                  </span>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <span className="text-[#98a1b2]">{t.partySize}:</span>
+                  <span className="font-bold tabular-nums">
+                    {profileReservation.party_size}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[#98a1b2]">{t.status}:</span>
+                  <select
+                    aria-label={t.status}
+                    value={modalStatus}
+                    disabled={
+                      savingId === profileReservation.id ||
+                      deletingId === profileReservation.id
+                    }
+                    onChange={(e) =>
+                      setModalStatus(e.target.value as ReservationStatus)
+                    }
+                    className="bg-[#0d1019] border border-white/15 rounded-xl px-2.5 py-1.5 text-xs font-bold text-[#f4f6fa] focus:outline-none focus:border-indigo-500"
+                  >
+                    {STATUS_OPTIONS.map((st) => (
+                      <option key={st} value={st}>
+                        {t.statuses[st]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <span className="text-[#98a1b2]">{t.notes}:</span>
+                  <span className="font-bold text-end break-words">
+                    {profileReservation.notes || '—'}
+                  </span>
+                </div>
+                <div className="flex justify-between gap-2 font-mono text-[10px] text-[#98a1b2]">
+                  <span className="inline-flex items-center gap-1 shrink-0">
+                    <Mail className="w-3 h-3" aria-hidden /> {t.createdAt}:
+                  </span>
+                  <span className="text-end">
+                    {new Date(profileReservation.created_at).toLocaleString(
+                      locale
+                    )}
+                  </span>
+                </div>
+              </div>
+
               <button
                 type="button"
                 disabled={
-                  deletingId === profileReservation.id ||
-                  savingId === profileReservation.id
+                  savingId === profileReservation.id ||
+                  deletingId === profileReservation.id
                 }
                 onClick={() =>
-                  handleAttendanceDecision(profileReservation, true)
+                  handleSaveStatus(profileReservation, modalStatus)
                 }
-                className="py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black cursor-pointer disabled:opacity-60"
+                className="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
               >
-                {t.guestAttend}
+                {savingId === profileReservation.id ? (
+                  <Loader2 className="w-4 h-4 animate-spin" aria-hidden />
+                ) : (
+                  <Save className="w-4 h-4" aria-hidden />
+                )}
+                <span>
+                  {savingId === profileReservation.id ? t.saving : t.save}
+                </span>
               </button>
-              <button
-                type="button"
-                disabled={
-                  deletingId === profileReservation.id ||
-                  savingId === profileReservation.id
-                }
-                onClick={() =>
-                  handleAttendanceDecision(profileReservation, false)
-                }
-                className="py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-black cursor-pointer disabled:opacity-60"
-              >
-                {t.guestNotAttend}
-              </button>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  disabled={
+                    deletingId === profileReservation.id ||
+                    savingId === profileReservation.id
+                  }
+                  onClick={() =>
+                    handleAttendanceDecision(profileReservation, true)
+                  }
+                  className="py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black cursor-pointer disabled:opacity-60"
+                >
+                  {t.guestAttend}
+                </button>
+                <button
+                  type="button"
+                  disabled={
+                    deletingId === profileReservation.id ||
+                    savingId === profileReservation.id
+                  }
+                  onClick={() =>
+                    handleAttendanceDecision(profileReservation, false)
+                  }
+                  className="py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-black cursor-pointer disabled:opacity-60"
+                >
+                  {t.guestNotAttend}
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </SubscriptionGate>
     </div>
   );
 }

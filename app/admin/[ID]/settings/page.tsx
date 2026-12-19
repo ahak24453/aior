@@ -39,6 +39,10 @@ import {
 } from 'lucide-react';
 import MenuImageUploader from '@/components/MenuImageUploader';
 import type { ParsedCoords } from '@/lib/googleMaps';
+import {
+  SubscriptionGate,
+  type SubscriptionState,
+} from '@/components/subscription/SubscriptionGate';
 
 type DbLangCode = 'en' | 'fr' | 'es' | 'ru' | 'ar';
 type LangCode = DbLangCode | 'pe';
@@ -1106,7 +1110,6 @@ export default function RestaurantSettingsPage() {
     normalizeWorkingHours(DEFAULT_WORKING_HOURS)
   );
 
-  // WhatsApp Orders & Delivery settings
   const [acceptsWhatsappOrders, setAcceptsWhatsappOrders] = useState(true);
   const [whatsappPhone, setWhatsappPhone] = useState('');
   const [hasCompanyDelivery, setHasCompanyDelivery] = useState(true);
@@ -1122,6 +1125,15 @@ export default function RestaurantSettingsPage() {
   } | null>(null);
 
   const activeMapCenter: ParsedCoords = coords ?? DEFAULT_COORDS;
+
+  const handleSubscriptionState = useCallback((state: SubscriptionState) => {
+    if (!userPickedLangRef.current && !readStoredLang()) {
+      setLang(state.language);
+    }
+    if (state.restaurantName) {
+      setName((prev) => prev || state.restaurantName);
+    }
+  }, []);
 
   useEffect(() => {
     setMounted(true);
@@ -1160,7 +1172,8 @@ export default function RestaurantSettingsPage() {
       setLang(nextLang);
       writeStoredLang(nextLang);
 
-      const targetId = restaurantUuid || (UUID_RE.test(routeParamId) ? routeParamId : '');
+      const targetId =
+        restaurantUuid || (UUID_RE.test(routeParamId) ? routeParamId : '');
       const supabase = getSupabaseClient();
       if (!targetId || !supabase) return;
 
@@ -1364,9 +1377,7 @@ export default function RestaurantSettingsPage() {
           ? row.timezone
           : matchedCountry?.defaultTimezone || 'Africa/Casablanca'
       );
-      setCheckinRangeMeters(
-        String(row.checkin_checkout_range_meters ?? 150)
-      );
+      setCheckinRangeMeters(String(row.checkin_checkout_range_meters ?? 150));
       setWorkingHours(normalizeWorkingHours(row.working_hours));
 
       setAcceptsWhatsappOrders(
@@ -1383,7 +1394,10 @@ export default function RestaurantSettingsPage() {
           : true
       );
       setDeliveryPlatforms(
-        parseDeliveryPlatforms(row.delivery_platform_name, row.delivery_platform_url)
+        parseDeliveryPlatforms(
+          row.delivery_platform_name,
+          row.delivery_platform_url
+        )
       );
     } catch (err) {
       notify(
@@ -1588,605 +1602,617 @@ export default function RestaurantSettingsPage() {
         theme === 'dark' ? 'dark' : ''
       } bg-[rgb(var(--bg))] text-[rgb(var(--fg))] min-h-dvh w-full max-w-full overflow-x-clip`}
     >
-      <header className="sticky top-0 z-30 border-b border-[rgb(var(--line)/0.08)] bg-[rgb(var(--bg)/0.92)] backdrop-blur-xl">
-        <div className="max-w-4xl mx-auto px-2.5 sm:px-6 h-14 sm:h-20 flex items-center justify-between gap-2 min-w-0">
-          <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
-            <button
-              type="button"
-              onClick={() => router.push(`/admin/${routeParamId}`)}
-              className="inline-flex items-center gap-1 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 px-2.5 sm:px-3 py-2 rounded-xl text-xs font-bold transition cursor-pointer shrink-0"
-            >
-              <ArrowLeft
-                className="w-4 h-4 rtl:rotate-180 shrink-0"
-                aria-hidden
-              />
-              <span className="hidden sm:inline">{t.back}</span>
-            </button>
-
-            {logoUrl ? (
-              <img
-                src={logoUrl}
-                alt={name || t.pageTitle}
-                className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl object-cover bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] shadow-md shrink-0"
-              />
-            ) : (
-              <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl bg-gradient-to-tr from-indigo-600 to-violet-500 flex items-center justify-center shadow-lg shadow-indigo-600/25 shrink-0">
-                <Settings className="w-4 h-4 text-white" aria-hidden />
-              </div>
-            )}
-
-            <h1 className="text-xs sm:text-base font-black truncate max-w-[180px] sm:max-w-[320px]">
-              {t.pageTitle}
-            </h1>
-          </div>
-
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={toggleTheme}
-              aria-label="Toggle theme"
-              className="w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] transition cursor-pointer shrink-0"
-            >
-              {theme === 'dark' ? (
-                <Sun className="w-4 h-4" aria-hidden />
-              ) : (
-                <Moon className="w-4 h-4" aria-hidden />
-              )}
-            </button>
-          </div>
-        </div>
-      </header>
-
-      <main className="max-w-4xl mx-auto px-3 sm:px-6 py-5 sm:py-8 space-y-5 sm:space-y-6">
-        {feedback && (
-          <div
-            role="status"
-            className={`flex items-center gap-2.5 rounded-2xl px-4 py-3 text-xs font-bold border ${
-              feedback.type === 'success'
-                ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-500'
-                : 'bg-rose-500/10 border-rose-500/25 text-rose-500'
-            }`}
-          >
-            {feedback.type === 'success' ? (
-              <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden />
-            ) : (
-              <AlertCircle className="w-4 h-4 shrink-0" aria-hidden />
-            )}
-            <span className="break-words">{feedback.text}</span>
-          </div>
-        )}
-
-        {loading ? (
-          <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-12 flex items-center justify-center gap-3 text-sm font-bold text-[rgb(var(--muted))]">
-            <Loader2
-              className="w-5 h-5 animate-spin text-indigo-500"
-              aria-hidden
-            />
-            <span>{t.loading}</span>
-          </div>
-        ) : (
-          <form onSubmit={handleSave} className="space-y-5 sm:space-y-6">
-            <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-4 min-w-0">
-              <h2 className="text-sm font-black">{t.restaurantIdentity}</h2>
-
-              <div>
-                <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1.5">
-                  {t.restaurantName}
-                </label>
-                <input
-                  required
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder={t.restaurantNamePlaceholder}
-                  className={inputCls}
-                />
-              </div>
-
-              <div className="space-y-2">
-                <label className="block text-xs font-bold text-[rgb(var(--muted))]">
-                  {t.logo}
-                </label>
-                <div className="flex items-start gap-2 p-3 rounded-2xl bg-indigo-500/10 border border-indigo-500/25 text-xs font-bold text-indigo-400">
-                  <Info className="w-4 h-4 shrink-0 mt-0.5" aria-hidden />
-                  <span>{t.logoNotice}</span>
-                </div>
-                <div className="flex items-center gap-3 flex-wrap">
-                  <MenuImageUploader
-                    restaurantId={activeRestaurantId}
-                    currentImageUrl={logoUrl}
-                    onImageChange={setLogoUrl}
-                    bucket={STORAGE_BUCKET}
-                    folder={LOGO_FOLDER}
-                    rtl={isRtl}
-                  />
-                  {logoUrl && (
-                    <button
-                      type="button"
-                      onClick={() => setLogoUrl(null)}
-                      className="inline-flex items-center gap-1 px-3 py-2 rounded-xl text-xs font-bold text-rose-500 bg-rose-500/10 hover:bg-rose-500/15 transition cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" aria-hidden />
-                      <span>{t.removeLogo}</span>
-                    </button>
-                  )}
-                </div>
-              </div>
-            </section>
-
-            <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-4 min-w-0">
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <h2 className="text-sm font-black">{t.regionSection}</h2>
-                <span className="text-xs font-mono font-bold px-3 py-1 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] text-indigo-400 tabular-nums">
-                  {t.localTime} {liveLocalClock}
-                </span>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-                <div className="min-w-0">
-                  <label className="flex items-center gap-1.5 text-xs font-bold text-[rgb(var(--muted))] mb-1.5">
-                    <Globe
-                      className="w-3.5 h-3.5 text-indigo-500 shrink-0"
-                      aria-hidden
-                    />
-                    <span>{t.country}</span>
-                  </label>
-                  <select
-                    value={countryCode}
-                    onChange={(e) => handleCountryChange(e.target.value)}
-                    className={inputCls}
-                  >
-                    {COUNTRIES.map((c) => (
-                      <option key={c.code} value={c.code}>
-                        {c.names[lang]}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="min-w-0">
-                  <label className="flex items-center gap-1.5 text-xs font-bold text-[rgb(var(--muted))] mb-1.5">
-                    <Coins
-                      className="w-3.5 h-3.5 text-indigo-500 shrink-0"
-                      aria-hidden
-                    />
-                    <span>{t.currency}</span>
-                  </label>
-                  <select
-                    value={currencyCode}
-                    onChange={(e) => setCurrencyCode(e.target.value)}
-                    className={inputCls}
-                  >
-                    {CURRENCIES.map((curr) => (
-                      <option key={curr.code} value={curr.code}>
-                        {curr.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="min-w-0">
-                  <label className="flex items-center gap-1.5 text-xs font-bold text-[rgb(var(--muted))] mb-1.5">
-                    <Timer
-                      className="w-3.5 h-3.5 text-indigo-500 shrink-0"
-                      aria-hidden
-                    />
-                    <span>{t.timezone}</span>
-                  </label>
-                  <select
-                    value={timezone}
-                    onChange={(e) => setTimezone(e.target.value)}
-                    className={inputCls}
-                  >
-                    {TIMEZONES.map((tz) => (
-                      <option key={tz.value} value={tz.value}>
-                        {tz.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="min-w-0">
-                  <label className="flex items-center gap-1.5 text-xs font-bold text-[rgb(var(--muted))] mb-1.5">
-                    <Radar
-                      className="w-3.5 h-3.5 text-indigo-500 shrink-0"
-                      aria-hidden
-                    />
-                    <span>{t.rangeMeters}</span>
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={10000}
-                    required
-                    value={checkinRangeMeters}
-                    onChange={(e) => setCheckinRangeMeters(e.target.value)}
-                    className={inputCls}
-                  />
-                </div>
-              </div>
-            </section>
-
-            {/* WHATSAPP ORDERS & DELIVERY */}
-            <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-4 min-w-0">
-              <h2 className="text-sm font-black flex items-center gap-2">
-                <MessageCircle
-                  className="w-4 h-4 text-emerald-500 shrink-0"
+      <SubscriptionGate
+        restaurantId={activeRestaurantId}
+        paymentHref={`/admin/${encodeURIComponent(activeRestaurantId)}/payment`}
+        onStateChange={handleSubscriptionState}
+      >
+        <header className="sticky top-0 z-30 border-b border-[rgb(var(--line)/0.08)] bg-[rgb(var(--bg)/0.92)] backdrop-blur-xl">
+          <div className="max-w-4xl mx-auto px-2.5 sm:px-6 h-14 sm:h-20 flex items-center justify-between gap-2 min-w-0">
+            <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
+              <button
+                type="button"
+                onClick={() => router.push(`/admin/${routeParamId}`)}
+                className="inline-flex items-center gap-1 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 px-2.5 sm:px-3 py-2 rounded-xl text-xs font-bold transition cursor-pointer shrink-0"
+              >
+                <ArrowLeft
+                  className="w-4 h-4 rtl:rotate-180 shrink-0"
                   aria-hidden
                 />
-                <span>{t.ordersSection}</span>
-              </h2>
+                <span className="hidden sm:inline">{t.back}</span>
+              </button>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="flex items-start justify-between gap-3 p-3.5 rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)]">
-                  <div className="space-y-1 min-w-0">
-                    <div className="text-xs font-black">
-                      {t.acceptsWhatsappOrders}
-                    </div>
-                    <span
-                      className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-black ${
-                        acceptsWhatsappOrders
-                          ? 'bg-emerald-500/15 text-emerald-500'
-                          : 'bg-rose-500/15 text-rose-500'
-                      }`}
-                    >
-                      {acceptsWhatsappOrders
-                        ? t.readyToAcceptOrder
-                        : t.busyStatus}
-                    </span>
-                    <p className="text-[11px] text-[rgb(var(--muted))] leading-snug">
-                      {t.acceptsWhatsappOrdersHint}
-                    </p>
-                  </div>
-                  <SlideToggle
-                    checked={acceptsWhatsappOrders}
-                    onChange={setAcceptsWhatsappOrders}
-                    ariaLabel={t.acceptsWhatsappOrders}
-                    activeColorClass="bg-emerald-500"
-                  />
+              {logoUrl ? (
+                <img
+                  src={logoUrl}
+                  alt={name || t.pageTitle}
+                  className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl object-cover bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] shadow-md shrink-0"
+                />
+              ) : (
+                <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl bg-gradient-to-tr from-indigo-600 to-violet-500 flex items-center justify-center shadow-lg shadow-indigo-600/25 shrink-0">
+                  <Settings className="w-4 h-4 text-white" aria-hidden />
                 </div>
+              )}
 
-                <div className="flex items-start justify-between gap-3 p-3.5 rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)]">
-                  <div className="space-y-1 min-w-0">
-                    <div className="text-xs font-black flex items-center gap-1.5">
-                      <Bike className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
-                      <span>{t.hasCompanyDelivery}</span>
-                    </div>
-                    <span
-                      className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-black ${
-                        hasCompanyDelivery
-                          ? 'bg-emerald-500/15 text-emerald-500'
-                          : 'bg-rose-500/15 text-rose-500'
-                      }`}
-                    >
-                      {hasCompanyDelivery ? t.onLabel : t.offLabel}
-                    </span>
-                    <p className="text-[11px] text-[rgb(var(--muted))] leading-snug">
-                      {t.hasCompanyDeliveryHint}
-                    </p>
-                  </div>
-                  <SlideToggle
-                    checked={hasCompanyDelivery}
-                    onChange={setHasCompanyDelivery}
-                    ariaLabel={t.hasCompanyDelivery}
-                    activeColorClass="bg-emerald-500"
-                  />
-                </div>
-              </div>
+              <h1 className="text-xs sm:text-base font-black truncate max-w-[180px] sm:max-w-[320px]">
+                {t.pageTitle}
+              </h1>
+            </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
-                <div className="min-w-0">
-                  <label className="flex items-center gap-1.5 text-xs font-bold text-[rgb(var(--muted))] mb-1.5">
-                    <Phone
-                      className="w-3.5 h-3.5 text-emerald-500 shrink-0"
-                      aria-hidden
-                    />
-                    <span>{t.whatsappPhone}</span>
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={toggleTheme}
+                aria-label="Toggle theme"
+                className="w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] transition cursor-pointer shrink-0"
+              >
+                {theme === 'dark' ? (
+                  <Sun className="w-4 h-4" aria-hidden />
+                ) : (
+                  <Moon className="w-4 h-4" aria-hidden />
+                )}
+              </button>
+            </div>
+          </div>
+        </header>
+
+        <main className="max-w-4xl mx-auto px-3 sm:px-6 py-5 sm:py-8 space-y-5 sm:space-y-6">
+          {feedback && (
+            <div
+              role="status"
+              className={`flex items-center gap-2.5 rounded-2xl px-4 py-3 text-xs font-bold border ${
+                feedback.type === 'success'
+                  ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-500'
+                  : 'bg-rose-500/10 border-rose-500/25 text-rose-500'
+              }`}
+            >
+              {feedback.type === 'success' ? (
+                <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden />
+              ) : (
+                <AlertCircle className="w-4 h-4 shrink-0" aria-hidden />
+              )}
+              <span className="break-words">{feedback.text}</span>
+            </div>
+          )}
+
+          {loading ? (
+            <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-12 flex items-center justify-center gap-3 text-sm font-bold text-[rgb(var(--muted))]">
+              <Loader2
+                className="w-5 h-5 animate-spin text-indigo-500"
+                aria-hidden
+              />
+              <span>{t.loading}</span>
+            </div>
+          ) : (
+            <form onSubmit={handleSave} className="space-y-5 sm:space-y-6">
+              <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-4 min-w-0">
+                <h2 className="text-sm font-black">{t.restaurantIdentity}</h2>
+
+                <div>
+                  <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1.5">
+                    {t.restaurantName}
                   </label>
                   <input
-                    type="tel"
-                    value={whatsappPhone}
-                    onChange={(e) => setWhatsappPhone(e.target.value)}
-                    placeholder={t.whatsappPhonePlaceholder}
+                    required
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder={t.restaurantNamePlaceholder}
                     className={inputCls}
                   />
                 </div>
 
-                <div className="min-w-0">
-                  <label
-                    htmlFor="restaurant-preferred-language"
-                    className="flex items-center gap-1.5 text-xs font-bold text-[rgb(var(--muted))] mb-1.5"
-                  >
-                    <Languages
-                      className="w-3.5 h-3.5 text-indigo-500 shrink-0"
-                      aria-hidden
-                    />
-                    <span>{t.preferredLanguage}</span>
+                <div className="space-y-2">
+                  <label className="block text-xs font-bold text-[rgb(var(--muted))]">
+                    {t.logo}
                   </label>
-                  <select
-                    id="restaurant-preferred-language"
-                    value={lang}
-                    onChange={(e) => {
-                      void handleSelectLang(e.target.value as LangCode);
-                    }}
-                    className={`${inputCls} cursor-pointer`}
-                  >
-                    {LANGS.map((l) => (
-                      <option key={l.code} value={l.code}>
-                        {l.label}
-                      </option>
-                    ))}
-                  </select>
+                  <div className="flex items-start gap-2 p-3 rounded-2xl bg-indigo-500/10 border border-indigo-500/25 text-xs font-bold text-indigo-400">
+                    <Info className="w-4 h-4 shrink-0 mt-0.5" aria-hidden />
+                    <span>{t.logoNotice}</span>
+                  </div>
+                  <div className="flex items-center gap-3 flex-wrap">
+                    <MenuImageUploader
+                      restaurantId={activeRestaurantId}
+                      currentImageUrl={logoUrl}
+                      onImageChange={setLogoUrl}
+                      bucket={STORAGE_BUCKET}
+                      folder={LOGO_FOLDER}
+                      rtl={isRtl}
+                    />
+                    {logoUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setLogoUrl(null)}
+                        className="inline-flex items-center gap-1 px-3 py-2 rounded-xl text-xs font-bold text-rose-500 bg-rose-500/10 hover:bg-rose-500/15 transition cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" aria-hidden />
+                        <span>{t.removeLogo}</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
-              </div>
+              </section>
 
-              {!hasCompanyDelivery && (
-                <div className="space-y-3 pt-1">
-                  <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <h3 className="text-xs font-black text-[rgb(var(--muted))]">
-                      {t.deliveryPlatformsTitle}
-                    </h3>
-                    <button
-                      type="button"
-                      onClick={handleAddDeliveryPlatform}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black transition cursor-pointer"
+              <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-4 min-w-0">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <h2 className="text-sm font-black">{t.regionSection}</h2>
+                  <span className="text-xs font-mono font-bold px-3 py-1 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] text-indigo-400 tabular-nums">
+                    {t.localTime} {liveLocalClock}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+                  <div className="min-w-0">
+                    <label className="flex items-center gap-1.5 text-xs font-bold text-[rgb(var(--muted))] mb-1.5">
+                      <Globe
+                        className="w-3.5 h-3.5 text-indigo-500 shrink-0"
+                        aria-hidden
+                      />
+                      <span>{t.country}</span>
+                    </label>
+                    <select
+                      value={countryCode}
+                      onChange={(e) => handleCountryChange(e.target.value)}
+                      className={inputCls}
                     >
-                      <Plus className="w-3.5 h-3.5" aria-hidden />
-                      <span>{t.addDeliveryPlatform}</span>
-                    </button>
+                      {COUNTRIES.map((c) => (
+                        <option key={c.code} value={c.code}>
+                          {c.names[lang]}
+                        </option>
+                      ))}
+                    </select>
                   </div>
 
-                  {deliveryPlatforms.length === 0 ? (
-                    <div className="rounded-2xl border border-dashed border-[rgb(var(--line)/0.16)] p-4 text-center text-xs text-[rgb(var(--muted))]">
+                  <div className="min-w-0">
+                    <label className="flex items-center gap-1.5 text-xs font-bold text-[rgb(var(--muted))] mb-1.5">
+                      <Coins
+                        className="w-3.5 h-3.5 text-indigo-500 shrink-0"
+                        aria-hidden
+                      />
+                      <span>{t.currency}</span>
+                    </label>
+                    <select
+                      value={currencyCode}
+                      onChange={(e) => setCurrencyCode(e.target.value)}
+                      className={inputCls}
+                    >
+                      {CURRENCIES.map((curr) => (
+                        <option key={curr.code} value={curr.code}>
+                          {curr.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="min-w-0">
+                    <label className="flex items-center gap-1.5 text-xs font-bold text-[rgb(var(--muted))] mb-1.5">
+                      <Timer
+                        className="w-3.5 h-3.5 text-indigo-500 shrink-0"
+                        aria-hidden
+                      />
+                      <span>{t.timezone}</span>
+                    </label>
+                    <select
+                      value={timezone}
+                      onChange={(e) => setTimezone(e.target.value)}
+                      className={inputCls}
+                    >
+                      {TIMEZONES.map((tz) => (
+                        <option key={tz.value} value={tz.value}>
+                          {tz.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="min-w-0">
+                    <label className="flex items-center gap-1.5 text-xs font-bold text-[rgb(var(--muted))] mb-1.5">
+                      <Radar
+                        className="w-3.5 h-3.5 text-indigo-500 shrink-0"
+                        aria-hidden
+                      />
+                      <span>{t.rangeMeters}</span>
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={10000}
+                      required
+                      value={checkinRangeMeters}
+                      onChange={(e) => setCheckinRangeMeters(e.target.value)}
+                      className={inputCls}
+                    />
+                  </div>
+                </div>
+              </section>
+
+              <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-4 min-w-0">
+                <h2 className="text-sm font-black flex items-center gap-2">
+                  <MessageCircle
+                    className="w-4 h-4 text-emerald-500 shrink-0"
+                    aria-hidden
+                  />
+                  <span>{t.ordersSection}</span>
+                </h2>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="flex items-start justify-between gap-3 p-3.5 rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)]">
+                    <div className="space-y-1 min-w-0">
+                      <div className="text-xs font-black">
+                        {t.acceptsWhatsappOrders}
+                      </div>
+                      <span
+                        className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-black ${
+                          acceptsWhatsappOrders
+                            ? 'bg-emerald-500/15 text-emerald-500'
+                            : 'bg-rose-500/15 text-rose-500'
+                        }`}
+                      >
+                        {acceptsWhatsappOrders
+                          ? t.readyToAcceptOrder
+                          : t.busyStatus}
+                      </span>
+                      <p className="text-[11px] text-[rgb(var(--muted))] leading-snug">
+                        {t.acceptsWhatsappOrdersHint}
+                      </p>
+                    </div>
+                    <SlideToggle
+                      checked={acceptsWhatsappOrders}
+                      onChange={setAcceptsWhatsappOrders}
+                      ariaLabel={t.acceptsWhatsappOrders}
+                      activeColorClass="bg-emerald-500"
+                    />
+                  </div>
+
+                  <div className="flex items-start justify-between gap-3 p-3.5 rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)]">
+                    <div className="space-y-1 min-w-0">
+                      <div className="text-xs font-black flex items-center gap-1.5">
+                        <Bike className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+                        <span>{t.hasCompanyDelivery}</span>
+                      </div>
+                      <span
+                        className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-black ${
+                          hasCompanyDelivery
+                            ? 'bg-emerald-500/15 text-emerald-500'
+                            : 'bg-rose-500/15 text-rose-500'
+                        }`}
+                      >
+                        {hasCompanyDelivery ? t.onLabel : t.offLabel}
+                      </span>
+                      <p className="text-[11px] text-[rgb(var(--muted))] leading-snug">
+                        {t.hasCompanyDeliveryHint}
+                      </p>
+                    </div>
+                    <SlideToggle
+                      checked={hasCompanyDelivery}
+                      onChange={setHasCompanyDelivery}
+                      ariaLabel={t.hasCompanyDelivery}
+                      activeColorClass="bg-emerald-500"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
+                  <div className="min-w-0">
+                    <label className="flex items-center gap-1.5 text-xs font-bold text-[rgb(var(--muted))] mb-1.5">
+                      <Phone
+                        className="w-3.5 h-3.5 text-emerald-500 shrink-0"
+                        aria-hidden
+                      />
+                      <span>{t.whatsappPhone}</span>
+                    </label>
+                    <input
+                      type="tel"
+                      value={whatsappPhone}
+                      onChange={(e) => setWhatsappPhone(e.target.value)}
+                      placeholder={t.whatsappPhonePlaceholder}
+                      className={inputCls}
+                    />
+                  </div>
+
+                  <div className="min-w-0">
+                    <label
+                      htmlFor="restaurant-preferred-language"
+                      className="flex items-center gap-1.5 text-xs font-bold text-[rgb(var(--muted))] mb-1.5"
+                    >
+                      <Languages
+                        className="w-3.5 h-3.5 text-indigo-500 shrink-0"
+                        aria-hidden
+                      />
+                      <span>{t.preferredLanguage}</span>
+                    </label>
+                    <select
+                      id="restaurant-preferred-language"
+                      value={lang}
+                      onChange={(e) => {
+                        void handleSelectLang(e.target.value as LangCode);
+                      }}
+                      className={`${inputCls} cursor-pointer`}
+                    >
+                      {LANGS.map((l) => (
+                        <option key={l.code} value={l.code}>
+                          {l.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {!hasCompanyDelivery && (
+                  <div className="space-y-3 pt-1">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <h3 className="text-xs font-black text-[rgb(var(--muted))]">
+                        {t.deliveryPlatformsTitle}
+                      </h3>
                       <button
                         type="button"
                         onClick={handleAddDeliveryPlatform}
-                        className="inline-flex items-center gap-1.5 text-indigo-400 font-black hover:underline cursor-pointer"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black transition cursor-pointer"
                       >
                         <Plus className="w-3.5 h-3.5" aria-hidden />
                         <span>{t.addDeliveryPlatform}</span>
                       </button>
                     </div>
-                  ) : (
-                    <div className="space-y-2.5">
-                      {deliveryPlatforms.map((platform) => (
-                        <div
-                          key={platform.id}
-                          className="grid grid-cols-1 sm:grid-cols-[1fr_1.4fr_auto] gap-2.5 p-3 rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)] items-end"
+
+                    {deliveryPlatforms.length === 0 ? (
+                      <div className="rounded-2xl border border-dashed border-[rgb(var(--line)/0.16)] p-4 text-center text-xs text-[rgb(var(--muted))]">
+                        <button
+                          type="button"
+                          onClick={handleAddDeliveryPlatform}
+                          className="inline-flex items-center gap-1.5 text-indigo-400 font-black hover:underline cursor-pointer"
                         >
-                          <div className="min-w-0">
-                            <label className="flex items-center gap-1 text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                              <Bike
-                                className="w-3 h-3 text-indigo-500 shrink-0"
-                                aria-hidden
-                              />
-                              <span>{t.deliveryPlatformName}</span>
-                            </label>
-                            <input
-                              type="text"
-                              value={platform.name}
-                              onChange={(e) =>
-                                handleUpdateDeliveryPlatform(platform.id, {
-                                  name: e.target.value,
-                                })
-                              }
-                              placeholder={t.deliveryPlatformNamePlaceholder}
-                              className={inputCls}
-                            />
-                          </div>
-
-                          <div className="min-w-0">
-                            <label className="flex items-center gap-1 text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                              <ExternalLink
-                                className="w-3 h-3 text-indigo-500 shrink-0"
-                                aria-hidden
-                              />
-                              <span>{t.deliveryPlatformUrl}</span>
-                            </label>
-                            <input
-                              type="url"
-                              value={platform.url}
-                              onChange={(e) =>
-                                handleUpdateDeliveryPlatform(platform.id, {
-                                  url: e.target.value,
-                                })
-                              }
-                              placeholder={t.deliveryPlatformUrlPlaceholder}
-                              className={inputCls}
-                            />
-                          </div>
-
-                          <button
-                            type="button"
-                            onClick={() =>
-                              handleRemoveDeliveryPlatform(platform.id)
-                            }
-                            aria-label={t.removePlatform}
-                            className="h-[42px] px-3 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-500 text-xs font-bold inline-flex items-center justify-center gap-1 transition cursor-pointer shrink-0"
+                          <Plus className="w-3.5 h-3.5" aria-hidden />
+                          <span>{t.addDeliveryPlatform}</span>
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="space-y-2.5">
+                        {deliveryPlatforms.map((platform) => (
+                          <div
+                            key={platform.id}
+                            className="grid grid-cols-1 sm:grid-cols-[1fr_1.4fr_auto] gap-2.5 p-3 rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)] items-end"
                           >
-                            <Trash2 className="w-3.5 h-3.5" aria-hidden />
-                            <span className="sm:hidden">{t.removePlatform}</span>
-                          </button>
-                        </div>
+                            <div className="min-w-0">
+                              <label className="flex items-center gap-1 text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                                <Bike
+                                  className="w-3 h-3 text-indigo-500 shrink-0"
+                                  aria-hidden
+                                />
+                                <span>{t.deliveryPlatformName}</span>
+                              </label>
+                              <input
+                                type="text"
+                                value={platform.name}
+                                onChange={(e) =>
+                                  handleUpdateDeliveryPlatform(platform.id, {
+                                    name: e.target.value,
+                                  })
+                                }
+                                placeholder={t.deliveryPlatformNamePlaceholder}
+                                className={inputCls}
+                              />
+                            </div>
+
+                            <div className="min-w-0">
+                              <label className="flex items-center gap-1 text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                                <ExternalLink
+                                  className="w-3 h-3 text-indigo-500 shrink-0"
+                                  aria-hidden
+                                />
+                                <span>{t.deliveryPlatformUrl}</span>
+                              </label>
+                              <input
+                                type="url"
+                                value={platform.url}
+                                onChange={(e) =>
+                                  handleUpdateDeliveryPlatform(platform.id, {
+                                    url: e.target.value,
+                                  })
+                                }
+                                placeholder={t.deliveryPlatformUrlPlaceholder}
+                                className={inputCls}
+                              />
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleRemoveDeliveryPlatform(platform.id)
+                              }
+                              aria-label={t.removePlatform}
+                              className="h-[42px] px-3 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-500 text-xs font-bold inline-flex items-center justify-center gap-1 transition cursor-pointer shrink-0"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" aria-hidden />
+                              <span className="sm:hidden">
+                                {t.removePlatform}
+                              </span>
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </section>
+
+              <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-3.5 min-w-0">
+                <h2 className="text-sm font-black flex items-center gap-2">
+                  <MapPin
+                    className="w-4 h-4 text-indigo-500 shrink-0"
+                    aria-hidden
+                  />
+                  <span>{t.restaurantLocation}</span>
+                </h2>
+
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={handleLocateMyRestaurant}
+                      disabled={locatingGps}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black transition cursor-pointer disabled:opacity-60"
+                    >
+                      {locatingGps ? (
+                        <Loader2
+                          className="w-3.5 h-3.5 animate-spin"
+                          aria-hidden
+                        />
+                      ) : (
+                        <Crosshair className="w-3.5 h-3.5" aria-hidden />
+                      )}
+                      <span>{t.locateMyRestaurant}</span>
+                    </button>
+
+                    <span className="text-[11px] font-mono text-[rgb(var(--muted))] tabular-nums break-all">
+                      {coords
+                        ? `Lat: ${coords.lat.toFixed(6)} | Lng: ${coords.lng.toFixed(6)}`
+                        : t.dragHint}
+                    </span>
+                  </div>
+
+                  <div
+                    onPointerDown={handleMapPointerDown}
+                    onPointerMove={handleMapPointerMove}
+                    onPointerUp={handleMapPointerUp}
+                    onPointerCancel={handleMapPointerUp}
+                    style={{ touchAction: 'none' }}
+                    className="relative h-60 sm:h-72 w-full rounded-2xl overflow-hidden border border-[rgb(var(--line)/0.14)] bg-[rgb(var(--panel-2))] select-none cursor-grab active:cursor-grabbing"
+                  >
+                    <div className="absolute inset-0">
+                      {mapTiles.map((tile) => (
+                        <img
+                          key={tile.key}
+                          src={tile.src}
+                          alt=""
+                          draggable={false}
+                          style={{
+                            position: 'absolute',
+                            left: `calc(50% + ${tile.offsetX}px)`,
+                            top: `calc(50% + ${tile.offsetY}px)`,
+                            width: '256px',
+                            height: '256px',
+                            maxWidth: 'none',
+                          }}
+                          className="pointer-events-none"
+                        />
                       ))}
                     </div>
-                  )}
-                </div>
-              )}
-            </section>
 
-            {/* RESTAURANT LOCATION + INTERACTIVE MAP */}
-            <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-3.5 min-w-0">
-              <h2 className="text-sm font-black flex items-center gap-2">
-                <MapPin className="w-4 h-4 text-indigo-500 shrink-0" aria-hidden />
-                <span>{t.restaurantLocation}</span>
-              </h2>
-
-              <div className="space-y-2.5">
-                <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <button
-                    type="button"
-                    onClick={handleLocateMyRestaurant}
-                    disabled={locatingGps}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black transition cursor-pointer disabled:opacity-60"
-                  >
-                    {locatingGps ? (
-                      <Loader2
-                        className="w-3.5 h-3.5 animate-spin"
-                        aria-hidden
-                      />
-                    ) : (
-                      <Crosshair className="w-3.5 h-3.5" aria-hidden />
-                    )}
-                    <span>{t.locateMyRestaurant}</span>
-                  </button>
-
-                  <span className="text-[11px] font-mono text-[rgb(var(--muted))] tabular-nums break-all">
-                    {coords
-                      ? `Lat: ${coords.lat.toFixed(6)} | Lng: ${coords.lng.toFixed(6)}`
-                      : t.dragHint}
-                  </span>
-                </div>
-
-                <div
-                  onPointerDown={handleMapPointerDown}
-                  onPointerMove={handleMapPointerMove}
-                  onPointerUp={handleMapPointerUp}
-                  onPointerCancel={handleMapPointerUp}
-                  style={{ touchAction: 'none' }}
-                  className="relative h-60 sm:h-72 w-full rounded-2xl overflow-hidden border border-[rgb(var(--line)/0.14)] bg-[rgb(var(--panel-2))] select-none cursor-grab active:cursor-grabbing"
-                >
-                  <div className="absolute inset-0">
-                    {mapTiles.map((tile) => (
-                      <img
-                        key={tile.key}
-                        src={tile.src}
-                        alt=""
-                        draggable={false}
-                        style={{
-                          position: 'absolute',
-                          left: `calc(50% + ${tile.offsetX}px)`,
-                          top: `calc(50% + ${tile.offsetY}px)`,
-                          width: '256px',
-                          height: '256px',
-                          maxWidth: 'none',
-                        }}
-                        className="pointer-events-none"
-                      />
-                    ))}
-                  </div>
-
-                  {/* CENTER PIN */}
-                  <div className="pointer-events-none absolute inset-0 flex items-center justify-center z-10">
-                    <div className="flex flex-col items-center -translate-y-4">
-                      <span className="px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-[10px] font-black shadow-lg mb-1 max-w-[180px] truncate">
-                        {name.trim() || t.defaultPinLabel}
-                      </span>
-                      <div className="w-5 h-5 rounded-full bg-indigo-600 border-2 border-white shadow-xl flex items-center justify-center">
-                        <div className="w-2 h-2 rounded-full bg-white" />
+                    <div className="pointer-events-none absolute inset-0 flex items-center justify-center z-10">
+                      <div className="flex flex-col items-center -translate-y-4">
+                        <span className="px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-[10px] font-black shadow-lg mb-1 max-w-[180px] truncate">
+                          {name.trim() || t.defaultPinLabel}
+                        </span>
+                        <div className="w-5 h-5 rounded-full bg-indigo-600 border-2 border-white shadow-xl flex items-center justify-center">
+                          <div className="w-2 h-2 rounded-full bg-white" />
+                        </div>
                       </div>
                     </div>
-                  </div>
 
-                  {/* ZOOM CONTROLS */}
-                  <div
-                    onPointerDown={(e) => e.stopPropagation()}
-                    className="absolute bottom-3 end-3 z-20 flex flex-col gap-1.5"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => setMapZoom((z) => Math.min(19, z + 1))}
-                      aria-label="Zoom in"
-                      className="w-8 h-8 rounded-xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] flex items-center justify-center shadow cursor-pointer"
+                    <div
+                      onPointerDown={(e) => e.stopPropagation()}
+                      className="absolute bottom-3 end-3 z-20 flex flex-col gap-1.5"
                     >
-                      <Plus className="w-4 h-4" aria-hidden />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setMapZoom((z) => Math.max(4, z - 1))}
-                      aria-label="Zoom out"
-                      className="w-8 h-8 rounded-xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] flex items-center justify-center shadow cursor-pointer"
-                    >
-                      <Minus className="w-4 h-4" aria-hidden />
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => setMapZoom((z) => Math.min(19, z + 1))}
+                        aria-label="Zoom in"
+                        className="w-8 h-8 rounded-xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] flex items-center justify-center shadow cursor-pointer"
+                      >
+                        <Plus className="w-4 h-4" aria-hidden />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setMapZoom((z) => Math.max(4, z - 1))}
+                        aria-label="Zoom out"
+                        className="w-8 h-8 rounded-xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] flex items-center justify-center shadow cursor-pointer"
+                      >
+                        <Minus className="w-4 h-4" aria-hidden />
+                      </button>
+                    </div>
                   </div>
                 </div>
-              </div>
-            </section>
+              </section>
 
-            <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-4 min-w-0">
-              <h2 className="text-sm font-black flex items-center gap-2">
-                <Clock className="w-4 h-4 text-indigo-500 shrink-0" aria-hidden />
-                <span>{t.workingHours}</span>
-              </h2>
+              <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-4 min-w-0">
+                <h2 className="text-sm font-black flex items-center gap-2">
+                  <Clock
+                    className="w-4 h-4 text-indigo-500 shrink-0"
+                    aria-hidden
+                  />
+                  <span>{t.workingHours}</span>
+                </h2>
 
-              <div className="space-y-2.5">
-                {ORDERED_DAYS.map((dayKey) => {
-                  const slot = workingHours[dayKey];
-                  return (
-                    <div
-                      key={dayKey}
-                      className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 p-3 rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)]"
-                    >
-                      <label className="flex items-center gap-2.5 text-xs font-black cursor-pointer min-w-[110px]">
-                        <input
-                          type="checkbox"
-                          checked={slot.is_open}
-                          onChange={(e) =>
-                            updateDayHour(dayKey, { is_open: e.target.checked })
-                          }
-                          className="accent-indigo-600"
-                        />
-                        <span>{DAY_LABELS[dayKey][lang]}</span>
-                      </label>
-
-                      {slot.is_open ? (
-                        <div className="flex items-center gap-2 flex-wrap">
+                <div className="space-y-2.5">
+                  {ORDERED_DAYS.map((dayKey) => {
+                    const slot = workingHours[dayKey];
+                    return (
+                      <div
+                        key={dayKey}
+                        className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 p-3 rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)]"
+                      >
+                        <label className="flex items-center gap-2.5 text-xs font-black cursor-pointer min-w-[110px]">
                           <input
-                            type="time"
-                            value={slot.open}
+                            type="checkbox"
+                            checked={slot.is_open}
                             onChange={(e) =>
-                              updateDayHour(dayKey, { open: e.target.value })
+                              updateDayHour(dayKey, {
+                                is_open: e.target.checked,
+                              })
                             }
-                            className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-xl px-2.5 sm:px-3 py-1.5 text-xs font-bold"
+                            className="accent-indigo-600"
                           />
-                          <span className="text-xs font-bold text-[rgb(var(--muted))]">
-                            —
+                          <span>{DAY_LABELS[dayKey][lang]}</span>
+                        </label>
+
+                        {slot.is_open ? (
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <input
+                              type="time"
+                              value={slot.open}
+                              onChange={(e) =>
+                                updateDayHour(dayKey, { open: e.target.value })
+                              }
+                              className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-xl px-2.5 sm:px-3 py-1.5 text-xs font-bold"
+                            />
+                            <span className="text-xs font-bold text-[rgb(var(--muted))]">
+                              —
+                            </span>
+                            <input
+                              type="time"
+                              value={slot.close}
+                              onChange={(e) =>
+                                updateDayHour(dayKey, { close: e.target.value })
+                              }
+                              className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-xl px-2.5 sm:px-3 py-1.5 text-xs font-bold"
+                            />
+                          </div>
+                        ) : (
+                          <span className="text-xs font-bold text-rose-500">
+                            {t.closed}
                           </span>
-                          <input
-                            type="time"
-                            value={slot.close}
-                            onChange={(e) =>
-                              updateDayHour(dayKey, { close: e.target.value })
-                            }
-                            className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-xl px-2.5 sm:px-3 py-1.5 text-xs font-bold"
-                          />
-                        </div>
-                      ) : (
-                        <span className="text-xs font-bold text-rose-500">
-                          {t.closed}
-                        </span>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
 
-            <button
-              type="submit"
-              disabled={saving}
-              className="w-full bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white py-3.5 rounded-2xl text-sm font-black shadow-lg shadow-indigo-600/25 transition cursor-pointer flex items-center justify-center gap-2 disabled:opacity-60"
-            >
-              {saving ? (
-                <Loader2 className="w-4 h-4 animate-spin" aria-hidden />
-              ) : (
-                <Save className="w-4 h-4" aria-hidden />
-              )}
-              <span>{t.saveSettings}</span>
-            </button>
-          </form>
-        )}
-      </main>
+              <button
+                type="submit"
+                disabled={saving}
+                className="w-full bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white py-3.5 rounded-2xl text-sm font-black shadow-lg shadow-indigo-600/25 transition cursor-pointer flex items-center justify-center gap-2 disabled:opacity-60"
+              >
+                {saving ? (
+                  <Loader2 className="w-4 h-4 animate-spin" aria-hidden />
+                ) : (
+                  <Save className="w-4 h-4" aria-hidden />
+                )}
+                <span>{t.saveSettings}</span>
+              </button>
+            </form>
+          )}
+        </main>
+      </SubscriptionGate>
     </div>
   );
 }

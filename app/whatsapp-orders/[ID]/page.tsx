@@ -26,10 +26,12 @@ import {
   Phone,
   Calendar,
   Building2,
+  Lock,
 } from 'lucide-react';
 
 type LangCode = 'ar' | 'en' | 'es' | 'fr' | 'ru';
 type OrderFulfillment = 'pickup' | 'delivery';
+type SubscriptionStatus = 'paid' | 'unpaid' | 'suspended';
 
 interface DayWorkingHour {
   open?: string;
@@ -44,6 +46,8 @@ interface RestaurantRow {
   logo_url: string | null;
   currency_code: string;
   is_active: boolean;
+  subscription_status?: SubscriptionStatus | null;
+  subscription_expires_at?: string | null;
   working_hours: Record<string, DayWorkingHour> | null;
   country_code: string;
   timezone: string;
@@ -101,7 +105,7 @@ interface WaCartItem {
 }
 
 interface DateOption {
-  dateStr: string; // YYYY-MM-DD
+  dateStr: string;
   dayKey: string;
   weekdayLabel: string;
   shortDate: string;
@@ -121,6 +125,7 @@ interface Dictionary {
   noItems: string;
   loadingMenu: string;
   unavailableBadge: string;
+  unavailableRestaurant: string;
   loadError: string;
   notFound: string;
   viewDetails: string;
@@ -198,6 +203,8 @@ const DICTIONARY: Record<LangCode, Dictionary> = {
     noItems: 'لا توجد أطباق متاحة في هذا التصنيف حالياً.',
     loadingMenu: 'جاري تحميل قائمة الطعام...',
     unavailableBadge: 'غير متوفر',
+    unavailableRestaurant:
+      'this restaurant is unavailable now. Please try later',
     loadError: 'تعذر تحميل بيانات المطعم أو القائمة.',
     notFound: 'المطعم غير موجود أو غير نشط.',
     viewDetails: 'عرض التفاصيل',
@@ -234,7 +241,8 @@ const DICTIONARY: Record<LangCode, Dictionary> = {
     clearCart: 'إفراغ',
     sendWhatsAppOrder: 'إرسال الطلب عبر واتساب',
     missingOrderFields: 'المرجو إدخال الاسم، رقم الهاتف، واختيار اليوم والوقت.',
-    missingDeliveryAddress: 'المرجو إدخال رقم الشقة/الطابق أو رابط Google Maps.',
+    missingDeliveryAddress:
+      'المرجو إدخال رقم الشقة/الطابق أو رابط Google Maps.',
     missingWhatsAppNumber: 'رقم واتساب المطعم غير متوفر حالياً.',
     days: {
       monday: 'الإثنين',
@@ -257,6 +265,8 @@ const DICTIONARY: Record<LangCode, Dictionary> = {
     noItems: 'No menu items available in this category.',
     loadingMenu: 'Loading menu...',
     unavailableBadge: 'Unavailable',
+    unavailableRestaurant:
+      'this restaurant is unavailable now. Please try later',
     loadError: 'Failed to load restaurant menu.',
     notFound: 'Restaurant not found.',
     viewDetails: 'View details',
@@ -281,7 +291,8 @@ const DICTIONARY: Record<LangCode, Dictionary> = {
     customerPhonePlaceholder: '+1 555 000 0000',
     orderDateLabel: 'Pickup / Delivery Date',
     orderTimeLabel: 'Pickup / Delivery Time',
-    pickerClosedDay: 'Restaurant is closed on this day. Please pick another date.',
+    pickerClosedDay:
+      'Restaurant is closed on this day. Please pick another date.',
     pickerNoSlotsForPrep: 'No available time slots for this day.',
     mapsLinkLabel: 'Google Maps Link',
     mapsLinkPlaceholder: 'https://maps.google.com/...',
@@ -292,8 +303,10 @@ const DICTIONARY: Record<LangCode, Dictionary> = {
     subtotalLabel: 'Subtotal',
     clearCart: 'Clear',
     sendWhatsAppOrder: 'Send Order via WhatsApp',
-    missingOrderFields: 'Please fill in your name, phone number, date, and time.',
-    missingDeliveryAddress: 'Please enter apartment/floor details or a Google Maps link.',
+    missingOrderFields:
+      'Please fill in your name, phone number, date, and time.',
+    missingDeliveryAddress:
+      'Please enter apartment/floor details or a Google Maps link.',
     missingWhatsAppNumber: 'Restaurant WhatsApp number is not configured.',
     days: {
       monday: 'Monday',
@@ -316,12 +329,15 @@ const DICTIONARY: Record<LangCode, Dictionary> = {
     noItems: 'No hay platos disponibles en esta categoría.',
     loadingMenu: 'Cargando menú...',
     unavailableBadge: 'No disponible',
+    unavailableRestaurant:
+      'Este restaurante no está disponible ahora. Inténtalo más tarde.',
     loadError: 'No se pudo cargar el menú.',
     notFound: 'Restaurante no encontrado.',
     viewDetails: 'Ver detalles',
     orderItem: 'Pedir por WhatsApp',
     ordersBusyTitle: 'Restaurante ocupado',
-    ordersBusyDesc: 'Los pedidos por WhatsApp están desactivados temporalmente.',
+    ordersBusyDesc:
+      'Los pedidos por WhatsApp están desactivados temporalmente.',
     close: 'Cerrar',
     cartTitle: 'Carrito WhatsApp',
     cartEmpty: 'Tu carrito está vacío.',
@@ -340,7 +356,8 @@ const DICTIONARY: Record<LangCode, Dictionary> = {
     customerPhonePlaceholder: '+51 900 000 000',
     orderDateLabel: 'Día de entrega/recogida',
     orderTimeLabel: 'Hora de entrega/recogida',
-    pickerClosedDay: 'El restaurante está cerrado este día. Elige otra fecha.',
+    pickerClosedDay:
+      'El restaurante está cerrado este día. Elige otra fecha.',
     pickerNoSlotsForPrep: 'No hay horarios disponibles para este día.',
     mapsLinkLabel: 'Enlace de Google Maps',
     mapsLinkPlaceholder: 'https://maps.google.com/...',
@@ -352,7 +369,8 @@ const DICTIONARY: Record<LangCode, Dictionary> = {
     clearCart: 'Vaciar',
     sendWhatsAppOrder: 'Enviar pedido por WhatsApp',
     missingOrderFields: 'Completa nombre, teléfono, día y hora.',
-    missingDeliveryAddress: 'Ingresa departamento/piso o un enlace de Google Maps.',
+    missingDeliveryAddress:
+      'Ingresa departamento/piso o un enlace de Google Maps.',
     missingWhatsAppNumber: 'El número de WhatsApp no está configurado.',
     days: {
       monday: 'Lunes',
@@ -375,12 +393,15 @@ const DICTIONARY: Record<LangCode, Dictionary> = {
     noItems: 'Aucun plat disponible dans cette catégorie.',
     loadingMenu: 'Chargement du menu...',
     unavailableBadge: 'Indisponible',
+    unavailableRestaurant:
+      'Ce restaurant est indisponible pour le moment. Réessayez plus tard.',
     loadError: 'Impossible de charger le menu.',
     notFound: 'Restaurant introuvable.',
     viewDetails: 'Voir détails',
     orderItem: 'Commander WhatsApp',
     ordersBusyTitle: 'Restaurant occupé',
-    ordersBusyDesc: 'Les commandes WhatsApp sont temporairement désactivées.',
+    ordersBusyDesc:
+      'Les commandes WhatsApp sont temporairement désactivées.',
     close: 'Fermer',
     cartTitle: 'Panier WhatsApp',
     cartEmpty: 'Votre panier est vide.',
@@ -399,7 +420,8 @@ const DICTIONARY: Record<LangCode, Dictionary> = {
     customerPhonePlaceholder: '+33 6 00 00 00 00',
     orderDateLabel: 'Jour de retrait/livraison',
     orderTimeLabel: 'Heure de retrait/livraison',
-    pickerClosedDay: 'Le restaurant est fermé ce jour. Choisissez une autre date.',
+    pickerClosedDay:
+      'Le restaurant est fermé ce jour. Choisissez une autre date.',
     pickerNoSlotsForPrep: 'Aucun créneau disponible ce jour.',
     mapsLinkLabel: 'Lien Google Maps',
     mapsLinkPlaceholder: 'https://maps.google.com/...',
@@ -410,8 +432,10 @@ const DICTIONARY: Record<LangCode, Dictionary> = {
     subtotalLabel: 'Sous-total',
     clearCart: 'Vider',
     sendWhatsAppOrder: 'Envoyer sur WhatsApp',
-    missingOrderFields: 'Veuillez renseigner nom, téléphone, jour et heure.',
-    missingDeliveryAddress: 'Veuillez saisir appartement/étage ou un lien Google Maps.',
+    missingOrderFields:
+      'Veuillez renseigner nom, téléphone, jour et heure.',
+    missingDeliveryAddress:
+      'Veuillez saisir appartement/étage ou un lien Google Maps.',
     missingWhatsAppNumber: 'Le numéro WhatsApp du restaurant est manquant.',
     days: {
       monday: 'Lundi',
@@ -434,6 +458,8 @@ const DICTIONARY: Record<LangCode, Dictionary> = {
     noItems: 'В этой категории пока нет блюд.',
     loadingMenu: 'Загрузка меню...',
     unavailableBadge: 'Нет в наличии',
+    unavailableRestaurant:
+      'Ресторан сейчас недоступен. Пожалуйста, попробуйте позже.',
     loadError: 'Не удалось загрузить меню.',
     notFound: 'Ресторан не найден.',
     viewDetails: 'Подробнее',
@@ -458,7 +484,8 @@ const DICTIONARY: Record<LangCode, Dictionary> = {
     customerPhonePlaceholder: '+7 900 000 00 00',
     orderDateLabel: 'Дата получения',
     orderTimeLabel: 'Время получения',
-    pickerClosedDay: 'В этот день ресторан закрыт. Выберите другую дату.',
+    pickerClosedDay:
+      'В этот день ресторан закрыт. Выберите другую дату.',
     pickerNoSlotsForPrep: 'Нет доступного времени на этот день.',
     mapsLinkLabel: 'Ссылка Google Maps',
     mapsLinkPlaceholder: 'https://maps.google.com/...',
@@ -470,7 +497,8 @@ const DICTIONARY: Record<LangCode, Dictionary> = {
     clearCart: 'Очистить',
     sendWhatsAppOrder: 'Отправить в WhatsApp',
     missingOrderFields: 'Заполните имя, телефон, дату и время.',
-    missingDeliveryAddress: 'Укажите квартиру/этаж или ссылку Google Maps.',
+    missingDeliveryAddress:
+      'Укажите квартиру/этаж или ссылку Google Maps.',
     missingWhatsAppNumber: 'Номер WhatsApp ресторана не указан.',
     days: {
       monday: 'Понедельник',
@@ -519,6 +547,40 @@ function isValidLang(val: unknown): val is LangCode {
   return (
     typeof val === 'string' && (SUPPORTED_LANGS as string[]).includes(val)
   );
+}
+
+function normalizeSubscriptionStatus(raw: unknown): SubscriptionStatus {
+  const val = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  if (val === 'unpaid' || val === 'suspended' || val === 'paid') {
+    return val;
+  }
+  return 'paid';
+}
+
+function isRestaurantUnavailable(row: {
+  is_active?: unknown;
+  subscription_status?: unknown;
+  subscription_expires_at?: unknown;
+}): boolean {
+  const isActive = typeof row.is_active === 'boolean' ? row.is_active : true;
+  if (!isActive) return true;
+
+  const status = normalizeSubscriptionStatus(row.subscription_status);
+  if (status === 'unpaid' || status === 'suspended') {
+    return true;
+  }
+
+  if (
+    typeof row.subscription_expires_at === 'string' &&
+    row.subscription_expires_at.trim()
+  ) {
+    const expiresMs = Date.parse(row.subscription_expires_at);
+    if (!Number.isNaN(expiresMs) && Date.now() >= expiresMs) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 function cleanPhoneDigits(raw?: string | null): string {
@@ -943,6 +1005,37 @@ function BrandMark({
       className={`${sizeClass} bg-indigo-500/15 border border-indigo-500/25 flex items-center justify-center shrink-0 font-black text-indigo-500 dark:text-indigo-400 ${textClass}`}
     >
       {initial}
+    </div>
+  );
+}
+
+function UnavailableRestaurantCard({
+  restaurant,
+  message,
+}: {
+  restaurant: Pick<RestaurantRow, 'name' | 'logo_url'>;
+  message: string;
+}) {
+  return (
+    <div
+      role="status"
+      className="my-auto bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-3xl p-8 text-center shadow-xl flex flex-col items-center gap-4"
+    >
+      <BrandMark
+        logoUrl={restaurant.logo_url}
+        name={restaurant.name}
+        sizeClass="w-20 h-20 rounded-3xl"
+        textClass="text-2xl"
+      />
+
+      <h1 className="text-lg font-black tracking-tight break-words">
+        {restaurant.name}
+      </h1>
+
+      <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-rose-500/12 border border-rose-500/25 text-rose-500 text-[11px] font-black">
+        <Lock className="w-3.5 h-3.5 shrink-0" aria-hidden />
+        <span>{message}</span>
+      </div>
     </div>
   );
 }
@@ -1406,7 +1499,13 @@ function WhatsAppOrderModal({
       ) ??
       undefined
     );
-  }, [dateOptions, orderDate, restaurant?.working_hours, restaurant?.timezone, t]);
+  }, [
+    dateOptions,
+    orderDate,
+    restaurant?.working_hours,
+    restaurant?.timezone,
+    t,
+  ]);
 
   const availableSlots = useMemo(
     () =>
@@ -1424,12 +1523,9 @@ function WhatsAppOrderModal({
 
     const firstOpen = dateOptions.find((d) => d.isOpen);
     const currentDayValid =
-      orderDate &&
-      dateOptions.some((d) => d.dateStr === orderDate && d.isOpen);
+      orderDate && dateOptions.some((d) => d.dateStr === orderDate && d.isOpen);
 
-    const nextDate = currentDayValid
-      ? orderDate
-      : firstOpen?.dateStr || '';
+    const nextDate = currentDayValid ? orderDate : firstOpen?.dateStr || '';
 
     if (nextDate !== orderDate) {
       setOrderDate(nextDate);
@@ -1610,7 +1706,10 @@ function WhatsAppOrderModal({
         >
           {!acceptsOrders && (
             <div className="rounded-2xl bg-amber-500/10 border border-amber-500/25 text-amber-500 px-3.5 py-3 text-xs font-bold flex items-start gap-2.5">
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden />
+              <AlertCircle
+                className="w-4 h-4 shrink-0 mt-0.5"
+                aria-hidden
+              />
               <div className="space-y-0.5">
                 <div className="font-black">{t.ordersBusyTitle}</div>
                 <div className="text-[11px] opacity-90">{t.ordersBusyDesc}</div>
@@ -1727,7 +1826,10 @@ function WhatsAppOrderModal({
                       rel="noopener noreferrer"
                       className="w-full h-11 px-4 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white text-xs font-black inline-flex items-center justify-center gap-2 transition"
                     >
-                      <ExternalLink className="w-4 h-4 shrink-0" aria-hidden />
+                      <ExternalLink
+                        className="w-4 h-4 shrink-0"
+                        aria-hidden
+                      />
                       <span>{platformLabel}</span>
                     </a>
                   ) : (
@@ -1778,7 +1880,6 @@ function WhatsAppOrderModal({
                     </div>
                   </div>
 
-                  {/* تقويم التاريخ + أوقات العمل المتاحة */}
                   <div className="grid grid-cols-2 gap-2.5">
                     <div className="space-y-1 min-w-0">
                       <label
@@ -1990,6 +2091,10 @@ export default function RestaurantMenuPage() {
   const [theme, setTheme] = useState<'light' | 'dark'>('dark');
 
   const [restaurant, setRestaurant] = useState<RestaurantRow | null>(null);
+  const [unavailableRestaurant, setUnavailableRestaurant] = useState<{
+    name: string;
+    logo_url: string | null;
+  } | null>(null);
   const [categories, setCategories] = useState<MenuCategoryRow[]>([]);
   const [items, setItems] = useState<MenuItemRow[]>([]);
   const [selectedCategoryKey, setSelectedCategoryKey] = useState<string>('all');
@@ -2006,7 +2111,9 @@ export default function RestaurantMenuPage() {
 
   const t = DICTIONARY[lang];
   const rtl = lang === 'ar';
-  const acceptsOrders = restaurant?.accepts_whatsapp_orders ?? true;
+  const isUnavailable = Boolean(unavailableRestaurant && !restaurant);
+  const acceptsOrders =
+    !isUnavailable && (restaurant?.accepts_whatsapp_orders ?? true);
 
   const cartStorageKey = useMemo(
     () => `${STORAGE_WA_CART_PREFIX}${restaurant?.id || rawParam || 'default'}`,
@@ -2123,7 +2230,10 @@ export default function RestaurantMenuPage() {
         if (clientRow && isValidLang(clientRow.preferred_language)) {
           setLang(clientRow.preferred_language);
           try {
-            localStorage.setItem(STORAGE_LANG_KEY, clientRow.preferred_language);
+            localStorage.setItem(
+              STORAGE_LANG_KEY,
+              clientRow.preferred_language
+            );
           } catch {
             // ignore
           }
@@ -2179,15 +2289,23 @@ export default function RestaurantMenuPage() {
 
     setLoading(true);
     setErrorMsg(null);
+    setUnavailableRestaurant(null);
 
     try {
-      let restQuery = supabase.from('restaurants').select('*');
+      let restQuery = supabase
+        .from('restaurants')
+        .select(
+          'id, slug, name, logo_url, currency_code, is_active, subscription_status, subscription_expires_at, working_hours, country_code, timezone, google_maps_url, latitude, longitude, whatsapp_phone, accepts_whatsapp_orders, has_company_delivery, delivery_platform_name, delivery_platform_url'
+        );
 
       if (rawParam) {
         const filterColumn = isUuid(rawParam) ? 'id' : 'slug';
         restQuery = restQuery.eq(filterColumn, rawParam);
       } else {
-        restQuery = restQuery.eq('is_active', true).limit(1);
+        restQuery = restQuery
+          .eq('is_active', true)
+          .eq('subscription_status', 'paid')
+          .limit(1);
       }
 
       const { data: restData, error: restError } = await restQuery.maybeSingle();
@@ -2195,36 +2313,50 @@ export default function RestaurantMenuPage() {
 
       if (!restData) {
         setRestaurant(null);
+        setUnavailableRestaurant(null);
         setCategories([]);
         setItems([]);
         return;
       }
 
       const row = restData as Record<string, unknown>;
-      const isActive =
-        typeof row.is_active === 'boolean' ? row.is_active : true;
+      const resolvedLogoUrl = resolveMediaUrl(
+        typeof row.logo_url === 'string' ? row.logo_url : null,
+        supabase,
+        STORAGE_BUCKET
+      );
+      const resolvedName = String(row.name ?? '');
 
-      if (!isActive) {
+      if (isRestaurantUnavailable(row)) {
         setRestaurant(null);
+        setUnavailableRestaurant({
+          name: resolvedName,
+          logo_url: resolvedLogoUrl,
+        });
         setCategories([]);
         setItems([]);
+        setWaCart([]);
+        setInfoModalOpen(false);
+        setSelectedItemId(null);
+        setWaModalOpen(false);
         return;
       }
 
       const normalizedRestaurant: RestaurantRow = {
         id: String(row.id),
         slug: typeof row.slug === 'string' ? row.slug : null,
-        name: String(row.name ?? ''),
-        logo_url: resolveMediaUrl(
-          typeof row.logo_url === 'string' ? row.logo_url : null,
-          supabase,
-          STORAGE_BUCKET
-        ),
+        name: resolvedName,
+        logo_url: resolvedLogoUrl,
         currency_code:
           typeof row.currency_code === 'string' && row.currency_code
             ? row.currency_code
             : 'USD',
-        is_active: isActive,
+        is_active: true,
+        subscription_status: normalizeSubscriptionStatus(row.subscription_status),
+        subscription_expires_at:
+          typeof row.subscription_expires_at === 'string'
+            ? row.subscription_expires_at
+            : null,
         working_hours: parseWorkingHours(row.working_hours),
         country_code:
           typeof row.country_code === 'string' ? row.country_code : 'US',
@@ -2235,11 +2367,7 @@ export default function RestaurantMenuPage() {
         latitude: typeof row.latitude === 'number' ? row.latitude : null,
         longitude: typeof row.longitude === 'number' ? row.longitude : null,
         whatsapp_phone:
-          typeof row.whatsapp_phone === 'string'
-            ? row.whatsapp_phone
-            : typeof row.phone === 'string'
-            ? row.phone
-            : null,
+          typeof row.whatsapp_phone === 'string' ? row.whatsapp_phone : null,
         accepts_whatsapp_orders:
           typeof row.accepts_whatsapp_orders === 'boolean'
             ? row.accepts_whatsapp_orders
@@ -2393,77 +2521,81 @@ export default function RestaurantMenuPage() {
       `}</style>
 
       <div className="w-full max-w-[460px] min-h-dvh bg-[rgb(var(--bg))] border-x border-[rgb(var(--line)/0.08)] flex flex-col shadow-2xl relative">
-        <header className="sticky top-0 z-30 bg-[rgb(var(--panel)/0.96)] backdrop-blur-xl border-b border-[rgb(var(--line)/0.08)] px-3.5 py-2.5 flex items-center justify-between gap-2 min-w-0">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <BrandMark
-              logoUrl={restaurant?.logo_url}
-              name={restaurant?.name || ''}
-              sizeClass="w-11 h-11 rounded-2xl"
-              textClass="text-sm"
-            />
+        {!isUnavailable && (
+          <header className="sticky top-0 z-30 bg-[rgb(var(--panel)/0.96)] backdrop-blur-xl border-b border-[rgb(var(--line)/0.08)] px-3.5 py-2.5 flex items-center justify-between gap-2 min-w-0">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <BrandMark
+                logoUrl={restaurant?.logo_url}
+                name={restaurant?.name || ''}
+                sizeClass="w-11 h-11 rounded-2xl"
+                textClass="text-sm"
+              />
 
-            <div className="min-w-0">
-              <h1 className="text-sm font-black truncate leading-tight">
-                {restaurant?.name || ''}
-              </h1>
-              {openStatus !== null && (
-                <span
-                  className={`inline-flex items-center gap-1 text-[10px] font-black leading-tight ${
-                    openStatus ? 'text-emerald-500' : 'text-rose-500'
-                  }`}
-                >
+              <div className="min-w-0">
+                <h1 className="text-sm font-black truncate leading-tight">
+                  {restaurant?.name || ''}
+                </h1>
+                {openStatus !== null && (
                   <span
-                    className={`w-1.5 h-1.5 rounded-full ${
-                      openStatus ? 'bg-emerald-500' : 'bg-rose-500'
+                    className={`inline-flex items-center gap-1 text-[10px] font-black leading-tight ${
+                      openStatus ? 'text-emerald-500' : 'text-rose-500'
                     }`}
-                  />
-                  <span>{openStatus ? t.openNow : t.closedNow}</span>
-                </span>
-              )}
+                  >
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full ${
+                        openStatus ? 'bg-emerald-500' : 'bg-rose-500'
+                      }`}
+                    />
+                    <span>{openStatus ? t.openNow : t.closedNow}</span>
+                  </span>
+                )}
+              </div>
             </div>
-          </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => setInfoModalOpen(true)}
-              aria-label="Restaurant information"
-              className="w-8 h-8 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] flex items-center justify-center text-indigo-500 dark:text-indigo-400 hover:border-indigo-500/40 transition cursor-pointer shrink-0"
-            >
-              <Info className="w-4 h-4" aria-hidden />
-            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setInfoModalOpen(true)}
+                aria-label="Restaurant information"
+                className="w-8 h-8 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] flex items-center justify-center text-indigo-500 dark:text-indigo-400 hover:border-indigo-500/40 transition cursor-pointer shrink-0"
+              >
+                <Info className="w-4 h-4" aria-hidden />
+              </button>
 
-            <select
-              aria-label="Language"
-              value={lang}
-              onChange={(e) => handleLanguageChange(e.target.value as LangCode)}
-              className="px-2 py-1.5 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] text-[11px] font-black cursor-pointer max-w-[84px]"
-            >
-              {LANG_OPTIONS.map((opt) => (
-                <option key={opt.code} value={opt.code}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
+              <select
+                aria-label="Language"
+                value={lang}
+                onChange={(e) =>
+                  handleLanguageChange(e.target.value as LangCode)
+                }
+                className="px-2 py-1.5 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] text-[11px] font-black cursor-pointer max-w-[84px]"
+              >
+                {LANG_OPTIONS.map((opt) => (
+                  <option key={opt.code} value={opt.code}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
 
-            <button
-              type="button"
-              onClick={handleToggleTheme}
-              aria-label="Toggle theme"
-              className="w-8 h-8 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] flex items-center justify-center text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] transition cursor-pointer shrink-0"
-            >
-              {theme === 'dark' ? (
-                <Sun className="w-4 h-4 text-amber-400" aria-hidden />
-              ) : (
-                <Moon className="w-4 h-4 text-indigo-600" aria-hidden />
-              )}
-            </button>
-          </div>
-        </header>
+              <button
+                type="button"
+                onClick={handleToggleTheme}
+                aria-label="Toggle theme"
+                className="w-8 h-8 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] flex items-center justify-center text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] transition cursor-pointer shrink-0"
+              >
+                {theme === 'dark' ? (
+                  <Sun className="w-4 h-4 text-amber-400" aria-hidden />
+                ) : (
+                  <Moon className="w-4 h-4 text-indigo-600" aria-hidden />
+                )}
+              </button>
+            </div>
+          </header>
+        )}
 
-        <main className="flex-1 px-3.5 py-3.5 pb-24 space-y-5">
+        <main className="flex-1 px-3.5 py-3.5 pb-24 flex flex-col space-y-5">
           {loading ? (
-            <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-10 flex items-center justify-center gap-2 text-xs font-bold text-[rgb(var(--muted))]">
+            <div className="my-auto bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-10 flex items-center justify-center gap-2 text-xs font-bold text-[rgb(var(--muted))]">
               <Loader2
                 className="w-4 h-4 animate-spin text-indigo-500"
                 aria-hidden
@@ -2475,8 +2607,13 @@ export default function RestaurantMenuPage() {
               <AlertCircle className="w-4 h-4 shrink-0" aria-hidden />
               <span>{errorMsg}</span>
             </div>
+          ) : unavailableRestaurant ? (
+            <UnavailableRestaurantCard
+              restaurant={unavailableRestaurant}
+              message={t.unavailableRestaurant}
+            />
           ) : !restaurant ? (
-            <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-8 text-center text-xs font-bold text-[rgb(var(--muted))]">
+            <div className="my-auto bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-8 text-center text-xs font-bold text-[rgb(var(--muted))]">
               {t.notFound}
             </div>
           ) : (
@@ -2581,13 +2718,13 @@ export default function RestaurantMenuPage() {
           )}
         </main>
 
-        {toastMsg && (
+        {!isUnavailable && toastMsg && (
           <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-40 px-4 py-2 rounded-full bg-black/85 text-white text-xs font-black shadow-xl backdrop-blur-md whitespace-nowrap">
             {toastMsg}
           </div>
         )}
 
-        {totalCartItems > 0 && acceptsOrders && (
+        {!isUnavailable && totalCartItems > 0 && acceptsOrders && (
           <div className="fixed bottom-5 z-40 w-full max-w-[460px] px-4 flex justify-end pointer-events-none">
             <button
               type="button"
@@ -2606,39 +2743,43 @@ export default function RestaurantMenuPage() {
         )}
       </div>
 
-      <RestaurantInfoModal
-        open={infoModalOpen}
-        onClose={() => setInfoModalOpen(false)}
-        restaurant={restaurant}
-        openStatus={openStatus}
-        mapsHref={mapsHref}
-        t={t}
-      />
+      {!isUnavailable && (
+        <>
+          <RestaurantInfoModal
+            open={infoModalOpen}
+            onClose={() => setInfoModalOpen(false)}
+            restaurant={restaurant}
+            openStatus={openStatus}
+            mapsHref={mapsHref}
+            t={t}
+          />
 
-      <MenuItemModal
-        item={activeItem}
-        resolved={activeResolvedItem}
-        restaurant={restaurant}
-        acceptsOrders={acceptsOrders}
-        onOrder={handleAddToWaCart}
-        onClose={() => setSelectedItemId(null)}
-        t={t}
-      />
+          <MenuItemModal
+            item={activeItem}
+            resolved={activeResolvedItem}
+            restaurant={restaurant}
+            acceptsOrders={acceptsOrders}
+            onOrder={handleAddToWaCart}
+            onClose={() => setSelectedItemId(null)}
+            t={t}
+          />
 
-      <WhatsAppOrderModal
-        open={waModalOpen}
-        onClose={() => setWaModalOpen(false)}
-        restaurant={restaurant}
-        fallbackParam={rawParam}
-        cart={waCart}
-        lang={lang}
-        currencyCode={currencyCode}
-        onUpdateQty={handleUpdateWaQty}
-        onRemoveItem={handleRemoveWaItem}
-        onClearCart={handleClearWaCart}
-        onOrderSent={handleClearWaCart}
-        t={t}
-      />
+          <WhatsAppOrderModal
+            open={waModalOpen}
+            onClose={() => setWaModalOpen(false)}
+            restaurant={restaurant}
+            fallbackParam={rawParam}
+            cart={waCart}
+            lang={lang}
+            currencyCode={currencyCode}
+            onUpdateQty={handleUpdateWaQty}
+            onRemoveItem={handleRemoveWaItem}
+            onClearCart={handleClearWaCart}
+            onOrderSent={handleClearWaCart}
+            t={t}
+          />
+        </>
+      )}
     </div>
   );
 }

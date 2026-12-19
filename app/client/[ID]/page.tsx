@@ -33,6 +33,7 @@ import {
 } from 'lucide-react';
 
 type LangCode = 'ar' | 'en' | 'es' | 'fr' | 'ru';
+type SubscriptionStatus = 'paid' | 'unpaid' | 'suspended';
 
 interface DayWorkingHour {
   open?: string;
@@ -42,11 +43,15 @@ interface DayWorkingHour {
 
 interface RestaurantRow {
   id: string;
+  owner_id?: string | null;
   name: string;
   slug: string | null;
   logo_url: string | null;
   currency_code: string;
   is_active: boolean;
+  subscription_status?: SubscriptionStatus | null;
+  subscription_expires_at?: string | null;
+  grace_period_started_at?: string | null;
   working_hours: Record<string, DayWorkingHour> | null;
   country_code: string;
   timezone: string;
@@ -181,6 +186,7 @@ interface Dictionary {
   searchPointLabel: string;
 }
 
+const PLATFORM_OWNER_ID = 'ae98b6f1-01d6-4e2f-8726-7c569ff81509';
 const MIN_RADIUS_METERS = 100;
 const MAX_RADIUS_METERS = 50000;
 const FALLBACK_LANG_ORDER: LangCode[] = ['en', 'ar', 'fr', 'es', 'ru'];
@@ -440,6 +446,21 @@ function isValidLang(val: unknown): val is LangCode {
   );
 }
 
+function isRestaurantVisibleToCustomer(rest: RestaurantRow): boolean {
+  if (rest.owner_id === PLATFORM_OWNER_ID) return false;
+  if (rest.is_active !== true) return false;
+  if (rest.subscription_status !== 'paid') return false;
+
+  if (rest.subscription_expires_at) {
+    const expiresMs = Date.parse(rest.subscription_expires_at);
+    if (!Number.isNaN(expiresMs) && Date.now() >= expiresMs) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
 function pickDishName(
   translations: Partial<Record<LangCode, ItemTranslation>> | null,
   lang: LangCode,
@@ -541,7 +562,6 @@ export default function CustomerRestaurantsPage() {
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [searchFocused, setSearchFocused] = useState<boolean>(false);
 
-  // GPS notice shown on open until GPS is enabled
   const [gpsEnabled, setGpsEnabled] = useState<boolean>(false);
   const [showGpsNotice, setShowGpsNotice] = useState<boolean>(true);
 
@@ -610,7 +630,6 @@ export default function CustomerRestaurantsPage() {
     }, 4500);
   }, []);
 
-  // Close suggestions dropdown on outside click
   useEffect(() => {
     const onDocClick = (e: MouseEvent) => {
       if (
@@ -624,7 +643,6 @@ export default function CustomerRestaurantsPage() {
     return () => document.removeEventListener('mousedown', onDocClick);
   }, []);
 
-  // Load Leaflet CSS & JS
   useEffect(() => {
     if (typeof window === 'undefined') return;
     if (window.L) {
@@ -656,7 +674,6 @@ export default function CustomerRestaurantsPage() {
     document.body.appendChild(script);
   }, []);
 
-  // Load saved language, theme & client profile
   useEffect(() => {
     try {
       const savedLang = localStorage.getItem(STORAGE_LANG_KEY);
@@ -737,39 +754,55 @@ export default function CustomerRestaurantsPage() {
     router.push('/');
   };
 
+  const fetchVisibleCatalog = useCallback(async (supabase: SupabaseClient) => {
+    const [restRes, itemsRes] = await Promise.all([
+      supabase
+        .from('restaurants')
+        .select(
+          'id, owner_id, name, slug, logo_url, currency_code, is_active, subscription_status, subscription_expires_at, grace_period_started_at, working_hours, country_code, timezone, google_maps_url, latitude, longitude'
+        )
+        .eq('is_active', true)
+        .eq('subscription_status', 'paid')
+        .neq('owner_id', PLATFORM_OWNER_ID)
+        .order('name', { ascending: true }),
+      supabase
+        .from('menu_items')
+        .select(
+          'id, restaurant_id, category_key, price, price_label, is_available, translations'
+        )
+        .eq('is_available', true)
+        .order('sort_order', { ascending: true }),
+    ]);
+
+    if (restRes.error) throw restRes.error;
+
+    const visibleRestaurants = ((restRes.data ?? []) as RestaurantRow[]).filter(
+      isRestaurantVisibleToCustomer
+    );
+    const visibleIds = new Set(visibleRestaurants.map((r) => r.id));
+
+    const visibleItems =
+      !itemsRes.error && itemsRes.data
+        ? (itemsRes.data as MenuItemSearchRow[]).filter((item) =>
+            visibleIds.has(item.restaurant_id)
+          )
+        : [];
+
+    return { visibleRestaurants, visibleItems };
+  }, []);
+
   const loadRestaurantsAndItems = useCallback(async () => {
     const supabase = getSupabaseClient();
     if (!supabase) return;
 
     setLoadingRestaurants(true);
     try {
-      const [restRes, itemsRes] = await Promise.all([
-        supabase
-          .from('restaurants')
-          .select(
-            'id, name, slug, logo_url, currency_code, is_active, working_hours, country_code, timezone, google_maps_url, latitude, longitude'
-          )
-          .eq('is_active', true)
-          .order('name', { ascending: true }),
-        supabase
-          .from('menu_items')
-          .select(
-            'id, restaurant_id, category_key, price, price_label, is_available, translations'
-          )
-          .eq('is_available', true)
-          .order('sort_order', { ascending: true }),
-      ]);
+      const { visibleRestaurants, visibleItems } =
+        await fetchVisibleCatalog(supabase);
+      setRestaurants(visibleRestaurants);
+      setMenuItems(visibleItems);
 
-      if (restRes.error) throw restRes.error;
-
-      const list = (restRes.data ?? []) as RestaurantRow[];
-      setRestaurants(list);
-
-      if (!itemsRes.error && itemsRes.data) {
-        setMenuItems(itemsRes.data as MenuItemSearchRow[]);
-      }
-
-      const firstCoord = list
+      const firstCoord = visibleRestaurants
         .map((r) =>
           typeof r.latitude === 'number' && typeof r.longitude === 'number'
             ? { lat: r.latitude, lng: r.longitude }
@@ -789,7 +822,7 @@ export default function CustomerRestaurantsPage() {
     } finally {
       setLoadingRestaurants(false);
     }
-  }, [notify, t.gpsRequiredError]);
+  }, [fetchVisibleCatalog, notify, t.gpsRequiredError]);
 
   useEffect(() => {
     loadRestaurantsAndItems();
@@ -831,7 +864,13 @@ export default function CustomerRestaurantsPage() {
         maximumAge: 0,
       }
     );
-  }, [notify, t.gpsUnavailableError, t.gpsRequiredError, searchRadiusMeters, searchQuery]);
+  }, [
+    notify,
+    t.gpsUnavailableError,
+    t.gpsRequiredError,
+    searchRadiusMeters,
+    searchQuery,
+  ]);
 
   const handleSearchClick = async () => {
     const supabase = getSupabaseClient();
@@ -839,28 +878,10 @@ export default function CustomerRestaurantsPage() {
     setSearchFocused(false);
     try {
       if (supabase) {
-        const [restRes, itemsRes] = await Promise.all([
-          supabase
-            .from('restaurants')
-            .select(
-              'id, name, slug, logo_url, currency_code, is_active, working_hours, country_code, timezone, google_maps_url, latitude, longitude'
-            )
-            .eq('is_active', true)
-            .order('name', { ascending: true }),
-          supabase
-            .from('menu_items')
-            .select(
-              'id, restaurant_id, category_key, price, price_label, is_available, translations'
-            )
-            .eq('is_available', true)
-            .order('sort_order', { ascending: true }),
-        ]);
-
-        if (restRes.error) throw restRes.error;
-        setRestaurants((restRes.data ?? []) as RestaurantRow[]);
-        if (!itemsRes.error && itemsRes.data) {
-          setMenuItems(itemsRes.data as MenuItemSearchRow[]);
-        }
+        const { visibleRestaurants, visibleItems } =
+          await fetchVisibleCatalog(supabase);
+        setRestaurants(visibleRestaurants);
+        setMenuItems(visibleItems);
       }
 
       setAppliedCenter(searchCenter);
@@ -879,20 +900,33 @@ export default function CustomerRestaurantsPage() {
 
   const restaurantMap = useMemo(() => {
     const map = new Map<string, RestaurantRow>();
-    for (const r of restaurants) map.set(r.id, r);
+    for (const r of restaurants) {
+      if (isRestaurantVisibleToCustomer(r)) {
+        map.set(r.id, r);
+      }
+    }
     return map;
   }, [restaurants]);
 
-  // Live suggestions for restaurants & dishes
   const searchSuggestions = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return { matchedRestaurants: [] as RestaurantRow[], matchedDishes: [] as { item: MenuItemSearchRow; name: string; restaurant: RestaurantRow }[] };
+    if (!q) {
+      return {
+        matchedRestaurants: [] as RestaurantRow[],
+        matchedDishes: [] as {
+          item: MenuItemSearchRow;
+          name: string;
+          restaurant: RestaurantRow;
+        }[],
+      };
+    }
 
     const matchedRestaurants = restaurants
       .filter(
         (r) =>
-          r.name.toLowerCase().includes(q) ||
-          (r.slug || '').toLowerCase().includes(q)
+          isRestaurantVisibleToCustomer(r) &&
+          (r.name.toLowerCase().includes(q) ||
+            (r.slug || '').toLowerCase().includes(q))
       )
       .slice(0, 5);
 
@@ -927,31 +961,42 @@ export default function CustomerRestaurantsPage() {
     if (!q) return new Set<string>();
     const ids = new Set<string>();
     for (const item of menuItems) {
+      if (!restaurantMap.has(item.restaurant_id)) continue;
       const matches = Object.values(item.translations ?? {}).some((tr) =>
         tr?.name?.toLowerCase().includes(q)
       );
       if (matches) ids.add(item.restaurant_id);
     }
     return ids;
-  }, [menuItems, radiusFilterApplied, appliedQuery, searchQuery]);
+  }, [
+    menuItems,
+    restaurantMap,
+    radiusFilterApplied,
+    appliedQuery,
+    searchQuery,
+  ]);
 
   const restaurantsWithMetrics = useMemo(() => {
     const refPoint = radiusFilterApplied ? appliedCenter : searchCenter;
-    return restaurants.map((r) => {
-      const coords =
-        typeof r.latitude === 'number' && typeof r.longitude === 'number'
-          ? { lat: r.latitude, lng: r.longitude }
-          : parseCoordsFromMapsUrl(r.google_maps_url);
+    return restaurants
+      .filter(isRestaurantVisibleToCustomer)
+      .map((r) => {
+        const coords =
+          typeof r.latitude === 'number' && typeof r.longitude === 'number'
+            ? { lat: r.latitude, lng: r.longitude }
+            : parseCoordsFromMapsUrl(r.google_maps_url);
 
-      const distanceMeters = coords ? haversineMeters(refPoint, coords) : null;
+        const distanceMeters = coords
+          ? haversineMeters(refPoint, coords)
+          : null;
 
-      return {
-        ...r,
-        coords,
-        distanceMeters,
-        openNow: isOpenNow(r.working_hours),
-      };
-    });
+        return {
+          ...r,
+          coords,
+          distanceMeters,
+          openNow: isOpenNow(r.working_hours),
+        };
+      });
   }, [restaurants, radiusFilterApplied, appliedCenter, searchCenter]);
 
   const filteredRestaurants = useMemo(() => {
@@ -993,7 +1038,6 @@ export default function CustomerRestaurantsPage() {
     appliedRadiusMeters,
   ]);
 
-  // Render & sync Leaflet map
   useEffect(() => {
     if (!leafletReady || !mapContainerRef.current || !window.L) return;
 
@@ -1119,7 +1163,10 @@ export default function CustomerRestaurantsPage() {
 
   const handleConfirmBooking = async (e: FormEvent) => {
     e.preventDefault();
-    if (!bookingRestaurant) return;
+    if (!bookingRestaurant || !isRestaurantVisibleToCustomer(bookingRestaurant)) {
+      setBookingRestaurant(null);
+      return;
+    }
 
     if (
       !customerName.trim() ||
@@ -1197,9 +1244,7 @@ export default function CustomerRestaurantsPage() {
         .dark { --bg:6 8 13; --panel:13 16 25; --panel-2:19 23 36; --fg:244 246 250; --muted:152 161 178; --line:255 255 255; }
       `}</style>
 
-      {/* PHONE-ONLY CONTAINER */}
       <div className="w-full max-w-[430px] min-h-dvh bg-[rgb(var(--bg))] border-x border-[rgb(var(--line)/0.08)] flex flex-col relative shadow-2xl">
-        {/* TOP BAR */}
         <header className="sticky top-0 z-30 bg-[rgb(var(--panel)/0.96)] backdrop-blur-xl border-b border-[rgb(var(--line)/0.08)] px-3.5 pt-3 pb-3 space-y-2.5">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
@@ -1370,16 +1415,17 @@ export default function CustomerRestaurantsPage() {
           </div>
         </header>
 
-        {/* MAIN CONTENT */}
         <main className="flex-1 px-3.5 py-3.5 pb-8 space-y-4">
-          {/* GPS ON-OPEN NOTIFICATION */}
           {!gpsEnabled && showGpsNotice && (
             <div
               role="alert"
               className="flex items-center justify-between gap-2.5 rounded-2xl px-3.5 py-2.5 text-xs font-bold border bg-indigo-500/12 border-indigo-500/30 text-indigo-300"
             >
               <div className="flex items-center gap-2 min-w-0">
-                <Navigation className="w-4 h-4 shrink-0 text-indigo-400" aria-hidden />
+                <Navigation
+                  className="w-4 h-4 shrink-0 text-indigo-400"
+                  aria-hidden
+                />
                 <span className="leading-snug">{t.enableGpsNotice}</span>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
@@ -1421,7 +1467,6 @@ export default function CustomerRestaurantsPage() {
             </div>
           )}
 
-          {/* MAP + RANGE SLIDER (100m -> 50km) + SEARCH BUTTON */}
           <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-3 space-y-3 shadow-sm">
             <div className="flex items-center gap-1.5 text-[11px] text-[rgb(var(--muted))] font-bold">
               <Crosshair
@@ -1492,7 +1537,6 @@ export default function CustomerRestaurantsPage() {
             </div>
           </div>
 
-          {/* RESTAURANTS CARDS */}
           <div className="flex items-center justify-between gap-2 px-0.5">
             <span className="text-xs font-black text-[rgb(var(--muted))] uppercase tracking-wider">
               {t.appTitle}
@@ -1559,14 +1603,15 @@ export default function CustomerRestaurantsPage() {
                               }`}
                             >
                               <Clock className="w-3 h-3" aria-hidden />
-                              <span>{rest.openNow ? t.openNow : t.closedNow}</span>
+                              <span>
+                                {rest.openNow ? t.openNow : t.closedNow}
+                              </span>
                             </span>
                           )}
                         </div>
                       </div>
                     </div>
 
-                    {/* SINGLE ROW: BOOK + VIEW MENU */}
                     <div className="grid grid-cols-2 gap-2 pt-1">
                       <button
                         type="button"
@@ -1606,7 +1651,6 @@ export default function CustomerRestaurantsPage() {
         </main>
       </div>
 
-      {/* PROFILE MODAL */}
       {profileModalOpen && (
         <div
           className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3.5"
@@ -1688,7 +1732,6 @@ export default function CustomerRestaurantsPage() {
         </div>
       )}
 
-      {/* BOOKING MODAL WITH RESTAURANT LOGO + REAL NAME */}
       {bookingRestaurant && (
         <div
           className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3.5"

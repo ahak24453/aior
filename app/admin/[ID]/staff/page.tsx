@@ -25,6 +25,10 @@ import {
   Loader2,
   Trash2,
 } from 'lucide-react';
+import {
+  SubscriptionGate,
+  type SubscriptionState,
+} from '@/components/subscription/SubscriptionGate';
 
 type StaffRole = 'chef' | 'waiter' | 'cashier';
 type AttendanceStatus = 'present' | 'late' | 'absent' | 'off';
@@ -169,6 +173,7 @@ export default function StaffManagementPage() {
   const [theme, setTheme] = useState<'light' | 'dark'>('dark');
   const [origin, setOrigin] = useState<string>('');
   const [restaurantName, setRestaurantName] = useState<string>('');
+  const [dir, setDir] = useState<'ltr' | 'rtl'>('ltr');
   const [activeSection, setActiveSection] = useState<
     'staff' | 'schedule' | 'attendance' | 'leaves'
   >('staff');
@@ -184,7 +189,6 @@ export default function StaffManagementPage() {
   const [selectedAttendanceDate, setSelectedAttendanceDate] =
     useState<string>(getTodayIso());
 
-  // Add Team Modal state
   const [addTeamModalOpen, setAddTeamModalOpen] = useState<boolean>(false);
   const [fullName, setFullName] = useState<string>('');
   const [role, setRole] = useState<StaffRole>('waiter');
@@ -193,7 +197,6 @@ export default function StaffManagementPage() {
   const [passwordPlain, setPasswordPlain] = useState<string>('');
   const [savingMember, setSavingMember] = useState<boolean>(false);
 
-  // Schedule draft state (week 1 & week 2)
   const [draftWeek, setDraftWeek] = useState<1 | 2>(1);
   const [dayDrafts, setDayDrafts] = useState<
     Record<
@@ -259,7 +262,6 @@ export default function StaffManagementPage() {
   });
   const [savingSchedule, setSavingSchedule] = useState<boolean>(false);
 
-  // Leave / Holiday form state
   const [leaveStaffId, setLeaveStaffId] = useState<string>('');
   const [leaveType, setLeaveType] = useState<LeaveType>('vacation');
   const [dateFrom, setDateFrom] = useState<string>(getTodayIso());
@@ -271,6 +273,13 @@ export default function StaffManagementPage() {
     type: 'success' | 'error';
     text: string;
   } | null>(null);
+
+  const handleSubscriptionState = useCallback((state: SubscriptionState) => {
+    setDir(state.language === 'ar' ? 'rtl' : 'ltr');
+    if (state.restaurantName) {
+      setRestaurantName((prev) => prev || state.restaurantName);
+    }
+  }, []);
 
   const notify = useCallback((type: 'success' | 'error', text: string) => {
     setFeedback({ type, text });
@@ -303,7 +312,6 @@ export default function StaffManagementPage() {
     });
   };
 
-  // Hydration-safe relative path on SSR, upgraded to full URL after mount
   const teamPortalUrl = useMemo(() => {
     if (!restaurantId) return '/staff';
     const rel = `/staff/${encodeURIComponent(restaurantId)}`;
@@ -378,7 +386,6 @@ export default function StaffManagementPage() {
     loadAllData();
   }, [loadAllData]);
 
-  // Sync draft form when staff or week changes
   useEffect(() => {
     if (!selectedScheduleStaffId) return;
     const nextDrafts: Record<
@@ -553,7 +560,6 @@ export default function StaffManagementPage() {
     const supabase = getSupabaseClient();
     if (!supabase) return;
 
-    // Validate shift times against staff_two_week_schedules_shift_times_check
     for (const day of WEEK_DAYS) {
       const draft = dayDrafts[day.key];
       if (!draft.is_day_off_or_leave) {
@@ -732,6 +738,7 @@ export default function StaffManagementPage() {
 
   return (
     <div
+      dir={dir}
       className={`${
         theme === 'dark' ? 'dark' : ''
       } bg-[rgb(var(--bg))] text-[rgb(var(--fg))] min-h-dvh w-full max-w-full overflow-x-clip`}
@@ -741,705 +748,710 @@ export default function StaffManagementPage() {
         .dark { --bg:5 6 10; --panel:11 13 20; --panel-2:15 17 25; --fg:243 244 246; --muted:156 163 175; --line:255 255 255; }
       `}</style>
 
-      {/* TOP HEADER: ALL CONTROLS VISIBLE & WRAPPING CLEANLY ON MOBILE */}
-      <header className="sticky top-0 z-30 border-b border-[rgb(var(--line)/0.08)] bg-[rgb(var(--bg)/0.94)] backdrop-blur-xl">
-        <div className="max-w-6xl mx-auto px-3 sm:px-6 lg:px-8 py-3 flex flex-wrap items-center justify-between gap-2.5 min-w-0">
-          <div className="min-w-0">
-            <h1 className="text-base sm:text-lg font-black truncate">
-              Staff Management
-            </h1>
-            <p className="text-xs text-[rgb(var(--muted))] truncate">
-              {restaurantName || restaurantId || 'Restaurant'}
-            </p>
-          </div>
+      <SubscriptionGate
+        restaurantId={restaurantId}
+        paymentHref={`/admin/${encodeURIComponent(restaurantId)}/payment`}
+        onStateChange={handleSubscriptionState}
+      >
+        <header className="sticky top-0 z-30 border-b border-[rgb(var(--line)/0.08)] bg-[rgb(var(--bg)/0.94)] backdrop-blur-xl">
+          <div className="max-w-6xl mx-auto px-3 sm:px-6 lg:px-8 py-3 flex flex-wrap items-center justify-between gap-2.5 min-w-0">
+            <div className="min-w-0">
+              <h1 className="text-base sm:text-lg font-black truncate">
+                Staff Management
+              </h1>
+              <p className="text-xs text-[rgb(var(--muted))] truncate">
+                {restaurantName || restaurantId || 'Restaurant'}
+              </p>
+            </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={handleCopyPortalLink}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] hover:border-indigo-500/40 text-xs font-bold transition cursor-pointer"
-            >
-              <Link2 className="w-3.5 h-3.5 text-indigo-400" aria-hidden />
-              <span>Team Portal Link</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleCopyPortalLink}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] hover:border-indigo-500/40 text-xs font-bold transition cursor-pointer"
+              >
+                <Link2 className="w-3.5 h-3.5 text-indigo-400" aria-hidden />
+                <span>Team Portal Link</span>
+              </button>
 
-            <a
-              href={teamPortalUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] hover:border-indigo-500/40 text-xs font-bold transition"
-            >
-              <ExternalLink
-                className="w-3.5 h-3.5 text-indigo-400"
-                aria-hidden
-              />
-              <span>Team Portal</span>
-            </a>
+              <a
+                href={teamPortalUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] hover:border-indigo-500/40 text-xs font-bold transition"
+              >
+                <ExternalLink
+                  className="w-3.5 h-3.5 text-indigo-400"
+                  aria-hidden
+                />
+                <span>Team Portal</span>
+              </a>
 
-            <button
-              type="button"
-              onClick={() => setAddTeamModalOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black transition cursor-pointer"
-            >
-              <UserPlus className="w-4 h-4" aria-hidden />
-              <span>Add Team</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={toggleTheme}
-              aria-label="Toggle theme"
-              className="w-9 h-9 inline-flex items-center justify-center rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] transition cursor-pointer"
-            >
-              {theme === 'dark' ? (
-                <Sun className="w-4 h-4" aria-hidden />
-              ) : (
-                <Moon className="w-4 h-4" aria-hidden />
-              )}
-            </button>
-          </div>
-        </div>
-      </header>
-
-      <main className="max-w-6xl mx-auto px-3 sm:px-6 lg:px-8 py-5 space-y-5">
-        {feedback && (
-          <div
-            role="status"
-            className={`flex items-center gap-2.5 rounded-2xl px-4 py-3 text-xs font-bold border ${
-              feedback.type === 'success'
-                ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-400'
-                : 'bg-rose-500/10 border-rose-500/25 text-rose-400'
-            }`}
-          >
-            {feedback.type === 'success' ? (
-              <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden />
-            ) : (
-              <AlertCircle className="w-4 h-4 shrink-0" aria-hidden />
-            )}
-            <span>{feedback.text}</span>
-          </div>
-        )}
-
-        {/* SECTION NAVIGATION TABS */}
-        <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-2 flex flex-wrap gap-2">
-          <button
-            type="button"
-            onClick={() => setActiveSection('staff')}
-            className={`inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-black transition cursor-pointer ${
-              activeSection === 'staff'
-                ? 'bg-indigo-600 text-white'
-                : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))]'
-            }`}
-          >
-            <Users className="w-4 h-4" aria-hidden />
-            <span>Staff Management ({staffList.length})</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveSection('schedule')}
-            className={`inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-black transition cursor-pointer ${
-              activeSection === 'schedule'
-                ? 'bg-indigo-600 text-white'
-                : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))]'
-            }`}
-          >
-            <CalendarRange className="w-4 h-4" aria-hidden />
-            <span>Schedule for 2 weeks</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveSection('attendance')}
-            className={`inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-black transition cursor-pointer ${
-              activeSection === 'attendance'
-                ? 'bg-indigo-600 text-white'
-                : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))]'
-            }`}
-          >
-            <ClipboardCheck className="w-4 h-4" aria-hidden />
-            <span>Attendance</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveSection('leaves')}
-            className={`inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-black transition cursor-pointer ${
-              activeSection === 'leaves'
-                ? 'bg-indigo-600 text-white'
-                : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))]'
-            }`}
-          >
-            <CalendarOff className="w-4 h-4" aria-hidden />
-            <span>Leaves &amp; Holidays ({leavesList.length})</span>
-          </button>
-        </div>
-
-        {loading ? (
-          <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-10 flex items-center justify-center gap-2.5 text-xs font-bold text-[rgb(var(--muted))]">
-            <Loader2
-              className="w-4 h-4 animate-spin text-indigo-400"
-              aria-hidden
-            />
-            <span>Loading records...</span>
-          </div>
-        ) : activeSection === 'staff' ? (
-          /* 1. STAFF MANAGEMENT LIST */
-          <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-sm font-black">Team Members</h2>
               <button
                 type="button"
                 onClick={() => setAddTeamModalOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black transition cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black transition cursor-pointer"
               >
-                <UserPlus className="w-3.5 h-3.5" aria-hidden />
+                <UserPlus className="w-4 h-4" aria-hidden />
                 <span>Add Team</span>
               </button>
-            </div>
 
-            {staffList.length === 0 ? (
-              <p className="text-xs text-[rgb(var(--muted))] py-8 text-center">
-                No staff members yet. Click Add Team to create your first member.
-              </p>
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                {staffList.map((member) => (
-                  <div
-                    key={member.id}
-                    className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] p-4 flex flex-col justify-between gap-3"
-                  >
-                    <div className="space-y-1">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-sm font-black">
-                          {member.full_name}
-                        </span>
-                        <span
-                          className={`px-2.5 py-0.5 rounded-lg text-[11px] font-bold ${
-                            member.is_active
-                              ? 'bg-emerald-500/15 text-emerald-400'
-                              : 'bg-rose-500/15 text-rose-400'
-                          }`}
-                        >
-                          {member.is_active ? 'Active' : 'Inactive'}
-                        </span>
-                      </div>
-                      <div className="text-xs text-[rgb(var(--muted))]">
-                        Role:{' '}
-                        <strong className="uppercase">{member.role}</strong> •
-                        Username: <strong>{member.username}</strong>
-                      </div>
-                      {member.phone && (
+              <button
+                type="button"
+                onClick={toggleTheme}
+                aria-label="Toggle theme"
+                className="w-9 h-9 inline-flex items-center justify-center rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] transition cursor-pointer"
+              >
+                {theme === 'dark' ? (
+                  <Sun className="w-4 h-4" aria-hidden />
+                ) : (
+                  <Moon className="w-4 h-4" aria-hidden />
+                )}
+              </button>
+            </div>
+          </div>
+        </header>
+
+        <main className="max-w-6xl mx-auto px-3 sm:px-6 lg:px-8 py-5 space-y-5">
+          {feedback && (
+            <div
+              role="status"
+              className={`flex items-center gap-2.5 rounded-2xl px-4 py-3 text-xs font-bold border ${
+                feedback.type === 'success'
+                  ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-400'
+                  : 'bg-rose-500/10 border-rose-500/25 text-rose-400'
+              }`}
+            >
+              {feedback.type === 'success' ? (
+                <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden />
+              ) : (
+                <AlertCircle className="w-4 h-4 shrink-0" aria-hidden />
+              )}
+              <span>{feedback.text}</span>
+            </div>
+          )}
+
+          <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-2 flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => setActiveSection('staff')}
+              className={`inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-black transition cursor-pointer ${
+                activeSection === 'staff'
+                  ? 'bg-indigo-600 text-white'
+                  : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))]'
+              }`}
+            >
+              <Users className="w-4 h-4" aria-hidden />
+              <span>Staff Management ({staffList.length})</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveSection('schedule')}
+              className={`inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-black transition cursor-pointer ${
+                activeSection === 'schedule'
+                  ? 'bg-indigo-600 text-white'
+                  : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))]'
+              }`}
+            >
+              <CalendarRange className="w-4 h-4" aria-hidden />
+              <span>Schedule for 2 weeks</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveSection('attendance')}
+              className={`inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-black transition cursor-pointer ${
+                activeSection === 'attendance'
+                  ? 'bg-indigo-600 text-white'
+                  : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))]'
+              }`}
+            >
+              <ClipboardCheck className="w-4 h-4" aria-hidden />
+              <span>Attendance</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveSection('leaves')}
+              className={`inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-black transition cursor-pointer ${
+                activeSection === 'leaves'
+                  ? 'bg-indigo-600 text-white'
+                  : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))]'
+              }`}
+            >
+              <CalendarOff className="w-4 h-4" aria-hidden />
+              <span>Leaves &amp; Holidays ({leavesList.length})</span>
+            </button>
+          </div>
+
+          {loading ? (
+            <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-10 flex items-center justify-center gap-2.5 text-xs font-bold text-[rgb(var(--muted))]">
+              <Loader2
+                className="w-4 h-4 animate-spin text-indigo-400"
+                aria-hidden
+              />
+              <span>Loading records...</span>
+            </div>
+          ) : activeSection === 'staff' ? (
+            <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-sm font-black">Team Members</h2>
+                <button
+                  type="button"
+                  onClick={() => setAddTeamModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black transition cursor-pointer"
+                >
+                  <UserPlus className="w-3.5 h-3.5" aria-hidden />
+                  <span>Add Team</span>
+                </button>
+              </div>
+
+              {staffList.length === 0 ? (
+                <p className="text-xs text-[rgb(var(--muted))] py-8 text-center">
+                  No staff members yet. Click Add Team to create your first
+                  member.
+                </p>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {staffList.map((member) => (
+                    <div
+                      key={member.id}
+                      className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] p-4 flex flex-col justify-between gap-3"
+                    >
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-sm font-black">
+                            {member.full_name}
+                          </span>
+                          <span
+                            className={`px-2.5 py-0.5 rounded-lg text-[11px] font-bold ${
+                              member.is_active
+                                ? 'bg-emerald-500/15 text-emerald-400'
+                                : 'bg-rose-500/15 text-rose-400'
+                            }`}
+                          >
+                            {member.is_active ? 'Active' : 'Inactive'}
+                          </span>
+                        </div>
                         <div className="text-xs text-[rgb(var(--muted))]">
-                          Phone: {member.phone}
+                          Role:{' '}
+                          <strong className="uppercase">{member.role}</strong> •
+                          Username: <strong>{member.username}</strong>
                         </div>
-                      )}
+                        {member.phone && (
+                          <div className="text-xs text-[rgb(var(--muted))]">
+                            Phone: {member.phone}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-[rgb(var(--line)/0.08)]">
+                        <button
+                          type="button"
+                          onClick={() => handleToggleMemberActive(member)}
+                          className="px-3 py-1.5 rounded-xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] text-xs font-bold hover:border-indigo-500/40 transition cursor-pointer"
+                        >
+                          {member.is_active ? 'Disable' : 'Enable'}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedScheduleStaffId(member.id);
+                            setActiveSection('schedule');
+                          }}
+                          className="px-3 py-1.5 rounded-xl bg-indigo-500/15 text-indigo-400 text-xs font-bold hover:bg-indigo-500/25 transition cursor-pointer"
+                        >
+                          Schedule
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteMember(member.id)}
+                          aria-label={`Delete ${member.full_name}`}
+                          className="ms-auto inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-rose-500/10 text-rose-400 hover:bg-rose-500/20 text-xs font-bold transition cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" aria-hidden />
+                          <span>Remove</span>
+                        </button>
+                      </div>
                     </div>
-
-                    <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-[rgb(var(--line)/0.08)]">
-                      <button
-                        type="button"
-                        onClick={() => handleToggleMemberActive(member)}
-                        className="px-3 py-1.5 rounded-xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] text-xs font-bold hover:border-indigo-500/40 transition cursor-pointer"
-                      >
-                        {member.is_active ? 'Disable' : 'Enable'}
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSelectedScheduleStaffId(member.id);
-                          setActiveSection('schedule');
-                        }}
-                        className="px-3 py-1.5 rounded-xl bg-indigo-500/15 text-indigo-400 text-xs font-bold hover:bg-indigo-500/25 transition cursor-pointer"
-                      >
-                        Schedule
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteMember(member.id)}
-                        aria-label={`Delete ${member.full_name}`}
-                        className="ms-auto inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-rose-500/10 text-rose-400 hover:bg-rose-500/20 text-xs font-bold transition cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" aria-hidden />
-                        <span>Remove</span>
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
-        ) : activeSection === 'schedule' ? (
-          /* 2. SCHEDULE FOR 2 WEEKS */
-          <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <h2 className="text-sm font-black">Schedule for 2 weeks</h2>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <select
-                  aria-label="Select staff member"
-                  value={selectedScheduleStaffId}
-                  onChange={(e) => setSelectedScheduleStaffId(e.target.value)}
-                  className="bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] rounded-xl px-3 py-2 text-xs font-bold"
-                >
-                  {staffList.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.full_name} ({m.role})
-                    </option>
                   ))}
-                </select>
+                </div>
+              )}
+            </section>
+          ) : activeSection === 'schedule' ? (
+            <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <h2 className="text-sm font-black">Schedule for 2 weeks</h2>
 
-                <button
-                  type="button"
-                  onClick={() => setDraftWeek(1)}
-                  className={`px-3 py-2 rounded-xl text-xs font-black cursor-pointer ${
-                    draftWeek === 1
-                      ? 'bg-indigo-600 text-white'
-                      : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))]'
-                  }`}
-                >
-                  Week 1
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    aria-label="Select staff member"
+                    value={selectedScheduleStaffId}
+                    onChange={(e) => setSelectedScheduleStaffId(e.target.value)}
+                    className="bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] rounded-xl px-3 py-2 text-xs font-bold"
+                  >
+                    {staffList.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.full_name} ({m.role})
+                      </option>
+                    ))}
+                  </select>
 
-                <button
-                  type="button"
-                  onClick={() => setDraftWeek(2)}
-                  className={`px-3 py-2 rounded-xl text-xs font-black cursor-pointer ${
-                    draftWeek === 2
-                      ? 'bg-indigo-600 text-white'
-                      : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))]'
-                  }`}
-                >
-                  Week 2
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => setDraftWeek(1)}
+                    className={`px-3 py-2 rounded-xl text-xs font-black cursor-pointer ${
+                      draftWeek === 1
+                        ? 'bg-indigo-600 text-white'
+                        : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))]'
+                    }`}
+                  >
+                    Week 1
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setDraftWeek(2)}
+                    className={`px-3 py-2 rounded-xl text-xs font-black cursor-pointer ${
+                      draftWeek === 2
+                        ? 'bg-indigo-600 text-white'
+                        : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))]'
+                    }`}
+                  >
+                    Week 2
+                  </button>
+                </div>
               </div>
-            </div>
 
-            {!selectedScheduleStaffId ? (
-              <p className="text-xs text-[rgb(var(--muted))] py-6 text-center">
-                Add a staff member first to set a 2-week schedule.
-              </p>
-            ) : (
-              <>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-3">
-                  {WEEK_DAYS.map((day) => {
-                    const current = dayDrafts[day.key];
-                    return (
-                      <div
-                        key={day.key}
-                        className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] p-3 space-y-2.5 min-w-0"
-                      >
-                        <div className="text-xs font-black border-b border-[rgb(var(--line)/0.08)] pb-1.5">
-                          {day.label}
-                        </div>
+              {!selectedScheduleStaffId ? (
+                <p className="text-xs text-[rgb(var(--muted))] py-6 text-center">
+                  Add a staff member first to set a 2-week schedule.
+                </p>
+              ) : (
+                <>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-3">
+                    {WEEK_DAYS.map((day) => {
+                      const current = dayDrafts[day.key];
+                      return (
+                        <div
+                          key={day.key}
+                          className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] p-3 space-y-2.5 min-w-0"
+                        >
+                          <div className="text-xs font-black border-b border-[rgb(var(--line)/0.08)] pb-1.5">
+                            {day.label}
+                          </div>
 
-                        <label className="flex items-center gap-2 text-xs font-bold cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={current.is_day_off_or_leave}
+                          <label className="flex items-center gap-2 text-xs font-bold cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={current.is_day_off_or_leave}
+                              onChange={(e) =>
+                                setDayDrafts((prev) => ({
+                                  ...prev,
+                                  [day.key]: {
+                                    ...prev[day.key],
+                                    is_day_off_or_leave: e.target.checked,
+                                    day_note_type: e.target.checked
+                                      ? 'day_off'
+                                      : 'none',
+                                  },
+                                }))
+                              }
+                            />
+                            <span>Day Off / Leave</span>
+                          </label>
+
+                          {!current.is_day_off_or_leave && (
+                            <div className="space-y-2">
+                              <div>
+                                <span className="block text-[10px] font-bold text-[rgb(var(--muted))] mb-0.5">
+                                  Start
+                                </span>
+                                <input
+                                  type="time"
+                                  value={current.start_time}
+                                  onChange={(e) =>
+                                    setDayDrafts((prev) => ({
+                                      ...prev,
+                                      [day.key]: {
+                                        ...prev[day.key],
+                                        start_time: e.target.value,
+                                      },
+                                    }))
+                                  }
+                                  className="w-full bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-lg px-2 py-1.5 text-xs"
+                                />
+                              </div>
+                              <div>
+                                <span className="block text-[10px] font-bold text-[rgb(var(--muted))] mb-0.5">
+                                  End
+                                </span>
+                                <input
+                                  type="time"
+                                  value={current.end_time}
+                                  onChange={(e) =>
+                                    setDayDrafts((prev) => ({
+                                      ...prev,
+                                      [day.key]: {
+                                        ...prev[day.key],
+                                        end_time: e.target.value,
+                                      },
+                                    }))
+                                  }
+                                  className="w-full bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-lg px-2 py-1.5 text-xs"
+                                />
+                              </div>
+                            </div>
+                          )}
+
+                          <select
+                            aria-label={`Day note type for ${day.label}`}
+                            value={current.day_note_type}
                             onChange={(e) =>
                               setDayDrafts((prev) => ({
                                 ...prev,
                                 [day.key]: {
                                   ...prev[day.key],
-                                  is_day_off_or_leave: e.target.checked,
-                                  day_note_type: e.target.checked
-                                    ? 'day_off'
-                                    : 'none',
+                                  day_note_type: e.target.value as DayNoteType,
                                 },
                               }))
                             }
+                            className="w-full bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-lg px-2 py-1.5 text-[11px]"
+                          >
+                            <option value="none">No note</option>
+                            <option value="day_off">Day Off</option>
+                            <option value="vacation">Vacation</option>
+                            <option value="holiday">Holiday</option>
+                          </select>
+
+                          <input
+                            type="text"
+                            value={current.owner_note}
+                            onChange={(e) =>
+                              setDayDrafts((prev) => ({
+                                ...prev,
+                                [day.key]: {
+                                  ...prev[day.key],
+                                  owner_note: e.target.value,
+                                },
+                              }))
+                            }
+                            placeholder="Note..."
+                            className="w-full bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-lg px-2 py-1.5 text-[11px]"
                           />
-                          <span>Day Off / Leave</span>
-                        </label>
+                        </div>
+                      );
+                    })}
+                  </div>
 
-                        {!current.is_day_off_or_leave && (
-                          <div className="space-y-2">
-                            <div>
-                              <span className="block text-[10px] font-bold text-[rgb(var(--muted))] mb-0.5">
-                                Start
-                              </span>
-                              <input
-                                type="time"
-                                value={current.start_time}
-                                onChange={(e) =>
-                                  setDayDrafts((prev) => ({
-                                    ...prev,
-                                    [day.key]: {
-                                      ...prev[day.key],
-                                      start_time: e.target.value,
-                                    },
-                                  }))
-                                }
-                                className="w-full bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-lg px-2 py-1.5 text-xs"
-                              />
-                            </div>
-                            <div>
-                              <span className="block text-[10px] font-bold text-[rgb(var(--muted))] mb-0.5">
-                                End
-                              </span>
-                              <input
-                                type="time"
-                                value={current.end_time}
-                                onChange={(e) =>
-                                  setDayDrafts((prev) => ({
-                                    ...prev,
-                                    [day.key]: {
-                                      ...prev[day.key],
-                                      end_time: e.target.value,
-                                    },
-                                  }))
-                                }
-                                className="w-full bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-lg px-2 py-1.5 text-xs"
-                              />
-                            </div>
-                          </div>
-                        )}
-
-                        <select
-                          aria-label={`Day note type for ${day.label}`}
-                          value={current.day_note_type}
-                          onChange={(e) =>
-                            setDayDrafts((prev) => ({
-                              ...prev,
-                              [day.key]: {
-                                ...prev[day.key],
-                                day_note_type: e.target.value as DayNoteType,
-                              },
-                            }))
-                          }
-                          className="w-full bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-lg px-2 py-1.5 text-[11px]"
-                        >
-                          <option value="none">No note</option>
-                          <option value="day_off">Day Off</option>
-                          <option value="vacation">Vacation</option>
-                          <option value="holiday">Holiday</option>
-                        </select>
-
-                        <input
-                          type="text"
-                          value={current.owner_note}
-                          onChange={(e) =>
-                            setDayDrafts((prev) => ({
-                              ...prev,
-                              [day.key]: {
-                                ...prev[day.key],
-                                owner_note: e.target.value,
-                              },
-                            }))
-                          }
-                          placeholder="Note..."
-                          className="w-full bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-lg px-2 py-1.5 text-[11px]"
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      disabled={savingSchedule}
+                      onClick={handleSaveTwoWeekSchedule}
+                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black transition cursor-pointer disabled:opacity-60"
+                    >
+                      {savingSchedule && (
+                        <Loader2
+                          className="w-3.5 h-3.5 animate-spin"
+                          aria-hidden
                         />
+                      )}
+                      <span>Save Week {draftWeek} Schedule</span>
+                    </button>
+                  </div>
+                </>
+              )}
+            </section>
+          ) : activeSection === 'attendance' ? (
+            <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <h2 className="text-sm font-black">Attendance</h2>
+                <input
+                  type="date"
+                  value={selectedAttendanceDate}
+                  onChange={(e) => setSelectedAttendanceDate(e.target.value)}
+                  className="bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] rounded-xl px-3 py-2 text-xs font-bold"
+                />
+              </div>
+
+              {staffList.length === 0 ? (
+                <p className="text-xs text-[rgb(var(--muted))] py-6 text-center">
+                  No staff members available for attendance.
+                </p>
+              ) : (
+                <div className="divide-y divide-[rgb(var(--line)/0.08)]">
+                  {staffList.map((member) => {
+                    const rec = filteredAttendance.find(
+                      (a) => a.staff_id === member.id
+                    );
+                    const currentStatus = rec?.status || 'off';
+
+                    return (
+                      <div
+                        key={member.id}
+                        className="py-3 flex flex-wrap items-center justify-between gap-3"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-black">
+                            {member.full_name}
+                          </div>
+                          <div className="text-[11px] text-[rgb(var(--muted))]">
+                            Status: <strong>{currentStatus}</strong>
+                            {rec?.check_in ? ` • In: ${rec.check_in}` : ''}
+                            {rec?.check_out ? ` • Out: ${rec.check_out}` : ''}
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {(
+                            [
+                              'present',
+                              'late',
+                              'absent',
+                              'off',
+                            ] as AttendanceStatus[]
+                          ).map((st) => (
+                            <button
+                              key={st}
+                              type="button"
+                              onClick={() =>
+                                handleUpsertAttendance(member.id, st)
+                              }
+                              className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold capitalize cursor-pointer transition ${
+                                currentStatus === st
+                                  ? 'bg-indigo-600 text-white'
+                                  : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))]'
+                              }`}
+                            >
+                              {st}
+                            </button>
+                          ))}
+                        </div>
                       </div>
                     );
                   })}
                 </div>
+              )}
+            </section>
+          ) : (
+            <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-5">
+              <h2 className="text-sm font-black">Leaves &amp; Holidays</h2>
 
-                <div className="flex justify-end">
+              <form
+                onSubmit={handleCreateLeave}
+                className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 bg-[rgb(var(--panel-2))] p-4 rounded-2xl border border-[rgb(var(--line)/0.08)]"
+              >
+                <select
+                  aria-label="Staff member for leave"
+                  value={leaveStaffId}
+                  onChange={(e) => setLeaveStaffId(e.target.value)}
+                  className={inputCls}
+                >
+                  {staffList.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.full_name}
+                    </option>
+                  ))}
+                </select>
+
+                <select
+                  aria-label="Leave type"
+                  value={leaveType}
+                  onChange={(e) => setLeaveType(e.target.value as LeaveType)}
+                  className={inputCls}
+                >
+                  <option value="vacation">Vacation</option>
+                  <option value="holiday">Holiday</option>
+                </select>
+
+                <input
+                  type="date"
+                  value={dateFrom}
+                  onChange={(e) => setDateFrom(e.target.value)}
+                  className={inputCls}
+                />
+
+                <input
+                  type="date"
+                  value={dateTo}
+                  onChange={(e) => setDateTo(e.target.value)}
+                  className={inputCls}
+                />
+
+                <button
+                  type="submit"
+                  disabled={savingLeave || !leaveStaffId}
+                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black cursor-pointer disabled:opacity-60"
+                >
+                  {savingLeave && (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden />
+                  )}
+                  <span>Add Leave</span>
+                </button>
+
+                <input
+                  type="text"
+                  value={leaveReason}
+                  onChange={(e) => setLeaveReason(e.target.value)}
+                  placeholder="Reason (optional)"
+                  className={`${inputCls} sm:col-span-2 lg:col-span-5`}
+                />
+              </form>
+
+              {leavesList.length === 0 ? (
+                <p className="text-xs text-[rgb(var(--muted))] py-6 text-center">
+                  No leaves or holidays recorded.
+                </p>
+              ) : (
+                <div className="divide-y divide-[rgb(var(--line)/0.08)]">
+                  {leavesList.map((lv) => (
+                    <div
+                      key={lv.id}
+                      className="py-3 flex flex-wrap items-center justify-between gap-2 text-xs"
+                    >
+                      <div>
+                        <span className="font-black">
+                          {staffNameById.get(lv.staff_id) || lv.staff_id}
+                        </span>{' '}
+                        • <span className="capitalize">{lv.leave_type}</span> •{' '}
+                        <span className="font-mono">
+                          {lv.date_from} → {lv.date_to}
+                        </span>
+                        {lv.reason ? ` • ${lv.reason}` : ''}
+                      </div>
+                      <span className="px-2.5 py-0.5 rounded-lg bg-emerald-500/15 text-emerald-400 text-[11px] font-bold capitalize">
+                        {lv.approval_status}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
+        </main>
+
+        {addTeamModalOpen && (
+          <div
+            className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
+            onClick={() => setAddTeamModalOpen(false)}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              onClick={(e) => e.stopPropagation()}
+              className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] rounded-3xl max-w-md w-full p-5 sm:p-6 relative shadow-2xl space-y-4"
+            >
+              <button
+                type="button"
+                onClick={() => setAddTeamModalOpen(false)}
+                aria-label="Close modal"
+                className="absolute top-4 end-4 w-8 h-8 rounded-full bg-[rgb(var(--panel-2))] flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" aria-hidden />
+              </button>
+
+              <h3 className="text-base font-black">Add Team Member</h3>
+
+              <form onSubmit={handleCreateMember} className="space-y-3.5">
+                <div>
+                  <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1">
+                    Full Name
+                  </label>
+                  <input
+                    required
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                    placeholder="e.g. Ali Hassan"
+                    className={inputCls}
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1">
+                    Role
+                  </label>
+                  <select
+                    value={role}
+                    onChange={(e) => setRole(e.target.value as StaffRole)}
+                    className={inputCls}
+                  >
+                    <option value="waiter">Waiter</option>
+                    <option value="chef">Chef</option>
+                    <option value="cashier">Cashier</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1">
+                    Phone
+                  </label>
+                  <input
+                    type="tel"
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    placeholder="+212 6..."
+                    className={inputCls}
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1">
+                    Username
+                  </label>
+                  <input
+                    required
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                    placeholder="e.g. waiter.ali"
+                    className={inputCls}
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1">
+                    Password
+                  </label>
+                  <input
+                    required
+                    type="password"
+                    value={passwordPlain}
+                    onChange={(e) => setPasswordPlain(e.target.value)}
+                    placeholder="••••••••"
+                    className={inputCls}
+                  />
+                </div>
+
+                <div className="flex items-center justify-end gap-2 pt-2">
                   <button
                     type="button"
-                    disabled={savingSchedule}
-                    onClick={handleSaveTwoWeekSchedule}
-                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black transition cursor-pointer disabled:opacity-60"
+                    onClick={() => setAddTeamModalOpen(false)}
+                    className="px-4 py-2.5 rounded-xl bg-[rgb(var(--panel-2))] text-xs font-bold cursor-pointer"
                   >
-                    {savingSchedule && (
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingMember}
+                    className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black cursor-pointer disabled:opacity-60"
+                  >
+                    {savingMember && (
                       <Loader2
                         className="w-3.5 h-3.5 animate-spin"
                         aria-hidden
                       />
                     )}
-                    <span>Save Week {draftWeek} Schedule</span>
+                    <span>Save Member</span>
                   </button>
                 </div>
-              </>
-            )}
-          </section>
-        ) : activeSection === 'attendance' ? (
-          /* 3. ATTENDANCE */
-          <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <h2 className="text-sm font-black">Attendance</h2>
-              <input
-                type="date"
-                value={selectedAttendanceDate}
-                onChange={(e) => setSelectedAttendanceDate(e.target.value)}
-                className="bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] rounded-xl px-3 py-2 text-xs font-bold"
-              />
+              </form>
             </div>
-
-            {staffList.length === 0 ? (
-              <p className="text-xs text-[rgb(var(--muted))] py-6 text-center">
-                No staff members available for attendance.
-              </p>
-            ) : (
-              <div className="divide-y divide-[rgb(var(--line)/0.08)]">
-                {staffList.map((member) => {
-                  const rec = filteredAttendance.find(
-                    (a) => a.staff_id === member.id
-                  );
-                  const currentStatus = rec?.status || 'off';
-
-                  return (
-                    <div
-                      key={member.id}
-                      className="py-3 flex flex-wrap items-center justify-between gap-3"
-                    >
-                      <div className="min-w-0">
-                        <div className="text-xs font-black">
-                          {member.full_name}
-                        </div>
-                        <div className="text-[11px] text-[rgb(var(--muted))]">
-                          Status: <strong>{currentStatus}</strong>
-                          {rec?.check_in ? ` • In: ${rec.check_in}` : ''}
-                          {rec?.check_out ? ` • Out: ${rec.check_out}` : ''}
-                        </div>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {(
-                          [
-                            'present',
-                            'late',
-                            'absent',
-                            'off',
-                          ] as AttendanceStatus[]
-                        ).map((st) => (
-                          <button
-                            key={st}
-                            type="button"
-                            onClick={() => handleUpsertAttendance(member.id, st)}
-                            className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold capitalize cursor-pointer transition ${
-                              currentStatus === st
-                                ? 'bg-indigo-600 text-white'
-                                : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))]'
-                            }`}
-                          >
-                            {st}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </section>
-        ) : (
-          /* 4. LEAVES & HOLIDAYS */
-          <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-5">
-            <h2 className="text-sm font-black">Leaves &amp; Holidays</h2>
-
-            <form
-              onSubmit={handleCreateLeave}
-              className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 bg-[rgb(var(--panel-2))] p-4 rounded-2xl border border-[rgb(var(--line)/0.08)]"
-            >
-              <select
-                aria-label="Staff member for leave"
-                value={leaveStaffId}
-                onChange={(e) => setLeaveStaffId(e.target.value)}
-                className={inputCls}
-              >
-                {staffList.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.full_name}
-                  </option>
-                ))}
-              </select>
-
-              <select
-                aria-label="Leave type"
-                value={leaveType}
-                onChange={(e) => setLeaveType(e.target.value as LeaveType)}
-                className={inputCls}
-              >
-                <option value="vacation">Vacation</option>
-                <option value="holiday">Holiday</option>
-              </select>
-
-              <input
-                type="date"
-                value={dateFrom}
-                onChange={(e) => setDateFrom(e.target.value)}
-                className={inputCls}
-              />
-
-              <input
-                type="date"
-                value={dateTo}
-                onChange={(e) => setDateTo(e.target.value)}
-                className={inputCls}
-              />
-
-              <button
-                type="submit"
-                disabled={savingLeave || !leaveStaffId}
-                className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black cursor-pointer disabled:opacity-60"
-              >
-                {savingLeave && (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden />
-                )}
-                <span>Add Leave</span>
-              </button>
-
-              <input
-                type="text"
-                value={leaveReason}
-                onChange={(e) => setLeaveReason(e.target.value)}
-                placeholder="Reason (optional)"
-                className={`${inputCls} sm:col-span-2 lg:col-span-5`}
-              />
-            </form>
-
-            {leavesList.length === 0 ? (
-              <p className="text-xs text-[rgb(var(--muted))] py-6 text-center">
-                No leaves or holidays recorded.
-              </p>
-            ) : (
-              <div className="divide-y divide-[rgb(var(--line)/0.08)]">
-                {leavesList.map((lv) => (
-                  <div
-                    key={lv.id}
-                    className="py-3 flex flex-wrap items-center justify-between gap-2 text-xs"
-                  >
-                    <div>
-                      <span className="font-black">
-                        {staffNameById.get(lv.staff_id) || lv.staff_id}
-                      </span>{' '}
-                      • <span className="capitalize">{lv.leave_type}</span> •{' '}
-                      <span className="font-mono">
-                        {lv.date_from} → {lv.date_to}
-                      </span>
-                      {lv.reason ? ` • ${lv.reason}` : ''}
-                    </div>
-                    <span className="px-2.5 py-0.5 rounded-lg bg-emerald-500/15 text-emerald-400 text-[11px] font-bold capitalize">
-                      {lv.approval_status}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
-        )}
-      </main>
-
-      {/* ADD TEAM MODAL */}
-      {addTeamModalOpen && (
-        <div
-          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
-          onClick={() => setAddTeamModalOpen(false)}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            onClick={(e) => e.stopPropagation()}
-            className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] rounded-3xl max-w-md w-full p-5 sm:p-6 relative shadow-2xl space-y-4"
-          >
-            <button
-              type="button"
-              onClick={() => setAddTeamModalOpen(false)}
-              aria-label="Close modal"
-              className="absolute top-4 end-4 w-8 h-8 rounded-full bg-[rgb(var(--panel-2))] flex items-center justify-center cursor-pointer"
-            >
-              <X className="w-4 h-4" aria-hidden />
-            </button>
-
-            <h3 className="text-base font-black">Add Team Member</h3>
-
-            <form onSubmit={handleCreateMember} className="space-y-3.5">
-              <div>
-                <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1">
-                  Full Name
-                </label>
-                <input
-                  required
-                  value={fullName}
-                  onChange={(e) => setFullName(e.target.value)}
-                  placeholder="e.g. Ali Hassan"
-                  className={inputCls}
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1">
-                  Role
-                </label>
-                <select
-                  value={role}
-                  onChange={(e) => setRole(e.target.value as StaffRole)}
-                  className={inputCls}
-                >
-                  <option value="waiter">Waiter</option>
-                  <option value="chef">Chef</option>
-                  <option value="cashier">Cashier</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1">
-                  Phone
-                </label>
-                <input
-                  type="tel"
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                  placeholder="+212 6..."
-                  className={inputCls}
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1">
-                  Username
-                </label>
-                <input
-                  required
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                  placeholder="e.g. waiter.ali"
-                  className={inputCls}
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1">
-                  Password
-                </label>
-                <input
-                  required
-                  type="password"
-                  value={passwordPlain}
-                  onChange={(e) => setPasswordPlain(e.target.value)}
-                  placeholder="••••••••"
-                  className={inputCls}
-                />
-              </div>
-
-              <div className="flex items-center justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setAddTeamModalOpen(false)}
-                  className="px-4 py-2.5 rounded-xl bg-[rgb(var(--panel-2))] text-xs font-bold cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={savingMember}
-                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black cursor-pointer disabled:opacity-60"
-                >
-                  {savingMember && (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden />
-                  )}
-                  <span>Save Member</span>
-                </button>
-              </div>
-            </form>
           </div>
-        </div>
-      )}
+        )}
+      </SubscriptionGate>
     </div>
   );
 }

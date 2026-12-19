@@ -15,6 +15,7 @@ import Link from 'next/link';
 import {
   Users,
   Wallet,
+  CreditCard,
   HelpCircle,
   Plug,
   Warehouse,
@@ -43,12 +44,18 @@ import {
   Globe,
   ChevronDown,
   Check,
+  Copy,
   PanelLeftClose,
   PanelLeftOpen,
   Loader2,
   Mail,
   Phone,
   Building2,
+  AlertTriangle,
+  Lock,
+  MessageCircle,
+  CheckCircle2,
+  Calendar,
 } from 'lucide-react';
 
 /* ============================================================
@@ -78,6 +85,160 @@ function getSupabaseClient(): SupabaseClient | null {
 }
 
 /* ============================================================
+   AIOR TEAM CONTACT & SUBSCRIPTION HELPERS
+   ============================================================ */
+const AIOR_TEAM_PROFILE_ID = '2d23d212-3f06-4a6a-828e-dcd7a1f56948';
+
+interface AiorTeamContact {
+  id: string;
+  full_name: string;
+  email: string;
+  whatsapp: string;
+}
+
+const FALLBACK_AIOR_TEAM: AiorTeamContact = {
+  id: AIOR_TEAM_PROFILE_ID,
+  full_name: 'AIOR Team',
+  email: process.env.NEXT_PUBLIC_OWNER_EMAIL?.trim() || 'owner@aior-system.com',
+  whatsapp: process.env.NEXT_PUBLIC_OWNER_WHATSAPP?.trim() || '212600000000',
+};
+
+function normalizeWhatsappDigits(raw: string): string {
+  return raw.replace(/\D/g, '');
+}
+
+const GRACE_PERIOD_DAYS = 15;
+type SubscriptionStatus = 'paid' | 'unpaid' | 'suspended';
+
+interface SubscriptionState {
+  status: SubscriptionStatus;
+  isActive: boolean;
+  daysRemaining: number | null;
+  isLocked: boolean;
+  nextBillingDate: string | null;
+}
+
+function formatNextBillingDate(
+  expiresAt?: string | null,
+  lastPaidAt?: string | null,
+  locale = 'en'
+): string | null {
+  let targetMs: number | null = null;
+
+  if (expiresAt) {
+    const parsed = Date.parse(expiresAt);
+    if (!Number.isNaN(parsed)) targetMs = parsed;
+  } else if (lastPaidAt) {
+    const parsed = Date.parse(lastPaidAt);
+    if (!Number.isNaN(parsed)) {
+      targetMs = parsed + 30 * 24 * 60 * 60 * 1000;
+    }
+  }
+
+  if (!targetMs) return null;
+
+  try {
+    return new Intl.DateTimeFormat(locale, {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+    }).format(new Date(targetMs));
+  } catch {
+    return new Date(targetMs).toISOString().slice(0, 10);
+  }
+}
+
+function evaluateSubscription(params: {
+  subscriptionStatus?: string | null;
+  gracePeriodStartedAt?: string | null;
+  subscriptionExpiresAt?: string | null;
+  lastPaidAt?: string | null;
+  isActive?: boolean | null;
+  locale?: string;
+}): SubscriptionState {
+  const status: SubscriptionStatus =
+    params.subscriptionStatus === 'unpaid' ||
+    params.subscriptionStatus === 'suspended'
+      ? params.subscriptionStatus
+      : 'paid';
+
+  const isActive = params.isActive !== false;
+  const nextBillingDate = formatNextBillingDate(
+    params.subscriptionExpiresAt,
+    params.lastPaidAt,
+    params.locale
+  );
+
+  const msPerDay = 24 * 60 * 60 * 1000;
+  const expiresMs = params.subscriptionExpiresAt
+    ? Date.parse(params.subscriptionExpiresAt)
+    : NaN;
+  const hasValidExpiry = !Number.isNaN(expiresMs);
+
+  const expiryDaysRemaining = hasValidExpiry
+    ? Math.max(0, Math.ceil((expiresMs - Date.now()) / msPerDay))
+    : null;
+
+  if (status === 'suspended' || !isActive) {
+    return {
+      status,
+      isActive,
+      daysRemaining: expiryDaysRemaining ?? 0,
+      isLocked: true,
+      nextBillingDate,
+    };
+  }
+
+  if (status === 'unpaid') {
+    if (hasValidExpiry) {
+      const remaining = expiryDaysRemaining ?? 0;
+      return {
+        status,
+        isActive,
+        daysRemaining: remaining,
+        isLocked: remaining <= 0,
+        nextBillingDate,
+      };
+    }
+
+    const startMs = params.gracePeriodStartedAt
+      ? Date.parse(params.gracePeriodStartedAt)
+      : NaN;
+    if (Number.isNaN(startMs)) {
+      return {
+        status,
+        isActive,
+        daysRemaining: 0,
+        isLocked: true,
+        nextBillingDate,
+      };
+    }
+
+    const deadlineMs = startMs + GRACE_PERIOD_DAYS * msPerDay;
+    const daysRemaining = Math.max(
+      0,
+      Math.ceil((deadlineMs - Date.now()) / msPerDay)
+    );
+
+    return {
+      status,
+      isActive,
+      daysRemaining,
+      isLocked: daysRemaining <= 0,
+      nextBillingDate,
+    };
+  }
+
+  return {
+    status: 'paid',
+    isActive,
+    daysRemaining: expiryDaysRemaining,
+    isLocked: false,
+    nextBillingDate,
+  };
+}
+
+/* ============================================================
    SIDEBAR MODULES (MATCHING app/admin/[ID] FOLDERS)
    ============================================================ */
 interface AdminModuleItem {
@@ -93,6 +254,7 @@ interface AdminModuleItem {
 const ADMIN_MODULES: AdminModuleItem[] = [
   { slug: 'customers', labelEn: 'Customers', labelAr: 'العملاء', labelFr: 'Clients', labelEs: 'Clientes', labelRu: 'Клиенты', icon: Users },
   { slug: 'finances', labelEn: 'Finances', labelAr: 'المالية', labelFr: 'Finances', labelEs: 'Finanzas', labelRu: 'Финансы', icon: Wallet },
+  { slug: 'payment', labelEn: 'Payment', labelAr: 'الدفع', labelFr: 'Paiement', labelEs: 'Pago', labelRu: 'Оплата', icon: CreditCard },
   { slug: 'help', labelEn: 'Help', labelAr: 'المساعدة', labelFr: 'Aide', labelEs: 'Ayuda', labelRu: 'Помощь', icon: HelpCircle },
   { slug: 'integrations', labelEn: 'Integrations', labelAr: 'التكاملات', labelFr: 'Intégrations', labelEs: 'Integraciones', labelRu: 'Интеграции', icon: Plug },
   { slug: 'inventory', labelEn: 'Inventory', labelAr: 'المخزون', labelFr: 'Inventaire', labelEs: 'Inventario', labelRu: 'Склад', icon: Warehouse },
@@ -118,6 +280,14 @@ const ADMIN_MODULES: AdminModuleItem[] = [
    ============================================================ */
 type Language = 'en' | 'fr' | 'ru' | 'ar' | 'es';
 
+const SUPPORTED_LANGS = new Set<Language>(['en', 'fr', 'ru', 'ar', 'es']);
+
+function normalizeLanguage(raw: string | null | undefined): Language | null {
+  if (!raw) return null;
+  const cleaned = raw.trim().toLowerCase().slice(0, 2) as Language;
+  return SUPPORTED_LANGS.has(cleaned) ? cleaned : null;
+}
+
 const LANGS: { code: Language; label: string; short: string; flag: string }[] = [
   { code: 'en', label: 'English', short: 'EN', flag: '🇺🇸' },
   { code: 'fr', label: 'Français', short: 'FR', flag: '🇫🇷' },
@@ -138,6 +308,7 @@ const UI_TEXT: Record<
     close: string;
     collapseSidebar: string;
     expandSidebar: string;
+    toggleThemeLabel: string;
     profileModalTitle: string;
     profileModalDesc: string;
     fullName: string;
@@ -148,6 +319,21 @@ const UI_TEXT: Record<
     saving: string;
     savedOk: string;
     notProvided: string;
+    paidBadge: string;
+    nextBillingLabel: string;
+    warningTitle: string;
+    warningBody: string;
+    lockedTitle: string;
+    lockedBody: string;
+    remainingLabel: string;
+    daysUnit: string;
+    copyEmail: string;
+    copiedEmail: string;
+    teamContactTitle: string;
+    teamDefaultName: string;
+    teamEmailLabel: string;
+    teamWhatsappLabel: string;
+    paymentButton: string;
   }
 > = {
   en: {
@@ -160,6 +346,7 @@ const UI_TEXT: Record<
     close: 'Close',
     collapseSidebar: 'Collapse sidebar',
     expandSidebar: 'Expand sidebar',
+    toggleThemeLabel: 'Toggle theme',
     profileModalTitle: 'Owner & Venue Profile',
     profileModalDesc: 'Manage your account and restaurant details.',
     fullName: 'Full name',
@@ -170,6 +357,23 @@ const UI_TEXT: Record<
     saving: 'Saving...',
     savedOk: 'Profile updated successfully.',
     notProvided: 'Not provided',
+    paidBadge: 'Paid',
+    nextBillingLabel: 'Next:',
+    warningTitle: 'Notice: Subscription unpaid!',
+    warningBody:
+      'You have {days} day(s) left before your platform and customer menu are locked.',
+    lockedTitle: 'Notice: Subscription unpaid!',
+    lockedBody:
+      'Your subscription is unpaid and modules access is disabled. Contact AIOR Team or proceed to payment.',
+    remainingLabel: 'Time remaining',
+    daysUnit: 'day(s)',
+    copyEmail: 'Copy email',
+    copiedEmail: 'Copied',
+    teamContactTitle: 'AIOR Team Contact',
+    teamDefaultName: 'AIOR Team',
+    teamEmailLabel: 'Email',
+    teamWhatsappLabel: 'WhatsApp',
+    paymentButton: 'Go to Payment',
   },
   ar: {
     modules: 'الوحدات',
@@ -181,6 +385,7 @@ const UI_TEXT: Record<
     close: 'إغلاق',
     collapseSidebar: 'طي القائمة الجانبية',
     expandSidebar: 'توسيع القائمة الجانبية',
+    toggleThemeLabel: 'تبديل المظهر',
     profileModalTitle: 'الملف الشخصي وبيانات المطعم',
     profileModalDesc: 'إدارة بيانات حسابك والمطعم.',
     fullName: 'الاسم الكامل',
@@ -191,6 +396,23 @@ const UI_TEXT: Record<
     saving: 'جاري الحفظ...',
     savedOk: 'تم تحديث الملف الشخصي بنجاح.',
     notProvided: 'غير محدد',
+    paidBadge: 'مدفوع',
+    nextBillingLabel: 'الاشتراك القادم:',
+    warningTitle: 'تنبيه: الاشتراك غير مؤدى!',
+    warningBody:
+      'باقي لك {days} يوم قبل إغلاق حسابك وحجب المطعم عن الزبناء.',
+    lockedTitle: 'تنبيه: الاشتراك غير مؤدى!',
+    lockedBody:
+      'تم إخفاء الوحدات ومنع الدخول إلى أي قسم باستثناء تسجيل الخروج. تواصل مع فريق AIOR أو انتقل لصفحة الدفع.',
+    remainingLabel: 'الوقت المتبقي',
+    daysUnit: 'يوم',
+    copyEmail: 'نسخ البريد',
+    copiedEmail: 'تم النسخ',
+    teamContactTitle: 'التواصل مع فريق AIOR',
+    teamDefaultName: 'فريق AIOR',
+    teamEmailLabel: 'البريد الإلكتروني',
+    teamWhatsappLabel: 'واتساب',
+    paymentButton: 'الانتقال إلى الدفع',
   },
   fr: {
     modules: 'Modules',
@@ -202,6 +424,7 @@ const UI_TEXT: Record<
     close: 'Fermer',
     collapseSidebar: 'Réduire le menu',
     expandSidebar: 'Étendre le menu',
+    toggleThemeLabel: 'Changer le thème',
     profileModalTitle: 'Profil & Établissement',
     profileModalDesc: 'Gérez les informations de votre compte et restaurant.',
     fullName: 'Nom complet',
@@ -212,6 +435,23 @@ const UI_TEXT: Record<
     saving: 'Enregistrement...',
     savedOk: 'Profil mis à jour avec succès.',
     notProvided: 'Non renseigné',
+    paidBadge: 'Payé',
+    nextBillingLabel: 'Prochain :',
+    warningTitle: 'Avis : abonnement impayé !',
+    warningBody:
+      'Il vous reste {days} jour(s) avant le verrouillage de la plateforme et du menu client.',
+    lockedTitle: 'Avis : abonnement impayé !',
+    lockedBody:
+      'Les modules sont masqués et tout accès est bloqué sauf la déconnexion. Contactez l’équipe AIOR ou réglez le paiement.',
+    remainingLabel: 'Temps restant',
+    daysUnit: 'jour(s)',
+    copyEmail: 'Copier',
+    copiedEmail: 'Copié',
+    teamContactTitle: 'Contact équipe AIOR',
+    teamDefaultName: 'Équipe AIOR',
+    teamEmailLabel: 'Email',
+    teamWhatsappLabel: 'WhatsApp',
+    paymentButton: 'Aller au paiement',
   },
   es: {
     modules: 'Módulos',
@@ -223,6 +463,7 @@ const UI_TEXT: Record<
     close: 'Cerrar',
     collapseSidebar: 'Contraer barra',
     expandSidebar: 'Expandir barra',
+    toggleThemeLabel: 'Cambiar tema',
     profileModalTitle: 'Perfil y Local',
     profileModalDesc: 'Administra los datos de tu cuenta y restaurante.',
     fullName: 'Nombre completo',
@@ -233,6 +474,23 @@ const UI_TEXT: Record<
     saving: 'Guardando...',
     savedOk: 'Perfil actualizado correctamente.',
     notProvided: 'No especificado',
+    paidBadge: 'Pagado',
+    nextBillingLabel: 'Próximo:',
+    warningTitle: 'Aviso: ¡suscripción pendiente!',
+    warningBody:
+      'Te quedan {days} día(s) antes de bloquear la plataforma y el menú para clientes.',
+    lockedTitle: 'Aviso: ¡suscripción pendiente!',
+    lockedBody:
+      'Los módulos están ocultos y el acceso está bloqueado salvo cerrar sesión. Contacta al equipo AIOR o ve a pago.',
+    remainingLabel: 'Tiempo restante',
+    daysUnit: 'día(s)',
+    copyEmail: 'Copiar',
+    copiedEmail: 'Copiado',
+    teamContactTitle: 'Contacto equipo AIOR',
+    teamDefaultName: 'Equipo AIOR',
+    teamEmailLabel: 'Correo',
+    teamWhatsappLabel: 'WhatsApp',
+    paymentButton: 'Ir a pago',
   },
   ru: {
     modules: 'Модули',
@@ -244,6 +502,7 @@ const UI_TEXT: Record<
     close: 'Закрыть',
     collapseSidebar: 'Свернуть панель',
     expandSidebar: 'Развернуть панель',
+    toggleThemeLabel: 'Сменить тему',
     profileModalTitle: 'Профиль и заведение',
     profileModalDesc: 'Управление данными аккаунта и ресторана.',
     fullName: 'Полное имя',
@@ -254,6 +513,23 @@ const UI_TEXT: Record<
     saving: 'Сохранение...',
     savedOk: 'Профиль успешно обновлён.',
     notProvided: 'Не указано',
+    paidBadge: 'Оплачено',
+    nextBillingLabel: 'След.:',
+    warningTitle: 'Внимание: подписка не оплачена!',
+    warningBody:
+      'Осталось {days} дн. до блокировки платформы и меню для клиентов.',
+    lockedTitle: 'Внимание: подписка не оплачена!',
+    lockedBody:
+      'Модули скрыты, доступ заблокирован (кроме выхода). Свяжитесь с командой AIOR или перейдите к оплате.',
+    remainingLabel: 'Осталось времени',
+    daysUnit: 'дн.',
+    copyEmail: 'Копировать',
+    copiedEmail: 'Скопировано',
+    teamContactTitle: 'Контакт команды AIOR',
+    teamDefaultName: 'Команда AIOR',
+    teamEmailLabel: 'Email',
+    teamWhatsappLabel: 'WhatsApp',
+    paymentButton: 'Перейти к оплате',
   },
 };
 
@@ -308,12 +584,18 @@ function useTheme() {
 function LangSwitcher({
   lang,
   setLang,
+  disabled = false,
 }: {
   lang: Language;
   setLang: (l: Language) => void;
+  disabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (disabled) setOpen(false);
+  }, [disabled]);
 
   useEffect(() => {
     const onClick = (e: MouseEvent) => {
@@ -329,10 +611,11 @@ function LangSwitcher({
     <div className="relative shrink-0" ref={ref}>
       <button
         type="button"
+        disabled={disabled}
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
         aria-haspopup="menu"
-        className="flex items-center gap-1 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-[rgb(var(--fg))] text-[11px] sm:text-xs font-bold rounded-xl px-2 sm:px-2.5 py-2 hover:border-[rgb(var(--line)/0.3)] transition cursor-pointer"
+        className="flex items-center gap-1 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-[rgb(var(--fg))] text-[11px] sm:text-xs font-bold rounded-xl px-2 sm:px-2.5 py-2 hover:border-[rgb(var(--line)/0.3)] transition cursor-pointer disabled:opacity-40 disabled:pointer-events-none"
       >
         <Globe className="w-3.5 h-3.5 opacity-65 shrink-0" aria-hidden />
         <span>{LANGS.find((l) => l.code === lang)?.short}</span>
@@ -344,7 +627,7 @@ function LangSwitcher({
         />
       </button>
 
-      {open && (
+      {open && !disabled && (
         <div
           role="menu"
           className="absolute end-0 mt-2 w-44 bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-2xl p-1.5 shadow-2xl z-50"
@@ -440,7 +723,10 @@ function ProfileModal({
         if (restaurantId) {
           await supabase
             .from('restaurants')
-            .update({ name: restaurantName.trim() || txt.restaurantDefault })
+            .update({
+              name: restaurantName.trim() || txt.restaurantDefault,
+              preferred_language: lang,
+            })
             .eq('id', restaurantId);
         }
       }
@@ -597,9 +883,11 @@ export default function AdminRestaurantDashboardPage() {
   }, [params, pathname]);
 
   const adminBasePath = restaurantId ? `/admin/${restaurantId}` : '/admin';
+  const paymentHref = restaurantId ? `/admin/${restaurantId}/payment` : '/admin';
 
   const [mounted, setMounted] = useState(false);
   const [lang, setLang] = useState<Language>('en');
+  const langInitializedRef = useRef(false);
   const { theme, toggle: toggleTheme } = useTheme();
   const rtl = lang === 'ar';
   const txt = UI_TEXT[lang];
@@ -608,6 +896,7 @@ export default function AdminRestaurantDashboardPage() {
   const [desktopCollapsed, setDesktopCollapsed] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
+  const [copiedEmail, setCopiedEmail] = useState(false);
 
   const [userId, setUserId] = useState<string | null>(null);
   const [restaurantName, setRestaurantName] = useState<string>('Restaurant');
@@ -615,6 +904,19 @@ export default function AdminRestaurantDashboardPage() {
   const [fullName, setFullName] = useState<string>('');
   const [email, setEmail] = useState<string>('');
   const [phone, setPhone] = useState<string>('');
+  const [aiorTeamContact, setAiorTeamContact] =
+    useState<AiorTeamContact>(FALLBACK_AIOR_TEAM);
+
+  const [subscription, setSubscription] = useState<SubscriptionState>({
+    status: 'paid',
+    isActive: true,
+    daysRemaining: null,
+    isLocked: false,
+    nextBillingDate: null,
+  });
+
+  // Lock everything except Logout when subscription is unpaid or suspended
+  const isBlocked = subscription.isLocked || subscription.status === 'unpaid';
 
   useEffect(() => {
     setMounted(true);
@@ -628,6 +930,7 @@ export default function AdminRestaurantDashboardPage() {
 
   useEffect(() => {
     let active = true;
+    langInitializedRef.current = false;
 
     async function loadAdminContext() {
       const supabase = getSupabaseClient();
@@ -668,15 +971,35 @@ export default function AdminRestaurantDashboardPage() {
             : '')
       );
 
-      const prefLang = profile?.preferred_language as Language | undefined;
-      if (prefLang && UI_TEXT[prefLang]) {
-        setLang(prefLang);
+      const profileLang = normalizeLanguage(profile?.preferred_language);
+
+      const { data: teamProfile, error: teamError } = await supabase
+        .from('profiles')
+        .select('id, full_name, email, mobile_number')
+        .eq('id', AIOR_TEAM_PROFILE_ID)
+        .maybeSingle();
+
+      if (active && !teamError && teamProfile) {
+        setAiorTeamContact({
+          id: String(teamProfile.id),
+          full_name: String(teamProfile.full_name || '').trim() || 'AIOR Team',
+          email:
+            String(teamProfile.email || '').trim() ||
+            FALLBACK_AIOR_TEAM.email,
+          whatsapp:
+            String(teamProfile.mobile_number || '').trim() ||
+            FALLBACK_AIOR_TEAM.whatsapp,
+        });
       }
+
+      let resolvedLang: Language = profileLang ?? 'en';
 
       if (restaurantId) {
         const { data: resto } = await supabase
           .from('restaurants')
-          .select('name, logo_url')
+          .select(
+            'name, logo_url, preferred_language, is_active, subscription_status, grace_period_started_at, subscription_expires_at, last_paid_at'
+          )
           .eq('id', restaurantId)
           .maybeSingle();
 
@@ -688,6 +1011,31 @@ export default function AdminRestaurantDashboardPage() {
         if (typeof resto?.logo_url === 'string' && resto.logo_url.trim()) {
           setRestaurantLogo(resto.logo_url.trim());
         }
+
+        const restoLang = normalizeLanguage(resto?.preferred_language);
+        resolvedLang = restoLang ?? profileLang ?? 'en';
+
+        const evalSub = evaluateSubscription({
+          subscriptionStatus: resto?.subscription_status,
+          gracePeriodStartedAt: resto?.grace_period_started_at,
+          subscriptionExpiresAt: resto?.subscription_expires_at,
+          lastPaidAt: resto?.last_paid_at,
+          isActive: resto?.is_active,
+          locale: resolvedLang,
+        });
+        setSubscription(evalSub);
+
+        if (evalSub.isLocked && resto?.is_active !== false) {
+          await supabase
+            .from('restaurants')
+            .update({ is_active: false })
+            .eq('id', restaurantId);
+        }
+      }
+
+      if (active && !langInitializedRef.current) {
+        langInitializedRef.current = true;
+        setLang(resolvedLang);
       }
     }
 
@@ -697,13 +1045,64 @@ export default function AdminRestaurantDashboardPage() {
     };
   }, [restaurantId, router]);
 
+  const handleLanguageChange = useCallback(
+    async (nextLang: Language) => {
+      langInitializedRef.current = true;
+      setLang(nextLang);
+
+      const supabase = getSupabaseClient();
+      if (!supabase) return;
+
+      if (restaurantId) {
+        await supabase
+          .from('restaurants')
+          .update({ preferred_language: nextLang })
+          .eq('id', restaurantId);
+      }
+      if (userId) {
+        await supabase
+          .from('profiles')
+          .update({ preferred_language: nextLang })
+          .eq('id', userId);
+      }
+    },
+    [restaurantId, userId]
+  );
+
+  const handleCopyEmail = useCallback(async () => {
+    const target = aiorTeamContact.email.trim();
+    if (!target) return;
+
+    try {
+      await navigator.clipboard.writeText(target);
+      setCopiedEmail(true);
+      setTimeout(() => setCopiedEmail(false), 1800);
+    } catch {
+      const el = document.createElement('textarea');
+      el.value = target;
+      el.setAttribute('readonly', '');
+      el.style.position = 'fixed';
+      el.style.opacity = '0';
+      document.body.appendChild(el);
+      el.select();
+      try {
+        document.execCommand('copy');
+        setCopiedEmail(true);
+        setTimeout(() => setCopiedEmail(false), 1800);
+      } finally {
+        document.body.removeChild(el);
+      }
+    }
+  }, [aiorTeamContact.email]);
+
   const handleModuleNavigate = useCallback(
     (slug: string) => {
+      if (isBlocked) return;
       setMobileDrawerOpen(false);
       if (!restaurantId) return;
       router.push(`/admin/${restaurantId}/${slug}`);
     },
-    [restaurantId, router]
+    [restaurantId, router, isBlocked]
   );
 
   const handleLogout = async () => {
@@ -723,18 +1122,15 @@ export default function AdminRestaurantDashboardPage() {
     () =>
       ADMIN_MODULES.map((m) => {
         const targetHref = `${adminBasePath}/${m.slug}`;
-        const portalHref = restaurantId
-          ? `${adminBasePath}?module=${m.slug}`
-          : adminBasePath;
         return {
           ...m,
-          href: portalHref,
+          href: targetHref,
           label: getModuleLabel(m, lang),
           active:
             pathname === targetHref || pathname.startsWith(`${targetHref}/`),
         };
       }),
-    [adminBasePath, restaurantId, lang, pathname]
+    [adminBasePath, lang, pathname]
   );
 
   const renderSidebarNav = (compact = false) => (
@@ -748,29 +1144,32 @@ export default function AdminRestaurantDashboardPage() {
           <Link
             key={item.slug}
             href={item.href}
+            aria-disabled={isBlocked}
             onClick={(e) => {
               e.preventDefault();
               handleModuleNavigate(item.slug);
             }}
             title={compact ? item.label : undefined}
             className={`group flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-bold transition ${
-              item.active
+              isBlocked
+                ? 'opacity-40 pointer-events-none text-[rgb(var(--muted))]'
+                : item.active
                 ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/25'
                 : 'text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] hover:bg-[rgb(var(--panel-2))]'
             } ${compact ? 'justify-center px-2' : ''}`}
           >
-            <Icon
-              className={`w-4 h-4 shrink-0 transition-transform ${
-                item.active ? 'text-white' : 'group-hover:scale-105'
-              }`}
-              aria-hidden
-            />
+            <Icon className="w-4 h-4 shrink-0" aria-hidden />
             {!compact && <span className="truncate flex-1">{item.label}</span>}
           </Link>
         );
       })}
     </nav>
   );
+
+  const teamWhatsappDigits = normalizeWhatsappDigits(aiorTeamContact.whatsapp);
+  const teamWhatsappHref = teamWhatsappDigits
+    ? `https://wa.me/${teamWhatsappDigits}`
+    : null;
 
   return (
     <div
@@ -784,57 +1183,93 @@ export default function AdminRestaurantDashboardPage() {
       <header className="fixed top-0 inset-x-0 z-30 h-14 sm:h-16 border-b border-[rgb(var(--line)/0.08)] bg-[rgb(var(--bg)/0.92)] backdrop-blur-xl">
         <div className="h-full px-2.5 sm:px-6 flex items-center justify-between gap-2 min-w-0">
           <div className="flex items-center gap-2 min-w-0">
-            <button
-              type="button"
-              onClick={() => setMobileDrawerOpen((o) => !o)}
-              aria-label={txt.menu}
-              aria-expanded={mobileDrawerOpen}
-              className="lg:hidden w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] flex items-center justify-center text-[rgb(var(--fg))] cursor-pointer shrink-0"
-            >
-              {mobileDrawerOpen ? (
-                <X className="w-4 h-4" aria-hidden />
-              ) : (
-                <Menu className="w-4 h-4" aria-hidden />
-              )}
-            </button>
+            {!isBlocked && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setMobileDrawerOpen((o) => !o)}
+                  aria-label={txt.menu}
+                  aria-expanded={mobileDrawerOpen}
+                  className="lg:hidden w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] flex items-center justify-center text-[rgb(var(--fg))] cursor-pointer shrink-0"
+                >
+                  {mobileDrawerOpen ? (
+                    <X className="w-4 h-4" aria-hidden />
+                  ) : (
+                    <Menu className="w-4 h-4" aria-hidden />
+                  )}
+                </button>
 
-            <button
-              type="button"
-              onClick={() => setDesktopCollapsed((c) => !c)}
-              aria-label={
-                desktopCollapsed ? txt.expandSidebar : txt.collapseSidebar
-              }
-              title={desktopCollapsed ? txt.expandSidebar : txt.collapseSidebar}
-              className="hidden lg:flex w-9 h-9 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] items-center justify-center text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] transition cursor-pointer shrink-0"
-            >
-              {desktopCollapsed ? (
-                <PanelLeftOpen className="w-4 h-4" aria-hidden />
-              ) : (
-                <PanelLeftClose className="w-4 h-4" aria-hidden />
-              )}
-            </button>
+                <button
+                  type="button"
+                  onClick={() => setDesktopCollapsed((c) => !c)}
+                  aria-label={
+                    desktopCollapsed ? txt.expandSidebar : txt.collapseSidebar
+                  }
+                  title={
+                    desktopCollapsed ? txt.expandSidebar : txt.collapseSidebar
+                  }
+                  className="hidden lg:flex w-9 h-9 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] items-center justify-center text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] transition cursor-pointer shrink-0"
+                >
+                  {desktopCollapsed ? (
+                    <PanelLeftOpen className="w-4 h-4" aria-hidden />
+                  ) : (
+                    <PanelLeftClose className="w-4 h-4" aria-hidden />
+                  )}
+                </button>
+              </>
+            )}
 
-            <Link
-              href={adminBasePath}
-              className="flex items-center gap-2.5 min-w-0"
-            >
-              <img
-                src="/images/aior-logo.png"
-                alt="AIOR Operation System"
-                className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl object-contain bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] p-0.5 shrink-0"
-              />
-              <span className="text-xs sm:text-base font-black tracking-tight truncate">
-                AIOR Operation System
-              </span>
-            </Link>
+            {isBlocked ? (
+              <div className="flex items-center gap-2.5 min-w-0 pointer-events-none select-none">
+                <img
+                  src="/images/aior-logo.png"
+                  alt="AIOR Operation System"
+                  className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl object-contain bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] p-0.5 shrink-0"
+                />
+                <span className="text-xs sm:text-base font-black tracking-tight truncate">
+                  AIOR Operation System
+                </span>
+              </div>
+            ) : (
+              <Link
+                href={adminBasePath}
+                className="flex items-center gap-2.5 min-w-0"
+              >
+                <img
+                  src="/images/aior-logo.png"
+                  alt="AIOR Operation System"
+                  className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl object-contain bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] p-0.5 shrink-0"
+                />
+                <span className="text-xs sm:text-base font-black tracking-tight truncate">
+                  AIOR Operation System
+                </span>
+              </Link>
+            )}
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {subscription.status === 'paid' && !isBlocked && (
+              <div className="hidden md:flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500/12 border border-emerald-500/30 text-emerald-400 text-xs font-black">
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden />
+                <span>{txt.paidBadge}</span>
+                {subscription.nextBillingDate && (
+                  <>
+                    <span className="opacity-50">•</span>
+                    <Calendar className="w-3.5 h-3.5 shrink-0" aria-hidden />
+                    <span>
+                      {txt.nextBillingLabel} {subscription.nextBillingDate}
+                    </span>
+                  </>
+                )}
+              </div>
+            )}
+
             <button
               type="button"
+              disabled={isBlocked}
               onClick={toggleTheme}
-              aria-label="Toggle theme"
-              className="w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] transition cursor-pointer shrink-0"
+              aria-label={txt.toggleThemeLabel}
+              className="w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] transition cursor-pointer shrink-0 disabled:opacity-40 disabled:pointer-events-none"
             >
               {theme === 'dark' ? (
                 <Sun className="w-4 h-4" aria-hidden />
@@ -842,24 +1277,28 @@ export default function AdminRestaurantDashboardPage() {
                 <Moon className="w-4 h-4" aria-hidden />
               )}
             </button>
-            <LangSwitcher lang={lang} setLang={setLang} />
+            <LangSwitcher
+              lang={lang}
+              setLang={handleLanguageChange}
+              disabled={isBlocked}
+            />
           </div>
         </div>
       </header>
 
-      {/* MIDDLE WORKSPACE: DESKTOP SIDEBAR + EMPTY MAIN CONTENT */}
+      {/* MIDDLE WORKSPACE */}
       <div className="flex-1 flex min-h-0 pt-14 sm:pt-16 pb-14 sm:pb-16">
-        {/* Desktop Sidebar */}
-        <aside
-          className={`hidden lg:flex flex-col border-e border-[rgb(var(--line)/0.08)] bg-[rgb(var(--panel)/0.55)] transition-all duration-200 shrink-0 ${
-            desktopCollapsed ? 'w-[4.5rem]' : 'w-64'
-          }`}
-        >
-          {renderSidebarNav(desktopCollapsed)}
-        </aside>
+        {!isBlocked && (
+          <aside
+            className={`hidden lg:flex flex-col border-e border-[rgb(var(--line)/0.08)] bg-[rgb(var(--panel)/0.55)] transition-all duration-200 shrink-0 ${
+              desktopCollapsed ? 'w-[4.5rem]' : 'w-64'
+            }`}
+          >
+            {renderSidebarNav(desktopCollapsed)}
+          </aside>
+        )}
 
-        {/* Mobile Drawer Sidebar (Positioned cleanly between top bar and bottom bar) */}
-        {mobileDrawerOpen && (
+        {!isBlocked && mobileDrawerOpen && (
           <div className="fixed top-14 bottom-14 inset-x-0 z-30 lg:hidden flex">
             <div
               className="fixed top-14 bottom-14 inset-x-0 bg-black/60 backdrop-blur-sm"
@@ -884,14 +1323,126 @@ export default function AdminRestaurantDashboardPage() {
           </div>
         )}
 
-        {/* Main Content Area: Intentionally empty for future charts & quick actions */}
-        <main className="flex-1 min-w-0 p-3 sm:p-6 lg:p-8" />
+        <main className="flex-1 min-w-0 p-3 sm:p-6 lg:p-8 space-y-4">
+          {subscription.status === 'paid' && !isBlocked && subscription.nextBillingDate && (
+            <div className="md:hidden rounded-2xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 flex items-center gap-2 text-xs font-black text-emerald-400">
+              <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden />
+              <span>
+                {txt.paidBadge} • {txt.nextBillingLabel} {subscription.nextBillingDate}
+              </span>
+            </div>
+          )}
+
+          {isBlocked && (
+            <div
+              role="alert"
+              className="max-w-xl mx-auto mt-6 sm:mt-10 rounded-3xl border border-rose-500/35 bg-[rgb(var(--panel))] p-6 sm:p-8 shadow-2xl space-y-5"
+            >
+              <div className="flex items-start gap-3.5">
+                <div className="w-12 h-12 rounded-2xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center shrink-0">
+                  {subscription.isLocked ? (
+                    <Lock className="w-6 h-6 text-rose-400" aria-hidden />
+                  ) : (
+                    <AlertTriangle className="w-6 h-6 text-amber-400" aria-hidden />
+                  )}
+                </div>
+                <div className="space-y-1.5">
+                  <h1 className="text-lg sm:text-xl font-black text-rose-400">
+                    {subscription.isLocked ? txt.lockedTitle : txt.warningTitle}
+                  </h1>
+                  <p className="text-xs sm:text-sm text-[rgb(var(--muted))] leading-relaxed">
+                    {subscription.isLocked
+                      ? txt.lockedBody
+                      : txt.warningBody.replace(
+                          '{days}',
+                          String(subscription.daysRemaining ?? 0)
+                        )}
+                  </p>
+                  {subscription.daysRemaining !== null && (
+                    <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-500/12 border border-amber-500/30 text-amber-300 text-xs font-bold tabular-nums">
+                      <Calendar className="w-3.5 h-3.5 shrink-0" aria-hidden />
+                      <span>
+                        {txt.remainingLabel}: {subscription.daysRemaining} {txt.daysUnit}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] p-4 space-y-3">
+                <div className="text-xs font-black text-[rgb(var(--fg))]">
+                  {txt.teamContactTitle}
+                </div>
+
+                <div className="rounded-xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] p-3 space-y-2.5">
+                  <div className="text-xs font-black text-[rgb(var(--fg))]">
+                    {aiorTeamContact.full_name || txt.teamDefaultName}
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-2 text-xs">
+                    {aiorTeamContact.email && (
+                      <div className="flex-1 flex items-center gap-1.5 min-w-0">
+                        <a
+                          href={`mailto:${aiorTeamContact.email}`}
+                          className="flex-1 flex items-center gap-2 px-3 py-2 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] hover:border-indigo-500/40 transition font-bold min-w-0"
+                        >
+                          <Mail
+                            className="w-4 h-4 text-indigo-400 shrink-0"
+                            aria-hidden
+                          />
+                          <span className="truncate">{aiorTeamContact.email}</span>
+                        </a>
+                        <button
+                          type="button"
+                          onClick={handleCopyEmail}
+                          aria-label={copiedEmail ? txt.copiedEmail : txt.copyEmail}
+                          title={copiedEmail ? txt.copiedEmail : txt.copyEmail}
+                          className="px-2.5 py-2 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] hover:border-indigo-500/40 text-[rgb(var(--fg))] transition cursor-pointer shrink-0 flex items-center gap-1"
+                        >
+                          {copiedEmail ? (
+                            <Check className="w-4 h-4 text-emerald-400" aria-hidden />
+                          ) : (
+                            <Copy className="w-4 h-4 text-indigo-400" aria-hidden />
+                          )}
+                        </button>
+                      </div>
+                    )}
+
+                    {teamWhatsappHref && (
+                      <a
+                        href={teamWhatsappHref}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="flex-1 flex items-center justify-center sm:justify-start gap-2 px-3 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/20 transition font-bold min-w-0"
+                      >
+                        <MessageCircle
+                          className="w-4 h-4 shrink-0"
+                          aria-hidden
+                        />
+                        <span className="truncate">
+                          {txt.teamWhatsappLabel}: +{teamWhatsappDigits}
+                        </span>
+                      </a>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <Link
+                href={paymentHref}
+                className="w-full inline-flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white font-black py-3.5 px-5 text-sm shadow-lg shadow-indigo-600/30 transition"
+              >
+                <CreditCard className="w-4 h-4 shrink-0" aria-hidden />
+                <span>{txt.paymentButton}</span>
+              </Link>
+            </div>
+          )}
+        </main>
       </div>
 
-      {/* BOTTOM BAR: LOGO + RESTAURANT NAME | EMPTY CENTER | PROFILE + LOGOUT */}
+      {/* BOTTOM BAR */}
       <footer className="fixed bottom-0 inset-x-0 z-30 h-14 sm:h-16 border-t border-[rgb(var(--line)/0.1)] bg-[rgb(var(--panel)/0.95)] backdrop-blur-xl">
         <div className="h-full px-2.5 sm:px-6 flex items-center justify-between gap-2 min-w-0">
-          {/* Left / Start: Restaurant Logo + Name */}
           <div className="flex items-center gap-2 min-w-0">
             {restaurantLogo ? (
               <img
@@ -909,16 +1460,15 @@ export default function AdminRestaurantDashboardPage() {
             </span>
           </div>
 
-          {/* Center: Intentionally empty for future additions */}
           <div className="flex-1" aria-hidden="true" />
 
-          {/* Right / End: Profile + Logout */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
+              disabled={isBlocked}
               onClick={() => setProfileOpen(true)}
               aria-label={txt.profile}
-              className="flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl text-xs font-bold bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-[rgb(var(--fg))] hover:border-indigo-500/40 transition cursor-pointer shrink-0"
+              className="flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl text-xs font-bold bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-[rgb(var(--fg))] hover:border-indigo-500/40 transition cursor-pointer shrink-0 disabled:opacity-40 disabled:pointer-events-none"
             >
               <User
                 className="w-3.5 h-3.5 text-indigo-500 shrink-0"
@@ -951,7 +1501,7 @@ export default function AdminRestaurantDashboardPage() {
       </footer>
 
       <ProfileModal
-        open={profileOpen}
+        open={!isBlocked && profileOpen}
         onClose={() => setProfileOpen(false)}
         lang={lang}
         restaurantId={restaurantId}

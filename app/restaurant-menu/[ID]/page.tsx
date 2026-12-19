@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { useParams, useSearchParams } from 'next/navigation';
 import {
@@ -15,9 +15,13 @@ import {
   MapPin,
   ExternalLink,
   Eye,
+  Lock,
+  Globe,
+  Check,
 } from 'lucide-react';
 
 type LangCode = 'ar' | 'en' | 'es' | 'fr' | 'ru';
+type SubscriptionStatus = 'paid' | 'unpaid' | 'suspended';
 
 interface DayWorkingHour {
   open?: string;
@@ -32,6 +36,10 @@ interface RestaurantRow {
   logo_url: string | null;
   currency_code: string;
   is_active: boolean;
+  subscription_status?: SubscriptionStatus | null;
+  subscription_expires_at?: string | null;
+  grace_period_started_at?: string | null;
+  last_paid_at?: string | null;
   working_hours: Record<string, DayWorkingHour> | null;
   country_code: string;
   timezone: string;
@@ -112,6 +120,7 @@ interface Dictionary {
   noItems: string;
   loadingMenu: string;
   unavailableBadge: string;
+  unavailableRestaurant: string;
   loadError: string;
   notFound: string;
   viewDetails: string;
@@ -135,12 +144,12 @@ const ORDERED_DAYS = [
   'sunday',
 ];
 
-const LANG_OPTIONS: { code: LangCode; label: string }[] = [
-  { code: 'ar', label: 'العربية' },
-  { code: 'en', label: 'English' },
-  { code: 'es', label: 'Español' },
-  { code: 'fr', label: 'Français' },
-  { code: 'ru', label: 'Русский' },
+const LANG_OPTIONS: { code: LangCode; label: string; short: string }[] = [
+  { code: 'ar', label: 'العربية', short: 'AR' },
+  { code: 'en', label: 'English', short: 'EN' },
+  { code: 'es', label: 'Español', short: 'ES' },
+  { code: 'fr', label: 'Français', short: 'FR' },
+  { code: 'ru', label: 'Русский', short: 'RU' },
 ];
 
 const DICTIONARY: Record<LangCode, Dictionary> = {
@@ -155,6 +164,7 @@ const DICTIONARY: Record<LangCode, Dictionary> = {
     noItems: 'لا توجد أطباق متاحة في هذا التصنيف حالياً.',
     loadingMenu: 'جاري تحميل قائمة الطعام...',
     unavailableBadge: 'غير متوفر',
+    unavailableRestaurant: 'this restaurant is unavailable now. Please try later',
     loadError: 'تعذر تحميل بيانات المطعم أو القائمة.',
     notFound: 'المطعم غير موجود أو غير نشط.',
     viewDetails: 'عرض التفاصيل',
@@ -180,6 +190,7 @@ const DICTIONARY: Record<LangCode, Dictionary> = {
     noItems: 'No menu items available in this category.',
     loadingMenu: 'Loading menu...',
     unavailableBadge: 'Unavailable',
+    unavailableRestaurant: 'this restaurant is unavailable now. Please try later',
     loadError: 'Failed to load restaurant menu.',
     notFound: 'Restaurant not found.',
     viewDetails: 'View details',
@@ -205,6 +216,8 @@ const DICTIONARY: Record<LangCode, Dictionary> = {
     noItems: 'No hay platos disponibles en esta categoría.',
     loadingMenu: 'Cargando menú...',
     unavailableBadge: 'No disponible',
+    unavailableRestaurant:
+      'Este restaurante no está disponible ahora. Inténtalo más tarde.',
     loadError: 'No se pudo cargar el menú.',
     notFound: 'Restaurante no encontrado.',
     viewDetails: 'Ver detalles',
@@ -230,6 +243,8 @@ const DICTIONARY: Record<LangCode, Dictionary> = {
     noItems: 'Aucun plat disponible dans cette catégorie.',
     loadingMenu: 'Chargement du menu...',
     unavailableBadge: 'Indisponible',
+    unavailableRestaurant:
+      'Ce restaurant est indisponible pour le moment. Réessayez plus tard.',
     loadError: 'Impossible de charger le menu.',
     notFound: 'Restaurant introuvable.',
     viewDetails: 'Voir détails',
@@ -255,6 +270,8 @@ const DICTIONARY: Record<LangCode, Dictionary> = {
     noItems: 'В этой категории пока нет блюд.',
     loadingMenu: 'Загрузка меню...',
     unavailableBadge: 'Нет в наличии',
+    unavailableRestaurant:
+      'Ресторан сейчас недоступен. Пожалуйста, попробуйте позже.',
     loadError: 'Не удалось загрузить меню.',
     notFound: 'Ресторан не найден.',
     viewDetails: 'Подробнее',
@@ -302,10 +319,77 @@ function isUuid(val: string): boolean {
   );
 }
 
+function normalizeLangKey(raw: unknown): LangCode | null {
+  if (typeof raw !== 'string') return null;
+  const base = raw.trim().toLowerCase().replace('_', '-').split('-')[0];
+  if (SUPPORTED_LANGS.includes(base as LangCode)) {
+    return base as LangCode;
+  }
+  return null;
+}
+
 function isValidLang(val: unknown): val is LangCode {
-  return (
-    typeof val === 'string' && (SUPPORTED_LANGS as string[]).includes(val)
-  );
+  return normalizeLangKey(val) !== null;
+}
+
+function normalizeLocaleMap<T>(
+  raw: unknown
+): Partial<Record<LangCode, T>> | null {
+  if (!raw) return null;
+  let obj: unknown = raw;
+  if (typeof raw === 'string') {
+    try {
+      obj = JSON.parse(raw);
+    } catch {
+      return null;
+    }
+  }
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
+
+  const out: Partial<Record<LangCode, T>> = {};
+  for (const [k, v] of Object.entries(obj as Record<string, unknown>)) {
+    const lang = normalizeLangKey(k);
+    if (lang && v && typeof v === 'object') {
+      out[lang] = v as T;
+    } else if (lang && typeof v === 'string') {
+      out[lang] = v as unknown as T;
+    }
+  }
+  return Object.keys(out).length > 0 ? out : null;
+}
+
+function normalizeSubscriptionStatus(raw: unknown): SubscriptionStatus {
+  const val = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  if (val === 'unpaid' || val === 'suspended' || val === 'paid') {
+    return val;
+  }
+  return 'paid';
+}
+
+function isRestaurantUnavailable(row: {
+  is_active?: unknown;
+  subscription_status?: unknown;
+  subscription_expires_at?: unknown;
+}): boolean {
+  const isActive = typeof row.is_active === 'boolean' ? row.is_active : true;
+  if (!isActive) return true;
+
+  const status = normalizeSubscriptionStatus(row.subscription_status);
+  if (status === 'unpaid' || status === 'suspended') {
+    return true;
+  }
+
+  if (
+    typeof row.subscription_expires_at === 'string' &&
+    row.subscription_expires_at.trim()
+  ) {
+    const expiresMs = Date.parse(row.subscription_expires_at);
+    if (!Number.isNaN(expiresMs) && Date.now() >= expiresMs) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 function resolveMediaUrl(
@@ -369,10 +453,11 @@ function pickFromLocaleOrder<T>(
   lang: LangCode,
   extractor: (entry: T) => string | undefined
 ): string {
-  if (!map) return '';
+  const normalized = normalizeLocaleMap<T>(map);
+  if (!normalized) return '';
   const chain = [lang, ...FALLBACK_ORDER.filter((c) => c !== lang)];
   for (const code of chain) {
-    const entry = map[code];
+    const entry = normalized[code];
     if (!entry) continue;
     const val = extractor(entry)?.trim();
     if (val) return val;
@@ -387,8 +472,9 @@ function pickLocalizedTitle(
 ): string {
   const resolved = pickFromLocaleOrder(map, lang, (v) => v);
   if (resolved) return resolved;
-  if (map) {
-    const first = Object.values(map).find(
+  const normalized = normalizeLocaleMap<string>(map);
+  if (normalized) {
+    const first = Object.values(normalized).find(
       (v) => typeof v === 'string' && v.trim().length > 0
     );
     if (first) return String(first).trim();
@@ -660,6 +746,89 @@ function buildMapsHref(restaurant: RestaurantRow | null): string | null {
   return null;
 }
 
+function LanguageMenuButton({
+  lang,
+  onSelect,
+}: {
+  lang: LangCode;
+  onSelect: (nextLang: LangCode) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDocClick = (e: MouseEvent) => {
+      if (
+        containerRef.current &&
+        !containerRef.current.contains(e.target as Node)
+      ) {
+        setOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('mousedown', onDocClick);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onDocClick);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open]);
+
+  return (
+    <div ref={containerRef} className="relative shrink-0">
+      <button
+        type="button"
+        onClick={() => setOpen((prev) => !prev)}
+        aria-label="Select language"
+        aria-expanded={open}
+        aria-haspopup="menu"
+        className="h-8 px-2 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] flex items-center gap-1 text-indigo-500 dark:text-indigo-400 hover:border-indigo-500/40 transition cursor-pointer shrink-0"
+      >
+        <Globe className="w-4 h-4 shrink-0" aria-hidden />
+        <span className="text-[10px] font-black uppercase">{lang}</span>
+      </button>
+
+      {open && (
+        <div
+          role="menu"
+          className="absolute end-0 mt-1.5 w-40 rounded-2xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] shadow-2xl p-1.5 z-50 space-y-0.5"
+        >
+          {LANG_OPTIONS.map((opt) => {
+            const active = lang === opt.code;
+            return (
+              <button
+                key={opt.code}
+                type="button"
+                role="menuitemradio"
+                aria-checked={active}
+                onClick={() => {
+                  onSelect(opt.code);
+                  setOpen(false);
+                }}
+                className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-xs font-black transition cursor-pointer ${
+                  active
+                    ? 'bg-indigo-600 text-white'
+                    : 'text-[rgb(var(--fg))] hover:bg-[rgb(var(--panel-2))]'
+                }`}
+              >
+                <span>{opt.label}</span>
+                {active ? (
+                  <Check className="w-3.5 h-3.5 shrink-0" aria-hidden />
+                ) : (
+                  <span className="text-[10px] opacity-60">{opt.short}</span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function BrandMark({
   logoUrl,
   name,
@@ -696,6 +865,37 @@ function BrandMark({
       className={`${sizeClass} bg-indigo-500/15 border border-indigo-500/25 flex items-center justify-center shrink-0 font-black text-indigo-500 dark:text-indigo-400 ${textClass}`}
     >
       {initial}
+    </div>
+  );
+}
+
+function UnavailableRestaurantCard({
+  restaurant,
+  message,
+}: {
+  restaurant: Pick<RestaurantRow, 'name' | 'logo_url'>;
+  message: string;
+}) {
+  return (
+    <div
+      role="status"
+      className="my-auto bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-3xl p-8 text-center shadow-xl flex flex-col items-center gap-4"
+    >
+      <BrandMark
+        logoUrl={restaurant.logo_url}
+        name={restaurant.name}
+        sizeClass="w-20 h-20 rounded-3xl"
+        textClass="text-2xl"
+      />
+
+      <h1 className="text-lg font-black tracking-tight break-words">
+        {restaurant.name}
+      </h1>
+
+      <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-rose-500/12 border border-rose-500/25 text-rose-500 text-[11px] font-black">
+        <Lock className="w-3.5 h-3.5 shrink-0" aria-hidden />
+        <span>{message}</span>
+      </div>
     </div>
   );
 }
@@ -1019,7 +1219,6 @@ function CompactProductTile({
         )}
       </button>
 
-      {/* Left: Name + Original Price | Right: Discount % + Discounted Price */}
       <div
         dir="ltr"
         className="flex items-start justify-between gap-1 px-0.5 min-w-0"
@@ -1082,6 +1281,10 @@ export default function RestaurantMenuPage() {
   const [theme, setTheme] = useState<'light' | 'dark'>('dark');
 
   const [restaurant, setRestaurant] = useState<RestaurantRow | null>(null);
+  const [unavailableRestaurant, setUnavailableRestaurant] = useState<{
+    name: string;
+    logo_url: string | null;
+  } | null>(null);
   const [categories, setCategories] = useState<MenuCategoryRow[]>([]);
   const [items, setItems] = useState<MenuItemRow[]>([]);
   const [promotions, setPromotions] = useState<PromotionRow[]>([]);
@@ -1100,7 +1303,8 @@ export default function RestaurantMenuPage() {
     let resolvedTheme: 'light' | 'dark' = 'dark';
     try {
       const savedLang = localStorage.getItem(STORAGE_LANG_KEY);
-      if (isValidLang(savedLang)) setLang(savedLang);
+      const parsedLang = normalizeLangKey(savedLang);
+      if (parsedLang) setLang(parsedLang);
 
       const savedTheme = localStorage.getItem('theme');
       if (savedTheme === 'light' || savedTheme === 'dark') {
@@ -1126,10 +1330,11 @@ export default function RestaurantMenuPage() {
           .eq('user_id', uid)
           .maybeSingle();
 
-        if (clientRow && isValidLang(clientRow.preferred_language)) {
-          setLang(clientRow.preferred_language);
+        const parsedDbLang = normalizeLangKey(clientRow?.preferred_language);
+        if (parsedDbLang && isValidLang(parsedDbLang)) {
+          setLang(parsedDbLang);
           try {
-            localStorage.setItem(STORAGE_LANG_KEY, clientRow.preferred_language);
+            localStorage.setItem(STORAGE_LANG_KEY, parsedDbLang);
           } catch {
             // ignore
           }
@@ -1139,6 +1344,11 @@ export default function RestaurantMenuPage() {
       }
     })();
   }, []);
+
+  useEffect(() => {
+    document.documentElement.lang = lang;
+    document.documentElement.dir = rtl ? 'rtl' : 'ltr';
+  }, [lang, rtl]);
 
   useEffect(() => {
     if (!infoModalOpen && !selectedItemId) return;
@@ -1152,14 +1362,30 @@ export default function RestaurantMenuPage() {
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [infoModalOpen, selectedItemId]);
 
-  const handleLanguageChange = (nextLang: LangCode) => {
+  const handleLanguageChange = useCallback((nextLang: LangCode) => {
     setLang(nextLang);
     try {
       localStorage.setItem(STORAGE_LANG_KEY, nextLang);
     } catch {
       // ignore
     }
-  };
+
+    const supabase = getSupabaseClient();
+    if (!supabase) return;
+    void (async () => {
+      try {
+        const { data: authData } = await supabase.auth.getUser();
+        const uid = authData?.user?.id;
+        if (!uid) return;
+        await supabase
+          .from('clients')
+          .update({ preferred_language: nextLang })
+          .eq('user_id', uid);
+      } catch {
+        // ignore
+      }
+    })();
+  }, []);
 
   const handleToggleTheme = () => {
     setTheme((prev) => {
@@ -1184,19 +1410,23 @@ export default function RestaurantMenuPage() {
 
     setLoading(true);
     setErrorMsg(null);
+    setUnavailableRestaurant(null);
 
     try {
       let restQuery = supabase
         .from('restaurants')
         .select(
-          'id, slug, name, logo_url, currency_code, is_active, working_hours, country_code, timezone, google_maps_url, latitude, longitude'
+          'id, slug, name, logo_url, currency_code, is_active, subscription_status, subscription_expires_at, grace_period_started_at, last_paid_at, working_hours, country_code, timezone, google_maps_url, latitude, longitude'
         );
 
       if (rawParam) {
         const filterColumn = isUuid(rawParam) ? 'id' : 'slug';
         restQuery = restQuery.eq(filterColumn, rawParam);
       } else {
-        restQuery = restQuery.eq('is_active', true).limit(1);
+        restQuery = restQuery
+          .eq('is_active', true)
+          .eq('subscription_status', 'paid')
+          .limit(1);
       }
 
       const { data: restData, error: restError } = await restQuery.maybeSingle();
@@ -1204,6 +1434,7 @@ export default function RestaurantMenuPage() {
 
       if (!restData) {
         setRestaurant(null);
+        setUnavailableRestaurant(null);
         setCategories([]);
         setItems([]);
         setPromotions([]);
@@ -1211,31 +1442,52 @@ export default function RestaurantMenuPage() {
       }
 
       const row = restData as Record<string, unknown>;
-      const isActive =
-        typeof row.is_active === 'boolean' ? row.is_active : true;
+      const resolvedLogoUrl = resolveMediaUrl(
+        typeof row.logo_url === 'string' ? row.logo_url : null,
+        supabase,
+        STORAGE_BUCKET
+      );
+      const resolvedName = String(row.name ?? '');
 
-      if (!isActive) {
+      if (isRestaurantUnavailable(row)) {
         setRestaurant(null);
+        setUnavailableRestaurant({
+          name: resolvedName,
+          logo_url: resolvedLogoUrl,
+        });
         setCategories([]);
         setItems([]);
         setPromotions([]);
+        setInfoModalOpen(false);
+        setSelectedItemId(null);
         return;
       }
+
+      const normalizedStatus = normalizeSubscriptionStatus(
+        row.subscription_status
+      );
 
       const normalizedRestaurant: RestaurantRow = {
         id: String(row.id),
         slug: typeof row.slug === 'string' ? row.slug : null,
-        name: String(row.name ?? ''),
-        logo_url: resolveMediaUrl(
-          typeof row.logo_url === 'string' ? row.logo_url : null,
-          supabase,
-          STORAGE_BUCKET
-        ),
+        name: resolvedName,
+        logo_url: resolvedLogoUrl,
         currency_code:
           typeof row.currency_code === 'string' && row.currency_code
             ? row.currency_code
             : 'USD',
-        is_active: isActive,
+        is_active: true,
+        subscription_status: normalizedStatus,
+        subscription_expires_at:
+          typeof row.subscription_expires_at === 'string'
+            ? row.subscription_expires_at
+            : null,
+        grace_period_started_at:
+          typeof row.grace_period_started_at === 'string'
+            ? row.grace_period_started_at
+            : null,
+        last_paid_at:
+          typeof row.last_paid_at === 'string' ? row.last_paid_at : null,
         working_hours: parseWorkingHours(row.working_hours),
         country_code:
           typeof row.country_code === 'string' ? row.country_code : 'US',
@@ -1302,19 +1554,23 @@ export default function RestaurantMenuPage() {
         item_ids: itemsByPromo.get(p.id) ?? [],
       }));
 
+      const normalizedCategories: MenuCategoryRow[] = (
+        (catRes.data ?? []) as MenuCategoryRow[]
+      ).map((cat) => ({
+        ...cat,
+        title_i18n: normalizeLocaleMap<string>(cat.title_i18n),
+      }));
+
       const normalizedItems: MenuItemRow[] = (
         (itemRes.data ?? []) as MenuItemRow[]
       ).map((item) => ({
         ...item,
-        image_url: resolveMediaUrl(
-          item.image_url,
-          supabase,
-          STORAGE_BUCKET
-        ),
+        image_url: resolveMediaUrl(item.image_url, supabase, STORAGE_BUCKET),
+        translations: normalizeLocaleMap<ItemTranslation>(item.translations),
       }));
 
       setRestaurant(normalizedRestaurant);
-      setCategories((catRes.data ?? []) as MenuCategoryRow[]);
+      setCategories(normalizedCategories);
       setItems(normalizedItems);
       setPromotions(normalizedPromos);
     } catch (err) {
@@ -1411,6 +1667,8 @@ export default function RestaurantMenuPage() {
     [activeItem, lang, restaurant, currencyCode, promotions, zonedNow]
   );
 
+  const isUnavailable = Boolean(unavailableRestaurant && !restaurant);
+
   return (
     <div
       dir={rtl ? 'rtl' : 'ltr'}
@@ -1438,7 +1696,7 @@ export default function RestaurantMenuPage() {
               <h1 className="text-sm font-black truncate leading-tight">
                 {restaurant?.name || ''}
               </h1>
-              {openStatus !== null && (
+              {!isUnavailable && openStatus !== null && (
                 <span
                   className={`inline-flex items-center gap-1 text-[10px] font-black leading-tight ${
                     openStatus ? 'text-emerald-500' : 'text-rose-500'
@@ -1456,27 +1714,18 @@ export default function RestaurantMenuPage() {
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => setInfoModalOpen(true)}
-              aria-label="Restaurant information"
-              className="w-8 h-8 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] flex items-center justify-center text-indigo-500 dark:text-indigo-400 hover:border-indigo-500/40 transition cursor-pointer shrink-0"
-            >
-              <Info className="w-4 h-4" aria-hidden />
-            </button>
+            {!isUnavailable && (
+              <button
+                type="button"
+                onClick={() => setInfoModalOpen(true)}
+                aria-label="Restaurant information"
+                className="w-8 h-8 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] flex items-center justify-center text-indigo-500 dark:text-indigo-400 hover:border-indigo-500/40 transition cursor-pointer shrink-0"
+              >
+                <Info className="w-4 h-4" aria-hidden />
+              </button>
+            )}
 
-            <select
-              aria-label="Language"
-              value={lang}
-              onChange={(e) => handleLanguageChange(e.target.value as LangCode)}
-              className="px-2 py-1.5 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] text-[11px] font-black cursor-pointer max-w-[84px]"
-            >
-              {LANG_OPTIONS.map((opt) => (
-                <option key={opt.code} value={opt.code}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
+            <LanguageMenuButton lang={lang} onSelect={handleLanguageChange} />
 
             <button
               type="button"
@@ -1493,9 +1742,9 @@ export default function RestaurantMenuPage() {
           </div>
         </header>
 
-        <main className="flex-1 px-3.5 py-3.5 pb-10 space-y-5">
+        <main className="flex-1 px-3.5 py-3.5 pb-10 flex flex-col space-y-5">
           {loading ? (
-            <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-10 flex items-center justify-center gap-2 text-xs font-bold text-[rgb(var(--muted))]">
+            <div className="my-auto bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-10 flex items-center justify-center gap-2 text-xs font-bold text-[rgb(var(--muted))]">
               <Loader2
                 className="w-4 h-4 animate-spin text-indigo-500"
                 aria-hidden
@@ -1507,8 +1756,13 @@ export default function RestaurantMenuPage() {
               <AlertCircle className="w-4 h-4 shrink-0" aria-hidden />
               <span>{errorMsg}</span>
             </div>
+          ) : unavailableRestaurant ? (
+            <UnavailableRestaurantCard
+              restaurant={unavailableRestaurant}
+              message={t.unavailableRestaurant}
+            />
           ) : !restaurant ? (
-            <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-8 text-center text-xs font-bold text-[rgb(var(--muted))]">
+            <div className="my-auto bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-8 text-center text-xs font-bold text-[rgb(var(--muted))]">
               {t.notFound}
             </div>
           ) : (
@@ -1600,22 +1854,26 @@ export default function RestaurantMenuPage() {
         </main>
       </div>
 
-      <RestaurantInfoModal
-        open={infoModalOpen}
-        onClose={() => setInfoModalOpen(false)}
-        restaurant={restaurant}
-        openStatus={openStatus}
-        mapsHref={mapsHref}
-        t={t}
-      />
+      {!isUnavailable && (
+        <>
+          <RestaurantInfoModal
+            open={infoModalOpen}
+            onClose={() => setInfoModalOpen(false)}
+            restaurant={restaurant}
+            openStatus={openStatus}
+            mapsHref={mapsHref}
+            t={t}
+          />
 
-      <MenuItemModal
-        item={activeItem}
-        resolved={activeResolvedItem}
-        restaurant={restaurant}
-        onClose={() => setSelectedItemId(null)}
-        t={t}
-      />
+          <MenuItemModal
+            item={activeItem}
+            resolved={activeResolvedItem}
+            restaurant={restaurant}
+            onClose={() => setSelectedItemId(null)}
+            t={t}
+          />
+        </>
+      )}
     </div>
   );
 }
