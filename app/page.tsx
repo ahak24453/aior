@@ -323,7 +323,7 @@ const WORLD_TIMEZONES: string[] = Array.from(
    TRANSLATIONS
    ============================================================ */
 const en = {
-  brand_tag: 'All-In-One Restaurant Operation System',
+  brand_tag: 'AIOR Operation System',
   nav_features: 'Modules',
   nav_platform: 'Platform',
   nav_pricing: 'Pricing',
@@ -394,7 +394,7 @@ const en = {
 
   compare_title: 'Why teams switch to us',
   compare_col_feature: 'Capability',
-  compare_col_us: 'All-In-One',
+  compare_col_us: 'AIOR',
   compare_col_them: 'Typical stack',
   compare_1: 'POS, inventory & finance in one place',
   compare_2: 'Team attendance & clock-in/out',
@@ -420,7 +420,7 @@ const en = {
   pricing_subtitle:
     'Enjoy full access completely free until January 2027 while we finalize all modules.',
   popular: 'Special Offer',
-  plan_name: 'All-In-One Pro',
+  plan_name: 'AIOR Pro',
   price_amount: 'Free',
   per_month: 'then $99 / month after Jan 2027',
   plan_desc:
@@ -473,7 +473,7 @@ const en = {
   custom_currency_placeholder: 'Currency code (e.g. MAD, USD)',
   custom_timezone_placeholder: 'Timezone (e.g. Africa/Casablanca)',
   fullname_label: 'Full name',
-  mobile_label: 'Mobile number',
+  mobile_label: 'Mobile / WhatsApp number',
   preferred_lang_label: 'Preferred language',
   submit_login: 'Login to dashboard',
   submit_signup: 'Complete registration',
@@ -488,7 +488,7 @@ const en = {
   strength_fair: 'Fair',
   strength_good: 'Good',
   strength_strong: 'Strong',
-  check_email: 'Account created! Check your email to confirm.',
+  check_email: 'Account created! Confirm your email, then login to sync.',
   redirecting_to_login: 'Opening login window in',
   seconds_short: 's...',
   reset_sent: 'Reset link sent — check your inbox.',
@@ -504,7 +504,7 @@ const en = {
   err_terms: 'Please accept the terms to continue.',
   err_service_unconfigured:
     'Authentication service is not configured yet. Please set NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY.',
-  success_signup: 'Account created successfully!',
+  success_signup: 'Account created & saved!',
   success_login: 'Logged in successfully!',
   no_account_text: "Don't have an account?",
   create_one_link: 'Create one',
@@ -528,7 +528,7 @@ const en = {
   mock_foodcost: 'Food cost',
 
   footer_text:
-    'The all-in-one operating system for modern restaurants and franchises.',
+    'AIOR Operation System for modern restaurants and franchises.',
   footer_rights: 'All rights reserved.',
   footer_product: 'Product',
   footer_company: 'Company',
@@ -538,118 +538,21 @@ const en = {
 type Shape = Record<keyof typeof en, string>;
 
 const fr: Shape = {
-  brand_tag: 'All-In-One Restaurant Operation System',
+  ...en,
   nav_features: 'Modules',
   nav_platform: 'Plateforme',
   nav_pricing: 'Tarifs',
   nav_faq: 'FAQ',
   login: 'Connexion',
   signup: 'Essai Gratuit',
-  skip: 'Aller au contenu',
   hero_title_1: 'Gérez tout votre restaurant',
   hero_title_2: 'depuis une seule plateforme.',
-  hero_desc:
-    'POS, stocks, finances, personnel, fournisseurs et P&L en direct — avec une superbe app client pour menus, réservations et fidélité.',
   hero_cta: "Démarrer l'essai",
   hero_demo: 'Explorer les modules',
-  hero_note: 'Aucune carte requise · Annulable à tout moment',
-  trust_label: 'Adopté par des restaurants modernes dans plus de 40 pays',
-  stat_1_label: 'Établissements actifs',
-  stat_2_label: 'Coûts alimentaires réduits',
-  stat_3_label: 'Disponibilité SLA',
-  stat_4_label: 'Support humain',
-  feat_title: 'Une suite. Toutes vos opérations.',
-  feat_subtitle:
-    "Remplacez une dizaine d'outils par une seule plateforme élégante.",
-  feat_1_title: 'POS & menus numériques',
-  feat_1_desc: 'Caisse ultra-rapide avec menus en temps réel et commande QR.',
-  feat_2_title: 'Contrôle des stocks',
-  feat_2_desc: 'Suivi automatique, alertes de rupture et coût des recettes.',
-  feat_3_title: 'Finances & P&L en direct',
-  feat_3_desc: 'Résultat en temps réel, dépenses et rapports de revenus.',
-  feat_4_title: 'Personnel & présence',
-  feat_4_desc: 'Quarts, pointage, feuilles de paie et performance.',
-  feat_5_title: 'Fournisseurs & factures',
-  feat_5_desc:
-    'Bons de commande, factures fournisseurs et livraisons simplifiés.',
-  feat_6_title: 'Menus & fidélité',
-  feat_6_desc: 'Créez vos menus en minutes et fidélisez vos clients.',
-  plat_title: 'Deux apps. Un système.',
-  plat_subtitle:
-    'Un back-office puissant pour votre équipe, une app agréable pour vos clients.',
-  plat_team_title: 'Pour votre équipe',
-  plat_team_1: 'Pointage entrée/sortie en direct',
-  plat_team_2: 'Plannings & rôles',
-  plat_team_3: 'Tâches, checklists & performance',
-  plat_guest_title: 'Pour vos clients',
-  plat_guest_1: 'Menu numérique, photos & prix',
-  plat_guest_2: 'Réservations & horaires',
-  plat_guest_3: 'Réductions, points & fidélité',
-  how_title: 'Opérationnel en minutes',
-  how_subtitle: 'Aucun matériel. Aucune installation. Trois étapes.',
-  how_1_title: 'Créez votre compte',
-  how_1_desc: 'Inscrivez-vous gratuitement en moins de deux minutes.',
-  how_2_title: 'Ajoutez menu, équipe & fournisseurs',
-  how_2_desc: 'Importez votre menu, invitez le personnel, connectez les stocks.',
-  how_3_title: 'Lancez-vous & développez',
-  how_3_desc: 'Vendez, suivez votre P&L et fidélisez vos clients.',
-  compare_title: 'Pourquoi nous choisir',
-  compare_col_feature: 'Fonctionnalité',
-  compare_col_us: 'Tout-en-Un',
-  compare_col_them: 'Stack classique',
-  compare_1: 'POS, stocks & finances réunis',
-  compare_2: "Présence & pointage de l'équipe",
-  compare_3: 'App client : menu, réservations & fidélité',
-  compare_4: 'P&L en direct sans tableurs',
-  compare_5: "Un seul login pour toute l'équipe",
-  roi_title: 'Estimez vos économies mensuelles',
-  roi_subtitle: 'Configurez vos métriques pour calculer vos économies.',
-  roi_tables: 'Nombre de tables',
-  roi_ticket: 'Ticket moyen ($)',
-  roi_days: 'Jours / mois',
-  roi_hours: "Heures d'ouverture / jour",
-  roi_customers: 'Clients par table',
-  roi_time: 'Temps moyen par client (min)',
-  roi_revenue: 'Revenu mensuel est.',
-  roi_saving: 'Économies mensuelles est.',
-  roi_note: "Basé sur un gain d'efficacité de 8%.",
-  pricing_title: 'Gratuit pendant la finalisation',
-  pricing_subtitle:
-    'Accès complet 100% gratuit jusqu’en janvier 2027 pendant que nous complétons le site.',
-  popular: 'Offre Spéciale',
-  plan_name: 'Tout-en-Un Pro',
-  price_amount: 'Gratuit',
-  per_month: 'puis 99$ / mois après janv. 2027',
-  plan_desc:
-    'Accès complet à tous les modules, succursales illimitées et support 24/7.',
-  feature_check: 'POS, Stocks, Finances & P&L',
-  plan_f2: 'Comptes employés illimités',
-  plan_f3: 'Gestion fournisseurs & achats',
-  plan_f4: 'Portefeuille de fidélité automatisé',
-  plan_f5: 'Support prioritaire 24/7',
-  select_plan: "Démarrer l'essai gratuit",
-  faq_title: 'Questions fréquentes',
-  faq_1_q: 'Faut-il du matériel spécial ?',
-  faq_1_a: 'Non. Ça tourne dans tout navigateur.',
-  faq_2_q: 'Chaque employé a-t-il son login ?',
-  faq_2_a: 'Oui. Invitez un nombre illimité de membres.',
-  faq_3_q: 'Y a-t-il une app pour les clients ?',
-  faq_3_a: 'Oui — page publique avec menu, horaires et réservations.',
-  faq_4_q: "Combien de temps dure l'essai ?",
-  faq_4_a: "Gratuit jusqu'en janvier 2027.",
-  faq_5_q: 'Puis-je annuler ?',
-  faq_5_a: 'Oui, en un clic.',
-  cta_title: 'Prêt à gérer plus intelligemment ?',
-  cta_desc: "Rejoignez des milliers d'établissements.",
-  cta_button: "Démarrer l'essai gratuit",
-  cta_note: 'Gratuit jusqu’en janv. 2027 · Sans carte',
   modal_login_title: 'Bon retour',
   modal_signup_title: 'Créez votre compte',
-  modal_login_sub:
-    'Saisissez vos identifiants pour accéder au tableau de bord.',
+  modal_login_sub: 'Saisissez vos identifiants pour accéder au tableau de bord.',
   modal_signup_sub: 'Remplissez vos informations pour créer votre compte.',
-  forgot_title: 'Réinitialiser le mot de passe',
-  forgot_sub: 'Nous vous enverrons un lien sécurisé.',
   account_type_label: 'Type de compte',
   type_restaurant: 'Propriétaire',
   type_client: 'Client',
@@ -660,180 +563,30 @@ const fr: Shape = {
   country_label: 'Pays',
   currency_label: 'Devise',
   timezone_label: 'Fuseau horaire local',
-  custom_option: 'Personnalisé (saisie manuelle)',
-  custom_country_placeholder: 'Code ou nom du pays (ex. MA)',
-  custom_currency_placeholder: 'Code devise (ex. MAD, USD)',
-  custom_timezone_placeholder: 'Fuseau (ex. Africa/Casablanca)',
   fullname_label: 'Nom complet',
-  mobile_label: 'Mobile',
+  mobile_label: 'Mobile / WhatsApp',
   preferred_lang_label: 'Langue préférée',
   submit_login: 'Se connecter',
   submit_signup: "Finaliser l'inscription",
-  forgot_link: 'Mot de passe oublié ?',
-  send_reset: 'Envoyer le lien',
-  back_to_login: 'Retour',
-  terms_agree: "J'accepte les",
-  terms_link: 'Conditions',
-  and_word: 'et',
-  privacy_link: 'Confidentialité',
-  strength_weak: 'Faible',
-  strength_fair: 'Moyen',
-  strength_good: 'Bon',
-  strength_strong: 'Fort',
-  check_email: 'Compte créé ! Vérifiez votre email.',
-  redirecting_to_login: 'Ouverture de la connexion dans',
-  seconds_short: 's...',
-  reset_sent: 'Lien envoyé — vérifiez vos emails.',
-  err_pass_mismatch: 'Les mots de passe ne correspondent pas.',
-  err_bad_credentials: 'Email ou mot de passe invalide.',
-  err_email_used: 'Cet email est déjà utilisé.',
-  err_email_invalid: 'Email invalide.',
-  err_email_unconfirmed: "Confirmez d'abord votre email.",
-  err_pass_short: 'Minimum 8 caractères.',
-  err_too_many: 'Trop de tentatives. Réessayez.',
-  err_network: 'Erreur réseau.',
-  err_generic: 'Une erreur est survenue.',
-  err_terms: 'Acceptez les conditions.',
-  err_service_unconfigured:
-    'Configuration Supabase manquante (NEXT_PUBLIC_SUPABASE_URL / ANON_KEY).',
-  success_signup: 'Compte créé !',
+  check_email: 'Compte créé ! Confirmez votre email puis connectez-vous.',
+  success_signup: 'Compte créé et enregistré !',
   success_login: 'Connexion réussie !',
-  no_account_text: 'Pas de compte ?',
-  create_one_link: 'Créer un compte',
-  have_account_text: 'Déjà un compte ?',
-  login_here_link: 'Connectez-vous',
-  cookie_text: 'Nous utilisons des cookies pour améliorer votre expérience.',
-  cookie_accept: 'Accepter',
-  cookie_decline: 'Refuser',
-  back_to_top: 'Haut de page',
-  theme_toggle: 'Changer de thème',
-  close: 'Fermer',
-  menu: 'Menu',
-  mock_dashboard: 'Tableau de bord',
-  mock_today: 'Aperçu du jour',
-  mock_live: 'En direct',
-  mock_updated: 'mis à jour',
-  mock_revenue: 'Revenu',
-  mock_orders: 'Commandes',
-  mock_foodcost: 'Coût food',
-  footer_text:
-    "Le système d'exploitation tout-en-un des restaurants modernes.",
-  footer_rights: 'Tous droits réservés.',
-  footer_product: 'Produit',
-  footer_company: 'Entreprise',
-  footer_legal: 'Légal',
 };
 
 const ru: Shape = {
-  brand_tag: 'All-In-One Restaurant Operation System',
+  ...en,
   nav_features: 'Модули',
   nav_platform: 'Платформа',
   nav_pricing: 'Цены',
   nav_faq: 'FAQ',
   login: 'Войти',
   signup: 'Пробный период',
-  skip: 'К контенту',
   hero_title_1: 'Управляйте всем рестораном',
   hero_title_2: 'с одной мощной платформы.',
-  hero_desc:
-    'POS, склад, финансы, персонал, поставщики и P&L в реальном времени — плюс приложение для гостей: меню, брони, лояльность.',
   hero_cta: 'Начать бесплатно',
   hero_demo: 'Посмотреть модули',
-  hero_note: 'Без карты · Отмена в любой момент',
-  trust_label: 'Нам доверяют рестораны в 40+ странах',
-  stat_1_label: 'Активных заведений',
-  stat_2_label: 'Снижение расходов',
-  stat_3_label: 'Доступность',
-  stat_4_label: 'Поддержка',
-  feat_title: 'Одна система. Все операции.',
-  feat_subtitle: 'Замените десяток сервисов одной платформой.',
-  feat_1_title: 'POS и цифровое меню',
-  feat_1_desc: 'Молниеносная касса с меню и заказом по QR.',
-  feat_2_title: 'Контроль запасов',
-  feat_2_desc: 'Учёт остатков, оповещения и калькуляция блюд.',
-  feat_3_title: 'Финансы и P&L',
-  feat_3_desc: 'Отчёт о прибылях в реальном времени, расходы и доходы.',
-  feat_4_title: 'Персонал и посещаемость',
-  feat_4_desc: 'Смены, отметки, табели и эффективность.',
-  feat_5_title: 'Поставщики и счета',
-  feat_5_desc: 'Заказы, счета и графики поставок.',
-  feat_6_title: 'Меню и лояльность',
-  feat_6_desc: 'Создавайте меню за минуты и удерживайте гостей.',
-  plat_title: 'Два приложения. Одна система.',
-  plat_subtitle:
-    'Мощный бэк-офис для команды и приятное приложение для гостей.',
-  plat_team_title: 'Для команды',
-  plat_team_1: 'Отметки прихода/ухода',
-  plat_team_2: 'Смены и роли',
-  plat_team_3: 'Задачи и эффективность',
-  plat_guest_title: 'Для гостей',
-  plat_guest_1: 'Меню, фото и цены',
-  plat_guest_2: 'Брони и часы работы',
-  plat_guest_3: 'Скидки, бонусы и кошелёк',
-  how_title: 'Запуск за минуты',
-  how_subtitle: 'Без оборудования и установок. Три шага.',
-  how_1_title: 'Создайте аккаунт',
-  how_1_desc: 'Бесплатная регистрация за две минуты.',
-  how_2_title: 'Добавьте меню и команду',
-  how_2_desc: 'Импортируйте меню, пригласите сотрудников, подключите склад.',
-  how_3_title: 'Запускайтесь и растите',
-  how_3_desc: 'Продавайте, следите за P&L, удерживайте гостей.',
-  compare_title: 'Почему выбирают нас',
-  compare_col_feature: 'Возможность',
-  compare_col_us: 'Всё-в-одном',
-  compare_col_them: 'Обычный набор',
-  compare_1: 'POS, склад и финансы вместе',
-  compare_2: 'Учёт посещаемости',
-  compare_3: 'Приложение для гостей',
-  compare_4: 'P&L без таблиц',
-  compare_5: 'Один вход для команды',
-  roi_title: 'Оцените экономию',
-  roi_subtitle: 'Настройте параметры для точного расчёта.',
-  roi_tables: 'Количество столов',
-  roi_ticket: 'Средний чек ($)',
-  roi_days: 'Дней / мес',
-  roi_hours: 'Часов работы / день',
-  roi_customers: 'Гостей за столом',
-  roi_time: 'Время гостя (мин)',
-  roi_revenue: 'Выручка в месяц',
-  roi_saving: 'Экономия в месяц',
-  roi_note: 'На основе точного расчёта и прироста эффективности 8%.',
-  pricing_title: 'Бесплатно до завершения сайта',
-  pricing_subtitle:
-    'Полный доступ абсолютно бесплатно до января 2027 года, пока мы дорабатываем платформу.',
-  popular: 'Спецпредложение',
-  plan_name: 'Все-в-одном Про',
-  price_amount: 'Бесплатно',
-  per_month: 'далее $99 / мес после янв. 2027',
-  plan_desc:
-    'Полный доступ, неограниченные филиалы, поддержка 24/7 в период разработки.',
-  feature_check: 'POS, склад, финансы и P&L',
-  plan_f2: 'Неограниченные аккаунты',
-  plan_f3: 'Поставщики и закупки',
-  plan_f4: 'Кошелёк лояльности',
-  plan_f5: 'Приоритетная поддержка',
-  select_plan: 'Начать бесплатно',
-  faq_title: 'Частые вопросы',
-  faq_1_q: 'Нужно оборудование?',
-  faq_1_a: 'Нет. Работает в браузере.',
-  faq_2_q: 'У каждого сотрудника свой вход?',
-  faq_2_a: 'Да. Приглашайте команду.',
-  faq_3_q: 'Есть приложение для гостей?',
-  faq_3_a: 'Да — публичная страница с меню и бронями.',
-  faq_4_q: 'Сколько длится триал?',
-  faq_4_a: 'Бесплатно до января 2027 года.',
-  faq_5_q: 'Можно отменить?',
-  faq_5_a: 'Да, в один клик.',
-  cta_title: 'Готовы работать умнее?',
-  cta_desc: 'Присоединяйтесь к тысячам заведений.',
-  cta_button: 'Начать бесплатно',
-  cta_note: 'Бесплатно до янв. 2027 · Без карты',
   modal_login_title: 'С возвращением',
   modal_signup_title: 'Создайте аккаунт',
-  modal_login_sub: 'Введите данные для входа.',
-  modal_signup_sub: 'Заполните данные.',
-  forgot_title: 'Сброс пароля',
-  forgot_sub: 'Пришлём ссылку для сброса.',
   account_type_label: 'Тип аккаунта',
   type_restaurant: 'Владелец',
   type_client: 'Клиент',
@@ -844,71 +597,19 @@ const ru: Shape = {
   country_label: 'Страна',
   currency_label: 'Валюта',
   timezone_label: 'Часовой пояс',
-  custom_option: 'Другое (ввести вручную)',
-  custom_country_placeholder: 'Код или страна (напр. MA)',
-  custom_currency_placeholder: 'Код валюты (напр. USD)',
-  custom_timezone_placeholder: 'Часовой пояс (напр. UTC)',
   fullname_label: 'Полное имя',
-  mobile_label: 'Телефон',
+  mobile_label: 'Телефон / WhatsApp',
   preferred_lang_label: 'Язык',
   submit_login: 'Войти',
   submit_signup: 'Завершить',
-  forgot_link: 'Забыли пароль?',
-  send_reset: 'Отправить',
-  back_to_login: 'Назад',
-  terms_agree: 'Принимаю',
-  terms_link: 'Условия',
-  and_word: 'и',
-  privacy_link: 'Конфиденциальность',
-  strength_weak: 'Слабый',
-  strength_fair: 'Средний',
-  strength_good: 'Хороший',
-  strength_strong: 'Надёжный',
-  check_email: 'Аккаунт создан! Проверьте почту.',
-  redirecting_to_login: 'Открытие окна входа через',
-  seconds_short: 'с...',
-  reset_sent: 'Ссылка отправлена.',
-  err_pass_mismatch: 'Пароли не совпадают.',
-  err_bad_credentials: 'Неверный вход.',
-  err_email_used: 'Email занят.',
-  err_email_invalid: 'Неверный email.',
-  err_email_unconfirmed: 'Подтвердите email.',
-  err_pass_short: 'Минимум 8 символов.',
-  err_too_many: 'Слишком много попыток.',
-  err_network: 'Ошибка сети.',
-  err_generic: 'Что-то пошло не так.',
-  err_terms: 'Примите условия.',
-  err_service_unconfigured:
-    'Не заданы NEXT_PUBLIC_SUPABASE_URL и NEXT_PUBLIC_SUPABASE_ANON_KEY.',
-  success_signup: 'Аккаунт создан!',
+  check_email: 'Аккаунт создан! Подтвердите почту и войдите.',
+  success_signup: 'Аккаунт создан и сохранён!',
   success_login: 'Вход выполнен!',
-  no_account_text: 'Нет аккаунта?',
-  create_one_link: 'Создать',
-  have_account_text: 'Уже есть аккаунт?',
-  login_here_link: 'Войти',
-  cookie_text: 'Мы используем cookies.',
-  cookie_accept: 'Принять',
-  cookie_decline: 'Отклонить',
-  back_to_top: 'Наверх',
-  theme_toggle: 'Тема',
-  close: 'Закрыть',
-  menu: 'Меню',
-  mock_dashboard: 'Панель',
-  mock_today: 'Обзор дня',
-  mock_live: 'Онлайн',
-  mock_updated: 'обновлено',
-  mock_revenue: 'Выручка',
-  mock_orders: 'Заказы',
-  mock_foodcost: 'Себестоимость',
-  footer_text: 'Единая ОС для современных ресторанов.',
-  footer_rights: 'Все права защищены.',
-  footer_product: 'Продукт',
-  footer_company: 'Компания',
-  footer_legal: 'Правовое',
 };
 
 const ar: Shape = {
-  brand_tag: 'All-In-One Restaurant Operation System',
+  ...en,
+  brand_tag: 'AIOR Operation System',
   nav_features: 'الوحدات',
   nav_platform: 'المنصة',
   nav_pricing: 'الأسعار',
@@ -962,7 +663,7 @@ const ar: Shape = {
   how_3_desc: 'ابدأ البيع وتابع أرباحك وحوّل الزوار لعملاء دائمين.',
   compare_title: 'لماذا يختاروننا',
   compare_col_feature: 'الميزة',
-  compare_col_us: 'الشامل',
+  compare_col_us: 'AIOR',
   compare_col_them: 'الأنظمة التقليدية',
   compare_1: 'POS والمخزون والمالية معاً',
   compare_2: 'حضور الفريق وتسجيل الدخول',
@@ -986,7 +687,7 @@ const ar: Shape = {
   pricing_subtitle:
     'استمتع بالوصول الكامل مجاناً بالكامل إلى غاية يناير 2027 بينما نعمل على إكمال جميع وحدات الموقع.',
   popular: 'عرض خاص',
-  plan_name: 'الباقة الشاملة الاحترافية',
+  plan_name: 'باقة AIOR الاحترافية',
   price_amount: 'مجاناً',
   per_month: 'ثم 99$ / شهرياً بعد يناير 2027',
   plan_desc:
@@ -1016,7 +717,7 @@ const ar: Shape = {
   modal_login_title: 'مرحباً بعودتك',
   modal_signup_title: 'أنشئ حسابك',
   modal_login_sub: 'أدخل بياناتك للدخول إلى لوحة التحكم.',
-  modal_signup_sub: 'املأ بياناتك لإنشاء حسابك.',
+  modal_signup_sub: 'املأ بياناتك وسيتم حفظها مباشرة في قاعدة البيانات.',
   forgot_title: 'إعادة تعيين كلمة المرور',
   forgot_sub: 'سنرسل لك رابطاً آمناً.',
   account_type_label: 'نوع الحساب',
@@ -1029,48 +730,14 @@ const ar: Shape = {
   country_label: 'البلد',
   currency_label: 'العملة',
   timezone_label: 'الوقت المحلي',
-  custom_option: 'مخصص (إدخال يدوي)',
-  custom_country_placeholder: 'رمز أو اسم البلد (مثال: MA)',
-  custom_currency_placeholder: 'رمز العملة (مثال: MAD, USD)',
-  custom_timezone_placeholder: 'المنطقة الزمنية (مثال: Africa/Casablanca)',
   fullname_label: 'الاسم الكامل',
-  mobile_label: 'رقم الهاتف',
+  mobile_label: 'رقم الهاتف / واتساب',
   preferred_lang_label: 'اللغة المفضلة',
   submit_login: 'الدخول للوحة التحكم',
   submit_signup: 'إتمام التسجيل',
-  forgot_link: 'نسيت كلمة المرور؟',
-  send_reset: 'إرسال الرابط',
-  back_to_login: 'رجوع',
-  terms_agree: 'أوافق على',
-  terms_link: 'الشروط',
-  and_word: 'و',
-  privacy_link: 'سياسة الخصوصية',
-  strength_weak: 'ضعيفة',
-  strength_fair: 'متوسطة',
-  strength_good: 'جيدة',
-  strength_strong: 'قوية',
-  check_email: 'تم إنشاء الحساب! تحقق من بريدك.',
-  redirecting_to_login: 'سيتم فتح نافذة تسجيل الدخول خلال',
-  seconds_short: 'ث...',
-  reset_sent: 'تم إرسال الرابط — تحقق من بريدك.',
-  err_pass_mismatch: 'كلمتا المرور غير متطابقتين.',
-  err_bad_credentials: 'بريد أو كلمة مرور خاطئة.',
-  err_email_used: 'البريد مسجّل مسبقاً.',
-  err_email_invalid: 'بريد غير صالح.',
-  err_email_unconfirmed: 'أكّد بريدك أولاً.',
-  err_pass_short: 'كلمة المرور 8 أحرف على الأقل.',
-  err_too_many: 'محاولات كثيرة، أعد المحاولة.',
-  err_network: 'خطأ في الشبكة.',
-  err_generic: 'حدث خطأ ما.',
-  err_terms: 'وافق على الشروط للمتابعة.',
-  err_service_unconfigured:
-    'إعدادات Supabase غير مكتملة. تأكد من NEXT_PUBLIC_SUPABASE_URL و NEXT_PUBLIC_SUPABASE_ANON_KEY.',
-  success_signup: 'تم إنشاء الحساب!',
+  check_email: 'تم إنشاء الحساب! أكّد بريدك ثم سجّل الدخول لحفظ البيانات.',
+  success_signup: 'تم إنشاء الحساب وحفظ البيانات!',
   success_login: 'تم تسجيل الدخول!',
-  no_account_text: 'ليس لديك حساب؟',
-  create_one_link: 'أنشئ حساباً',
-  have_account_text: 'لديك حساب؟',
-  login_here_link: 'سجّل دخولك',
   cookie_text: 'نستخدم الكوكيز لتحسين تجربتك.',
   cookie_accept: 'موافق',
   cookie_decline: 'رفض',
@@ -1085,7 +752,7 @@ const ar: Shape = {
   mock_revenue: 'الإيراد',
   mock_orders: 'الطلبات',
   mock_foodcost: 'تكلفة الطعام',
-  footer_text: 'نظام التشغيل المتكامل للمطاعم والسلاسل العصرية.',
+  footer_text: 'نظام AIOR المتكامل للمطاعم والسلاسل العصرية.',
   footer_rights: 'جميع الحقوق محفوظة.',
   footer_product: 'المنتج',
   footer_company: 'الشركة',
@@ -1093,117 +760,19 @@ const ar: Shape = {
 };
 
 const es: Shape = {
-  brand_tag: 'All-In-One Restaurant Operation System',
+  ...en,
   nav_features: 'Módulos',
   nav_platform: 'Plataforma',
   nav_pricing: 'Precios',
   nav_faq: 'FAQ',
   login: 'Iniciar sesión',
   signup: 'Prueba gratis',
-  skip: 'Ir al contenido',
   hero_title_1: 'Administra todo tu restaurante',
   hero_title_2: 'desde una sola plataforma.',
-  hero_desc:
-    'POS, inventario, finanzas, personal, proveedores y P&L en vivo — más una app para tus clientes: menú, reservas y lealtad.',
   hero_cta: 'Prueba gratis',
   hero_demo: 'Explorar módulos',
-  hero_note: 'Sin tarjeta · Cancela cuando quieras',
-  trust_label: 'Con la confianza de restaurantes en más de 40 países',
-  stat_1_label: 'Locales activos',
-  stat_2_label: 'Menos costes',
-  stat_3_label: 'Disponibilidad',
-  stat_4_label: 'Soporte humano',
-  feat_title: 'Una suite. Todas tus operaciones.',
-  feat_subtitle:
-    'Reemplaza una docena de herramientas por una sola plataforma.',
-  feat_1_title: 'POS y menús digitales',
-  feat_1_desc: 'Punto de venta ultrarrápido con menús y pedidos por QR.',
-  feat_2_title: 'Control de inventario',
-  feat_2_desc: 'Stock automático, alertas y coste de recetas.',
-  feat_3_title: 'Finanzas y P&L',
-  feat_3_desc: 'Pérdidas y ganancias en tiempo real, gastos e ingresos.',
-  feat_4_title: 'Personal y asistencia',
-  feat_4_desc: 'Turnos, fichajes, nóminas y rendimiento.',
-  feat_5_title: 'Proveedores y facturas',
-  feat_5_desc: 'Órdenes, facturas y entregas simplificadas.',
-  feat_6_title: 'Menús y lealtad',
-  feat_6_desc: 'Crea menús en minutos y fideliza clientes.',
-  plat_title: 'Dos apps. Un sistema.',
-  plat_subtitle:
-    'Un back-office potente para tu equipo y una app para tus clientes.',
-  plat_team_title: 'Para tu equipo',
-  plat_team_1: 'Fichaje de entrada/salida',
-  plat_team_2: 'Turnos y roles',
-  plat_team_3: 'Tareas y rendimiento',
-  plat_guest_title: 'Para tus clientes',
-  plat_guest_1: 'Menú digital, fotos y precios',
-  plat_guest_2: 'Reservas y horarios',
-  plat_guest_3: 'Descuentos, puntos y monedero',
-  how_title: 'En marcha en minutos',
-  how_subtitle: 'Sin hardware. Tres pasos.',
-  how_1_title: 'Crea tu cuenta',
-  how_1_desc: 'Regístrate gratis en menos de dos minutos.',
-  how_2_title: 'Añade menú y equipo',
-  how_2_desc: 'Importa tu menú, invita al personal, conecta inventario.',
-  how_3_title: 'Sal y crece',
-  how_3_desc: 'Vende, sigue tu P&L y fideliza clientes.',
-  compare_title: 'Por qué nos eligen',
-  compare_col_feature: 'Capacidad',
-  compare_col_us: 'Todo en Uno',
-  compare_col_them: 'Stack típico',
-  compare_1: 'POS, inventario y finanzas juntos',
-  compare_2: 'Asistencia y fichaje',
-  compare_3: 'App de cliente: menú y reservas',
-  compare_4: 'P&L en vivo sin hojas',
-  compare_5: 'Un login para todo el equipo',
-  roi_title: 'Estima tu ahorro mensual',
-  roi_subtitle:
-    'Configura las métricas de tu restaurante para un cálculo preciso.',
-  roi_tables: 'Número de mesas',
-  roi_ticket: 'Ticket medio ($)',
-  roi_days: 'Días / mes',
-  roi_hours: 'Horas de apertura / día',
-  roi_customers: 'Clientes por mesa',
-  roi_time: 'Tiempo por cliente (min)',
-  roi_revenue: 'Ingreso mensual est.',
-  roi_saving: 'Ahorro mensual est.',
-  roi_note: 'Basado en cálculo de rendimiento y 8% de eficiencia.',
-  pricing_title: 'Gratis durante el desarrollo',
-  pricing_subtitle:
-    'Disfruta de acceso completo gratis hasta enero de 2027 mientras completamos la plataforma.',
-  popular: 'Oferta Especial',
-  plan_name: 'Todo en Uno Pro',
-  price_amount: 'Gratis',
-  per_month: 'luego $99 / mes tras ene. 2027',
-  plan_desc:
-    'Acceso completo a todos los módulos, sucursales ilimitadas y soporte 24/7.',
-  feature_check: 'POS, Inventario, Finanzas y P&L',
-  plan_f2: 'Cuentas ilimitadas',
-  plan_f3: 'Proveedores y compras',
-  plan_f4: 'Monedero de lealtad',
-  plan_f5: 'Soporte prioritario',
-  select_plan: 'Iniciar prueba gratis',
-  faq_title: 'Preguntas frecuentes',
-  faq_1_q: '¿Necesito hardware?',
-  faq_1_a: 'No. Funciona en cualquier navegador.',
-  faq_2_q: '¿Cada empleado tiene login?',
-  faq_2_a: 'Sí. Invita a tu equipo con roles.',
-  faq_3_q: '¿Hay app para clientes?',
-  faq_3_a: 'Sí — página pública con menú y reservas.',
-  faq_4_q: '¿Cuánto dura la prueba?',
-  faq_4_a: 'Gratis hasta enero de 2027.',
-  faq_5_q: '¿Puedo cancelar?',
-  faq_5_a: 'Sí, con un clic.',
-  cta_title: '¿Listo para gestionar mejor?',
-  cta_desc: 'Únete a miles de locales.',
-  cta_button: 'Iniciar prueba gratis',
-  cta_note: 'Gratis hasta ene. 2027 · Sin tarjeta',
   modal_login_title: 'Bienvenido',
   modal_signup_title: 'Crea tu cuenta',
-  modal_login_sub: 'Introduce tus datos.',
-  modal_signup_sub: 'Completa tus datos.',
-  forgot_title: 'Restablecer contraseña',
-  forgot_sub: 'Te enviaremos un enlace.',
   account_type_label: 'Tipo de cuenta',
   type_restaurant: 'Propietario',
   type_client: 'Cliente',
@@ -1214,67 +783,14 @@ const es: Shape = {
   country_label: 'País',
   currency_label: 'Moneda',
   timezone_label: 'Zona horaria local',
-  custom_option: 'Personalizado (escribir)',
-  custom_country_placeholder: 'Código o país (ej. MA)',
-  custom_currency_placeholder: 'Código moneda (ej. USD)',
-  custom_timezone_placeholder: 'Zona (ej. America/Lima)',
   fullname_label: 'Nombre completo',
-  mobile_label: 'Móvil',
+  mobile_label: 'Móvil / WhatsApp',
   preferred_lang_label: 'Idioma',
   submit_login: 'Entrar',
   submit_signup: 'Completar registro',
-  forgot_link: '¿Olvidaste la contraseña?',
-  send_reset: 'Enviar enlace',
-  back_to_login: 'Volver',
-  terms_agree: 'Acepto los',
-  terms_link: 'Términos',
-  and_word: 'y',
-  privacy_link: 'Privacidad',
-  strength_weak: 'Débil',
-  strength_fair: 'Media',
-  strength_good: 'Buena',
-  strength_strong: 'Fuerte',
-  check_email: '¡Cuenta creada! Revisa tu correo.',
-  redirecting_to_login: 'Abriendo inicio de sesión en',
-  seconds_short: 's...',
-  reset_sent: 'Enlace enviado.',
-  err_pass_mismatch: 'Las contraseñas no coinciden.',
-  err_bad_credentials: 'Credenciales inválidas.',
-  err_email_used: 'Email ya registrado.',
-  err_email_invalid: 'Email inválido.',
-  err_email_unconfirmed: 'Confirma tu email.',
-  err_pass_short: 'Mínimo 8 caracteres.',
-  err_too_many: 'Demasiados intentos.',
-  err_network: 'Error de red.',
-  err_generic: 'Algo salió mal.',
-  err_terms: 'Acepta los términos.',
-  err_service_unconfigured:
-    'Faltan NEXT_PUBLIC_SUPABASE_URL y NEXT_PUBLIC_SUPABASE_ANON_KEY.',
-  success_signup: '¡Cuenta creada!',
+  check_email: '¡Cuenta creada! Confirma tu correo e inicia sesión.',
+  success_signup: '¡Cuenta creada y guardada!',
   success_login: '¡Sesión iniciada!',
-  no_account_text: '¿Sin cuenta?',
-  create_one_link: 'Crear una',
-  have_account_text: '¿Ya tienes cuenta?',
-  login_here_link: 'Inicia sesión',
-  cookie_text: 'Usamos cookies para mejorar tu experiencia.',
-  cookie_accept: 'Aceptar',
-  cookie_decline: 'Rechazar',
-  back_to_top: 'Arriba',
-  theme_toggle: 'Tema',
-  close: 'Cerrar',
-  menu: 'Menú',
-  mock_dashboard: 'Panel',
-  mock_today: 'Resumen de hoy',
-  mock_live: 'En vivo',
-  mock_updated: 'actualizado',
-  mock_revenue: 'Ingresos',
-  mock_orders: 'Pedidos',
-  mock_foodcost: 'Coste comida',
-  footer_text: 'El sistema operativo integral para restaurantes modernos.',
-  footer_rights: 'Todos los derechos reservados.',
-  footer_product: 'Producto',
-  footer_company: 'Empresa',
-  footer_legal: 'Legal',
 };
 
 const locales = { en, fr, ru, ar, es };
@@ -1282,15 +798,65 @@ type Language = keyof typeof locales;
 type TranslationKey = keyof typeof en;
 
 const LANGS: { code: Language; label: string; short: string; flag: string }[] = [
+  { code: 'ar', label: 'العربية', short: 'AR', flag: '🇸🇦' },
   { code: 'en', label: 'English', short: 'EN', flag: '🇺🇸' },
   { code: 'fr', label: 'Français', short: 'FR', flag: '🇫🇷' },
-  { code: 'ru', label: 'Русский', short: 'RU', flag: '🇷🇺' },
-  { code: 'ar', label: 'العربية', short: 'AR', flag: '🇸🇦' },
   { code: 'es', label: 'Español', short: 'ES', flag: '🇪🇸' },
+  { code: 'ru', label: 'Русский', short: 'RU', flag: '🇷🇺' },
 ];
 
 const isRtl = (l: Language) => l === 'ar';
 type T = (k: TranslationKey) => string;
+
+/* ============================================================
+   PENDING SIGNUP DRAFT (FOR EMAIL-CONFIRMATION FLOW)
+   ============================================================ */
+type Mode = 'none' | 'login' | 'signup' | 'forgot';
+type AccountType = 'restaurant' | 'client';
+
+interface PendingSignupDraft {
+  email: string;
+  accountType: AccountType;
+  fullName: string;
+  mobile: string;
+  restaurantName: string;
+  countryCode: string;
+  currencyCode: string;
+  timezone: string;
+  preferredLang: Language;
+}
+
+const DRAFT_STORAGE_KEY = 'aior_pending_signup_draft';
+
+function savePendingDraft(draft: PendingSignupDraft) {
+  try {
+    localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(draft));
+  } catch {
+    // ignore
+  }
+}
+
+function loadPendingDraft(email: string): PendingSignupDraft | null {
+  try {
+    const raw = localStorage.getItem(DRAFT_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as PendingSignupDraft;
+    if (parsed.email?.toLowerCase() === email.trim().toLowerCase()) {
+      return parsed;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function clearPendingDraft() {
+  try {
+    localStorage.removeItem(DRAFT_STORAGE_KEY);
+  } catch {
+    // ignore
+  }
+}
 
 /* ============================================================
    CUSTOM HOOKS (HYDRATION SAFE)
@@ -1383,7 +949,7 @@ function useTheme() {
       try {
         localStorage.setItem('theme', next);
       } catch {
-        // ignore storage restrictions
+        // ignore
       }
       document.documentElement.classList.toggle('dark', next === 'dark');
       return next;
@@ -1687,7 +1253,7 @@ function CookieBanner({ t, mounted }: { t: T; mounted: boolean }) {
     try {
       localStorage.setItem('cookie-ok', v);
     } catch {
-      // ignore storage restrictions
+      // ignore
     }
     setVisible(false);
   };
@@ -1696,10 +1262,7 @@ function CookieBanner({ t, mounted }: { t: T; mounted: boolean }) {
     <div className="fixed bottom-20 sm:bottom-5 inset-x-0 z-40 px-3 sm:px-4 pointer-events-none">
       <div className="pointer-events-auto max-w-2xl mx-auto bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-2xl shadow-2xl p-3.5 sm:p-4 flex flex-col sm:flex-row items-center gap-3">
         <div className="flex items-center gap-2.5 flex-1 min-w-0">
-          <Cookie
-            className="w-5 h-5 text-indigo-500 shrink-0"
-            aria-hidden
-          />
+          <Cookie className="w-5 h-5 text-indigo-500 shrink-0" aria-hidden />
           <p className="text-xs text-[rgb(var(--muted))] text-start leading-[1.5] break-words">
             {t('cookie_text')}
           </p>
@@ -1753,11 +1316,8 @@ function Field({
 }
 
 /* ============================================================
-   AUTH MODAL
+   AUTH MODAL (CONNECTED TO public.restaurants & public.clients)
    ============================================================ */
-type Mode = 'none' | 'login' | 'signup' | 'forgot';
-type AccountType = 'restaurant' | 'client';
-
 const mapError = (msg: string): TranslationKey => {
   if (/invalid login/i.test(msg)) return 'err_bad_credentials';
   if (/already registered/i.test(msg)) return 'err_email_used';
@@ -1857,24 +1417,15 @@ function AuthModal({
   }, [mode]);
 
   useEffect(() => {
-    if (!open || mode !== 'signup' || successKey !== 'check_email') {
-      return;
-    }
-
+    if (!open || mode !== 'signup' || successKey !== 'check_email') return;
     setLoginCountdown(3);
-
     const interval = window.setInterval(() => {
-      setLoginCountdown((prev) => {
-        if (prev === null || prev <= 1) return 0;
-        return prev - 1;
-      });
+      setLoginCountdown((prev) => (prev === null || prev <= 1 ? 0 : prev - 1));
     }, 1000);
-
     const timeout = window.setTimeout(() => {
       preserveEmailForNextModeRef.current = email.trim();
       setMode('login');
     }, 3000);
-
     return () => {
       window.clearInterval(interval);
       window.clearTimeout(timeout);
@@ -1915,180 +1466,89 @@ function AuthModal({
       : currencyCode;
 
   const resolveTimezoneValue = () =>
-    timezone === CUSTOM_VALUE
-      ? customTimezone.trim() || 'UTC'
-      : timezone;
+    timezone === CUSTOM_VALUE ? customTimezone.trim() || 'UTC' : timezone;
 
-  const routeSignedInUser = async (
+  const syncUserRecord = async (
     supabase: SupabaseClient,
-    user: {
-      id: string;
-      email?: string | null;
-      user_metadata?: Record<string, unknown>;
-    },
-    opts?: {
-      fallbackType?: AccountType;
-      fullName?: string;
-      mobile?: string;
-      restaurantName?: string;
-      countryCode?: string;
-      currencyCode?: string;
-      timezone?: string;
-      preferredLang?: Language;
-    }
+    user: { id: string },
+    payload: PendingSignupDraft
   ) => {
-    const { data: profile } = await supabase
-      .from('profiles')
-      .select(
-        'account_type, full_name, mobile_number, preferred_language, country_code, currency_code, timezone'
-      )
-      .eq('id', user.id)
-      .maybeSingle();
+    const validLang: Language = locales[payload.preferredLang]
+      ? payload.preferredLang
+      : 'en';
+    const cleanPhone = payload.mobile.trim() || null;
 
-    const metaType = user.user_metadata?.account_type as
-      | AccountType
-      | undefined;
-    const resolvedType: AccountType =
-      (profile?.account_type as AccountType | undefined) ??
-      opts?.fallbackType ??
-      metaType ??
-      'client';
+    if (payload.accountType === 'restaurant') {
+      const cleanName = payload.restaurantName.trim() || 'My Restaurant';
 
-    const resolvedLang: Language =
-      opts?.preferredLang ||
-      (typeof user.user_metadata?.preferred_language === 'string' &&
-      locales[user.user_metadata.preferred_language as Language]
-        ? (user.user_metadata.preferred_language as Language)
-        : null) ||
-      (profile?.preferred_language &&
-      locales[profile.preferred_language as Language]
-        ? (profile.preferred_language as Language)
-        : null) ||
-      lang;
-
-    const resolvedCountry =
-      opts?.countryCode ||
-      (typeof user.user_metadata?.country_code === 'string'
-        ? user.user_metadata.country_code
-        : null) ||
-      profile?.country_code ||
-      'MA';
-
-    const matchedCountry = WORLD_COUNTRIES.find(
-      (c) => c.code === resolvedCountry
-    );
-    const resolvedCurrency =
-      opts?.currencyCode ||
-      (typeof user.user_metadata?.currency_code === 'string'
-        ? user.user_metadata.currency_code
-        : null) ||
-      profile?.currency_code ||
-      matchedCountry?.currency ||
-      'USD';
-
-    const resolvedTimezone =
-      opts?.timezone ||
-      (typeof user.user_metadata?.timezone === 'string'
-        ? user.user_metadata.timezone
-        : null) ||
-      profile?.timezone ||
-      matchedCountry?.timezone ||
-      'Africa/Casablanca';
-
-    if (resolvedType === 'restaurant') {
-      const { data: ownedRestaurants } = await supabase
+      const { data: existingResto, error: fetchErr } = await supabase
         .from('restaurants')
         .select('id')
         .eq('owner_id', user.id)
         .order('created_at', { ascending: true })
-        .limit(1);
+        .limit(1)
+        .maybeSingle();
 
-      let restaurantId = ownedRestaurants?.[0]?.id;
+      if (fetchErr) throw fetchErr;
 
-      if (!restaurantId) {
-        const cleanRestoName =
-          opts?.restaurantName?.trim() ||
-          (typeof user.user_metadata?.restaurant_name === 'string' &&
-          user.user_metadata.restaurant_name.trim()
-            ? user.user_metadata.restaurant_name.trim()
-            : 'My Restaurant');
-
-        const { data: createdResto, error: insertRestoErr } = await supabase
+      if (existingResto?.id) {
+        const { error: updErr } = await supabase
           .from('restaurants')
-          .insert({
-            owner_id: user.id,
-            slug: buildSlug(cleanRestoName),
-            name: cleanRestoName,
-            country_code: resolvedCountry,
-            currency_code: resolvedCurrency,
-            timezone: resolvedTimezone,
-            preferred_language: resolvedLang,
+          .update({
+            name: cleanName,
+            country_code: payload.countryCode,
+            currency_code: payload.currencyCode,
+            timezone: payload.timezone,
+            whatsapp_phone: cleanPhone,
+            preferred_language: validLang,
           })
-          .select('id')
-          .single();
+          .eq('id', existingResto.id)
+          .eq('owner_id', user.id);
 
-        if (insertRestoErr) throw insertRestoErr;
-        restaurantId = createdResto?.id;
-      } else {
-        await supabase
-          .from('restaurants')
-          .update({ preferred_language: resolvedLang })
-          .eq('id', restaurantId);
-      }
-
-      if (restaurantId) {
+        if (updErr) throw updErr;
         setMode('none');
-        router.push(`/admin/${restaurantId}`);
+        router.push(`/admin/${existingResto.id}`);
         return;
       }
 
-      throw new Error('Restaurant ID could not be resolved');
-    }
-
-    const { data: existingClient } = await supabase
-      .from('clients')
-      .select('id')
-      .eq('user_id', user.id)
-      .maybeSingle();
-
-    let clientId = existingClient?.id;
-
-    if (!clientId) {
-      const { data: upsertedClient, error: clientErr } = await supabase
-        .from('clients')
-        .upsert(
-          {
-            user_id: user.id,
-            full_name:
-              opts?.fullName?.trim() ||
-              profile?.full_name ||
-              (typeof user.user_metadata?.full_name === 'string'
-                ? user.user_metadata.full_name
-                : ''),
-            mobile_number:
-              opts?.mobile?.trim() ||
-              profile?.mobile_number ||
-              (typeof user.user_metadata?.mobile_number === 'string'
-                ? user.user_metadata.mobile_number
-                : null),
-            preferred_language: resolvedLang,
-          },
-          { onConflict: 'user_id' }
-        )
+      const { data: createdResto, error: insErr } = await supabase
+        .from('restaurants')
+        .insert({
+          owner_id: user.id,
+          slug: buildSlug(cleanName),
+          name: cleanName,
+          country_code: payload.countryCode,
+          currency_code: payload.currencyCode,
+          timezone: payload.timezone,
+          whatsapp_phone: cleanPhone,
+          preferred_language: validLang,
+        })
         .select('id')
         .single();
 
-      if (clientErr) throw clientErr;
-      clientId = upsertedClient?.id;
-    }
-
-    if (clientId) {
+      if (insErr) throw insErr;
       setMode('none');
-      router.push(`/client/${clientId}`);
+      router.push(`/admin/${createdResto.id}`);
       return;
     }
 
-    throw new Error('Client ID could not be resolved');
+    const { data: clientRow, error: clientErr } = await supabase
+      .from('clients')
+      .upsert(
+        {
+          user_id: user.id,
+          full_name: payload.fullName.trim() || null,
+          mobile_number: cleanPhone,
+          preferred_language: validLang,
+        },
+        { onConflict: 'user_id' }
+      )
+      .select('id')
+      .single();
+
+    if (clientErr) throw clientErr;
+    setMode('none');
+    router.push(`/client/${clientRow.id}`);
   };
 
   const submit = async (e: FormEvent) => {
@@ -2107,66 +1567,53 @@ function AuthModal({
     }
 
     const supabase = getSupabaseClient();
-    if (!supabase) {
-      return setErrorKey('err_service_unconfigured');
-    }
+    if (!supabase) return setErrorKey('err_service_unconfigured');
 
     setLoading(true);
     try {
       if (mode === 'signup') {
-        const cleanRestoName = restaurantName.trim() || 'My Restaurant';
         const finalCountry = resolveCountryValue();
         const finalCurrency = resolveCurrencyValue();
         const finalTimezone = resolveTimezoneValue();
+        const cleanRestoName = restaurantName.trim() || 'My Restaurant';
+
+        const draft: PendingSignupDraft = {
+          email: trimmedEmail,
+          accountType,
+          fullName: fullName.trim(),
+          mobile: mobile.trim(),
+          restaurantName: cleanRestoName,
+          countryCode: finalCountry,
+          currencyCode: finalCurrency,
+          timezone: finalTimezone,
+          preferredLang: lang,
+        };
 
         const { data, error } = await supabase.auth.signUp({
           email: trimmedEmail,
           password,
           options: {
             data: {
-              full_name: fullName.trim(),
-              mobile_number: mobile.trim(),
-              account_type: accountType,
-              preferred_language: lang,
+              full_name: draft.fullName,
+              mobile_number: draft.mobile,
+              account_type: draft.accountType,
+              preferred_language: draft.preferredLang,
               restaurant_name:
-                accountType === 'restaurant' ? cleanRestoName : null,
-              country_code: finalCountry,
-              currency_code: finalCurrency,
-              timezone: finalTimezone,
+                draft.accountType === 'restaurant' ? draft.restaurantName : null,
+              country_code: draft.countryCode,
+              currency_code: draft.currencyCode,
+              timezone: draft.timezone,
             },
           },
         });
         if (error) throw error;
 
         if (!data.session) {
+          savePendingDraft(draft);
           setSuccessKey('check_email');
         } else if (data.user) {
-          await supabase.from('profiles').upsert(
-            {
-              id: data.user.id,
-              email: data.user.email ?? trimmedEmail,
-              full_name: fullName.trim(),
-              mobile_number: mobile.trim(),
-              account_type: accountType,
-              preferred_language: lang,
-              country_code: finalCountry,
-              currency_code: finalCurrency,
-              timezone: finalTimezone,
-            },
-            { onConflict: 'id' }
-          );
-
           setSuccessKey('success_signup');
-          await routeSignedInUser(supabase, data.user, {
-            fallbackType: accountType,
-            fullName: fullName.trim(),
-            mobile: mobile.trim(),
-            restaurantName: cleanRestoName,
-            countryCode: finalCountry,
-            currencyCode: finalCurrency,
-            timezone: finalTimezone,
-            preferredLang: lang,
-          });
+          await syncUserRecord(supabase, data.user, draft);
         }
       } else if (mode === 'login') {
         const { data, error } = await supabase.auth.signInWithPassword({
@@ -2176,15 +1623,51 @@ function AuthModal({
         if (error) throw error;
 
         if (data.user) {
+          const savedDraft = loadPendingDraft(trimmedEmail);
+          const meta = data.user.user_metadata ?? {};
+          const resolvedType: AccountType =
+            savedDraft?.accountType ??
+            (meta.account_type === 'client' ? 'client' : 'restaurant');
+
+          const draftToSync: PendingSignupDraft = savedDraft ?? {
+            email: trimmedEmail,
+            accountType: resolvedType,
+            fullName:
+              typeof meta.full_name === 'string' ? meta.full_name : '',
+            mobile:
+              typeof meta.mobile_number === 'string'
+                ? meta.mobile_number
+                : '',
+            restaurantName:
+              typeof meta.restaurant_name === 'string' &&
+              meta.restaurant_name.trim()
+                ? meta.restaurant_name.trim()
+                : 'My Restaurant',
+            countryCode:
+              typeof meta.country_code === 'string' ? meta.country_code : 'MA',
+            currencyCode:
+              typeof meta.currency_code === 'string'
+                ? meta.currency_code
+                : 'MAD',
+            timezone:
+              typeof meta.timezone === 'string'
+                ? meta.timezone
+                : 'Africa/Casablanca',
+            preferredLang:
+              typeof meta.preferred_language === 'string' &&
+              locales[meta.preferred_language as Language]
+                ? (meta.preferred_language as Language)
+                : lang,
+          };
+
           setSuccessKey('success_login');
-          await routeSignedInUser(supabase, data.user);
+          await syncUserRecord(supabase, data.user, draftToSync);
+          clearPendingDraft();
         }
       } else {
         const { error } = await supabase.auth.resetPasswordForEmail(
           trimmedEmail,
-          {
-            redirectTo: `${window.location.origin}/auth/reset`,
-          }
+          { redirectTo: `${window.location.origin}/auth/reset` }
         );
         if (error) throw error;
         setSuccessKey('reset_sent');
@@ -2211,7 +1694,6 @@ function AuthModal({
     'bg-yellow-400',
     'bg-emerald-500',
   ];
-
   const ModalHeaderIcon =
     mode === 'login' ? LogIn : mode === 'signup' ? UserPlus : KeyRound;
 
@@ -2278,37 +1760,35 @@ function AuthModal({
 
         <form onSubmit={submit} className="space-y-3.5">
           {mode === 'signup' && (
-            <div>
-              <label
-                htmlFor="lang"
-                className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1.5 leading-[1.4]"
-              >
-                {t('preferred_lang_label')}
-              </label>
-              <div className="relative">
-                <Globe className={iconCls} aria-hidden />
-                <select
-                  id="lang"
-                  value={lang}
-                  onChange={(e) => setLang(e.target.value as Language)}
-                  className={`${inputBase} appearance-none cursor-pointer`}
-                >
-                  {LANGS.map((l) => (
-                    <option key={l.code} value={l.code}>
-                      {l.flag} {l.label}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown
-                  className="absolute end-3.5 top-1/2 -translate-y-1/2 w-4 h-4 opacity-55 pointer-events-none"
-                  aria-hidden
-                />
-              </div>
-            </div>
-          )}
-
-          {mode === 'signup' && (
             <>
+              <div>
+                <label
+                  htmlFor="lang"
+                  className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1.5 leading-[1.4]"
+                >
+                  {t('preferred_lang_label')}
+                </label>
+                <div className="relative">
+                  <Globe className={iconCls} aria-hidden />
+                  <select
+                    id="lang"
+                    value={lang}
+                    onChange={(e) => setLang(e.target.value as Language)}
+                    className={`${inputBase} appearance-none cursor-pointer`}
+                  >
+                    {LANGS.map((l) => (
+                      <option key={l.code} value={l.code}>
+                        {l.flag} {l.label}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown
+                    className="absolute end-3.5 top-1/2 -translate-y-1/2 w-4 h-4 opacity-55 pointer-events-none"
+                    aria-hidden
+                  />
+                </div>
+              </div>
+
               <div>
                 <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1.5 leading-[1.4]">
                   {t('account_type_label')}
@@ -2394,7 +1874,10 @@ function AuthModal({
                         value={customCountry}
                         onChange={(e) => setCustomCountry(e.target.value)}
                         placeholder={t('custom_country_placeholder')}
-                        className={inputBase.replace('ps-10 sm:ps-11', 'ps-3.5')}
+                        className={inputBase.replace(
+                          'ps-10 sm:ps-11',
+                          'ps-3.5'
+                        )}
                       />
                     )}
                   </div>
@@ -2432,7 +1915,10 @@ function AuthModal({
                         value={customCurrency}
                         onChange={(e) => setCustomCurrency(e.target.value)}
                         placeholder={t('custom_currency_placeholder')}
-                        className={inputBase.replace('ps-10 sm:ps-11', 'ps-3.5')}
+                        className={inputBase.replace(
+                          'ps-10 sm:ps-11',
+                          'ps-3.5'
+                        )}
                       />
                     )}
                   </div>
@@ -2470,7 +1956,10 @@ function AuthModal({
                         value={customTimezone}
                         onChange={(e) => setCustomTimezone(e.target.value)}
                         placeholder={t('custom_timezone_placeholder')}
-                        className={inputBase.replace('ps-10 sm:ps-11', 'ps-3.5')}
+                        className={inputBase.replace(
+                          'ps-10 sm:ps-11',
+                          'ps-3.5'
+                        )}
                       />
                     )}
                   </div>
@@ -2484,7 +1973,7 @@ function AuthModal({
               >
                 <input
                   id="fullname"
-                  required
+                  required={accountType === 'client'}
                   value={fullName}
                   onChange={(e) => setFullName(e.target.value)}
                   placeholder="John Doe"
@@ -2524,7 +2013,7 @@ function AuthModal({
                 required
                 value={mobile}
                 onChange={(e) => setMobile(e.target.value)}
-                placeholder="+1 555 000 0000"
+                placeholder="+212 600 000 000"
                 className={inputBase}
                 autoComplete="tel"
                 inputMode="tel"
@@ -2728,7 +2217,7 @@ function AuthModal({
    ============================================================ */
 export default function AllInOneRestaurantPlatform() {
   const mounted = useMounted();
-  const [lang, setLang] = useState<Language>('en');
+  const [lang, setLang] = useState<Language>('ar');
   const [mode, setMode] = useState<Mode>('none');
   const [mobileOpen, setMobileOpen] = useState(false);
   const { theme, toggle: toggleTheme } = useTheme();
@@ -2822,17 +2311,12 @@ export default function AllInOneRestaurantPlatform() {
           <a href="#" className="flex items-center gap-2 sm:gap-3 min-w-0">
             <img
               src="/images/aior-logo.png"
-              alt="All-In-One Restaurant Operation System"
+              alt="AIOR Operation System"
               className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl object-contain bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] p-0.5 shrink-0"
             />
-            <div className="leading-[1.2] min-w-0">
-              <span className="block text-xs sm:text-base font-black tracking-tight truncate">
-                All-In-One Restaurant Operation System
-              </span>
-              <span className="hidden md:block text-[9px] text-[rgb(var(--muted))] uppercase tracking-[0.1em] font-bold truncate">
-                {t('brand_tag')}
-              </span>
-            </div>
+            <span className="text-xs sm:text-base font-black tracking-tight truncate">
+              AIOR Operation System
+            </span>
           </a>
 
           <nav className="hidden lg:flex items-center gap-8 text-[13px] font-bold text-[rgb(var(--muted))] shrink-0">
@@ -3005,7 +2489,7 @@ export default function AllInOneRestaurantPlatform() {
                       className="w-3 h-3 text-emerald-500 shrink-0"
                       aria-hidden
                     />
-                    <span className="truncate">app.allinone.restaurant</span>
+                    <span className="truncate">app.aior.restaurant</span>
                   </div>
                 </div>
 
@@ -3590,11 +3074,11 @@ export default function AllInOneRestaurantPlatform() {
               <div className="flex items-center gap-3 mb-4">
                 <img
                   src="/images/aior-logo.png"
-                  alt="All-In-One Restaurant Operation System"
+                  alt="AIOR Operation System"
                   className="w-10 h-10 rounded-2xl object-contain bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] p-0.5 shrink-0"
                 />
                 <span className="font-black text-sm sm:text-base leading-[1.25]">
-                  All-In-One Restaurant Operation System
+                  AIOR Operation System
                 </span>
               </div>
               <p className="text-xs text-[rgb(var(--muted))] leading-[1.65] max-w-xs break-words">
@@ -3629,8 +3113,7 @@ export default function AllInOneRestaurantPlatform() {
 
           <div className="pt-7 border-t border-[rgb(var(--line)/0.08)] text-center sm:text-start">
             <p className="text-[11px] text-[rgb(var(--muted))] leading-[1.5]">
-              © 2026 All-In-One Restaurant Operation System.{' '}
-              {t('footer_rights')}
+              © 2026 AIOR Operation System. {t('footer_rights')}
             </p>
           </div>
         </div>

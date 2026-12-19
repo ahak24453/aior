@@ -35,11 +35,13 @@ import {
   Bike,
   ExternalLink,
   Phone,
+  Languages,
 } from 'lucide-react';
 import MenuImageUploader from '@/components/MenuImageUploader';
 import type { ParsedCoords } from '@/lib/googleMaps';
 
-type LangCode = 'ar' | 'en' | 'fr' | 'es' | 'pe';
+type DbLangCode = 'en' | 'fr' | 'es' | 'ru' | 'ar';
+type LangCode = DbLangCode | 'pe';
 
 type WeekDayKey =
   | 'monday'
@@ -84,6 +86,7 @@ interface RestaurantRow {
   delivery_platform_name: string | null;
   delivery_platform_url: string | null;
   whatsapp_phone: string | null;
+  preferred_language: string | null;
   updated_at?: string;
 }
 
@@ -120,8 +123,14 @@ const LANGS: { code: LangCode; label: string; dir: 'rtl' | 'ltr' }[] = [
   { code: 'en', label: 'English', dir: 'ltr' },
   { code: 'fr', label: 'Français', dir: 'ltr' },
   { code: 'es', label: 'Español', dir: 'ltr' },
+  { code: 'ru', label: 'Русский', dir: 'ltr' },
   { code: 'pe', label: 'Perú (ES)', dir: 'ltr' },
 ];
+
+function toDbLanguage(lang: LangCode): DbLangCode {
+  if (lang === 'pe') return 'es';
+  return lang;
+}
 
 const UI_TEXT: Record<
   LangCode,
@@ -129,7 +138,7 @@ const UI_TEXT: Record<
     back: string;
     pageTitle: string;
     loading: string;
-    basicIdentity: string;
+    restaurantIdentity: string;
     restaurantName: string;
     restaurantNamePlaceholder: string;
     logo: string;
@@ -148,6 +157,7 @@ const UI_TEXT: Record<
     acceptsWhatsappOrdersHint: string;
     whatsappPhone: string;
     whatsappPhonePlaceholder: string;
+    preferredLanguage: string;
     hasCompanyDelivery: string;
     onLabel: string;
     offLabel: string;
@@ -181,7 +191,7 @@ const UI_TEXT: Record<
     back: 'رجوع',
     pageTitle: 'إعدادات المطعم',
     loading: 'جاري تحميل الإعدادات...',
-    basicIdentity: 'الهوية الأساسية',
+    restaurantIdentity: 'هوية المطعم',
     restaurantName: 'اسم المطعم',
     restaurantNamePlaceholder: 'أدخل اسم المطعم',
     logo: 'اللوغو',
@@ -202,6 +212,7 @@ const UI_TEXT: Record<
       'عند التحويل إلى Busy يتم تعطيل أزرار طلب الواتساب للزبناء.',
     whatsappPhone: 'رقم واتساب المطعم',
     whatsappPhonePlaceholder: '+212 6XX XX XX XX',
+    preferredLanguage: 'لغة المطعم المفضلة',
     hasCompanyDelivery: 'Company-managed delivery',
     onLabel: 'ON',
     offLabel: 'OFF',
@@ -237,7 +248,7 @@ const UI_TEXT: Record<
     back: 'Back',
     pageTitle: 'Restaurant Settings',
     loading: 'Loading settings...',
-    basicIdentity: 'Basic Identity',
+    restaurantIdentity: 'Restaurant Identity',
     restaurantName: 'Restaurant Name',
     restaurantNamePlaceholder: 'Enter restaurant name',
     logo: 'Logo',
@@ -258,6 +269,7 @@ const UI_TEXT: Record<
       'When set to Busy, WhatsApp order buttons are disabled for customers.',
     whatsappPhone: 'Restaurant WhatsApp Number',
     whatsappPhonePlaceholder: '+1 555 000 0000',
+    preferredLanguage: 'Preferred Language',
     hasCompanyDelivery: 'Company-managed delivery',
     onLabel: 'ON',
     offLabel: 'OFF',
@@ -292,7 +304,7 @@ const UI_TEXT: Record<
     back: 'Retour',
     pageTitle: 'Paramètres du restaurant',
     loading: 'Chargement des paramètres...',
-    basicIdentity: 'Identité de base',
+    restaurantIdentity: 'Restaurant Identity',
     restaurantName: 'Nom du restaurant',
     restaurantNamePlaceholder: 'Entrez le nom du restaurant',
     logo: 'Logo',
@@ -313,6 +325,7 @@ const UI_TEXT: Record<
       'En mode Busy, les boutons WhatsApp sont désactivés pour les clients.',
     whatsappPhone: 'Numéro WhatsApp du restaurant',
     whatsappPhonePlaceholder: '+33 6 00 00 00 00',
+    preferredLanguage: 'Langue préférée',
     hasCompanyDelivery: 'Company-managed delivery',
     onLabel: 'ON',
     offLabel: 'OFF',
@@ -349,7 +362,7 @@ const UI_TEXT: Record<
     back: 'Volver',
     pageTitle: 'Ajustes del restaurante',
     loading: 'Cargando ajustes...',
-    basicIdentity: 'Identidad básica',
+    restaurantIdentity: 'Restaurant Identity',
     restaurantName: 'Nombre del restaurante',
     restaurantNamePlaceholder: 'Introduce el nombre del restaurante',
     logo: 'Logo',
@@ -370,6 +383,7 @@ const UI_TEXT: Record<
       'En Busy, los botones de WhatsApp quedan desactivados para clientes.',
     whatsappPhone: 'Teléfono WhatsApp del local',
     whatsappPhonePlaceholder: '+51 900 000 000',
+    preferredLanguage: 'Idioma preferido',
     hasCompanyDelivery: 'Company-managed delivery',
     onLabel: 'ON',
     offLabel: 'OFF',
@@ -400,11 +414,66 @@ const UI_TEXT: Record<
     rlsError:
       'No se actualizó ninguna fila (revisa las políticas RLS en restaurants).',
   },
+  ru: {
+    back: 'Назад',
+    pageTitle: 'Настройки ресторана',
+    loading: 'Загрузка настроек...',
+    restaurantIdentity: 'Restaurant Identity',
+    restaurantName: 'Название ресторана',
+    restaurantNamePlaceholder: 'Введите название ресторана',
+    logo: 'Логотип',
+    removeLogo: 'Удалить логотип',
+    logoNotice:
+      'Примечание: логотип должен быть квадратным в JPG или круглым в PNG.',
+    regionSection: 'Страна, Валюта, Время и Радиус',
+    localTime: 'Местное время:',
+    country: 'Страна',
+    currency: 'Валюта',
+    timezone: 'Часовой пояс',
+    rangeMeters: 'Радиус отметки (м)',
+    ordersSection: 'Заказы WhatsApp и доставка',
+    acceptsWhatsappOrders: 'Заказы WhatsApp',
+    readyToAcceptOrder: 'Ready to accept order',
+    busyStatus: 'Busy',
+    acceptsWhatsappOrdersHint:
+      'В режиме Busy кнопки заказа через WhatsApp отключены.',
+    whatsappPhone: 'WhatsApp ресторана',
+    whatsappPhonePlaceholder: '+7 900 000 00 00',
+    preferredLanguage: 'Предпочитаемый язык',
+    hasCompanyDelivery: 'Company-managed delivery',
+    onLabel: 'ON',
+    offLabel: 'OFF',
+    hasCompanyDeliveryHint:
+      'При ON доставка собственная; при OFF отображаются внешние сервисы.',
+    deliveryPlatformsTitle: 'Сервисы доставки',
+    addDeliveryPlatform: 'Add delivery platform',
+    removePlatform: 'Удалить',
+    deliveryPlatformName: 'Название сервиса',
+    deliveryPlatformNamePlaceholder: 'Напр. Uber Eats, Glovo',
+    deliveryPlatformUrl: 'Ссылка на сервис',
+    deliveryPlatformUrlPlaceholder: 'https://www.ubereats.com/...',
+    restaurantLocation: 'Restaurant location',
+    locateMyRestaurant: 'Locate My Restaurant',
+    dragHint: 'Перетащите карту или нажмите Locate My Restaurant',
+    defaultPinLabel: 'Ресторан',
+    workingHours: 'Часы работы',
+    closed: 'Закрыто',
+    saveSettings: 'Сохранить настройки',
+    savingSuccess: 'Настройки и координаты сохранены в базе данных.',
+    gpsUnsupported: 'Геолокация не поддерживается браузером.',
+    gpsLocated: 'Координаты ресторана определены.',
+    gpsDenied: 'Разрешите доступ к геолокации.',
+    restaurantNotFound: 'Ресторан не найден в базе данных.',
+    invalidId: 'Некорректный ID ресторана.',
+    enterName: 'Введите название ресторана.',
+    invalidRange: 'Радиус должен быть целым числом от 1 до 10000 м.',
+    rlsError: 'Строка не обновлена (проверьте RLS-политики restaurants).',
+  },
   pe: {
     back: 'Volver',
     pageTitle: 'Configuración del restaurante',
     loading: 'Cargando configuración...',
-    basicIdentity: 'Identidad del local',
+    restaurantIdentity: 'Restaurant Identity',
     restaurantName: 'Nombre del restaurante',
     restaurantNamePlaceholder: 'Escribe el nombre del restaurante',
     logo: 'Logo',
@@ -425,6 +494,7 @@ const UI_TEXT: Record<
       'En Busy, los botones de WhatsApp se desactivan para clientes.',
     whatsappPhone: 'WhatsApp del local',
     whatsappPhonePlaceholder: '+51 900 000 000',
+    preferredLanguage: 'Idioma preferido',
     hasCompanyDelivery: 'Company-managed delivery',
     onLabel: 'ON',
     offLabel: 'OFF',
@@ -464,6 +534,7 @@ const DAY_LABELS: Record<WeekDayKey, Record<LangCode, string>> = {
     en: 'Monday',
     fr: 'Lundi',
     es: 'Lunes',
+    ru: 'Понедельник',
     pe: 'Lunes',
   },
   tuesday: {
@@ -471,6 +542,7 @@ const DAY_LABELS: Record<WeekDayKey, Record<LangCode, string>> = {
     en: 'Tuesday',
     fr: 'Mardi',
     es: 'Martes',
+    ru: 'Вторник',
     pe: 'Martes',
   },
   wednesday: {
@@ -478,6 +550,7 @@ const DAY_LABELS: Record<WeekDayKey, Record<LangCode, string>> = {
     en: 'Wednesday',
     fr: 'Mercredi',
     es: 'Miércoles',
+    ru: 'Среда',
     pe: 'Miércoles',
   },
   thursday: {
@@ -485,6 +558,7 @@ const DAY_LABELS: Record<WeekDayKey, Record<LangCode, string>> = {
     en: 'Thursday',
     fr: 'Jeudi',
     es: 'Jueves',
+    ru: 'Четверг',
     pe: 'Jueves',
   },
   friday: {
@@ -492,6 +566,7 @@ const DAY_LABELS: Record<WeekDayKey, Record<LangCode, string>> = {
     en: 'Friday',
     fr: 'Vendredi',
     es: 'Viernes',
+    ru: 'Пятница',
     pe: 'Viernes',
   },
   saturday: {
@@ -499,6 +574,7 @@ const DAY_LABELS: Record<WeekDayKey, Record<LangCode, string>> = {
     en: 'Saturday',
     fr: 'Samedi',
     es: 'Sábado',
+    ru: 'Суббота',
     pe: 'Sábado',
   },
   sunday: {
@@ -506,6 +582,7 @@ const DAY_LABELS: Record<WeekDayKey, Record<LangCode, string>> = {
     en: 'Sunday',
     fr: 'Dimanche',
     es: 'Domingo',
+    ru: 'Воскресенье',
     pe: 'Domingo',
   },
 };
@@ -523,6 +600,7 @@ const COUNTRIES: {
       en: 'Morocco',
       fr: 'Maroc',
       es: 'Marruecos',
+      ru: 'Марокко',
       pe: 'Marruecos',
     },
     defaultCurrency: 'MAD',
@@ -535,6 +613,7 @@ const COUNTRIES: {
       en: 'Saudi Arabia',
       fr: 'Arabie saoudite',
       es: 'Arabia Saudita',
+      ru: 'Саудовская Аравия',
       pe: 'Arabia Saudita',
     },
     defaultCurrency: 'SAR',
@@ -547,6 +626,7 @@ const COUNTRIES: {
       en: 'UAE',
       fr: 'Émirats arabes unis',
       es: 'EAU',
+      ru: 'ОАЭ',
       pe: 'EAU',
     },
     defaultCurrency: 'AED',
@@ -559,6 +639,7 @@ const COUNTRIES: {
       en: 'Egypt',
       fr: 'Égypte',
       es: 'Egipto',
+      ru: 'Египет',
       pe: 'Egipto',
     },
     defaultCurrency: 'EGP',
@@ -571,6 +652,7 @@ const COUNTRIES: {
       en: 'Qatar',
       fr: 'Qatar',
       es: 'Catar',
+      ru: 'Катар',
       pe: 'Catar',
     },
     defaultCurrency: 'QAR',
@@ -583,6 +665,7 @@ const COUNTRIES: {
       en: 'Kuwait',
       fr: 'Koweït',
       es: 'Kuwait',
+      ru: 'Кувейт',
       pe: 'Kuwait',
     },
     defaultCurrency: 'KWD',
@@ -595,6 +678,7 @@ const COUNTRIES: {
       en: 'Jordan',
       fr: 'Jordanie',
       es: 'Jordania',
+      ru: 'Иордания',
       pe: 'Jordania',
     },
     defaultCurrency: 'JOD',
@@ -607,6 +691,7 @@ const COUNTRIES: {
       en: 'France',
       fr: 'France',
       es: 'Francia',
+      ru: 'Франция',
       pe: 'Francia',
     },
     defaultCurrency: 'EUR',
@@ -619,6 +704,7 @@ const COUNTRIES: {
       en: 'Spain',
       fr: 'Espagne',
       es: 'España',
+      ru: 'Испания',
       pe: 'España',
     },
     defaultCurrency: 'EUR',
@@ -631,6 +717,7 @@ const COUNTRIES: {
       en: 'United Kingdom',
       fr: 'Royaume-Uni',
       es: 'Reino Unido',
+      ru: 'Великобритания',
       pe: 'Reino Unido',
     },
     defaultCurrency: 'GBP',
@@ -643,10 +730,24 @@ const COUNTRIES: {
       en: 'United States',
       fr: 'États-Unis',
       es: 'Estados Unidos',
+      ru: 'США',
       pe: 'Estados Unidos',
     },
     defaultCurrency: 'USD',
     defaultTimezone: 'America/New_York',
+  },
+  {
+    code: 'RU',
+    names: {
+      ar: 'روسيا',
+      en: 'Russia',
+      fr: 'Russie',
+      es: 'Rusia',
+      ru: 'Россия',
+      pe: 'Rusia',
+    },
+    defaultCurrency: 'RUB',
+    defaultTimezone: 'Europe/Moscow',
   },
   {
     code: 'PE',
@@ -655,6 +756,7 @@ const COUNTRIES: {
       en: 'Peru',
       fr: 'Pérou',
       es: 'Perú',
+      ru: 'Перу',
       pe: 'Perú',
     },
     defaultCurrency: 'PEN',
@@ -666,6 +768,7 @@ const CURRENCIES: { code: string; label: string }[] = [
   { code: 'MAD', label: 'MAD' },
   { code: 'USD', label: 'USD' },
   { code: 'EUR', label: 'EUR' },
+  { code: 'RUB', label: 'RUB' },
   { code: 'SAR', label: 'SAR' },
   { code: 'AED', label: 'AED' },
   { code: 'GBP', label: 'GBP' },
@@ -686,6 +789,7 @@ const TIMEZONES: { value: string; label: string }[] = [
   { value: 'Asia/Amman', label: 'Asia/Amman (GMT+3)' },
   { value: 'Europe/Paris', label: 'Europe/Paris (CET)' },
   { value: 'Europe/Madrid', label: 'Europe/Madrid (CET)' },
+  { value: 'Europe/Moscow', label: 'Europe/Moscow (MSK)' },
   { value: 'Europe/London', label: 'Europe/London (GMT/BST)' },
   { value: 'America/New_York', label: 'America/New_York (EST)' },
   { value: 'America/Lima', label: 'America/Lima (PET -5)' },
@@ -734,44 +838,68 @@ function parseDeliveryPlatforms(
   return [];
 }
 
-function detectPreferredLang(countryCode?: string): LangCode {
-  if (typeof window !== 'undefined') {
+function normalizeLangCode(raw?: string | null): LangCode | null {
+  if (!raw) return null;
+  const normalized = raw.toLowerCase().trim();
+  if (normalized === 'pe' || normalized === 'es-pe') return 'pe';
+  const base = normalized.slice(0, 2);
+  if (
+    base === 'ar' ||
+    base === 'en' ||
+    base === 'fr' ||
+    base === 'es' ||
+    base === 'ru'
+  ) {
+    return base;
+  }
+  return null;
+}
+
+function readStoredLang(): LangCode | null {
+  if (typeof window === 'undefined') return null;
+  try {
     const saved =
       localStorage.getItem('preferred_lang') ||
       localStorage.getItem('lang') ||
       localStorage.getItem('locale');
-    if (saved) {
-      const normalized = saved.toLowerCase().slice(0, 2);
-      if (normalized === 'pe') return 'pe';
-      if (
-        normalized === 'ar' ||
-        normalized === 'en' ||
-        normalized === 'fr' ||
-        normalized === 'es'
-      ) {
-        return normalized;
-      }
-    }
+    return normalizeLangCode(saved);
+  } catch {
+    return null;
   }
+}
+
+function writeStoredLang(nextLang: LangCode) {
+  if (typeof window === 'undefined') return;
+  try {
+    const dbLang = toDbLanguage(nextLang);
+    localStorage.setItem('preferred_lang', dbLang);
+    localStorage.setItem('lang', dbLang);
+    localStorage.setItem('locale', dbLang);
+  } catch {
+    // ignore
+  }
+}
+
+function detectPreferredLang(
+  dbLang?: string | null,
+  countryCode?: string
+): LangCode {
+  const fromStorage = readStoredLang();
+  if (fromStorage) return fromStorage;
+
+  const fromDb = normalizeLangCode(dbLang);
+  if (fromDb) return fromDb;
 
   if (countryCode === 'PE') return 'pe';
   if (countryCode === 'ES') return 'es';
   if (countryCode === 'FR') return 'fr';
+  if (countryCode === 'RU') return 'ru';
   if (countryCode === 'GB' || countryCode === 'US') return 'en';
   if (
     countryCode &&
     ['MA', 'SA', 'AE', 'EG', 'QA', 'KW', 'JO'].includes(countryCode)
   ) {
     return 'ar';
-  }
-
-  if (typeof navigator !== 'undefined') {
-    const browserLang = (navigator.language || 'ar').toLowerCase();
-    if (browserLang.includes('-pe')) return 'pe';
-    const base = browserLang.slice(0, 2);
-    if (base === 'en' || base === 'fr' || base === 'es' || base === 'ar') {
-      return base;
-    }
   }
 
   return 'ar';
@@ -940,12 +1068,11 @@ export default function RestaurantSettingsPage() {
   }, [params?.id, params?.ID, pathname]);
 
   const [restaurantUuid, setRestaurantUuid] = useState<string>('');
-  const [restaurantSlug, setRestaurantSlug] = useState<string | null>(null);
-
   const activeRestaurantId = restaurantUuid || routeParamId;
 
   const [mounted, setMounted] = useState(false);
   const [lang, setLang] = useState<LangCode>('ar');
+  const userPickedLangRef = useRef<LangCode | null>(null);
   const [theme, setTheme] = useState<'light' | 'dark'>('dark');
 
   const t = UI_TEXT[lang];
@@ -1003,7 +1130,11 @@ export default function RestaurantSettingsPage() {
         (localStorage.getItem('theme') as 'light' | 'dark' | null) ?? 'dark';
       setTheme(savedTheme);
       document.documentElement.classList.toggle('dark', savedTheme === 'dark');
-      setLang(detectPreferredLang());
+      const storedLang = readStoredLang();
+      if (storedLang) {
+        userPickedLangRef.current = storedLang;
+        setLang(storedLang);
+      }
     } catch {
       // ignore
     }
@@ -1011,18 +1142,47 @@ export default function RestaurantSettingsPage() {
 
   useEffect(() => {
     if (!mounted) return;
-    document.documentElement.lang = lang === 'pe' ? 'es' : lang;
+    document.documentElement.lang = toDbLanguage(lang);
     document.documentElement.dir = isRtl ? 'rtl' : 'ltr';
   }, [mounted, lang, isRtl]);
 
-  const handleSelectLang = (nextLang: LangCode) => {
-    setLang(nextLang);
-    try {
-      localStorage.setItem('preferred_lang', nextLang);
-    } catch {
-      // ignore
-    }
-  };
+  const notify = useCallback((type: 'success' | 'error', text: string) => {
+    setFeedback({ type, text });
+    window.setTimeout(() => {
+      setFeedback((cur) => (cur?.text === text ? null : cur));
+    }, 5000);
+  }, []);
+
+  const handleSelectLang = useCallback(
+    async (nextLang: LangCode) => {
+      const prevLang = lang;
+      userPickedLangRef.current = nextLang;
+      setLang(nextLang);
+      writeStoredLang(nextLang);
+
+      const targetId = restaurantUuid || (UUID_RE.test(routeParamId) ? routeParamId : '');
+      const supabase = getSupabaseClient();
+      if (!targetId || !supabase) return;
+
+      const dbLang = toDbLanguage(nextLang);
+      const { error } = await supabase
+        .from('restaurants')
+        .update({
+          preferred_language: dbLang,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', targetId);
+
+      if (error) {
+        console.warn('Failed to persist preferred_language:', error.message);
+        userPickedLangRef.current = prevLang;
+        setLang(prevLang);
+        writeStoredLang(prevLang);
+        notify('error', error.message || t.rlsError);
+      }
+    },
+    [lang, restaurantUuid, routeParamId, notify, t.rlsError]
+  );
 
   useEffect(() => {
     const updateClock = () => setLiveLocalClock(formatLocalTimeInZone(timezone));
@@ -1043,13 +1203,6 @@ export default function RestaurantSettingsPage() {
       return next;
     });
   };
-
-  const notify = useCallback((type: 'success' | 'error', text: string) => {
-    setFeedback({ type, text });
-    window.setTimeout(() => {
-      setFeedback((cur) => (cur?.text === text ? null : cur));
-    }, 5000);
-  }, []);
 
   const deleteStorageLogoIfExists = useCallback(
     async (url: string | null | undefined) => {
@@ -1150,7 +1303,7 @@ export default function RestaurantSettingsPage() {
       let query = supabase
         .from('restaurants')
         .select(
-          'id, owner_id, slug, name, logo_url, currency_code, is_active, working_hours, checkin_checkout_range_meters, country_code, timezone, google_maps_url, latitude, longitude, accepts_whatsapp_orders, has_company_delivery, delivery_platform_name, delivery_platform_url, whatsapp_phone, updated_at'
+          'id, owner_id, slug, name, logo_url, currency_code, is_active, working_hours, checkin_checkout_range_meters, country_code, timezone, google_maps_url, latitude, longitude, accepts_whatsapp_orders, has_company_delivery, delivery_platform_name, delivery_platform_url, whatsapp_phone, preferred_language, updated_at'
         );
 
       query = UUID_RE.test(routeParamId)
@@ -1168,7 +1321,6 @@ export default function RestaurantSettingsPage() {
 
       const row = data as RestaurantRow;
       setRestaurantUuid(String(row.id));
-      setRestaurantSlug(row.slug ?? null);
 
       setName(typeof row.name === 'string' ? row.name : '');
       const currentLogo =
@@ -1195,16 +1347,11 @@ export default function RestaurantSettingsPage() {
           : 'MA';
       setCountryCode(nextCountry);
 
-      const hasExplicitLang =
-        typeof window !== 'undefined' &&
-        Boolean(
-          localStorage.getItem('preferred_lang') ||
-            localStorage.getItem('lang') ||
-            localStorage.getItem('locale')
-        );
-      if (!hasExplicitLang) {
-        setLang(detectPreferredLang(nextCountry));
-      }
+      const resolvedLang =
+        userPickedLangRef.current ??
+        detectPreferredLang(row.preferred_language, nextCountry);
+      setLang(resolvedLang);
+      writeStoredLang(resolvedLang);
 
       const matchedCountry = COUNTRIES.find((c) => c.code === nextCountry);
       setCurrencyCode(
@@ -1346,6 +1493,9 @@ export default function RestaurantSettingsPage() {
             )
           : primaryPlatform?.name || null;
 
+      const effectiveLang = userPickedLangRef.current ?? lang;
+      const dbPreferredLanguage = toDbLanguage(effectiveLang);
+
       const updatePayload = {
         name: name.trim(),
         logo_url: nextLogoUrl,
@@ -1359,6 +1509,7 @@ export default function RestaurantSettingsPage() {
         working_hours: workingHours,
         accepts_whatsapp_orders: acceptsWhatsappOrders,
         whatsapp_phone: whatsappPhone.trim() || null,
+        preferred_language: dbPreferredLanguage,
         has_company_delivery: hasCompanyDelivery,
         delivery_platform_name: serializedPlatformsName,
         delivery_platform_url: primaryPlatform?.url || null,
@@ -1380,6 +1531,7 @@ export default function RestaurantSettingsPage() {
         await deleteStorageLogoIfExists(initialLogoUrl);
       }
       setInitialLogoUrl(nextLogoUrl);
+      writeStoredLang(effectiveLang);
 
       notify('success', t.savingSuccess);
       await loadSettings();
@@ -1451,35 +1603,24 @@ export default function RestaurantSettingsPage() {
               <span className="hidden sm:inline">{t.back}</span>
             </button>
 
-            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl sm:rounded-2xl bg-gradient-to-tr from-indigo-600 to-violet-500 flex items-center justify-center shadow-lg shadow-indigo-600/25 shrink-0">
-              <Settings className="w-4 h-4 text-white" aria-hidden />
-            </div>
+            {logoUrl ? (
+              <img
+                src={logoUrl}
+                alt={name || t.pageTitle}
+                className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl object-cover bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] shadow-md shrink-0"
+              />
+            ) : (
+              <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl bg-gradient-to-tr from-indigo-600 to-violet-500 flex items-center justify-center shadow-lg shadow-indigo-600/25 shrink-0">
+                <Settings className="w-4 h-4 text-white" aria-hidden />
+              </div>
+            )}
 
-            <div className="min-w-0 leading-[1.25]">
-              <h1 className="text-xs sm:text-base font-black truncate max-w-[125px] sm:max-w-[260px]">
-                {t.pageTitle}
-              </h1>
-              <p className="text-[10px] text-[rgb(var(--muted))] font-mono truncate max-w-[130px] sm:max-w-[280px]">
-                {restaurantSlug ? `${restaurantSlug} • ` : ''}
-                {activeRestaurantId}
-              </p>
-            </div>
+            <h1 className="text-xs sm:text-base font-black truncate max-w-[180px] sm:max-w-[320px]">
+              {t.pageTitle}
+            </h1>
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            <select
-              aria-label="Language"
-              value={lang}
-              onChange={(e) => handleSelectLang(e.target.value as LangCode)}
-              className="px-2 sm:px-2.5 py-2 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-[11px] sm:text-xs font-black cursor-pointer shrink-0"
-            >
-              {LANGS.map((l) => (
-                <option key={l.code} value={l.code}>
-                  {l.label}
-                </option>
-              ))}
-            </select>
-
             <button
               type="button"
               onClick={toggleTheme}
@@ -1526,7 +1667,7 @@ export default function RestaurantSettingsPage() {
         ) : (
           <form onSubmit={handleSave} className="space-y-5 sm:space-y-6">
             <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-4 min-w-0">
-              <h2 className="text-sm font-black">{t.basicIdentity}</h2>
+              <h2 className="text-sm font-black">{t.restaurantIdentity}</h2>
 
               <div>
                 <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1.5">
@@ -1732,21 +1873,50 @@ export default function RestaurantSettingsPage() {
                 </div>
               </div>
 
-              <div className="max-w-md min-w-0">
-                <label className="flex items-center gap-1.5 text-xs font-bold text-[rgb(var(--muted))] mb-1.5">
-                  <Phone
-                    className="w-3.5 h-3.5 text-emerald-500 shrink-0"
-                    aria-hidden
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
+                <div className="min-w-0">
+                  <label className="flex items-center gap-1.5 text-xs font-bold text-[rgb(var(--muted))] mb-1.5">
+                    <Phone
+                      className="w-3.5 h-3.5 text-emerald-500 shrink-0"
+                      aria-hidden
+                    />
+                    <span>{t.whatsappPhone}</span>
+                  </label>
+                  <input
+                    type="tel"
+                    value={whatsappPhone}
+                    onChange={(e) => setWhatsappPhone(e.target.value)}
+                    placeholder={t.whatsappPhonePlaceholder}
+                    className={inputCls}
                   />
-                  <span>{t.whatsappPhone}</span>
-                </label>
-                <input
-                  type="tel"
-                  value={whatsappPhone}
-                  onChange={(e) => setWhatsappPhone(e.target.value)}
-                  placeholder={t.whatsappPhonePlaceholder}
-                  className={inputCls}
-                />
+                </div>
+
+                <div className="min-w-0">
+                  <label
+                    htmlFor="restaurant-preferred-language"
+                    className="flex items-center gap-1.5 text-xs font-bold text-[rgb(var(--muted))] mb-1.5"
+                  >
+                    <Languages
+                      className="w-3.5 h-3.5 text-indigo-500 shrink-0"
+                      aria-hidden
+                    />
+                    <span>{t.preferredLanguage}</span>
+                  </label>
+                  <select
+                    id="restaurant-preferred-language"
+                    value={lang}
+                    onChange={(e) => {
+                      void handleSelectLang(e.target.value as LangCode);
+                    }}
+                    className={`${inputCls} cursor-pointer`}
+                  >
+                    {LANGS.map((l) => (
+                      <option key={l.code} value={l.code}>
+                        {l.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
 
               {!hasCompanyDelivery && (
