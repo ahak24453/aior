@@ -68,11 +68,37 @@ interface MenuItemRow {
   sort_order: number;
 }
 
+interface PromotionRow {
+  id: string;
+  restaurant_id: string;
+  scope: 'full_menu' | 'selected_items';
+  title: string;
+  discount_percent: number | string;
+  target_audience: 'everyone' | 'new_customers' | 'returning_customers';
+  starts_at: string;
+  ends_at: string | null;
+  schedule_mode: 'full_day_full_week' | 'custom';
+  active_days: string[] | null;
+  start_time: string | null;
+  end_time: string | null;
+  is_active: boolean;
+  item_ids: string[];
+}
+
+interface ResolvedDiscount {
+  hasDiscount: boolean;
+  discountPercent: number;
+  originalPriceText: string;
+  discountedPriceText: string;
+  scope: 'full_menu' | 'selected_items' | null;
+}
+
 interface ResolvedItemContent {
   name: string;
   badge: string;
   description: string;
   priceText: string;
+  discount: ResolvedDiscount;
 }
 
 interface Dictionary {
@@ -370,42 +396,73 @@ function pickLocalizedTitle(
   return fallback;
 }
 
+function formatNumericPrice(num: number, currencyCode: string): string {
+  if (!Number.isFinite(num)) return currencyCode;
+  return `${num.toFixed(2)} ${currencyCode}`;
+}
+
+function parseNumericPrice(price: number | string): number {
+  if (typeof price === 'number') return Number.isFinite(price) ? price : NaN;
+  const cleaned = String(price).replace(',', '.').trim();
+  const num = Number(cleaned);
+  return Number.isFinite(num) ? num : NaN;
+}
+
 function formatPrice(
   price: number | string,
   priceLabel: string | null,
   currencyCode: string
 ): string {
+  const num = parseNumericPrice(price);
+  if (Number.isFinite(num)) return formatNumericPrice(num, currencyCode);
   if (priceLabel && priceLabel.trim()) return priceLabel.trim();
-  const num = Number(price);
-  if (!Number.isFinite(num)) return currencyCode;
-  return `${num.toFixed(2)} ${currencyCode}`;
+  return currencyCode;
 }
 
-function resolveItemContent(
-  item: MenuItemRow,
-  lang: LangCode,
-  currencyCode: string
-): ResolvedItemContent {
-  const tr = item.translations;
-  const name =
-    pickFromLocaleOrder(tr, lang, (e) => e.name) || item.category_key;
-  const badge = pickFromLocaleOrder(tr, lang, (e) => e.badge);
-  const description = pickFromLocaleOrder(tr, lang, (e) => e.description);
-  const priceText = formatPrice(item.price, item.price_label, currencyCode);
-  return { name, badge, description, priceText };
+function normalizeDateIso(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim().slice(0, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(trimmed) ? trimmed : null;
 }
 
-function getZonedDayAndTime(timeZone?: string): { dayKey: string; hhmm: string } {
+function getZonedNow(timeZone?: string): {
+  dateStr: string;
+  dayShort: string;
+  dayKey: string;
+  hhmm: string;
+} {
   const now = new Date();
   try {
     if (timeZone && timeZone.trim()) {
+      const tz = timeZone.trim();
+      const dateParts = new Intl.DateTimeFormat('en-CA', {
+        timeZone: tz,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).formatToParts(now);
+      const y = dateParts.find((p) => p.type === 'year')?.value ?? '1970';
+      const m = dateParts.find((p) => p.type === 'month')?.value ?? '01';
+      const d = dateParts.find((p) => p.type === 'day')?.value ?? '01';
+
       const weekdayShort = new Intl.DateTimeFormat('en-US', {
-        timeZone: timeZone.trim(),
+        timeZone: tz,
         weekday: 'short',
       })
         .format(now)
-        .toLowerCase();
-      const map: Record<string, string> = {
+        .toLowerCase()
+        .slice(0, 3);
+
+      const timeParts = new Intl.DateTimeFormat('en-GB', {
+        timeZone: tz,
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      }).formatToParts(now);
+      const hh = timeParts.find((p) => p.type === 'hour')?.value ?? '00';
+      const mm = timeParts.find((p) => p.type === 'minute')?.value ?? '00';
+
+      const dayMap: Record<string, string> = {
         sun: 'sunday',
         mon: 'monday',
         tue: 'tuesday',
@@ -414,16 +471,11 @@ function getZonedDayAndTime(timeZone?: string): { dayKey: string; hhmm: string }
         fri: 'friday',
         sat: 'saturday',
       };
-      const parts = new Intl.DateTimeFormat('en-GB', {
-        timeZone: timeZone.trim(),
-        hour: '2-digit',
-        minute: '2-digit',
-        hour12: false,
-      }).formatToParts(now);
-      const hh = parts.find((p) => p.type === 'hour')?.value ?? '00';
-      const mm = parts.find((p) => p.type === 'minute')?.value ?? '00';
+
       return {
-        dayKey: map[weekdayShort.slice(0, 3)] || 'monday',
+        dateStr: `${y}-${m}-${d}`,
+        dayShort: weekdayShort,
+        dayKey: dayMap[weekdayShort] || 'monday',
         hhmm: `${hh}:${mm}`,
       };
     }
@@ -440,25 +492,156 @@ function getZonedDayAndTime(timeZone?: string): { dayKey: string; hhmm: string }
     'friday',
     'saturday',
   ];
+  const dayShorts = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+  const idx = now.getDay();
+
   return {
-    dayKey: dayKeys[now.getDay()],
+    dateStr: `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(
+      2,
+      '0'
+    )}-${String(now.getDate()).padStart(2, '0')}`,
+    dayShort: dayShorts[idx],
+    dayKey: dayKeys[idx],
     hhmm: `${String(now.getHours()).padStart(2, '0')}:${String(
       now.getMinutes()
     ).padStart(2, '0')}`,
   };
 }
 
+function isPromotionValidNow(
+  promo: PromotionRow,
+  restaurantId: string,
+  zoned: { dateStr: string; dayShort: string; hhmm: string }
+): boolean {
+  if (promo.restaurant_id !== restaurantId) return false;
+  if (!promo.is_active) return false;
+
+  const pct = Number(promo.discount_percent);
+  if (!Number.isFinite(pct) || pct <= 0 || pct > 100) return false;
+
+  const startIso = normalizeDateIso(promo.starts_at);
+  const endIso = normalizeDateIso(promo.ends_at);
+  if (startIso && zoned.dateStr < startIso) return false;
+  if (endIso && zoned.dateStr > endIso) return false;
+
+  if (promo.schedule_mode === 'custom') {
+    if (Array.isArray(promo.active_days) && promo.active_days.length > 0) {
+      const normalizedDays = promo.active_days.map((d) =>
+        String(d).toLowerCase().slice(0, 3)
+      );
+      if (!normalizedDays.includes(zoned.dayShort)) return false;
+    }
+    if (promo.start_time && promo.end_time) {
+      const startHM = promo.start_time.slice(0, 5);
+      const endHM = promo.end_time.slice(0, 5);
+      if (zoned.hhmm < startHM || zoned.hhmm > endHM) return false;
+    }
+  }
+
+  return true;
+}
+
+function resolveItemDiscount(
+  item: MenuItemRow,
+  promotions: PromotionRow[],
+  restaurantId: string,
+  currencyCode: string,
+  zoned: { dateStr: string; dayShort: string; hhmm: string }
+): ResolvedDiscount {
+  const originalPriceText = formatPrice(
+    item.price,
+    item.price_label,
+    currencyCode
+  );
+  const basePrice = parseNumericPrice(item.price);
+
+  const empty: ResolvedDiscount = {
+    hasDiscount: false,
+    discountPercent: 0,
+    originalPriceText,
+    discountedPriceText: originalPriceText,
+    scope: null,
+  };
+
+  if (!Number.isFinite(basePrice) || basePrice <= 0) return empty;
+
+  let bestPromo: PromotionRow | null = null;
+  let bestPct = 0;
+
+  for (const promo of promotions) {
+    if (!isPromotionValidNow(promo, restaurantId, zoned)) continue;
+
+    const applies =
+      promo.scope === 'full_menu' ||
+      (promo.scope === 'selected_items' && promo.item_ids.includes(item.id));
+
+    if (!applies) continue;
+
+    const pct = Math.min(100, Math.max(0, Number(promo.discount_percent) || 0));
+    if (pct <= 0) continue;
+
+    if (
+      !bestPromo ||
+      pct > bestPct ||
+      (pct === bestPct &&
+        promo.scope === 'selected_items' &&
+        bestPromo.scope === 'full_menu')
+    ) {
+      bestPromo = promo;
+      bestPct = pct;
+    }
+  }
+
+  if (!bestPromo || bestPct <= 0) return empty;
+
+  const discountedNum = Number((basePrice * (1 - bestPct / 100)).toFixed(2));
+  const formattedPct = Number.isInteger(bestPct)
+    ? String(bestPct)
+    : bestPct.toFixed(1);
+
+  return {
+    hasDiscount: true,
+    discountPercent: Number(formattedPct),
+    originalPriceText: formatNumericPrice(basePrice, currencyCode),
+    discountedPriceText: formatNumericPrice(discountedNum, currencyCode),
+    scope: bestPromo.scope,
+  };
+}
+
+function resolveItemContent(
+  item: MenuItemRow,
+  lang: LangCode,
+  restaurantId: string,
+  currencyCode: string,
+  promotions: PromotionRow[],
+  zoned: { dateStr: string; dayShort: string; hhmm: string }
+): ResolvedItemContent {
+  const tr = item.translations;
+  const name =
+    pickFromLocaleOrder(tr, lang, (e) => e.name) || item.category_key;
+  const badge = pickFromLocaleOrder(tr, lang, (e) => e.badge);
+  const description = pickFromLocaleOrder(tr, lang, (e) => e.description);
+  const priceText = formatPrice(item.price, item.price_label, currencyCode);
+  const discount = resolveItemDiscount(
+    item,
+    promotions,
+    restaurantId,
+    currencyCode,
+    zoned
+  );
+  return { name, badge, description, priceText, discount };
+}
+
 function isRestaurantOpenNow(
   workingHours: Record<string, DayWorkingHour> | null,
-  timeZone?: string
+  zoned: { dayKey: string; hhmm: string }
 ): boolean | null {
   if (!workingHours) return null;
-  const { dayKey, hhmm } = getZonedDayAndTime(timeZone);
-  const entry = workingHours[dayKey];
+  const entry = workingHours[zoned.dayKey];
   if (!entry) return null;
   if (entry.is_open === false) return false;
   if (!entry.open || !entry.close) return Boolean(entry.is_open);
-  return hhmm >= entry.open && hhmm <= entry.close;
+  return zoned.hhmm >= entry.open && zoned.hhmm <= entry.close;
 }
 
 function buildMapsHref(restaurant: RestaurantRow | null): string | null {
@@ -667,6 +850,8 @@ function MenuItemModal({
 
   if (!item || !resolved) return null;
 
+  const hasDiscount = resolved.discount.hasDiscount;
+
   return (
     <div
       className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-3.5"
@@ -706,13 +891,32 @@ function MenuItemModal({
         </div>
 
         <div className="p-4 space-y-3 overflow-y-auto flex-1">
-          <div className="flex items-start justify-between gap-2.5">
-            <h2 className="text-base font-black leading-snug break-words">
-              {resolved.name}
-            </h2>
-            <span className="px-2.5 py-1 rounded-xl bg-indigo-500/15 text-indigo-500 dark:text-indigo-400 text-xs font-black tabular-nums shrink-0">
-              {resolved.priceText}
-            </span>
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0 space-y-0.5">
+              <h2 className="text-base font-black leading-snug break-words">
+                {resolved.name}
+              </h2>
+              {hasDiscount ? (
+                <div className="text-xs font-bold line-through text-[rgb(var(--muted))] tabular-nums">
+                  {resolved.discount.originalPriceText}
+                </div>
+              ) : (
+                <div className="text-xs font-black text-indigo-500 dark:text-indigo-400 tabular-nums">
+                  {resolved.priceText}
+                </div>
+              )}
+            </div>
+
+            {hasDiscount && (
+              <div className="flex flex-col items-end shrink-0 gap-0.5">
+                <span className="px-2 py-0.5 rounded-lg bg-emerald-500/15 text-emerald-500 text-[10px] font-black tabular-nums">
+                  -{resolved.discount.discountPercent}%
+                </span>
+                <span className="px-2.5 py-1 rounded-xl bg-indigo-500/15 text-indigo-500 dark:text-indigo-400 text-xs font-black tabular-nums">
+                  {resolved.discount.discountedPriceText}
+                </span>
+              </div>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
@@ -771,9 +975,11 @@ function CompactProductTile({
     setImgBroken(false);
   }, [item.image_url]);
 
+  const { discount } = resolved;
+
   return (
     <div
-      className={`group flex flex-col gap-2 min-w-0 ${
+      className={`group flex flex-col gap-1.5 min-w-0 ${
         item.is_available ? '' : 'opacity-60'
       }`}
     >
@@ -813,13 +1019,36 @@ function CompactProductTile({
         )}
       </button>
 
-      <div className="space-y-0.5 px-0.5 min-w-0">
-        <h3 className="text-[11px] font-black leading-snug line-clamp-1">
-          {resolved.name}
-        </h3>
-        <div className="text-[10px] font-extrabold text-indigo-500 dark:text-indigo-400 tabular-nums truncate">
-          {resolved.priceText}
+      {/* Left: Name + Original Price | Right: Discount % + Discounted Price */}
+      <div
+        dir="ltr"
+        className="flex items-start justify-between gap-1 px-0.5 min-w-0"
+      >
+        <div className="min-w-0 flex-1 space-y-0.5">
+          <h3 className="text-[10.5px] font-black leading-tight line-clamp-1">
+            {resolved.name}
+          </h3>
+          {discount.hasDiscount ? (
+            <div className="text-[9.5px] font-bold line-through text-[rgb(var(--muted))] tabular-nums truncate">
+              {discount.originalPriceText}
+            </div>
+          ) : (
+            <div className="text-[10px] font-extrabold text-indigo-500 dark:text-indigo-400 tabular-nums truncate">
+              {resolved.priceText}
+            </div>
+          )}
         </div>
+
+        {discount.hasDiscount && (
+          <div className="flex flex-col items-end shrink-0 space-y-0.5">
+            <span className="px-1 py-0.2 rounded bg-emerald-500/15 text-[8.5px] font-black text-emerald-500 leading-tight tabular-nums">
+              -{discount.discountPercent}%
+            </span>
+            <span className="text-[10px] font-black text-indigo-500 dark:text-indigo-400 leading-tight tabular-nums">
+              {discount.discountedPriceText}
+            </span>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -855,6 +1084,7 @@ export default function RestaurantMenuPage() {
   const [restaurant, setRestaurant] = useState<RestaurantRow | null>(null);
   const [categories, setCategories] = useState<MenuCategoryRow[]>([]);
   const [items, setItems] = useState<MenuItemRow[]>([]);
+  const [promotions, setPromotions] = useState<PromotionRow[]>([]);
   const [selectedCategoryKey, setSelectedCategoryKey] = useState<string>('all');
 
   const [infoModalOpen, setInfoModalOpen] = useState<boolean>(false);
@@ -976,6 +1206,7 @@ export default function RestaurantMenuPage() {
         setRestaurant(null);
         setCategories([]);
         setItems([]);
+        setPromotions([]);
         return;
       }
 
@@ -987,6 +1218,7 @@ export default function RestaurantMenuPage() {
         setRestaurant(null);
         setCategories([]);
         setItems([]);
+        setPromotions([]);
         return;
       }
 
@@ -1015,7 +1247,7 @@ export default function RestaurantMenuPage() {
         longitude: typeof row.longitude === 'number' ? row.longitude : null,
       };
 
-      const [catRes, itemRes] = await Promise.all([
+      const [catRes, itemRes, promoRes] = await Promise.all([
         supabase
           .from('menu_categories')
           .select(
@@ -1033,25 +1265,58 @@ export default function RestaurantMenuPage() {
           .eq('restaurant_id', normalizedRestaurant.id)
           .order('sort_order', { ascending: true })
           .order('created_at', { ascending: true }),
+        supabase
+          .from('restaurant_promotions')
+          .select(
+            'id, restaurant_id, scope, title, discount_percent, target_audience, starts_at, ends_at, schedule_mode, active_days, start_time, end_time, is_active'
+          )
+          .eq('restaurant_id', normalizedRestaurant.id)
+          .eq('is_active', true),
       ]);
 
       if (catRes.error) throw catRes.error;
       if (itemRes.error) throw itemRes.error;
 
-      const normalizedItems: MenuItemRow[] = ((itemRes.data ?? []) as MenuItemRow[]).map(
-        (item) => ({
-          ...item,
-          image_url: resolveMediaUrl(
-            item.image_url,
-            supabase,
-            STORAGE_BUCKET
-          ),
-        })
-      );
+      const rawPromos = (promoRes.data ?? []) as Omit<PromotionRow, 'item_ids'>[];
+      const promoIds = rawPromos.map((p) => p.id);
+
+      const itemsByPromo = new Map<string, string[]>();
+      if (promoIds.length > 0) {
+        const { data: promoItemsData } = await supabase
+          .from('restaurant_promotion_items')
+          .select('promotion_id, menu_item_id')
+          .in('promotion_id', promoIds);
+
+        for (const link of (promoItemsData ?? []) as {
+          promotion_id: string;
+          menu_item_id: string;
+        }[]) {
+          const list = itemsByPromo.get(link.promotion_id) ?? [];
+          list.push(link.menu_item_id);
+          itemsByPromo.set(link.promotion_id, list);
+        }
+      }
+
+      const normalizedPromos: PromotionRow[] = rawPromos.map((p) => ({
+        ...p,
+        item_ids: itemsByPromo.get(p.id) ?? [],
+      }));
+
+      const normalizedItems: MenuItemRow[] = (
+        (itemRes.data ?? []) as MenuItemRow[]
+      ).map((item) => ({
+        ...item,
+        image_url: resolveMediaUrl(
+          item.image_url,
+          supabase,
+          STORAGE_BUCKET
+        ),
+      }));
 
       setRestaurant(normalizedRestaurant);
       setCategories((catRes.data ?? []) as MenuCategoryRow[]);
       setItems(normalizedItems);
+      setPromotions(normalizedPromos);
     } catch (err) {
       const msg =
         err && typeof err === 'object' && 'message' in err
@@ -1067,13 +1332,14 @@ export default function RestaurantMenuPage() {
     loadMenuData();
   }, [loadMenuData]);
 
+  const zonedNow = useMemo(
+    () => getZonedNow(restaurant?.timezone),
+    [restaurant?.timezone]
+  );
+
   const openStatus = useMemo(
-    () =>
-      isRestaurantOpenNow(
-        restaurant?.working_hours ?? null,
-        restaurant?.timezone
-      ),
-    [restaurant?.working_hours, restaurant?.timezone]
+    () => isRestaurantOpenNow(restaurant?.working_hours ?? null, zonedNow),
+    [restaurant?.working_hours, zonedNow]
   );
 
   const mapsHref = useMemo(() => buildMapsHref(restaurant), [restaurant]);
@@ -1132,8 +1398,17 @@ export default function RestaurantMenuPage() {
 
   const activeResolvedItem = useMemo(
     () =>
-      activeItem ? resolveItemContent(activeItem, lang, currencyCode) : null,
-    [activeItem, lang, currencyCode]
+      activeItem && restaurant
+        ? resolveItemContent(
+            activeItem,
+            lang,
+            restaurant.id,
+            currencyCode,
+            promotions,
+            zonedNow
+          )
+        : null,
+    [activeItem, lang, restaurant, currencyCode, promotions, zonedNow]
   );
 
   return (
@@ -1298,7 +1573,10 @@ export default function RestaurantMenuPage() {
                           const resolved = resolveItemContent(
                             item,
                             lang,
-                            currencyCode
+                            restaurant.id,
+                            currencyCode,
+                            promotions,
+                            zonedNow
                           );
                           return (
                             <CompactProductTile

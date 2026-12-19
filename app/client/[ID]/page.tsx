@@ -16,7 +16,6 @@ import {
   Navigation,
   MapPin,
   Clock,
-  Sparkles,
   Moon,
   Sun,
   Globe,
@@ -30,9 +29,7 @@ import {
   User,
   LogOut,
   BookOpen,
-  Tag,
   CalendarPlus,
-  Gift,
 } from 'lucide-react';
 
 type LangCode = 'ar' | 'en' | 'es' | 'fr' | 'ru';
@@ -56,6 +53,22 @@ interface RestaurantRow {
   google_maps_url: string | null;
   latitude: number | null;
   longitude: number | null;
+}
+
+interface ItemTranslation {
+  name?: string;
+  badge?: string;
+  description?: string;
+}
+
+interface MenuItemSearchRow {
+  id: string;
+  restaurant_id: string;
+  category_key: string;
+  price: number | string;
+  price_label: string | null;
+  is_available: boolean;
+  translations: Partial<Record<LangCode, ItemTranslation>> | null;
 }
 
 interface LatLngPoint {
@@ -128,6 +141,10 @@ declare global {
 interface Dictionary {
   appTitle: string;
   searchPlaceholder: string;
+  suggestionsRestaurants: string;
+  suggestionsDishes: string;
+  enableGpsNotice: string;
+  enableGpsBtn: string;
   nearMe: string;
   locating: string;
   searchAreaBtn: string;
@@ -135,26 +152,13 @@ interface Dictionary {
   rangeHint: string;
   mapPickHint: string;
   foundInRange: string;
-  nearbyBadge: string;
   metersAway: string;
   kmAway: string;
   openNow: string;
   closedNow: string;
   viewMenu: string;
-  viewOffers: string;
   bookBtn: string;
   noRestaurantsFound: string;
-  offersModalTitle: string;
-  discountsSection: string;
-  rewardsSection: string;
-  discount1Title: string;
-  discount1Desc: string;
-  discount2Title: string;
-  discount2Desc: string;
-  reward1Title: string;
-  reward1Desc: string;
-  reward2Title: string;
-  reward2Desc: string;
   bookingModalTitle: string;
   guestName: string;
   guestPhone: string;
@@ -179,11 +183,16 @@ interface Dictionary {
 
 const MIN_RADIUS_METERS = 100;
 const MAX_RADIUS_METERS = 50000;
+const FALLBACK_LANG_ORDER: LangCode[] = ['en', 'ar', 'fr', 'es', 'ru'];
 
 const DICTIONARY: Record<LangCode, Dictionary> = {
   ar: {
     appTitle: 'Restaurant Platforms',
-    searchPlaceholder: 'ابحث عن مطعم...',
+    searchPlaceholder: 'ابحث عن طبق أو مطعم...',
+    suggestionsRestaurants: 'المطاعم',
+    suggestionsDishes: 'الأطباق',
+    enableGpsNotice: 'يرجى تفعيل خدمة GPS لتحديد المسافة والبحث حولك بسلاسة.',
+    enableGpsBtn: 'تفعيل GPS',
     nearMe: 'Restaurant near to me',
     locating: 'GPS...',
     searchAreaBtn: 'بحث',
@@ -191,26 +200,13 @@ const DICTIONARY: Record<LangCode, Dictionary> = {
     rangeHint: '100م – 50كم',
     mapPickHint: 'انقر على الخريطة لاختيار موقع آخر ثم اضغط بحث',
     foundInRange: 'مطاعم',
-    nearbyBadge: 'ضمن النطاق',
     metersAway: 'م',
     kmAway: 'كم',
     openNow: 'مفتوح',
     closedNow: 'مغلق',
     viewMenu: 'View Menu',
-    viewOffers: 'View Offers',
     bookBtn: 'احجز',
     noRestaurantsFound: 'لا توجد مطاعم ضمن النطاق المحدد.',
-    offersModalTitle: 'التخفيضات والمكافآت',
-    discountsSection: 'التخفيضات',
-    rewardsSection: 'المكافآت',
-    discount1Title: 'خصم 15% على الفاتورة',
-    discount1Desc: 'ساري عند الحجز المسبق عبر المنصة',
-    discount2Title: 'خصم 20% في أوقات الهدوء',
-    discount2Desc: 'من 14:00 إلى 17:00 على الأطباق الرئيسية',
-    reward1Title: 'نقاط ولاء مضاعفة',
-    reward1Desc: 'اكسب ضعف النقاط مع كل زيارة مؤكدة',
-    reward2Title: 'مكافأة ضيف دائم',
-    reward2Desc: 'حلوى أو مشروب ترحيبي بعد 3 حجوزات',
     bookingModalTitle: 'Reserve a Table',
     guestName: 'اسم الزبون',
     guestPhone: 'رقم الهاتف',
@@ -234,7 +230,11 @@ const DICTIONARY: Record<LangCode, Dictionary> = {
   },
   en: {
     appTitle: 'Restaurant Platforms',
-    searchPlaceholder: 'Search restaurant...',
+    searchPlaceholder: 'Search dish or restaurant...',
+    suggestionsRestaurants: 'Restaurants',
+    suggestionsDishes: 'Dishes',
+    enableGpsNotice: 'Please enable GPS so distance and nearby search work smoothly.',
+    enableGpsBtn: 'Enable GPS',
     nearMe: 'Restaurant near to me',
     locating: 'GPS...',
     searchAreaBtn: 'Search',
@@ -242,26 +242,13 @@ const DICTIONARY: Record<LangCode, Dictionary> = {
     rangeHint: '100m – 50km',
     mapPickHint: 'Tap on the map to pick another place, then press Search',
     foundInRange: 'restaurants',
-    nearbyBadge: 'In Range',
     metersAway: 'm',
     kmAway: 'km',
     openNow: 'Open',
     closedNow: 'Closed',
     viewMenu: 'View Menu',
-    viewOffers: 'View Offers',
     bookBtn: 'Book',
     noRestaurantsFound: 'No restaurants found in this range.',
-    offersModalTitle: 'Discounts & Rewards',
-    discountsSection: 'Discounts',
-    rewardsSection: 'Rewards',
-    discount1Title: '15% Off Total Bill',
-    discount1Desc: 'Valid on reservations made through the platform',
-    discount2Title: '20% Off Off-Peak Dining',
-    discount2Desc: 'Available 14:00 – 17:00 on main dishes',
-    reward1Title: 'Double Loyalty Points',
-    reward1Desc: 'Earn 2x points on every completed booking',
-    reward2Title: 'Regular Guest Reward',
-    reward2Desc: 'Complimentary dessert or drink on your 3rd visit',
     bookingModalTitle: 'Reserve a Table',
     guestName: 'Customer Name',
     guestPhone: 'Phone Number',
@@ -285,7 +272,11 @@ const DICTIONARY: Record<LangCode, Dictionary> = {
   },
   es: {
     appTitle: 'Restaurant Platforms',
-    searchPlaceholder: 'Buscar restaurante...',
+    searchPlaceholder: 'Buscar plato o restaurante...',
+    suggestionsRestaurants: 'Restaurantes',
+    suggestionsDishes: 'Platos',
+    enableGpsNotice: 'Activa el GPS para calcular distancias y buscar con fluidez.',
+    enableGpsBtn: 'Activar GPS',
     nearMe: 'Restaurant near to me',
     locating: 'GPS...',
     searchAreaBtn: 'Search',
@@ -293,26 +284,13 @@ const DICTIONARY: Record<LangCode, Dictionary> = {
     rangeHint: '100m – 50km',
     mapPickHint: 'Tap on the map to pick another place, then press Search',
     foundInRange: 'restaurantes',
-    nearbyBadge: 'En rango',
     metersAway: 'm',
     kmAway: 'km',
     openNow: 'Abierto',
     closedNow: 'Cerrado',
     viewMenu: 'View Menu',
-    viewOffers: 'View Offers',
     bookBtn: 'Book',
     noRestaurantsFound: 'No se encontraron restaurantes en este rango.',
-    offersModalTitle: 'Descuentos y Recompensas',
-    discountsSection: 'Descuentos',
-    rewardsSection: 'Recompensas',
-    discount1Title: '15% de descuento',
-    discount1Desc: 'Válido al reservar desde la plataforma',
-    discount2Title: '20% en horario valle',
-    discount2Desc: 'De 14:00 a 17:00 en platos principales',
-    reward1Title: 'Puntos dobles',
-    reward1Desc: 'Gana el doble de puntos en cada reserva',
-    reward2Title: 'Recompensa de cliente frecuente',
-    reward2Desc: 'Postre o bebida de cortesía en tu 3.ª visita',
     bookingModalTitle: 'Reserve a Table',
     guestName: 'Nombre del cliente',
     guestPhone: 'Teléfono',
@@ -336,7 +314,11 @@ const DICTIONARY: Record<LangCode, Dictionary> = {
   },
   fr: {
     appTitle: 'Restaurant Platforms',
-    searchPlaceholder: 'Rechercher un restaurant...',
+    searchPlaceholder: 'Rechercher un plat ou restaurant...',
+    suggestionsRestaurants: 'Restaurants',
+    suggestionsDishes: 'Plats',
+    enableGpsNotice: 'Activez le GPS pour afficher les distances et rechercher facilement.',
+    enableGpsBtn: 'Activer GPS',
     nearMe: 'Restaurant near to me',
     locating: 'GPS...',
     searchAreaBtn: 'Search',
@@ -344,26 +326,13 @@ const DICTIONARY: Record<LangCode, Dictionary> = {
     rangeHint: '100m – 50km',
     mapPickHint: 'Tap on the map to pick another place, then press Search',
     foundInRange: 'restaurants',
-    nearbyBadge: 'À proximité',
     metersAway: 'm',
     kmAway: 'km',
     openNow: 'Ouvert',
     closedNow: 'Fermé',
     viewMenu: 'View Menu',
-    viewOffers: 'View Offers',
     bookBtn: 'Book',
     noRestaurantsFound: 'Aucun restaurant trouvé dans ce rayon.',
-    offersModalTitle: 'Réductions et Récompenses',
-    discountsSection: 'Réductions',
-    rewardsSection: 'Récompenses',
-    discount1Title: '15 % de réduction',
-    discount1Desc: 'Valable sur les réservations via la plateforme',
-    discount2Title: '20 % hors pointe',
-    discount2Desc: 'De 14h00 à 17h00 sur les plats principaux',
-    reward1Title: 'Points doublés',
-    reward1Desc: '2x points à chaque visite confirmée',
-    reward2Title: 'Récompense fidélité',
-    reward2Desc: 'Dessert ou boisson offert dès la 3e visite',
     bookingModalTitle: 'Reserve a Table',
     guestName: 'Nom du client',
     guestPhone: 'Téléphone',
@@ -387,7 +356,11 @@ const DICTIONARY: Record<LangCode, Dictionary> = {
   },
   ru: {
     appTitle: 'Restaurant Platforms',
-    searchPlaceholder: 'Поиск ресторана...',
+    searchPlaceholder: 'Поиск блюда или ресторана...',
+    suggestionsRestaurants: 'Рестораны',
+    suggestionsDishes: 'Блюда',
+    enableGpsNotice: 'Включите GPS для точного расчёта расстояния и поиска.',
+    enableGpsBtn: 'Включить GPS',
     nearMe: 'Restaurant near to me',
     locating: 'GPS...',
     searchAreaBtn: 'Search',
@@ -395,26 +368,13 @@ const DICTIONARY: Record<LangCode, Dictionary> = {
     rangeHint: '100м – 50км',
     mapPickHint: 'Tap on the map to pick another place, then press Search',
     foundInRange: 'ресторанов',
-    nearbyBadge: 'Рядом',
     metersAway: 'м',
     kmAway: 'км',
     openNow: 'Открыто',
     closedNow: 'Закрыто',
     viewMenu: 'View Menu',
-    viewOffers: 'View Offers',
     bookBtn: 'Book',
     noRestaurantsFound: 'Рестораны в заданном радиусе не найдены.',
-    offersModalTitle: 'Скидки и Бонусы',
-    discountsSection: 'Скидки',
-    rewardsSection: 'Бонусы',
-    discount1Title: 'Скидка 15% на счёт',
-    discount1Desc: 'При бронировании через платформу',
-    discount2Title: 'Скидка 20% днём',
-    discount2Desc: 'С 14:00 до 17:00 на основные блюда',
-    reward1Title: 'Двойные баллы',
-    reward1Desc: 'x2 баллов за каждое подтверждённое посещение',
-    reward2Title: 'Бонус постоянного гостя',
-    reward2Desc: 'Десерт или напиток в подарок на 3-й визит',
     bookingModalTitle: 'Reserve a Table',
     guestName: 'Имя клиента',
     guestPhone: 'Телефон',
@@ -478,6 +438,20 @@ function isValidLang(val: unknown): val is LangCode {
     typeof val === 'string' &&
     (['ar', 'en', 'es', 'fr', 'ru'] as string[]).includes(val)
   );
+}
+
+function pickDishName(
+  translations: Partial<Record<LangCode, ItemTranslation>> | null,
+  lang: LangCode,
+  fallback: string
+): string {
+  if (!translations) return fallback;
+  const order = [lang, ...FALLBACK_LANG_ORDER.filter((c) => c !== lang)];
+  for (const code of order) {
+    const name = translations[code]?.name?.trim();
+    if (name) return name;
+  }
+  return fallback;
 }
 
 function parseCoordsFromMapsUrl(url: string | null): LatLngPoint | null {
@@ -561,10 +535,16 @@ export default function CustomerRestaurantsPage() {
   const [theme, setTheme] = useState<'light' | 'dark'>('dark');
 
   const [restaurants, setRestaurants] = useState<RestaurantRow[]>([]);
+  const [menuItems, setMenuItems] = useState<MenuItemSearchRow[]>([]);
   const [loadingRestaurants, setLoadingRestaurants] = useState<boolean>(false);
-  const [searchQuery, setSearchQuery] = useState<string>('');
 
-  // Search range from 100m up to 50,000m (50km)
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [searchFocused, setSearchFocused] = useState<boolean>(false);
+
+  // GPS notice shown on open until GPS is enabled
+  const [gpsEnabled, setGpsEnabled] = useState<boolean>(false);
+  const [showGpsNotice, setShowGpsNotice] = useState<boolean>(true);
+
   const [searchRadiusMeters, setSearchRadiusMeters] = useState<number>(5000);
   const [radiusFilterApplied, setRadiusFilterApplied] =
     useState<boolean>(false);
@@ -581,15 +561,14 @@ export default function CustomerRestaurantsPage() {
   const [appliedRadiusMeters, setAppliedRadiusMeters] = useState<number>(5000);
   const [appliedQuery, setAppliedQuery] = useState<string>('');
 
-  // Interactive Leaflet map refs
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapInstanceRef = useRef<LeafletMapInstance | null>(null);
   const circleLayerRef = useRef<LeafletCircleInstance | null>(null);
   const centerMarkerRef = useRef<LeafletMarkerInstance | null>(null);
   const restaurantMarkersRef = useRef<LeafletMarkerInstance[]>([]);
+  const searchBoxRef = useRef<HTMLDivElement | null>(null);
   const [leafletReady, setLeafletReady] = useState<boolean>(false);
 
-  // Client & profile modal state
   const [clientUserId, setClientUserId] = useState<string | null>(null);
   const [clientRecordId, setClientRecordId] = useState<string | null>(null);
   const [customerName, setCustomerName] = useState<string>('');
@@ -597,12 +576,6 @@ export default function CustomerRestaurantsPage() {
   const [profileModalOpen, setProfileModalOpen] = useState<boolean>(false);
   const [savingProfile, setSavingProfile] = useState<boolean>(false);
 
-  // Offers modal state
-  const [offersRestaurant, setOffersRestaurant] = useState<RestaurantRow | null>(
-    null
-  );
-
-  // Booking modal state
   const [bookingRestaurant, setBookingRestaurant] =
     useState<RestaurantRow | null>(null);
   const [bookingDate, setBookingDate] = useState<string>(getTodayIso());
@@ -635,6 +608,20 @@ export default function CustomerRestaurantsPage() {
     window.setTimeout(() => {
       setBanner((prev) => (prev?.text === text ? null : prev));
     }, 4500);
+  }, []);
+
+  // Close suggestions dropdown on outside click
+  useEffect(() => {
+    const onDocClick = (e: MouseEvent) => {
+      if (
+        searchBoxRef.current &&
+        !searchBoxRef.current.contains(e.target as Node)
+      ) {
+        setSearchFocused(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
   }, []);
 
   // Load Leaflet CSS & JS
@@ -750,24 +737,37 @@ export default function CustomerRestaurantsPage() {
     router.push('/');
   };
 
-  const loadRestaurants = useCallback(async () => {
+  const loadRestaurantsAndItems = useCallback(async () => {
     const supabase = getSupabaseClient();
     if (!supabase) return;
 
     setLoadingRestaurants(true);
     try {
-      const { data, error } = await supabase
-        .from('restaurants')
-        .select(
-          'id, name, slug, logo_url, currency_code, is_active, working_hours, country_code, timezone, google_maps_url, latitude, longitude'
-        )
-        .eq('is_active', true)
-        .order('name', { ascending: true });
+      const [restRes, itemsRes] = await Promise.all([
+        supabase
+          .from('restaurants')
+          .select(
+            'id, name, slug, logo_url, currency_code, is_active, working_hours, country_code, timezone, google_maps_url, latitude, longitude'
+          )
+          .eq('is_active', true)
+          .order('name', { ascending: true }),
+        supabase
+          .from('menu_items')
+          .select(
+            'id, restaurant_id, category_key, price, price_label, is_available, translations'
+          )
+          .eq('is_available', true)
+          .order('sort_order', { ascending: true }),
+      ]);
 
-      if (error) throw error;
+      if (restRes.error) throw restRes.error;
 
-      const list = (data ?? []) as RestaurantRow[];
+      const list = (restRes.data ?? []) as RestaurantRow[];
       setRestaurants(list);
+
+      if (!itemsRes.error && itemsRes.data) {
+        setMenuItems(itemsRes.data as MenuItemSearchRow[]);
+      }
 
       const firstCoord = list
         .map((r) =>
@@ -792,10 +792,10 @@ export default function CustomerRestaurantsPage() {
   }, [notify, t.gpsRequiredError]);
 
   useEffect(() => {
-    loadRestaurants();
-  }, [loadRestaurants]);
+    loadRestaurantsAndItems();
+  }, [loadRestaurantsAndItems]);
 
-  const handleNearMeClick = () => {
+  const handleNearMeClick = useCallback(() => {
     if (typeof window === 'undefined' || !navigator.geolocation) {
       notify('error', t.gpsUnavailableError);
       return;
@@ -808,6 +808,8 @@ export default function CustomerRestaurantsPage() {
           lat: pos.coords.latitude,
           lng: pos.coords.longitude,
         };
+        setGpsEnabled(true);
+        setShowGpsNotice(false);
         setSearchCenter(coords);
         setAppliedCenter(coords);
         setAppliedRadiusMeters(searchRadiusMeters);
@@ -820,6 +822,7 @@ export default function CustomerRestaurantsPage() {
       },
       () => {
         setLocatingGps(false);
+        setShowGpsNotice(true);
         notify('error', t.gpsRequiredError);
       },
       {
@@ -828,24 +831,36 @@ export default function CustomerRestaurantsPage() {
         maximumAge: 0,
       }
     );
-  };
+  }, [notify, t.gpsUnavailableError, t.gpsRequiredError, searchRadiusMeters, searchQuery]);
 
-  // Search button: fetches fresh restaurants from DB and applies exact selected range & point
   const handleSearchClick = async () => {
     const supabase = getSupabaseClient();
     setLoadingRestaurants(true);
+    setSearchFocused(false);
     try {
       if (supabase) {
-        const { data, error } = await supabase
-          .from('restaurants')
-          .select(
-            'id, name, slug, logo_url, currency_code, is_active, working_hours, country_code, timezone, google_maps_url, latitude, longitude'
-          )
-          .eq('is_active', true)
-          .order('name', { ascending: true });
+        const [restRes, itemsRes] = await Promise.all([
+          supabase
+            .from('restaurants')
+            .select(
+              'id, name, slug, logo_url, currency_code, is_active, working_hours, country_code, timezone, google_maps_url, latitude, longitude'
+            )
+            .eq('is_active', true)
+            .order('name', { ascending: true }),
+          supabase
+            .from('menu_items')
+            .select(
+              'id, restaurant_id, category_key, price, price_label, is_available, translations'
+            )
+            .eq('is_available', true)
+            .order('sort_order', { ascending: true }),
+        ]);
 
-        if (error) throw error;
-        setRestaurants((data ?? []) as RestaurantRow[]);
+        if (restRes.error) throw restRes.error;
+        setRestaurants((restRes.data ?? []) as RestaurantRow[]);
+        if (!itemsRes.error && itemsRes.data) {
+          setMenuItems(itemsRes.data as MenuItemSearchRow[]);
+        }
       }
 
       setAppliedCenter(searchCenter);
@@ -861,6 +876,64 @@ export default function CustomerRestaurantsPage() {
       setLoadingRestaurants(false);
     }
   };
+
+  const restaurantMap = useMemo(() => {
+    const map = new Map<string, RestaurantRow>();
+    for (const r of restaurants) map.set(r.id, r);
+    return map;
+  }, [restaurants]);
+
+  // Live suggestions for restaurants & dishes
+  const searchSuggestions = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return { matchedRestaurants: [] as RestaurantRow[], matchedDishes: [] as { item: MenuItemSearchRow; name: string; restaurant: RestaurantRow }[] };
+
+    const matchedRestaurants = restaurants
+      .filter(
+        (r) =>
+          r.name.toLowerCase().includes(q) ||
+          (r.slug || '').toLowerCase().includes(q)
+      )
+      .slice(0, 5);
+
+    const matchedDishes: {
+      item: MenuItemSearchRow;
+      name: string;
+      restaurant: RestaurantRow;
+    }[] = [];
+
+    for (const item of menuItems) {
+      const rest = restaurantMap.get(item.restaurant_id);
+      if (!rest) continue;
+      const dishName = pickDishName(item.translations, lang, item.category_key);
+      const matches =
+        dishName.toLowerCase().includes(q) ||
+        Object.values(item.translations ?? {}).some((tr) =>
+          tr?.name?.toLowerCase().includes(q)
+        );
+      if (matches) {
+        matchedDishes.push({ item, name: dishName, restaurant: rest });
+        if (matchedDishes.length >= 6) break;
+      }
+    }
+
+    return { matchedRestaurants, matchedDishes };
+  }, [searchQuery, restaurants, menuItems, restaurantMap, lang]);
+
+  const restaurantsMatchingDishQuery = useMemo(() => {
+    const q = (radiusFilterApplied ? appliedQuery : searchQuery)
+      .trim()
+      .toLowerCase();
+    if (!q) return new Set<string>();
+    const ids = new Set<string>();
+    for (const item of menuItems) {
+      const matches = Object.values(item.translations ?? {}).some((tr) =>
+        tr?.name?.toLowerCase().includes(q)
+      );
+      if (matches) ids.add(item.restaurant_id);
+    }
+    return ids;
+  }, [menuItems, radiusFilterApplied, appliedQuery, searchQuery]);
 
   const restaurantsWithMetrics = useMemo(() => {
     const refPoint = radiusFilterApplied ? appliedCenter : searchCenter;
@@ -892,7 +965,8 @@ export default function CustomerRestaurantsPage() {
           !activeQuery ||
           r.name.toLowerCase().includes(activeQuery) ||
           (r.slug || '').toLowerCase().includes(activeQuery) ||
-          r.country_code.toLowerCase().includes(activeQuery);
+          r.country_code.toLowerCase().includes(activeQuery) ||
+          restaurantsMatchingDishQuery.has(r.id);
 
         if (!textMatch) return false;
 
@@ -915,6 +989,7 @@ export default function CustomerRestaurantsPage() {
     radiusFilterApplied,
     appliedQuery,
     searchQuery,
+    restaurantsMatchingDishQuery,
     appliedRadiusMeters,
   ]);
 
@@ -1103,6 +1178,12 @@ export default function CustomerRestaurantsPage() {
     }
   };
 
+  const hasSuggestions =
+    searchFocused &&
+    searchQuery.trim().length > 0 &&
+    (searchSuggestions.matchedRestaurants.length > 0 ||
+      searchSuggestions.matchedDishes.length > 0);
+
   return (
     <div
       dir={rtl ? 'rtl' : 'ltr'}
@@ -1166,7 +1247,7 @@ export default function CustomerRestaurantsPage() {
           </div>
 
           <div className="flex items-center gap-2">
-            <div className="relative flex-1 min-w-0">
+            <div ref={searchBoxRef} className="relative flex-1 min-w-0">
               <Search
                 className="w-4 h-4 text-[rgb(var(--muted))] absolute top-1/2 -translate-y-1/2 start-3 pointer-events-none"
                 aria-hidden
@@ -1174,9 +1255,11 @@ export default function CustomerRestaurantsPage() {
               <input
                 type="search"
                 value={searchQuery}
+                onFocus={() => setSearchFocused(true)}
                 onChange={(e) => {
                   const val = e.target.value;
                   setSearchQuery(val);
+                  setSearchFocused(true);
                   if (!radiusFilterApplied) setAppliedQuery(val);
                 }}
                 placeholder={t.searchPlaceholder}
@@ -1188,12 +1271,84 @@ export default function CustomerRestaurantsPage() {
                   onClick={() => {
                     setSearchQuery('');
                     setAppliedQuery('');
+                    setSearchFocused(false);
                   }}
                   aria-label="Clear search"
                   className="absolute top-1/2 -translate-y-1/2 end-2.5 text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] cursor-pointer"
                 >
                   <X className="w-3.5 h-3.5" aria-hidden />
                 </button>
+              )}
+
+              {hasSuggestions && (
+                <div className="absolute top-full mt-1.5 inset-x-0 z-40 rounded-2xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] shadow-2xl max-h-72 overflow-y-auto p-2 space-y-2">
+                  {searchSuggestions.matchedRestaurants.length > 0 && (
+                    <div className="space-y-1">
+                      <div className="px-2 py-0.5 text-[10px] font-black uppercase text-indigo-400">
+                        {t.suggestionsRestaurants}
+                      </div>
+                      {searchSuggestions.matchedRestaurants.map((rest) => (
+                        <button
+                          key={rest.id}
+                          type="button"
+                          onClick={() => {
+                            setSearchQuery(rest.name);
+                            setAppliedQuery(rest.name);
+                            setSearchFocused(false);
+                          }}
+                          className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl hover:bg-[rgb(var(--panel-2))] text-start text-xs font-bold cursor-pointer"
+                        >
+                          <span className="truncate">{rest.name}</span>
+                          <span className="text-[10px] text-[rgb(var(--muted))] shrink-0">
+                            {rest.country_code}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {searchSuggestions.matchedDishes.length > 0 && (
+                    <div className="space-y-1">
+                      <div className="px-2 py-0.5 text-[10px] font-black uppercase text-emerald-400">
+                        {t.suggestionsDishes}
+                      </div>
+                      {searchSuggestions.matchedDishes.map(
+                        ({ item, name, restaurant }) => (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => {
+                              setSearchFocused(false);
+                              window.open(
+                                `/restaurant-menu/${encodeURIComponent(
+                                  restaurant.id
+                                )}`,
+                                '_blank',
+                                'noopener,noreferrer'
+                              );
+                            }}
+                            className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl hover:bg-[rgb(var(--panel-2))] text-start cursor-pointer"
+                          >
+                            <div className="min-w-0">
+                              <div className="text-xs font-black truncate">
+                                {name}
+                              </div>
+                              <div className="text-[10px] text-[rgb(var(--muted))] truncate">
+                                {restaurant.name}
+                              </div>
+                            </div>
+                            <span className="text-[10px] font-extrabold text-indigo-400 tabular-nums shrink-0">
+                              {item.price_label?.trim() ||
+                                `${Number(item.price).toFixed(2)} ${
+                                  restaurant.currency_code
+                                }`}
+                            </span>
+                          </button>
+                        )
+                      )}
+                    </div>
+                  )}
+                </div>
               )}
             </div>
 
@@ -1217,6 +1372,37 @@ export default function CustomerRestaurantsPage() {
 
         {/* MAIN CONTENT */}
         <main className="flex-1 px-3.5 py-3.5 pb-8 space-y-4">
+          {/* GPS ON-OPEN NOTIFICATION */}
+          {!gpsEnabled && showGpsNotice && (
+            <div
+              role="alert"
+              className="flex items-center justify-between gap-2.5 rounded-2xl px-3.5 py-2.5 text-xs font-bold border bg-indigo-500/12 border-indigo-500/30 text-indigo-300"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <Navigation className="w-4 h-4 shrink-0 text-indigo-400" aria-hidden />
+                <span className="leading-snug">{t.enableGpsNotice}</span>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleNearMeClick}
+                  disabled={locatingGps}
+                  className="px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-black cursor-pointer disabled:opacity-60"
+                >
+                  {t.enableGpsBtn}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowGpsNotice(false)}
+                  aria-label="Dismiss"
+                  className="p-1 rounded-lg hover:bg-white/10 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" aria-hidden />
+                </button>
+              </div>
+            </div>
+          )}
+
           {banner && (
             <div
               role="status"
@@ -1337,7 +1523,6 @@ export default function CustomerRestaurantsPage() {
                     key={rest.id}
                     className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-3.5 space-y-3"
                   >
-                    {/* REAL RESTAURANT LOGO + REAL NAME */}
                     <div className="flex items-center gap-3 min-w-0">
                       {rest.logo_url ? (
                         <img
@@ -1362,9 +1547,7 @@ export default function CustomerRestaurantsPage() {
                           {distLabel && (
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-500/15 text-emerald-400 text-[10px] font-black tabular-nums">
                               <MapPin className="w-3 h-3" aria-hidden />
-                              <span>
-                                {t.nearbyBadge} • {distLabel}
-                              </span>
+                              <span>{distLabel}</span>
                             </span>
                           )}
                           {rest.openNow !== null && (
@@ -1383,12 +1566,12 @@ export default function CustomerRestaurantsPage() {
                       </div>
                     </div>
 
-                    {/* SINGLE ROW: BOOK + VIEW MENU + VIEW OFFERS */}
-                    <div className="grid grid-cols-3 gap-1.5 pt-1">
+                    {/* SINGLE ROW: BOOK + VIEW MENU */}
+                    <div className="grid grid-cols-2 gap-2 pt-1">
                       <button
                         type="button"
                         onClick={() => setBookingRestaurant(rest)}
-                        className="py-2 px-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-black transition cursor-pointer inline-flex items-center justify-center gap-1 min-w-0"
+                        className="py-2 px-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-black transition cursor-pointer inline-flex items-center justify-center gap-1.5 min-w-0"
                       >
                         <CalendarPlus
                           className="w-3.5 h-3.5 shrink-0"
@@ -1406,25 +1589,13 @@ export default function CustomerRestaurantsPage() {
                             'noopener,noreferrer'
                           );
                         }}
-                        className="py-2 px-2 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] hover:border-indigo-500/40 text-[11px] font-bold transition cursor-pointer inline-flex items-center justify-center gap-1 min-w-0"
+                        className="py-2 px-2.5 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] hover:border-indigo-500/40 text-[11px] font-bold transition cursor-pointer inline-flex items-center justify-center gap-1.5 min-w-0"
                       >
                         <BookOpen
                           className="w-3.5 h-3.5 text-indigo-400 shrink-0"
                           aria-hidden
                         />
                         <span className="truncate">{t.viewMenu}</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setOffersRestaurant(rest)}
-                        className="py-2 px-2 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] hover:border-amber-500/40 text-[11px] font-bold transition cursor-pointer inline-flex items-center justify-center gap-1 min-w-0"
-                      >
-                        <Tag
-                          className="w-3.5 h-3.5 text-amber-400 shrink-0"
-                          aria-hidden
-                        />
-                        <span className="truncate">{t.viewOffers}</span>
                       </button>
                     </div>
                   </article>
@@ -1513,79 +1684,6 @@ export default function CustomerRestaurantsPage() {
                 <span>{t.saveProfile}</span>
               </button>
             </form>
-          </div>
-        </div>
-      )}
-
-      {/* VIEW OFFERS MODAL */}
-      {offersRestaurant && (
-        <div
-          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3.5"
-          onClick={() => setOffersRestaurant(null)}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            onClick={(e) => e.stopPropagation()}
-            className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] rounded-3xl max-w-sm w-full max-h-[88dvh] overflow-y-auto p-5 relative shadow-2xl space-y-4"
-          >
-            <button
-              type="button"
-              onClick={() => setOffersRestaurant(null)}
-              aria-label="Close"
-              className="absolute top-4 end-4 w-8 h-8 rounded-full bg-[rgb(var(--panel-2))] flex items-center justify-center cursor-pointer"
-            >
-              <X className="w-4 h-4" aria-hidden />
-            </button>
-
-            <div className="pe-8">
-              <h3 className="text-base font-black">{t.offersModalTitle}</h3>
-              <p className="text-xs text-[rgb(var(--muted))] font-bold truncate">
-                {offersRestaurant.name}
-              </p>
-            </div>
-
-            <div className="space-y-2.5">
-              <div className="inline-flex items-center gap-1.5 text-xs font-black text-amber-400">
-                <Sparkles className="w-3.5 h-3.5" aria-hidden />
-                <span>{t.discountsSection}</span>
-              </div>
-
-              <div className="p-3 rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] space-y-0.5">
-                <div className="text-xs font-black">{t.discount1Title}</div>
-                <p className="text-[11px] text-[rgb(var(--muted))]">
-                  {t.discount1Desc}
-                </p>
-              </div>
-
-              <div className="p-3 rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] space-y-0.5">
-                <div className="text-xs font-black">{t.discount2Title}</div>
-                <p className="text-[11px] text-[rgb(var(--muted))]">
-                  {t.discount2Desc}
-                </p>
-              </div>
-            </div>
-
-            <div className="space-y-2.5">
-              <div className="inline-flex items-center gap-1.5 text-xs font-black text-indigo-400">
-                <Gift className="w-3.5 h-3.5" aria-hidden />
-                <span>{t.rewardsSection}</span>
-              </div>
-
-              <div className="p-3 rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] space-y-0.5">
-                <div className="text-xs font-black">{t.reward1Title}</div>
-                <p className="text-[11px] text-[rgb(var(--muted))]">
-                  {t.reward1Desc}
-                </p>
-              </div>
-
-              <div className="p-3 rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] space-y-0.5">
-                <div className="text-xs font-black">{t.reward2Title}</div>
-                <p className="text-[11px] text-[rgb(var(--muted))]">
-                  {t.reward2Desc}
-                </p>
-              </div>
-            </div>
           </div>
         </div>
       )}

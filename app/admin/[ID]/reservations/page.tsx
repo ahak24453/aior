@@ -1,235 +1,1665 @@
 'use client';
 
-import { useState, useEffect, useMemo } from 'react';
-import Link from 'next/link';
-import { useParams, usePathname } from 'next/navigation';
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import { Wrench, ArrowLeft, ArrowRight, ShieldAlert, Sparkles } from 'lucide-react';
+import { useParams, useSearchParams, useRouter } from 'next/navigation';
+import {
+  Calendar,
+  CalendarClock,
+  Clock,
+  Users,
+  Phone,
+  FileText,
+  UserCheck,
+  UserX,
+  Loader2,
+  AlertCircle,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  RefreshCw,
+  Timer,
+  Eye,
+  X,
+  Mail,
+  User,
+  UtensilsCrossed,
+  Save,
+  ArrowRight,
+  ArrowLeft,
+} from 'lucide-react';
 
-type SupportedLanguage = 'en' | 'ar' | 'fr' | 'es' | 'ru';
+type LangCode = 'en' | 'fr' | 'es' | 'ru' | 'ar';
+type ReservationStatus = 'pending' | 'confirmed' | 'cancelled' | 'completed';
 
-interface MaintenanceCopy {
-  badge: string;
-  title: string;
-  description: string;
-  backBtn: string;
-  support: string;
+interface ReservationRow {
+  id: string;
+  restaurant_id: string;
+  client_id: string | null;
+  guest_name: string;
+  guest_phone: string | null;
+  party_size: number;
+  reserved_at: string;
+  status: ReservationStatus;
+  notes: string | null;
+  created_at: string;
 }
 
-const TRANSLATIONS: Record<SupportedLanguage, MaintenanceCopy> = {
-  en: {
-    badge: 'Under Maintenance',
-    title: 'We are building something amazing for you!',
-    description:
-      "This section of your restaurant management suite is currently undergoing scheduled enhancements and updates. We're working around the clock to bring you an extraordinary experience.",
-    backBtn: 'Back to Dashboard',
-    support: 'Need urgent assistance? Check our help center.',
-  },
+interface ClientProfileRow {
+  id: string;
+  user_id: string;
+  full_name: string | null;
+  mobile_number: string | null;
+  preferred_language: string;
+  created_at: string;
+  updated_at: string;
+}
+
+interface RestaurantMeta {
+  id: string;
+  owner_id: string;
+  slug: string | null;
+  name: string;
+  logo_url: string | null;
+  timezone: string;
+  preferred_language?: string | null;
+}
+
+interface ReservationsPageProps {
+  restaurantId?: string;
+}
+
+type GlobalWithSupabase = typeof globalThis & {
+  __allinone_supabase__?: SupabaseClient;
+};
+
+const STATUS_OPTIONS: ReservationStatus[] = [
+  'pending',
+  'confirmed',
+  'cancelled',
+  'completed',
+];
+
+const NEXT_PAGE_SIZE = 2;
+
+const UI_TEXT: Record<
+  LangCode,
+  {
+    langLabel: string;
+    pageTitle: string;
+    back: string;
+    refresh: string;
+    loading: string;
+    nextReservations: string;
+    prev: string;
+    next: string;
+    noUpcoming: string;
+    now: string;
+    people: string;
+    viewProfile: string;
+    attend: string;
+    noShow: string;
+    guestAttend: string;
+    guestNotAttend: string;
+    dayReservations: string;
+    reservationCount: string;
+    noDayReservations: string;
+    save: string;
+    saving: string;
+    statusSaved: string;
+    statusCompletedDeleted: string;
+    attendedDeleted: string;
+    noShowDeleted: string;
+    deleteError: string;
+    saveError: string;
+    loadError: string;
+    restaurantNotFound: string;
+    supabaseNotReady: string;
+    modalTitle: string;
+    clientSection: string;
+    fullName: string;
+    phone: string;
+    preferredLang: string;
+    reservationSection: string;
+    dateTime: string;
+    partySize: string;
+    status: string;
+    notes: string;
+    createdAt: string;
+    close: string;
+    statuses: Record<ReservationStatus, string>;
+    weekdays: string[];
+  }
+> = {
   ar: {
-    badge: 'تحت الصيانة',
-    title: 'نحن نبني شيئاً مذهلاً لأجلك!',
-    description:
-      'هذا القسم من نظام إدارة المطعم يخضع حالياً لتحسينات وتحديثات جدولية. نعمل بكل جهد لتقديم تجربة استثنائية قريباً.',
-    backBtn: 'العودة إلى لوحة التحكم',
-    support: 'تحتاج مساعدة عاجلة؟ تواصل مع مركز الدعم.',
+    langLabel: 'العربية (AR)',
+    pageTitle: 'حجوزات المطعم',
+    back: 'رجوع',
+    refresh: 'تحديث الحجوزات',
+    loading: 'جاري التحميل...',
+    nextReservations: 'Next Reservations',
+    prev: 'السابق',
+    next: 'التالي',
+    noUpcoming: 'لا توجد حجوزات قادمة حالياً.',
+    now: 'حان الوقت الآن',
+    people: 'أشخاص',
+    viewProfile: 'View Profile',
+    attend: 'Attend',
+    noShow: 'No-Show',
+    guestAttend: 'Guest Attend',
+    guestNotAttend: 'Guest Not Attend',
+    dayReservations: 'حجوزات يوم',
+    reservationCount: 'حجز',
+    noDayReservations: 'لا توجد حجوزات في هذا اليوم.',
+    save: 'حفظ',
+    saving: 'جاري الحفظ...',
+    statusSaved: 'تم تحديث حالة الحجز.',
+    statusCompletedDeleted: 'تم إكمال الحجز وحذفه من قاعدة البيانات.',
+    attendedDeleted: 'تم تسجيل الحضور وحذف الحجز.',
+    noShowDeleted: 'تم تسجيل عدم الحضور وحذف الحجز.',
+    deleteError: 'تعذر حذف الحجز.',
+    saveError: 'تعذر حفظ حالة الحجز.',
+    loadError: 'تعذر تحميل الحجوزات.',
+    restaurantNotFound: 'تعذر تحديد المطعم الخاص بالحجوزات.',
+    supabaseNotReady: 'Supabase غير مهيأ.',
+    modalTitle: 'ملف الزبون ومعلومات الحجز',
+    clientSection: 'معلومات الزبون',
+    fullName: 'الاسم الكامل',
+    phone: 'الهاتف',
+    preferredLang: 'اللغة المفضلة',
+    reservationSection: 'معلومات الحجز',
+    dateTime: 'الموعد',
+    partySize: 'عدد الأشخاص',
+    status: 'الحالة',
+    notes: 'ملاحظات',
+    createdAt: 'تاريخ الإنشاء',
+    close: 'إغلاق',
+    statuses: {
+      pending: 'قيد الانتظار',
+      confirmed: 'مؤكد',
+      cancelled: 'ملغى',
+      completed: 'مكتمل',
+    },
+    weekdays: ['إث', 'ثل', 'أر', 'خم', 'جم', 'سب', 'أح'],
+  },
+  en: {
+    langLabel: 'English (EN)',
+    pageTitle: 'Reservations',
+    back: 'Back',
+    refresh: 'Refresh reservations',
+    loading: 'Loading...',
+    nextReservations: 'Next Reservations',
+    prev: 'Prev',
+    next: 'Next',
+    noUpcoming: 'No upcoming reservations.',
+    now: 'Time is now',
+    people: 'guests',
+    viewProfile: 'View Profile',
+    attend: 'Attend',
+    noShow: 'No-Show',
+    guestAttend: 'Guest Attend',
+    guestNotAttend: 'Guest Not Attend',
+    dayReservations: 'Reservations on',
+    reservationCount: 'bookings',
+    noDayReservations: 'No reservations for this day.',
+    save: 'Save',
+    saving: 'Saving...',
+    statusSaved: 'Reservation status updated.',
+    statusCompletedDeleted: 'Reservation completed and removed from database.',
+    attendedDeleted: 'Attendance recorded and reservation deleted.',
+    noShowDeleted: 'No-show recorded and reservation deleted.',
+    deleteError: 'Failed to delete reservation.',
+    saveError: 'Failed to save reservation status.',
+    loadError: 'Failed to load reservations.',
+    restaurantNotFound: 'Could not resolve restaurant for reservations.',
+    supabaseNotReady: 'Supabase is not configured.',
+    modalTitle: 'Guest & Reservation Details',
+    clientSection: 'Guest Info',
+    fullName: 'Full Name',
+    phone: 'Phone',
+    preferredLang: 'Preferred Language',
+    reservationSection: 'Reservation Info',
+    dateTime: 'Date & Time',
+    partySize: 'Party Size',
+    status: 'Status',
+    notes: 'Notes',
+    createdAt: 'Created At',
+    close: 'Close',
+    statuses: {
+      pending: 'Pending',
+      confirmed: 'Confirmed',
+      cancelled: 'Cancelled',
+      completed: 'Completed',
+    },
+    weekdays: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
   },
   fr: {
-    badge: 'En maintenance',
-    title: "Nous construisons quelque chose d'incroyable pour vous !",
-    description:
-      "Cette section de votre suite de gestion de restaurant fait actuellement l'objet d'améliorations et de mises à jour planifiées. Nous travaillons sans relâche.",
-    backBtn: 'Retour au tableau de bord',
-    support: "Besoin d'aide urgente ? Consultez notre centre d'aide.",
+    langLabel: 'Français (FR)',
+    pageTitle: 'Réservations',
+    back: 'Retour',
+    refresh: 'Actualiser',
+    loading: 'Chargement...',
+    nextReservations: 'Prochaines réservations',
+    prev: 'Préc.',
+    next: 'Suiv.',
+    noUpcoming: 'Aucune réservation à venir.',
+    now: "C'est l'heure",
+    people: 'personnes',
+    viewProfile: 'Voir profil',
+    attend: 'Présent',
+    noShow: 'Absent',
+    guestAttend: 'Client présent',
+    guestNotAttend: 'Client absent',
+    dayReservations: 'Réservations du',
+    reservationCount: 'réservations',
+    noDayReservations: 'Aucune réservation ce jour.',
+    save: 'Enregistrer',
+    saving: 'Enregistrement...',
+    statusSaved: 'Statut mis à jour.',
+    statusCompletedDeleted: 'Réservation terminée et supprimée.',
+    attendedDeleted: 'Présence enregistrée et réservation supprimée.',
+    noShowDeleted: 'Absence enregistrée et réservation supprimée.',
+    deleteError: 'Impossible de supprimer la réservation.',
+    saveError: "Impossible d'enregistrer le statut.",
+    loadError: 'Impossible de charger les réservations.',
+    restaurantNotFound: 'Restaurant introuvable.',
+    supabaseNotReady: "Supabase n'est pas configuré.",
+    modalTitle: 'Profil client et réservation',
+    clientSection: 'Infos client',
+    fullName: 'Nom complet',
+    phone: 'Téléphone',
+    preferredLang: 'Langue préférée',
+    reservationSection: 'Infos réservation',
+    dateTime: 'Date et heure',
+    partySize: 'Personnes',
+    status: 'Statut',
+    notes: 'Notes',
+    createdAt: 'Créé le',
+    close: 'Fermer',
+    statuses: {
+      pending: 'En attente',
+      confirmed: 'Confirmée',
+      cancelled: 'Annulée',
+      completed: 'Terminée',
+    },
+    weekdays: ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim'],
   },
   es: {
-    badge: 'En mantenimiento',
-    title: '¡Estamos construyendo algo increíble para ti!',
-    description:
-      'Esta sección de su sistema de gestión de restaurantes está actualmente bajo mejoras y actualizaciones programadas. Trabajamos duro para ofrecerle lo mejor.',
-    backBtn: 'Volver al tablero',
-    support: '¿Necesitas ayuda urgente? Visita nuestro centro de ayuda.',
+    langLabel: 'Español (ES)',
+    pageTitle: 'Reservas',
+    back: 'Volver',
+    refresh: 'Actualizar',
+    loading: 'Cargando...',
+    nextReservations: 'Próximas reservas',
+    prev: 'Ant.',
+    next: 'Sig.',
+    noUpcoming: 'No hay próximas reservas.',
+    now: 'Es la hora',
+    people: 'personas',
+    viewProfile: 'Ver perfil',
+    attend: 'Asistió',
+    noShow: 'No asistió',
+    guestAttend: 'Cliente asistió',
+    guestNotAttend: 'Cliente no asistió',
+    dayReservations: 'Reservas del',
+    reservationCount: 'reservas',
+    noDayReservations: 'No hay reservas este día.',
+    save: 'Guardar',
+    saving: 'Guardando...',
+    statusSaved: 'Estado actualizado.',
+    statusCompletedDeleted: 'Reserva completada y eliminada.',
+    attendedDeleted: 'Asistencia registrada y reserva eliminada.',
+    noShowDeleted: 'Inasistencia registrada y reserva eliminada.',
+    deleteError: 'No se pudo eliminar la reserva.',
+    saveError: 'No se pudo guardar el estado.',
+    loadError: 'No se pudieron cargar las reservas.',
+    restaurantNotFound: 'No se encontró el restaurante.',
+    supabaseNotReady: 'Supabase no está configurado.',
+    modalTitle: 'Perfil del cliente y reserva',
+    clientSection: 'Datos del cliente',
+    fullName: 'Nombre completo',
+    phone: 'Teléfono',
+    preferredLang: 'Idioma preferido',
+    reservationSection: 'Datos de la reserva',
+    dateTime: 'Fecha y hora',
+    partySize: 'Personas',
+    status: 'Estado',
+    notes: 'Notas',
+    createdAt: 'Creado el',
+    close: 'Cerrar',
+    statuses: {
+      pending: 'Pendiente',
+      confirmed: 'Confirmada',
+      cancelled: 'Cancelada',
+      completed: 'Completada',
+    },
+    weekdays: ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'],
   },
   ru: {
-    badge: 'На обслуживании',
-    title: 'Мы создаём для вас кое-что потрясающее!',
-    description:
-      'Этот раздел вашей системы управления рестораном в настоящее время проходит плановое обновление и улучшение. Мы работаем круглосуточно, чтобы сделать работу ещё удобнее.',
-    backBtn: 'Вернуться на панель управления',
-    support: 'Нужна срочная помощь? Загляните в наш справочный центр.',
+    langLabel: 'Русский (RU)',
+    pageTitle: 'Бронирования',
+    back: 'Назад',
+    refresh: 'Обновить',
+    loading: 'Загрузка...',
+    nextReservations: 'Ближайшие брони',
+    prev: 'Назад',
+    next: 'Вперёд',
+    noUpcoming: 'Нет предстоящих броней.',
+    now: 'Время пришло',
+    people: 'гостей',
+    viewProfile: 'Профиль',
+    attend: 'Пришёл',
+    noShow: 'Не пришёл',
+    guestAttend: 'Гость пришёл',
+    guestNotAttend: 'Гость не пришёл',
+    dayReservations: 'Брони за',
+    reservationCount: 'броней',
+    noDayReservations: 'На этот день броней нет.',
+    save: 'Сохранить',
+    saving: 'Сохранение...',
+    statusSaved: 'Статус обновлён.',
+    statusCompletedDeleted: 'Бронь завершена и удалена из базы.',
+    attendedDeleted: 'Посещение отмечено, бронь удалена.',
+    noShowDeleted: 'Неявка отмечена, бронь удалена.',
+    deleteError: 'Не удалось удалить бронь.',
+    saveError: 'Не удалось сохранить статус.',
+    loadError: 'Не удалось загрузить брони.',
+    restaurantNotFound: 'Ресторан не найден.',
+    supabaseNotReady: 'Supabase не настроен.',
+    modalTitle: 'Профиль гостя и бронь',
+    clientSection: 'Данные гостя',
+    fullName: 'Полное имя',
+    phone: 'Телефон',
+    preferredLang: 'Язык',
+    reservationSection: 'Данные брони',
+    dateTime: 'Дата и время',
+    partySize: 'Гостей',
+    status: 'Статус',
+    notes: 'Заметки',
+    createdAt: 'Создано',
+    close: 'Закрыть',
+    statuses: {
+      pending: 'Ожидание',
+      confirmed: 'Подтверждено',
+      cancelled: 'Отменено',
+      completed: 'Завершено',
+    },
+    weekdays: ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'],
   },
 };
 
-let cachedSupabase: SupabaseClient | null = null;
+const STATUS_BADGE_CLS: Record<ReservationStatus, string> = {
+  pending: 'bg-amber-500/15 text-amber-400 border-amber-500/30',
+  confirmed: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
+  cancelled: 'bg-rose-500/15 text-rose-400 border-rose-500/30',
+  completed: 'bg-indigo-500/15 text-indigo-400 border-indigo-500/30',
+};
 
 function getSupabaseClient(): SupabaseClient | null {
-  if (cachedSupabase) return cachedSupabase;
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
-  const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim();
-  if (!supabaseUrl || !supabaseAnonKey) return null;
-  cachedSupabase = createClient(supabaseUrl, supabaseAnonKey, {
+  if (typeof window === 'undefined') return null;
+  const g = globalThis as GlobalWithSupabase;
+  if (g.__allinone_supabase__) return g.__allinone_supabase__;
+
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
+  const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim();
+  if (!url || !key) return null;
+
+  const client = createClient(url, key, {
     auth: {
+      storageKey: 'allinone-restaurant-auth',
       persistSession: true,
       autoRefreshToken: true,
       detectSessionInUrl: true,
     },
   });
-  return cachedSupabase;
+  g.__allinone_supabase__ = client;
+  return client;
 }
 
-function normalizeLanguage(raw: unknown): SupportedLanguage {
+function isUuid(val: string): boolean {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+    val
+  );
+}
+
+function normalizeLang(val: unknown): LangCode {
   if (
-    raw === 'en' ||
-    raw === 'ar' ||
-    raw === 'fr' ||
-    raw === 'es' ||
-    raw === 'ru'
+    typeof val === 'string' &&
+    (['en', 'fr', 'es', 'ru', 'ar'] as string[]).includes(val)
   ) {
-    return raw;
+    return val as LangCode;
   }
   return 'en';
 }
 
-export default function MaintenancePage() {
-  const params = useParams<{ id?: string | string[] }>();
-  const pathname = usePathname();
+function getZonedDateKey(isoString: string, timeZone: string): string {
+  const date = new Date(isoString);
+  if (Number.isNaN(date.getTime())) return '';
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(date);
+    const y = parts.find((p) => p.type === 'year')?.value ?? '1970';
+    const m = parts.find((p) => p.type === 'month')?.value ?? '01';
+    const d = parts.find((p) => p.type === 'day')?.value ?? '01';
+    return `${y}-${m}-${d}`;
+  } catch {
+    return date.toISOString().slice(0, 10);
+  }
+}
 
-  const routeId = useMemo(() => {
-    const rawParam = Array.isArray(params?.id) ? params.id[0] : params?.id;
-    if (rawParam && rawParam.trim()) return rawParam.trim();
+function getZonedTimeLabel(isoString: string, timeZone: string): string {
+  const date = new Date(isoString);
+  if (Number.isNaN(date.getTime())) return '--:--';
+  try {
+    return new Intl.DateTimeFormat('en-GB', {
+      timeZone,
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).format(date);
+  } catch {
+    return date.toTimeString().slice(0, 5);
+  }
+}
 
-    const segments = (pathname || '').split('/').filter(Boolean);
-    const adminIdx = segments.indexOf('admin');
-    if (adminIdx !== -1 && segments[adminIdx + 1]) {
-      return segments[adminIdx + 1];
-    }
-    return '';
-  }, [params, pathname]);
+function getZonedDateTimeLabel(
+  isoString: string,
+  timeZone: string,
+  locale: string
+): string {
+  const date = new Date(isoString);
+  if (Number.isNaN(date.getTime())) return isoString;
+  try {
+    return new Intl.DateTimeFormat(locale, {
+      timeZone,
+      weekday: 'short',
+      day: '2-digit',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+    }).format(date);
+  } catch {
+    return date.toLocaleString();
+  }
+}
 
-  const [lang, setLang] = useState<SupportedLanguage>('en');
-  const [resolvedId, setResolvedId] = useState<string>(routeId);
+function formatCountdown(
+  targetIso: string,
+  nowMs: number,
+  nowLabel: string
+): { label: string; isNow: boolean } {
+  const diffMs = new Date(targetIso).getTime() - nowMs;
+  if (diffMs <= 0) {
+    return { label: nowLabel, isNow: true };
+  }
+  const totalSec = Math.floor(diffMs / 1000);
+  const days = Math.floor(totalSec / 86400);
+  const hours = Math.floor((totalSec % 86400) / 3600);
+  const minutes = Math.floor((totalSec % 3600) / 60);
+  const seconds = totalSec % 60;
+
+  if (days > 0) {
+    return { label: `${days}d ${hours}h ${minutes}m`, isNow: false };
+  }
+  return {
+    label: `${String(hours).padStart(2, '0')}:${String(minutes).padStart(
+      2,
+      '0'
+    )}:${String(seconds).padStart(2, '0')}`,
+    isNow: false,
+  };
+}
+
+function buildCalendarDays(monthCursor: Date, timeZone: string) {
+  const year = monthCursor.getFullYear();
+  const month = monthCursor.getMonth();
+  const firstDay = new Date(year, month, 1);
+  const lastDay = new Date(year, month + 1, 0);
+  const startWeekday = (firstDay.getDay() + 6) % 7;
+  const daysInMonth = lastDay.getDate();
+  const todayKey = getZonedDateKey(new Date().toISOString(), timeZone);
+
+  const cells: {
+    key: string | null;
+    dayNumber: number | null;
+    isToday: boolean;
+    isPast: boolean;
+  }[] = [];
+
+  for (let i = 0; i < startWeekday; i++) {
+    cells.push({ key: null, dayNumber: null, isToday: false, isPast: false });
+  }
+
+  for (let d = 1; d <= daysInMonth; d++) {
+    const key = `${year}-${String(month + 1).padStart(2, '0')}-${String(
+      d
+    ).padStart(2, '0')}`;
+    cells.push({
+      key,
+      dayNumber: d,
+      isToday: key === todayKey,
+      isPast: key < todayKey,
+    });
+  }
+
+  return cells;
+}
+
+export default function RestaurantReservationsPage({
+  restaurantId: propRestaurantId,
+}: ReservationsPageProps) {
+  const router = useRouter();
+  const params = useParams<Record<string, string | string[]>>();
+  const searchParams = useSearchParams();
+
+  const [restaurant, setRestaurant] = useState<RestaurantMeta | null>(null);
+  const [restaurantLang, setRestaurantLang] = useState<LangCode>('ar');
+  const [reservations, setReservations] = useState<ReservationRow[]>([]);
+  const [clientsMap, setClientsMap] = useState(
+    () => new Map<string, ClientProfileRow>()
+  );
+  const [profileReservation, setProfileReservation] =
+    useState<ReservationRow | null>(null);
+
+  const [nextPageIndex, setNextPageIndex] = useState<number>(0);
+  const [draftStatuses, setDraftStatuses] = useState<
+    Record<string, ReservationStatus>
+  >({});
+  const [modalStatus, setModalStatus] = useState<ReservationStatus>('pending');
+  const [savingId, setSavingId] = useState<string | null>(null);
+
+  const [loading, setLoading] = useState<boolean>(true);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [toast, setToast] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [monthCursor, setMonthCursor] = useState<Date>(() => new Date());
+  const [selectedDateKey, setSelectedDateKey] = useState<string>('');
+
+  const t = UI_TEXT[restaurantLang];
+  const isRtl = restaurantLang === 'ar';
+  const locale =
+    restaurantLang === 'ar'
+      ? 'ar-MA'
+      : restaurantLang === 'fr'
+      ? 'fr-FR'
+      : restaurantLang === 'es'
+      ? 'es-ES'
+      : restaurantLang === 'ru'
+      ? 'ru-RU'
+      : 'en-US';
+
+  const timeZone = restaurant?.timezone || 'Africa/Casablanca';
+  const todayKey = useMemo(
+    () => getZonedDateKey(new Date().toISOString(), timeZone),
+    [timeZone]
+  );
+
+  const adminBackHref = useMemo(() => {
+    const rawParam =
+      params?.id ??
+      params?.ID ??
+      params?.slug ??
+      params?.restaurantId ??
+      Object.values(params ?? {})[0];
+    const fromRoute = Array.isArray(rawParam) ? rawParam[0] : rawParam;
+    const target = (
+      fromRoute ||
+      restaurant?.id ||
+      propRestaurantId ||
+      ''
+    ).trim();
+    return target ? `/admin/${target}` : '/admin';
+  }, [params, restaurant?.id, propRestaurantId]);
+
+  const showToast = useCallback(
+    (type: 'success' | 'error', text: string) => {
+      setToast({ type, text });
+      window.setTimeout(() => {
+        setToast((prev) => (prev?.text === text ? null : prev));
+      }, 4000);
+    },
+    []
+  );
 
   useEffect(() => {
-    if (routeId) {
-      setResolvedId(routeId);
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const openProfileModal = useCallback((res: ReservationRow) => {
+    setProfileReservation(res);
+    setModalStatus(res.status);
+  }, []);
+
+  const resolveRestaurant = useCallback(
+    async (supabase: SupabaseClient): Promise<RestaurantMeta | null> => {
+      const fromProp = propRestaurantId?.trim();
+      const rawParam =
+        params?.id ??
+        params?.ID ??
+        params?.slug ??
+        params?.restaurantId ??
+        Object.values(params ?? {})[0];
+      const fromRoute = Array.isArray(rawParam) ? rawParam[0] : rawParam;
+      const fromQuery =
+        searchParams?.get('restaurantId') ?? searchParams?.get('id');
+
+      const candidate = (fromProp || fromRoute || fromQuery || '').trim();
+
+      const selectCols =
+        'id, owner_id, slug, name, logo_url, timezone, preferred_language';
+
+      if (candidate) {
+        const col = isUuid(candidate) ? 'id' : 'slug';
+        let { data, error } = await supabase
+          .from('restaurants')
+          .select(selectCols)
+          .eq(col, candidate)
+          .maybeSingle();
+
+        if (error && String(error.message || '').includes('preferred_language')) {
+          const fallback = await supabase
+            .from('restaurants')
+            .select('id, owner_id, slug, name, logo_url, timezone')
+            .eq(col, candidate)
+            .maybeSingle();
+          data = fallback.data as typeof data;
+          error = fallback.error;
+        }
+
+        if (!error && data) {
+          return {
+            id: String(data.id),
+            owner_id: String(data.owner_id || ''),
+            slug: data.slug ? String(data.slug) : null,
+            name: String(data.name || ''),
+            logo_url: data.logo_url ? String(data.logo_url) : null,
+            timezone: String(data.timezone || 'Africa/Casablanca'),
+            preferred_language:
+              'preferred_language' in data && data.preferred_language
+                ? String(data.preferred_language)
+                : null,
+          };
+        }
+      }
+
+      const { data: authData } = await supabase.auth.getUser();
+      const uid = authData?.user?.id;
+      if (uid) {
+        const { data: owned } = await supabase
+          .from('restaurants')
+          .select('id, owner_id, slug, name, logo_url, timezone')
+          .eq('owner_id', uid)
+          .order('created_at', { ascending: true })
+          .limit(1)
+          .maybeSingle();
+        if (owned) {
+          return {
+            id: String(owned.id),
+            owner_id: String(owned.owner_id || ''),
+            slug: owned.slug ? String(owned.slug) : null,
+            name: String(owned.name || ''),
+            logo_url: owned.logo_url ? String(owned.logo_url) : null,
+            timezone: String(owned.timezone || 'Africa/Casablanca'),
+          };
+        }
+      }
+
+      return null;
+    },
+    [propRestaurantId, params, searchParams]
+  );
+
+  const loadReservationsData = useCallback(async () => {
+    const supabase = getSupabaseClient();
+    if (!supabase) {
+      setErrorMsg(UI_TEXT.ar.supabaseNotReady);
+      setLoading(false);
+      return;
     }
-  }, [routeId]);
+
+    setLoading(true);
+    setErrorMsg(null);
+
+    try {
+      const rest = await resolveRestaurant(supabase);
+      if (!rest) {
+        setRestaurant(null);
+        setReservations([]);
+        setErrorMsg(UI_TEXT.ar.restaurantNotFound);
+        return;
+      }
+
+      setRestaurant(rest);
+      const tz = rest.timezone || 'Africa/Casablanca';
+      const currentTodayKey = getZonedDateKey(new Date().toISOString(), tz);
+
+      // لغة المطعم أولاً ثم fallback إلى profiles.preferred_language لصاحب المطعم
+      let resolvedLang: LangCode = 'ar';
+      if (rest.preferred_language) {
+        resolvedLang = normalizeLang(rest.preferred_language);
+      } else if (rest.owner_id) {
+        const { data: ownerProfile } = await supabase
+          .from('profiles')
+          .select('preferred_language')
+          .eq('id', rest.owner_id)
+          .maybeSingle();
+        if (ownerProfile?.preferred_language) {
+          resolvedLang = normalizeLang(ownerProfile.preferred_language);
+        }
+      }
+      setRestaurantLang(resolvedLang);
+
+      const { data, error } = await supabase
+        .from('reservations')
+        .select(
+          'id, restaurant_id, client_id, guest_name, guest_phone, party_size, reserved_at, status, notes, created_at'
+        )
+        .eq('restaurant_id', rest.id)
+        .order('reserved_at', { ascending: true });
+
+      if (error) throw error;
+
+      const rows = (data ?? []) as ReservationRow[];
+      setReservations(rows);
+
+      const nextDrafts: Record<string, ReservationStatus> = {};
+      for (const r of rows) {
+        nextDrafts[r.id] = r.status;
+      }
+      setDraftStatuses(nextDrafts);
+
+      const rawClientIds = Array.from(
+        new Set(
+          rows
+            .map((r) => r.client_id)
+            .filter((id): id is string => Boolean(id))
+        )
+      );
+
+      if (rawClientIds.length > 0) {
+        const nextMap = new Map<string, ClientProfileRow>();
+
+        const { data: byId } = await supabase
+          .from('clients')
+          .select(
+            'id, user_id, full_name, mobile_number, preferred_language, created_at, updated_at'
+          )
+          .in('id', rawClientIds);
+        for (const c of (byId ?? []) as ClientProfileRow[]) {
+          nextMap.set(c.id, c);
+        }
+
+        const missingIds = rawClientIds.filter((id) => !nextMap.has(id));
+        if (missingIds.length > 0) {
+          const { data: byUserId } = await supabase
+            .from('clients')
+            .select(
+              'id, user_id, full_name, mobile_number, preferred_language, created_at, updated_at'
+            )
+            .in('user_id', missingIds);
+          for (const c of (byUserId ?? []) as ClientProfileRow[]) {
+            nextMap.set(c.user_id, c);
+          }
+        }
+
+        setClientsMap(nextMap);
+      } else {
+        setClientsMap(new Map<string, ClientProfileRow>());
+      }
+
+      setSelectedDateKey((prev) => prev || currentTodayKey);
+    } catch (err) {
+      setErrorMsg(
+        (err as { message?: string })?.message || UI_TEXT.ar.loadError
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, [resolveRestaurant]);
 
   useEffect(() => {
-    let active = true;
+    loadReservationsData();
+  }, [loadReservationsData]);
 
-    async function loadOwnerPreferences() {
+  const deleteReservation = useCallback(
+    async (reservation: ReservationRow, successMessage: string) => {
+      if (!restaurant) return;
       const supabase = getSupabaseClient();
       if (!supabase) return;
 
+      setDeletingId(reservation.id);
       try {
-        const {
-          data: { user },
-        } = await supabase.auth.getUser();
+        const { error } = await supabase
+          .from('reservations')
+          .delete()
+          .eq('id', reservation.id)
+          .eq('restaurant_id', restaurant.id);
 
-        if (!active || !user) return;
+        if (error) throw error;
 
-        const { data: profile } = await supabase
-          .from('profiles')
-          .select('preferred_language')
-          .eq('id', user.id)
-          .maybeSingle();
-
-        if (!active) return;
-
-        if (profile?.preferred_language) {
-          setLang(normalizeLanguage(profile.preferred_language));
+        setReservations((prev) => prev.filter((r) => r.id !== reservation.id));
+        setDraftStatuses((prev) => {
+          const copy = { ...prev };
+          delete copy[reservation.id];
+          return copy;
+        });
+        if (profileReservation?.id === reservation.id) {
+          setProfileReservation(null);
         }
-
-        if (!routeId) {
-          const { data: restaurant } = await supabase
-            .from('restaurants')
-            .select('id')
-            .eq('owner_id', user.id)
-            .order('created_at', { ascending: true })
-            .limit(1)
-            .maybeSingle();
-
-          if (!active) return;
-
-          if (restaurant?.id) {
-            setResolvedId(restaurant.id);
-          }
-        }
-      } catch {
-        // Fallback to default English and current routeId
+        showToast('success', successMessage);
+      } catch (err) {
+        showToast(
+          'error',
+          (err as { message?: string })?.message || t.deleteError
+        );
+      } finally {
+        setDeletingId(null);
       }
+    },
+    [restaurant, profileReservation, showToast, t.deleteError]
+  );
+
+  const handleAttendanceDecision = async (
+    reservation: ReservationRow,
+    attended: boolean
+  ) => {
+    await deleteReservation(
+      reservation,
+      attended ? t.attendedDeleted : t.noShowDeleted
+    );
+  };
+
+  const handleSaveStatus = async (
+    reservation: ReservationRow,
+    nextStatus: ReservationStatus
+  ) => {
+    if (!restaurant) return;
+    const supabase = getSupabaseClient();
+    if (!supabase) return;
+
+    if (nextStatus === 'completed') {
+      await deleteReservation(reservation, t.statusCompletedDeleted);
+      return;
     }
 
-    loadOwnerPreferences();
-    return () => {
-      active = false;
-    };
-  }, [routeId]);
+    setSavingId(reservation.id);
+    try {
+      const { error } = await supabase
+        .from('reservations')
+        .update({ status: nextStatus })
+        .eq('id', reservation.id)
+        .eq('restaurant_id', restaurant.id);
 
-  const isRtl = lang === 'ar';
+      if (error) throw error;
+
+      setReservations((prev) =>
+        prev.map((r) =>
+          r.id === reservation.id ? { ...r, status: nextStatus } : r
+        )
+      );
+      setDraftStatuses((prev) => ({ ...prev, [reservation.id]: nextStatus }));
+      if (profileReservation?.id === reservation.id) {
+        setProfileReservation((prev) =>
+          prev ? { ...prev, status: nextStatus } : null
+        );
+      }
+      showToast('success', t.statusSaved);
+    } catch (err) {
+      showToast(
+        'error',
+        (err as { message?: string })?.message || t.saveError
+      );
+    } finally {
+      setSavingId(null);
+    }
+  };
+
+  const orderedUpcomingReservations = useMemo(() => {
+    const active = reservations.filter((r) => r.status !== 'cancelled');
+    return [...active].sort((a, b) => {
+      const diffA = Math.abs(new Date(a.reserved_at).getTime() - nowMs);
+      const diffB = Math.abs(new Date(b.reserved_at).getTime() - nowMs);
+      const futureA = new Date(a.reserved_at).getTime() >= nowMs ? 0 : 1;
+      const futureB = new Date(b.reserved_at).getTime() >= nowMs ? 0 : 1;
+      if (futureA !== futureB) return futureA - futureB;
+      return diffA - diffB;
+    });
+  }, [reservations, nowMs]);
+
+  const totalNextPages = Math.max(
+    1,
+    Math.ceil(orderedUpcomingReservations.length / NEXT_PAGE_SIZE)
+  );
+  const safeNextPage = Math.min(nextPageIndex, totalNextPages - 1);
 
   useEffect(() => {
-    document.documentElement.lang = lang;
-    document.documentElement.dir = isRtl ? 'rtl' : 'ltr';
-  }, [lang, isRtl]);
+    if (nextPageIndex > totalNextPages - 1) {
+      setNextPageIndex(Math.max(0, totalNextPages - 1));
+    }
+  }, [nextPageIndex, totalNextPages]);
 
-  const t = TRANSLATIONS[lang];
-  const dashboardHref = resolvedId ? `/admin/${resolvedId}` : '/admin';
+  const visibleNextReservations = useMemo(() => {
+    const start = safeNextPage * NEXT_PAGE_SIZE;
+    return orderedUpcomingReservations.slice(start, start + NEXT_PAGE_SIZE);
+  }, [orderedUpcomingReservations, safeNextPage]);
+
+  const countsByDate = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const r of reservations) {
+      const key = getZonedDateKey(r.reserved_at, timeZone);
+      if (!key) continue;
+      map.set(key, (map.get(key) ?? 0) + 1);
+    }
+    return map;
+  }, [reservations, timeZone]);
+
+  const calendarCells = useMemo(
+    () => buildCalendarDays(monthCursor, timeZone),
+    [monthCursor, timeZone]
+  );
+
+  const monthTitle = useMemo(() => {
+    try {
+      return new Intl.DateTimeFormat(locale, {
+        month: 'long',
+        year: 'numeric',
+      }).format(monthCursor);
+    } catch {
+      return `${monthCursor.getFullYear()}-${monthCursor.getMonth() + 1}`;
+    }
+  }, [monthCursor, locale]);
+
+  const dayReservations = useMemo(() => {
+    const targetKey = selectedDateKey || todayKey;
+    return reservations
+      .filter((r) => getZonedDateKey(r.reserved_at, timeZone) === targetKey)
+      .sort(
+        (a, b) =>
+          new Date(a.reserved_at).getTime() - new Date(b.reserved_at).getTime()
+      );
+  }, [reservations, selectedDateKey, todayKey, timeZone]);
+
+  const selectedClientProfile = useMemo(() => {
+    if (!profileReservation?.client_id) return null;
+    return clientsMap.get(profileReservation.client_id) ?? null;
+  }, [profileReservation, clientsMap]);
 
   return (
     <div
-      className="min-h-[80vh] flex items-center justify-center px-4"
       dir={isRtl ? 'rtl' : 'ltr'}
+      className="min-h-dvh w-full bg-[#06080d] text-[#f4f6fa]"
     >
-      <div className="max-w-2xl w-full bg-white border border-gray-100 rounded-[2.5rem] p-8 md:p-12 shadow-xl shadow-indigo-50/50 text-center relative overflow-hidden">
-        {/* Decorative background blur shapes */}
-        <div className="absolute -top-24 -right-24 w-48 h-48 bg-indigo-100 rounded-full blur-3xl opacity-60 pointer-events-none" />
-        <div className="absolute -bottom-24 -left-24 w-48 h-48 bg-purple-100 rounded-full blur-3xl opacity-60 pointer-events-none" />
+      <div className="mx-auto w-full max-w-[1160px] min-h-dvh px-4 sm:px-6 py-4 sm:py-6 pb-14 space-y-5">
+        {/* HEADER */}
+        <header className="flex items-center justify-between gap-3 bg-[#0d1019] border border-white/10 rounded-2xl px-4 py-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => router.push(adminBackHref)}
+              className="h-9 px-3 rounded-xl bg-[#131724] border border-white/15 hover:border-indigo-500/60 transition inline-flex items-center gap-1.5 text-xs font-black cursor-pointer shrink-0"
+            >
+              {isRtl ? (
+                <ArrowRight className="w-4 h-4 text-indigo-400" />
+              ) : (
+                <ArrowLeft className="w-4 h-4 text-indigo-400" />
+              )}
+              <span>{t.back}</span>
+            </button>
 
-        {/* Icon Header */}
-        <div className="relative mx-auto w-20 h-20 rounded-3xl bg-gradient-to-tr from-indigo-600 to-violet-500 text-white flex items-center justify-center shadow-lg shadow-indigo-500/30 mb-8 transform hover:scale-105 transition-transform duration-300">
-          <Wrench className="w-9 h-9 animate-bounce" />
-          <div className="absolute -bottom-1 -right-1 w-7 h-7 bg-amber-400 rounded-full border-2 border-white flex items-center justify-center text-white shadow-sm">
-            <Sparkles className="w-3.5 h-3.5" />
+            {restaurant?.logo_url ? (
+              <img
+                src={restaurant.logo_url}
+                alt={restaurant.name}
+                className="w-10 h-10 rounded-xl object-cover border border-white/15 shrink-0"
+              />
+            ) : (
+              <div className="w-10 h-10 rounded-xl bg-indigo-500/15 border border-indigo-400/30 flex items-center justify-center shrink-0">
+                <UtensilsCrossed
+                  className="w-5 h-5 text-indigo-400"
+                  aria-hidden
+                />
+              </div>
+            )}
+
+            <h1 className="text-base sm:text-lg font-black truncate">
+              {restaurant?.name || t.pageTitle}
+            </h1>
+          </div>
+
+          <button
+            type="button"
+            onClick={loadReservationsData}
+            disabled={loading}
+            aria-label={t.refresh}
+            className="w-9 h-9 rounded-xl bg-[#131724] border border-white/15 flex items-center justify-center hover:border-indigo-500/60 transition cursor-pointer shrink-0 disabled:opacity-60"
+          >
+            <RefreshCw
+              className={`w-4 h-4 text-indigo-400 ${
+                loading ? 'animate-spin' : ''
+              }`}
+              aria-hidden
+            />
+          </button>
+        </header>
+
+        {/* TOAST */}
+        {toast && (
+          <div
+            role="status"
+            className={`flex items-center gap-2 rounded-2xl px-4 py-2.5 text-xs font-bold border ${
+              toast.type === 'success'
+                ? 'bg-emerald-500/12 border-emerald-500/30 text-emerald-300'
+                : 'bg-rose-500/12 border-rose-500/30 text-rose-300'
+            }`}
+          >
+            {toast.type === 'success' ? (
+              <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden />
+            ) : (
+              <AlertCircle className="w-4 h-4 shrink-0" aria-hidden />
+            )}
+            <span>{toast.text}</span>
+          </div>
+        )}
+
+        {/* RESPONSIVE GRID: MOBILE STACKED, DESKTOP 12-COL */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+          {/* LEFT / TOP COLUMN: NEXT RESERVATIONS (MAX 2) + CALENDAR */}
+          <div className="lg:col-span-5 space-y-5">
+            {/* NEXT RESERVATIONS */}
+            <section className="rounded-3xl bg-gradient-to-br from-indigo-600/20 via-[#0d1019] to-violet-600/15 border border-indigo-500/35 p-4 shadow-xl space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="inline-flex items-center gap-2 text-xs font-black text-indigo-300">
+                  <CalendarClock
+                    className="w-4 h-4 text-indigo-400"
+                    aria-hidden
+                  />
+                  <span>{t.nextReservations}</span>
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[11px] font-bold text-[#98a1b2] tabular-nums me-1">
+                    {safeNextPage + 1}/{totalNextPages}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={safeNextPage <= 0}
+                    onClick={() =>
+                      setNextPageIndex((p) => Math.max(0, p - 1))
+                    }
+                    aria-label={t.prev}
+                    className="h-7 px-2 rounded-lg bg-[#131724] border border-white/15 text-[11px] font-bold inline-flex items-center gap-0.5 hover:border-indigo-500/60 cursor-pointer disabled:opacity-35"
+                  >
+                    {isRtl ? (
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    ) : (
+                      <ChevronLeft className="w-3.5 h-3.5" />
+                    )}
+                    <span>{t.prev}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={safeNextPage >= totalNextPages - 1}
+                    onClick={() =>
+                      setNextPageIndex((p) =>
+                        Math.min(totalNextPages - 1, p + 1)
+                      )
+                    }
+                    aria-label={t.next}
+                    className="h-7 px-2 rounded-lg bg-[#131724] border border-white/15 text-[11px] font-bold inline-flex items-center gap-0.5 hover:border-indigo-500/60 cursor-pointer disabled:opacity-35"
+                  >
+                    <span>{t.next}</span>
+                    {isRtl ? (
+                      <ChevronLeft className="w-3.5 h-3.5" />
+                    ) : (
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              {loading ? (
+                <div className="py-6 flex items-center justify-center gap-2 text-xs text-[#98a1b2]">
+                  <Loader2 className="w-4 h-4 animate-spin text-indigo-400" />
+                  <span>{t.loading}</span>
+                </div>
+              ) : visibleNextReservations.length === 0 ? (
+                <div className="py-5 text-center text-xs text-[#98a1b2] font-bold">
+                  {t.noUpcoming}
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {visibleNextReservations.map((res, idx) => {
+                    const globalIndex = safeNextPage * NEXT_PAGE_SIZE + idx;
+                    const cd = formatCountdown(res.reserved_at, nowMs, t.now);
+                    const isBusy =
+                      deletingId === res.id || savingId === res.id;
+
+                    return (
+                      <div
+                        key={res.id}
+                        className="rounded-2xl bg-black/35 border border-white/10 p-3.5 space-y-2.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="w-6 h-6 rounded-lg bg-indigo-500/20 text-indigo-300 text-[11px] font-black flex items-center justify-center shrink-0 tabular-nums">
+                              {globalIndex + 1}
+                            </span>
+                            <h2 className="text-sm font-black truncate">
+                              {res.guest_name}
+                            </h2>
+                          </div>
+
+                          <div
+                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-black tabular-nums border shrink-0 ${
+                              cd.isNow
+                                ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40 animate-pulse'
+                                : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                            }`}
+                          >
+                            <Timer className="w-3 h-3" aria-hidden />
+                            <span>{cd.label}</span>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#cbd5e1]">
+                          <span>
+                            {getZonedDateTimeLabel(
+                              res.reserved_at,
+                              timeZone,
+                              locale
+                            )}
+                          </span>
+                          <span className="font-bold tabular-nums">
+                            {res.party_size} {t.people}
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded-lg text-[10px] font-black border ${
+                              STATUS_BADGE_CLS[res.status]
+                            }`}
+                          >
+                            {t.statuses[res.status]}
+                          </span>
+                        </div>
+
+                        <div className="grid grid-cols-3 gap-1.5 pt-0.5">
+                          <button
+                            type="button"
+                            onClick={() => openProfileModal(res)}
+                            className="py-2 px-2 rounded-xl bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-400/30 text-indigo-200 text-[11px] font-black inline-flex items-center justify-center gap-1 cursor-pointer"
+                          >
+                            <Eye className="w-3.5 h-3.5" aria-hidden />
+                            <span>{t.viewProfile}</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleAttendanceDecision(res, true)}
+                            className="py-2 px-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-black inline-flex items-center justify-center gap-1 cursor-pointer disabled:opacity-60"
+                          >
+                            {deletingId === res.id ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <UserCheck className="w-3.5 h-3.5" />
+                            )}
+                            <span>{t.attend}</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleAttendanceDecision(res, false)}
+                            className="py-2 px-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-black inline-flex items-center justify-center gap-1 cursor-pointer disabled:opacity-60"
+                          >
+                            {deletingId === res.id ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <UserX className="w-3.5 h-3.5" />
+                            )}
+                            <span>{t.noShow}</span>
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+
+            {/* CALENDAR */}
+            <section className="bg-[#0d1019] border border-white/10 rounded-3xl p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="inline-flex items-center gap-2 text-sm font-black">
+                  <Calendar className="w-4 h-4 text-emerald-400" />
+                  <span>{monthTitle}</span>
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    aria-label="Previous month"
+                    onClick={() =>
+                      setMonthCursor(
+                        (prev) =>
+                          new Date(prev.getFullYear(), prev.getMonth() - 1, 1)
+                      )
+                    }
+                    className="w-8 h-8 rounded-xl bg-[#131724] border border-white/10 flex items-center justify-center hover:border-indigo-500/50 cursor-pointer"
+                  >
+                    {isRtl ? (
+                      <ChevronRight className="w-4 h-4" />
+                    ) : (
+                      <ChevronLeft className="w-4 h-4" />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Next month"
+                    onClick={() =>
+                      setMonthCursor(
+                        (prev) =>
+                          new Date(prev.getFullYear(), prev.getMonth() + 1, 1)
+                      )
+                    }
+                    className="w-8 h-8 rounded-xl bg-[#131724] border border-white/10 flex items-center justify-center hover:border-indigo-500/50 cursor-pointer"
+                  >
+                    {isRtl ? (
+                      <ChevronLeft className="w-4 h-4" />
+                    ) : (
+                      <ChevronRight className="w-4 h-4" />
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-7 gap-1 text-center text-[10px] font-bold text-[#98a1b2]">
+                {t.weekdays.map((d) => (
+                  <div key={d} className="py-1">
+                    {d}
+                  </div>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-7 gap-1.5">
+                {calendarCells.map((cell, idx) => {
+                  if (!cell.key || cell.dayNumber === null) {
+                    return <div key={`empty-${idx}`} className="h-10" />;
+                  }
+                  const count = countsByDate.get(cell.key) ?? 0;
+                  const isSelected =
+                    cell.key === (selectedDateKey || todayKey);
+                  const hasReservations = count > 0;
+
+                  return (
+                    <button
+                      key={cell.key}
+                      type="button"
+                      onClick={() => setSelectedDateKey(cell.key!)}
+                      className={`h-10 rounded-xl flex flex-col items-center justify-center text-xs font-black transition relative cursor-pointer border ${
+                        isSelected
+                          ? 'bg-indigo-600 text-white border-indigo-300 ring-2 ring-emerald-400/50'
+                          : hasReservations
+                          ? 'bg-emerald-500/25 text-emerald-200 border-emerald-400/60 hover:bg-emerald-500/35'
+                          : cell.isPast
+                          ? 'bg-white/[0.02] text-white/35 border-transparent hover:border-white/10'
+                          : cell.isToday
+                          ? 'bg-white/10 text-white border-white/25'
+                          : 'bg-[#131724] text-[#f4f6fa] border-white/5 hover:border-indigo-500/40'
+                      }`}
+                    >
+                      <span className="tabular-nums">{cell.dayNumber}</span>
+                      {hasReservations && (
+                        <span className="text-[9px] leading-none font-black text-emerald-300 tabular-nums">
+                          {count}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          </div>
+
+          {/* RIGHT / BOTTOM COLUMN: SELECTED DAY RESERVATIONS */}
+          <section className="lg:col-span-7 space-y-3">
+            <div className="flex items-center justify-between px-1">
+              <h2 className="text-sm sm:text-base font-black">
+                {t.dayReservations}{' '}
+                <span className="text-emerald-400 tabular-nums">
+                  {selectedDateKey || todayKey}
+                </span>
+              </h2>
+              <span className="text-xs font-bold text-[#98a1b2] tabular-nums">
+                {dayReservations.length} {t.reservationCount}
+              </span>
+            </div>
+
+            {errorMsg ? (
+              <div className="bg-rose-500/10 border border-rose-500/25 text-rose-300 rounded-2xl p-4 text-xs font-bold flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{errorMsg}</span>
+              </div>
+            ) : dayReservations.length === 0 ? (
+              <div className="bg-[#0d1019] border border-white/10 rounded-2xl p-8 text-center text-xs text-[#98a1b2] font-bold">
+                {t.noDayReservations}
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2 gap-3">
+                {dayReservations.map((res) => {
+                  const draftStatus = draftStatuses[res.id] ?? res.status;
+                  const isBusy = deletingId === res.id || savingId === res.id;
+
+                  return (
+                    <article
+                      key={res.id}
+                      className="bg-[#0d1019] border border-white/10 rounded-2xl p-4 space-y-3"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-500/15 text-emerald-300 text-xs font-black tabular-nums">
+                            <Clock className="w-3.5 h-3.5" />
+                            {getZonedTimeLabel(res.reserved_at, timeZone)}
+                          </span>
+                          <h3 className="text-sm font-black truncate">
+                            {res.guest_name}
+                          </h3>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => openProfileModal(res)}
+                            aria-label={t.viewProfile}
+                            title={t.viewProfile}
+                            className="w-8 h-8 rounded-xl bg-indigo-500/15 border border-indigo-400/30 text-indigo-300 flex items-center justify-center hover:bg-indigo-500/25 cursor-pointer"
+                          >
+                            <Eye className="w-4 h-4" />
+                          </button>
+                          <span
+                            className={`px-2 py-1 rounded-lg text-[10px] font-black border ${
+                              STATUS_BADGE_CLS[res.status]
+                            }`}
+                          >
+                            {t.statuses[res.status]}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2 text-xs text-[#cbd5e1]">
+                        <div className="bg-[#131724] rounded-xl px-3 py-2 flex items-center gap-2">
+                          <Phone className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+                          <span className="truncate tabular-nums" dir="ltr">
+                            {res.guest_phone || '—'}
+                          </span>
+                        </div>
+
+                        <div className="bg-[#131724] rounded-xl px-3 py-2 flex items-center gap-2">
+                          <Users className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                          <span className="font-bold tabular-nums">
+                            {res.party_size} {t.people}
+                          </span>
+                        </div>
+                      </div>
+
+                      {res.notes && (
+                        <div className="bg-[#131724] rounded-xl px-3 py-2 text-xs text-[#98a1b2] flex items-start gap-2">
+                          <FileText className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+                          <span className="break-words">{res.notes}</span>
+                        </div>
+                      )}
+
+                      {/* STATUS SELECT + SAVE */}
+                      <div className="flex items-center gap-2">
+                        <select
+                          aria-label={t.status}
+                          value={draftStatus}
+                          disabled={isBusy}
+                          onChange={(e) =>
+                            setDraftStatuses((prev) => ({
+                              ...prev,
+                              [res.id]: e.target.value as ReservationStatus,
+                            }))
+                          }
+                          className="flex-1 bg-[#131724] border border-white/15 rounded-xl px-3 py-2 text-xs font-bold text-[#f4f6fa] focus:outline-none focus:border-indigo-500"
+                        >
+                          {STATUS_OPTIONS.map((st) => (
+                            <option key={st} value={st}>
+                              {t.statuses[st]}
+                            </option>
+                          ))}
+                        </select>
+
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handleSaveStatus(res, draftStatus)}
+                          className="py-2 px-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 shrink-0"
+                        >
+                          {savingId === res.id ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Save className="w-3.5 h-3.5" />
+                          )}
+                          <span>
+                            {savingId === res.id ? t.saving : t.save}
+                          </span>
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2 pt-0.5">
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handleAttendanceDecision(res, true)}
+                          className="py-2 px-3 rounded-xl bg-emerald-600/90 hover:bg-emerald-500 text-white text-xs font-black inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+                        >
+                          {deletingId === res.id ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <UserCheck className="w-3.5 h-3.5" />
+                          )}
+                          <span>{t.guestAttend}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handleAttendanceDecision(res, false)}
+                          className="py-2 px-3 rounded-xl bg-rose-600/90 hover:bg-rose-500 text-white text-xs font-black inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+                        >
+                          {deletingId === res.id ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <UserX className="w-3.5 h-3.5" />
+                          )}
+                          <span>{t.guestNotAttend}</span>
+                        </button>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        </div>
+      </div>
+
+      {/* VIEW PROFILE MODAL */}
+      {profileReservation && (
+        <div
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setProfileReservation(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            dir={isRtl ? 'rtl' : 'ltr'}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-3xl bg-[#0d1019] border border-white/15 p-5 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-center justify-between">
+              <div className="inline-flex items-center gap-2 text-base font-black">
+                <User className="w-4 h-4 text-indigo-400" />
+                <span>{t.modalTitle}</span>
+              </div>
+              <button
+                type="button"
+                aria-label={t.close}
+                onClick={() => setProfileReservation(null)}
+                className="w-8 h-8 rounded-full bg-[#131724] flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="rounded-2xl bg-[#131724] border border-white/10 p-3.5 space-y-2 text-xs">
+              <div className="text-[11px] font-black text-indigo-300">
+                {t.clientSection}
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-[#98a1b2]">{t.fullName}:</span>
+                <span className="font-bold">
+                  {selectedClientProfile?.full_name ||
+                    profileReservation.guest_name}
+                </span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-[#98a1b2]">{t.phone}:</span>
+                <span className="font-bold tabular-nums" dir="ltr">
+                  {selectedClientProfile?.mobile_number ||
+                    profileReservation.guest_phone ||
+                    '—'}
+                </span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-[#98a1b2]">{t.preferredLang}:</span>
+                <span className="font-bold">
+                  {selectedClientProfile?.preferred_language
+                    ? UI_TEXT[
+                        normalizeLang(selectedClientProfile.preferred_language)
+                      ].langLabel
+                    : '—'}
+                </span>
+              </div>
+            </div>
+
+            <div className="rounded-2xl bg-[#131724] border border-white/10 p-3.5 space-y-2 text-xs">
+              <div className="text-[11px] font-black text-emerald-300">
+                {t.reservationSection}
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-[#98a1b2]">{t.dateTime}:</span>
+                <span className="font-bold">
+                  {getZonedDateTimeLabel(
+                    profileReservation.reserved_at,
+                    timeZone,
+                    locale
+                  )}
+                </span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-[#98a1b2]">{t.partySize}:</span>
+                <span className="font-bold tabular-nums">
+                  {profileReservation.party_size}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[#98a1b2]">{t.status}:</span>
+                <select
+                  aria-label={t.status}
+                  value={modalStatus}
+                  disabled={
+                    savingId === profileReservation.id ||
+                    deletingId === profileReservation.id
+                  }
+                  onChange={(e) =>
+                    setModalStatus(e.target.value as ReservationStatus)
+                  }
+                  className="bg-[#0d1019] border border-white/15 rounded-xl px-2.5 py-1.5 text-xs font-bold text-[#f4f6fa] focus:outline-none focus:border-indigo-500"
+                >
+                  {STATUS_OPTIONS.map((st) => (
+                    <option key={st} value={st}>
+                      {t.statuses[st]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-[#98a1b2]">{t.notes}:</span>
+                <span className="font-bold text-start">
+                  {profileReservation.notes || '—'}
+                </span>
+              </div>
+              <div className="flex justify-between gap-2 font-mono text-[10px] text-[#98a1b2]">
+                <span className="inline-flex items-center gap-1">
+                  <Mail className="w-3 h-3" /> {t.createdAt}:
+                </span>
+                <span>
+                  {new Date(profileReservation.created_at).toLocaleString(locale)}
+                </span>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              disabled={
+                savingId === profileReservation.id ||
+                deletingId === profileReservation.id
+              }
+              onClick={() => handleSaveStatus(profileReservation, modalStatus)}
+              className="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+            >
+              {savingId === profileReservation.id ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Save className="w-4 h-4" />
+              )}
+              <span>
+                {savingId === profileReservation.id ? t.saving : t.save}
+              </span>
+            </button>
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                disabled={
+                  deletingId === profileReservation.id ||
+                  savingId === profileReservation.id
+                }
+                onClick={() =>
+                  handleAttendanceDecision(profileReservation, true)
+                }
+                className="py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black cursor-pointer disabled:opacity-60"
+              >
+                {t.guestAttend}
+              </button>
+              <button
+                type="button"
+                disabled={
+                  deletingId === profileReservation.id ||
+                  savingId === profileReservation.id
+                }
+                onClick={() =>
+                  handleAttendanceDecision(profileReservation, false)
+                }
+                className="py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-black cursor-pointer disabled:opacity-60"
+              >
+                {t.guestNotAttend}
+              </button>
+            </div>
           </div>
         </div>
-
-        {/* Badge */}
-        <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-indigo-50 text-indigo-600 text-xs font-black uppercase tracking-wider mb-4 border border-indigo-100/60">
-          <ShieldAlert className="w-3.5 h-3.5" />
-          <span>{t.badge}</span>
-        </div>
-
-        {/* Title */}
-        <h1 className="text-2xl md:text-3xl font-black text-gray-900 tracking-tight mb-4">
-          {t.title}
-        </h1>
-
-        {/* Description */}
-        <p className="text-xs md:text-sm text-gray-500 font-bold leading-relaxed max-w-lg mx-auto mb-8">
-          {t.description}
-        </p>
-
-        {/* Action Button */}
-        <div className="flex flex-col sm:flex-row items-center justify-center gap-4">
-          <Link
-            href={dashboardHref}
-            className="w-full sm:w-auto inline-flex items-center justify-center gap-3 bg-indigo-600 hover:bg-indigo-700 text-white px-8 py-3.5 rounded-2xl text-xs font-black shadow-lg shadow-indigo-600/25 transition-all cursor-pointer hover:-translate-y-0.5"
-          >
-            {isRtl ? (
-              <ArrowRight className="w-4 h-4" />
-            ) : (
-              <ArrowLeft className="w-4 h-4" />
-            )}
-            <span>{t.backBtn}</span>
-          </Link>
-        </div>
-
-        {/* Footer info */}
-        <p className="text-[10px] text-gray-400 font-bold mt-10">
-          {t.support}
-        </p>
-      </div>
+      )}
     </div>
   );
 }

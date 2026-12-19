@@ -12,7 +12,6 @@ import {
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { useRouter } from 'next/navigation';
 import {
-  Store,
   ArrowRight,
   Globe,
   CheckCircle2,
@@ -88,117 +87,237 @@ function getSupabaseClient(): SupabaseClient | null {
 }
 
 /* ============================================================
-   COUNTRIES, CURRENCIES & TIMEZONES
+   WORLD COUNTRIES, CURRENCIES & TIMEZONES (WITH CUSTOM OPTION)
    ============================================================ */
-const COUNTRIES: {
+const CUSTOM_VALUE = '__custom__';
+
+interface CountryOption {
   code: string;
   label: string;
-  defaultCurrency: string;
-  defaultTimezone: string;
-}[] = [
-  {
-    code: 'MA',
-    label: 'Morocco (المغرب)',
-    defaultCurrency: 'MAD',
-    defaultTimezone: 'Africa/Casablanca',
-  },
-  {
-    code: 'SA',
-    label: 'Saudi Arabia (السعودية)',
-    defaultCurrency: 'SAR',
-    defaultTimezone: 'Asia/Riyadh',
-  },
-  {
-    code: 'AE',
-    label: 'UAE (الإمارات)',
-    defaultCurrency: 'AED',
-    defaultTimezone: 'Asia/Dubai',
-  },
-  {
-    code: 'EG',
-    label: 'Egypt (مصر)',
-    defaultCurrency: 'EGP',
-    defaultTimezone: 'Africa/Cairo',
-  },
-  {
-    code: 'QA',
-    label: 'Qatar (قطر)',
-    defaultCurrency: 'QAR',
-    defaultTimezone: 'Asia/Qatar',
-  },
-  {
-    code: 'KW',
-    label: 'Kuwait (الكويت)',
-    defaultCurrency: 'KWD',
-    defaultTimezone: 'Asia/Kuwait',
-  },
-  {
-    code: 'JO',
-    label: 'Jordan (الأردن)',
-    defaultCurrency: 'JOD',
-    defaultTimezone: 'Asia/Amman',
-  },
-  {
-    code: 'FR',
-    label: 'France',
-    defaultCurrency: 'EUR',
-    defaultTimezone: 'Europe/Paris',
-  },
-  {
-    code: 'ES',
-    label: 'Spain',
-    defaultCurrency: 'EUR',
-    defaultTimezone: 'Europe/Madrid',
-  },
-  {
-    code: 'GB',
-    label: 'United Kingdom',
-    defaultCurrency: 'GBP',
-    defaultTimezone: 'Europe/London',
-  },
-  {
-    code: 'US',
-    label: 'United States',
-    defaultCurrency: 'USD',
-    defaultTimezone: 'America/New_York',
-  },
-  {
-    code: 'PE',
-    label: 'Peru',
-    defaultCurrency: 'PEN',
-    defaultTimezone: 'America/Lima',
-  },
+  currency: string;
+  timezone: string;
+}
+
+const WORLD_COUNTRIES: CountryOption[] = [
+  { code: 'AF', label: 'Afghanistan', currency: 'AFN', timezone: 'Asia/Kabul' },
+  { code: 'AL', label: 'Albania', currency: 'ALL', timezone: 'Europe/Tirane' },
+  { code: 'DZ', label: 'Algeria (الجزائر)', currency: 'DZD', timezone: 'Africa/Algiers' },
+  { code: 'AD', label: 'Andorra', currency: 'EUR', timezone: 'Europe/Andorra' },
+  { code: 'AO', label: 'Angola', currency: 'AOA', timezone: 'Africa/Luanda' },
+  { code: 'AG', label: 'Antigua and Barbuda', currency: 'XCD', timezone: 'America/Antigua' },
+  { code: 'AR', label: 'Argentina', currency: 'ARS', timezone: 'America/Argentina/Buenos_Aires' },
+  { code: 'AM', label: 'Armenia', currency: 'AMD', timezone: 'Asia/Yerevan' },
+  { code: 'AU', label: 'Australia', currency: 'AUD', timezone: 'Australia/Sydney' },
+  { code: 'AT', label: 'Austria', currency: 'EUR', timezone: 'Europe/Vienna' },
+  { code: 'AZ', label: 'Azerbaijan', currency: 'AZN', timezone: 'Asia/Baku' },
+  { code: 'BS', label: 'Bahamas', currency: 'BSD', timezone: 'America/Nassau' },
+  { code: 'BH', label: 'Bahrain (البحرين)', currency: 'BHD', timezone: 'Asia/Bahrain' },
+  { code: 'BD', label: 'Bangladesh', currency: 'BDT', timezone: 'Asia/Dhaka' },
+  { code: 'BB', label: 'Barbados', currency: 'BBD', timezone: 'America/Barbados' },
+  { code: 'BY', label: 'Belarus', currency: 'BYN', timezone: 'Europe/Minsk' },
+  { code: 'BE', label: 'Belgium', currency: 'EUR', timezone: 'Europe/Brussels' },
+  { code: 'BZ', label: 'Belize', currency: 'BZD', timezone: 'America/Belize' },
+  { code: 'BJ', label: 'Benin', currency: 'XOF', timezone: 'Africa/Porto-Novo' },
+  { code: 'BT', label: 'Bhutan', currency: 'BTN', timezone: 'Asia/Thimphu' },
+  { code: 'BO', label: 'Bolivia', currency: 'BOB', timezone: 'America/La_Paz' },
+  { code: 'BA', label: 'Bosnia and Herzegovina', currency: 'BAM', timezone: 'Europe/Sarajevo' },
+  { code: 'BW', label: 'Botswana', currency: 'BWP', timezone: 'Africa/Gaborone' },
+  { code: 'BR', label: 'Brazil', currency: 'BRL', timezone: 'America/Sao_Paulo' },
+  { code: 'BN', label: 'Brunei', currency: 'BND', timezone: 'Asia/Brunei' },
+  { code: 'BG', label: 'Bulgaria', currency: 'BGN', timezone: 'Europe/Sofia' },
+  { code: 'BF', label: 'Burkina Faso', currency: 'XOF', timezone: 'Africa/Ouagadougou' },
+  { code: 'BI', label: 'Burundi', currency: 'BIF', timezone: 'Africa/Bujumbura' },
+  { code: 'CV', label: 'Cabo Verde', currency: 'CVE', timezone: 'Atlantic/Cape_Verde' },
+  { code: 'KH', label: 'Cambodia', currency: 'KHR', timezone: 'Asia/Phnom_Penh' },
+  { code: 'CM', label: 'Cameroon', currency: 'XAF', timezone: 'Africa/Douala' },
+  { code: 'CA', label: 'Canada', currency: 'CAD', timezone: 'America/Toronto' },
+  { code: 'CF', label: 'Central African Republic', currency: 'XAF', timezone: 'Africa/Bangui' },
+  { code: 'TD', label: 'Chad', currency: 'XAF', timezone: 'Africa/Ndjamena' },
+  { code: 'CL', label: 'Chile', currency: 'CLP', timezone: 'America/Santiago' },
+  { code: 'CN', label: 'China', currency: 'CNY', timezone: 'Asia/Shanghai' },
+  { code: 'CO', label: 'Colombia', currency: 'COP', timezone: 'America/Bogota' },
+  { code: 'KM', label: 'Comoros (جزر القمر)', currency: 'KMF', timezone: 'Indian/Comoro' },
+  { code: 'CG', label: 'Congo', currency: 'XAF', timezone: 'Africa/Brazzaville' },
+  { code: 'CD', label: 'Congo (DRC)', currency: 'CDF', timezone: 'Africa/Kinshasa' },
+  { code: 'CR', label: 'Costa Rica', currency: 'CRC', timezone: 'America/Costa_Rica' },
+  { code: 'CI', label: "Côte d'Ivoire", currency: 'XOF', timezone: 'Africa/Abidjan' },
+  { code: 'HR', label: 'Croatia', currency: 'EUR', timezone: 'Europe/Zagreb' },
+  { code: 'CU', label: 'Cuba', currency: 'CUP', timezone: 'America/Havana' },
+  { code: 'CY', label: 'Cyprus', currency: 'EUR', timezone: 'Asia/Nicosia' },
+  { code: 'CZ', label: 'Czechia', currency: 'CZK', timezone: 'Europe/Prague' },
+  { code: 'DK', label: 'Denmark', currency: 'DKK', timezone: 'Europe/Copenhagen' },
+  { code: 'DJ', label: 'Djibouti (جيبوتي)', currency: 'DJF', timezone: 'Africa/Djibouti' },
+  { code: 'DM', label: 'Dominica', currency: 'XCD', timezone: 'America/Dominica' },
+  { code: 'DO', label: 'Dominican Republic', currency: 'DOP', timezone: 'America/Santo_Domingo' },
+  { code: 'EC', label: 'Ecuador', currency: 'USD', timezone: 'America/Guayaquil' },
+  { code: 'EG', label: 'Egypt (مصر)', currency: 'EGP', timezone: 'Africa/Cairo' },
+  { code: 'SV', label: 'El Salvador', currency: 'USD', timezone: 'America/El_Salvador' },
+  { code: 'GQ', label: 'Equatorial Guinea', currency: 'XAF', timezone: 'Africa/Malabo' },
+  { code: 'ER', label: 'Eritrea', currency: 'ERN', timezone: 'Africa/Asmara' },
+  { code: 'EE', label: 'Estonia', currency: 'EUR', timezone: 'Europe/Tallinn' },
+  { code: 'SZ', label: 'Eswatini', currency: 'SZL', timezone: 'Africa/Mbabane' },
+  { code: 'ET', label: 'Ethiopia', currency: 'ETB', timezone: 'Africa/Addis_Ababa' },
+  { code: 'FJ', label: 'Fiji', currency: 'FJD', timezone: 'Pacific/Fiji' },
+  { code: 'FI', label: 'Finland', currency: 'EUR', timezone: 'Europe/Helsinki' },
+  { code: 'FR', label: 'France', currency: 'EUR', timezone: 'Europe/Paris' },
+  { code: 'GA', label: 'Gabon', currency: 'XAF', timezone: 'Africa/Libreville' },
+  { code: 'GM', label: 'Gambia', currency: 'GMD', timezone: 'Africa/Banjul' },
+  { code: 'GE', label: 'Georgia', currency: 'GEL', timezone: 'Asia/Tbilisi' },
+  { code: 'DE', label: 'Germany', currency: 'EUR', timezone: 'Europe/Berlin' },
+  { code: 'GH', label: 'Ghana', currency: 'GHS', timezone: 'Africa/Accra' },
+  { code: 'GR', label: 'Greece', currency: 'EUR', timezone: 'Europe/Athens' },
+  { code: 'GD', label: 'Grenada', currency: 'XCD', timezone: 'America/Grenada' },
+  { code: 'GT', label: 'Guatemala', currency: 'GTQ', timezone: 'America/Guatemala' },
+  { code: 'GN', label: 'Guinea', currency: 'GNF', timezone: 'Africa/Conakry' },
+  { code: 'GW', label: 'Guinea-Bissau', currency: 'XOF', timezone: 'Africa/Bissau' },
+  { code: 'GY', label: 'Guyana', currency: 'GYD', timezone: 'America/Guyana' },
+  { code: 'HT', label: 'Haiti', currency: 'HTG', timezone: 'America/Port-au-Prince' },
+  { code: 'HN', label: 'Honduras', currency: 'HNL', timezone: 'America/Tegucigalpa' },
+  { code: 'HU', label: 'Hungary', currency: 'HUF', timezone: 'Europe/Budapest' },
+  { code: 'IS', label: 'Iceland', currency: 'ISK', timezone: 'Atlantic/Reykjavik' },
+  { code: 'IN', label: 'India', currency: 'INR', timezone: 'Asia/Kolkata' },
+  { code: 'ID', label: 'Indonesia', currency: 'IDR', timezone: 'Asia/Jakarta' },
+  { code: 'IR', label: 'Iran', currency: 'IRR', timezone: 'Asia/Tehran' },
+  { code: 'IQ', label: 'Iraq (العراق)', currency: 'IQD', timezone: 'Asia/Baghdad' },
+  { code: 'IE', label: 'Ireland', currency: 'EUR', timezone: 'Europe/Dublin' },
+  { code: 'IL', label: 'Israel', currency: 'ILS', timezone: 'Asia/Jerusalem' },
+  { code: 'IT', label: 'Italy', currency: 'EUR', timezone: 'Europe/Rome' },
+  { code: 'JM', label: 'Jamaica', currency: 'JMD', timezone: 'America/Jamaica' },
+  { code: 'JP', label: 'Japan', currency: 'JPY', timezone: 'Asia/Tokyo' },
+  { code: 'JO', label: 'Jordan (الأردن)', currency: 'JOD', timezone: 'Asia/Amman' },
+  { code: 'KZ', label: 'Kazakhstan', currency: 'KZT', timezone: 'Asia/Almaty' },
+  { code: 'KE', label: 'Kenya', currency: 'KES', timezone: 'Africa/Nairobi' },
+  { code: 'KI', label: 'Kiribati', currency: 'AUD', timezone: 'Pacific/Tarawa' },
+  { code: 'KP', label: 'North Korea', currency: 'KPW', timezone: 'Asia/Pyongyang' },
+  { code: 'KR', label: 'South Korea', currency: 'KRW', timezone: 'Asia/Seoul' },
+  { code: 'KW', label: 'Kuwait (الكويت)', currency: 'KWD', timezone: 'Asia/Kuwait' },
+  { code: 'KG', label: 'Kyrgyzstan', currency: 'KGS', timezone: 'Asia/Bishkek' },
+  { code: 'LA', label: 'Laos', currency: 'LAK', timezone: 'Asia/Vientiane' },
+  { code: 'LV', label: 'Latvia', currency: 'EUR', timezone: 'Europe/Riga' },
+  { code: 'LB', label: 'Lebanon (لبنان)', currency: 'LBP', timezone: 'Asia/Beirut' },
+  { code: 'LS', label: 'Lesotho', currency: 'LSL', timezone: 'Africa/Maseru' },
+  { code: 'LR', label: 'Liberia', currency: 'LRD', timezone: 'Africa/Monrovia' },
+  { code: 'LY', label: 'Libya (ليبيا)', currency: 'LYD', timezone: 'Africa/Tripoli' },
+  { code: 'LI', label: 'Liechtenstein', currency: 'CHF', timezone: 'Europe/Vaduz' },
+  { code: 'LT', label: 'Lithuania', currency: 'EUR', timezone: 'Europe/Vilnius' },
+  { code: 'LU', label: 'Luxembourg', currency: 'EUR', timezone: 'Europe/Luxembourg' },
+  { code: 'MG', label: 'Madagascar', currency: 'MGA', timezone: 'Indian/Antananarivo' },
+  { code: 'MW', label: 'Malawi', currency: 'MWK', timezone: 'Africa/Blantyre' },
+  { code: 'MY', label: 'Malaysia', currency: 'MYR', timezone: 'Asia/Kuala_Lumpur' },
+  { code: 'MV', label: 'Maldives', currency: 'MVR', timezone: 'Indian/Maldives' },
+  { code: 'ML', label: 'Mali', currency: 'XOF', timezone: 'Africa/Bamako' },
+  { code: 'MT', label: 'Malta', currency: 'EUR', timezone: 'Europe/Malta' },
+  { code: 'MH', label: 'Marshall Islands', currency: 'USD', timezone: 'Pacific/Majuro' },
+  { code: 'MR', label: 'Mauritania (موريتانيا)', currency: 'MRU', timezone: 'Africa/Nouakchott' },
+  { code: 'MU', label: 'Mauritius', currency: 'MUR', timezone: 'Indian/Mauritius' },
+  { code: 'MX', label: 'Mexico', currency: 'MXN', timezone: 'America/Mexico_City' },
+  { code: 'FM', label: 'Micronesia', currency: 'USD', timezone: 'Pacific/Pohnpei' },
+  { code: 'MD', label: 'Moldova', currency: 'MDL', timezone: 'Europe/Chisinau' },
+  { code: 'MC', label: 'Monaco', currency: 'EUR', timezone: 'Europe/Monaco' },
+  { code: 'MN', label: 'Mongolia', currency: 'MNT', timezone: 'Asia/Ulaanbaatar' },
+  { code: 'ME', label: 'Montenegro', currency: 'EUR', timezone: 'Europe/Podgorica' },
+  { code: 'MA', label: 'Morocco (المغرب)', currency: 'MAD', timezone: 'Africa/Casablanca' },
+  { code: 'MZ', label: 'Mozambique', currency: 'MZN', timezone: 'Africa/Maputo' },
+  { code: 'MM', label: 'Myanmar', currency: 'MMK', timezone: 'Asia/Yangon' },
+  { code: 'NA', label: 'Namibia', currency: 'NAD', timezone: 'Africa/Windhoek' },
+  { code: 'NR', label: 'Nauru', currency: 'AUD', timezone: 'Pacific/Nauru' },
+  { code: 'NP', label: 'Nepal', currency: 'NPR', timezone: 'Asia/Kathmandu' },
+  { code: 'NL', label: 'Netherlands', currency: 'EUR', timezone: 'Europe/Amsterdam' },
+  { code: 'NZ', label: 'New Zealand', currency: 'NZD', timezone: 'Pacific/Auckland' },
+  { code: 'NI', label: 'Nicaragua', currency: 'NIO', timezone: 'America/Managua' },
+  { code: 'NE', label: 'Niger', currency: 'XOF', timezone: 'Africa/Niamey' },
+  { code: 'NG', label: 'Nigeria', currency: 'NGN', timezone: 'Africa/Lagos' },
+  { code: 'MK', label: 'North Macedonia', currency: 'MKD', timezone: 'Europe/Skopje' },
+  { code: 'NO', label: 'Norway', currency: 'NOK', timezone: 'Europe/Oslo' },
+  { code: 'OM', label: 'Oman (عمان)', currency: 'OMR', timezone: 'Asia/Muscat' },
+  { code: 'PK', label: 'Pakistan', currency: 'PKR', timezone: 'Asia/Karachi' },
+  { code: 'PW', label: 'Palau', currency: 'USD', timezone: 'Pacific/Palau' },
+  { code: 'PS', label: 'Palestine (فلسطين)', currency: 'ILS', timezone: 'Asia/Gaza' },
+  { code: 'PA', label: 'Panama', currency: 'PAB', timezone: 'America/Panama' },
+  { code: 'PG', label: 'Papua New Guinea', currency: 'PGK', timezone: 'Pacific/Port_Moresby' },
+  { code: 'PY', label: 'Paraguay', currency: 'PYG', timezone: 'America/Asuncion' },
+  { code: 'PE', label: 'Peru', currency: 'PEN', timezone: 'America/Lima' },
+  { code: 'PH', label: 'Philippines', currency: 'PHP', timezone: 'Asia/Manila' },
+  { code: 'PL', label: 'Poland', currency: 'PLN', timezone: 'Europe/Warsaw' },
+  { code: 'PT', label: 'Portugal', currency: 'EUR', timezone: 'Europe/Lisbon' },
+  { code: 'QA', label: 'Qatar (قطر)', currency: 'QAR', timezone: 'Asia/Qatar' },
+  { code: 'RO', label: 'Romania', currency: 'RON', timezone: 'Europe/Bucharest' },
+  { code: 'RU', label: 'Russia', currency: 'RUB', timezone: 'Europe/Moscow' },
+  { code: 'RW', label: 'Rwanda', currency: 'RWF', timezone: 'Africa/Kigali' },
+  { code: 'KN', label: 'Saint Kitts and Nevis', currency: 'XCD', timezone: 'America/St_Kitts' },
+  { code: 'LC', label: 'Saint Lucia', currency: 'XCD', timezone: 'America/St_Lucia' },
+  { code: 'VC', label: 'Saint Vincent and the Grenadines', currency: 'XCD', timezone: 'America/St_Vincent' },
+  { code: 'WS', label: 'Samoa', currency: 'WST', timezone: 'Pacific/Apia' },
+  { code: 'SM', label: 'San Marino', currency: 'EUR', timezone: 'Europe/San_Marino' },
+  { code: 'ST', label: 'Sao Tome and Principe', currency: 'STN', timezone: 'Africa/Sao_Tome' },
+  { code: 'SA', label: 'Saudi Arabia (السعودية)', currency: 'SAR', timezone: 'Asia/Riyadh' },
+  { code: 'SN', label: 'Senegal', currency: 'XOF', timezone: 'Africa/Dakar' },
+  { code: 'RS', label: 'Serbia', currency: 'RSD', timezone: 'Europe/Belgrade' },
+  { code: 'SC', label: 'Seychelles', currency: 'SCR', timezone: 'Indian/Mahe' },
+  { code: 'SL', label: 'Sierra Leone', currency: 'SLE', timezone: 'Africa/Freetown' },
+  { code: 'SG', label: 'Singapore', currency: 'SGD', timezone: 'Asia/Singapore' },
+  { code: 'SK', label: 'Slovakia', currency: 'EUR', timezone: 'Europe/Bratislava' },
+  { code: 'SI', label: 'Slovenia', currency: 'EUR', timezone: 'Europe/Ljubljana' },
+  { code: 'SB', label: 'Solomon Islands', currency: 'SBD', timezone: 'Pacific/Guadalcanal' },
+  { code: 'SO', label: 'Somalia (الصومال)', currency: 'SOS', timezone: 'Africa/Mogadishu' },
+  { code: 'ZA', label: 'South Africa', currency: 'ZAR', timezone: 'Africa/Johannesburg' },
+  { code: 'SS', label: 'South Sudan', currency: 'SSP', timezone: 'Africa/Juba' },
+  { code: 'ES', label: 'Spain', currency: 'EUR', timezone: 'Europe/Madrid' },
+  { code: 'LK', label: 'Sri Lanka', currency: 'LKR', timezone: 'Asia/Colombo' },
+  { code: 'SD', label: 'Sudan (السودان)', currency: 'SDG', timezone: 'Africa/Khartoum' },
+  { code: 'SR', label: 'Suriname', currency: 'SRD', timezone: 'America/Paramaribo' },
+  { code: 'SE', label: 'Sweden', currency: 'SEK', timezone: 'Europe/Stockholm' },
+  { code: 'CH', label: 'Switzerland', currency: 'CHF', timezone: 'Europe/Zurich' },
+  { code: 'SY', label: 'Syria (سوريا)', currency: 'SYP', timezone: 'Asia/Damascus' },
+  { code: 'TW', label: 'Taiwan', currency: 'TWD', timezone: 'Asia/Taipei' },
+  { code: 'TJ', label: 'Tajikistan', currency: 'TJS', timezone: 'Asia/Dushanbe' },
+  { code: 'TZ', label: 'Tanzania', currency: 'TZS', timezone: 'Africa/Dar_es_Salaam' },
+  { code: 'TH', label: 'Thailand', currency: 'THB', timezone: 'Asia/Bangkok' },
+  { code: 'TL', label: 'Timor-Leste', currency: 'USD', timezone: 'Asia/Dili' },
+  { code: 'TG', label: 'Togo', currency: 'XOF', timezone: 'Africa/Lome' },
+  { code: 'TO', label: 'Tonga', currency: 'TOP', timezone: 'Pacific/Tongatapu' },
+  { code: 'TT', label: 'Trinidad and Tobago', currency: 'TTD', timezone: 'America/Port_of_Spain' },
+  { code: 'TN', label: 'Tunisia (تونس)', currency: 'TND', timezone: 'Africa/Tunis' },
+  { code: 'TR', label: 'Turkey', currency: 'TRY', timezone: 'Europe/Istanbul' },
+  { code: 'TM', label: 'Turkmenistan', currency: 'TMT', timezone: 'Asia/Ashgabat' },
+  { code: 'TV', label: 'Tuvalu', currency: 'AUD', timezone: 'Pacific/Funafuti' },
+  { code: 'UG', label: 'Uganda', currency: 'UGX', timezone: 'Africa/Kampala' },
+  { code: 'UA', label: 'Ukraine', currency: 'UAH', timezone: 'Europe/Kyiv' },
+  { code: 'AE', label: 'UAE (الإمارات)', currency: 'AED', timezone: 'Asia/Dubai' },
+  { code: 'GB', label: 'United Kingdom', currency: 'GBP', timezone: 'Europe/London' },
+  { code: 'US', label: 'United States', currency: 'USD', timezone: 'America/New_York' },
+  { code: 'UY', label: 'Uruguay', currency: 'UYU', timezone: 'America/Montevideo' },
+  { code: 'UZ', label: 'Uzbekistan', currency: 'UZS', timezone: 'Asia/Tashkent' },
+  { code: 'VU', label: 'Vanuatu', currency: 'VUV', timezone: 'Pacific/Efate' },
+  { code: 'VA', label: 'Vatican City', currency: 'EUR', timezone: 'Europe/Vatican' },
+  { code: 'VE', label: 'Venezuela', currency: 'VES', timezone: 'America/Caracas' },
+  { code: 'VN', label: 'Vietnam', currency: 'VND', timezone: 'Asia/Ho_Chi_Minh' },
+  { code: 'YE', label: 'Yemen (اليمن)', currency: 'YER', timezone: 'Asia/Aden' },
+  { code: 'ZM', label: 'Zambia', currency: 'ZMW', timezone: 'Africa/Lusaka' },
+  { code: 'ZW', label: 'Zimbabwe', currency: 'ZWL', timezone: 'Africa/Harare' },
 ];
 
-const CURRENCIES: { code: string; label: string }[] = [
-  { code: 'MAD', label: 'MAD — Moroccan Dirham' },
-  { code: 'USD', label: 'USD — US Dollar' },
-  { code: 'EUR', label: 'EUR — Euro' },
-  { code: 'SAR', label: 'SAR — Saudi Riyal' },
-  { code: 'AED', label: 'AED — UAE Dirham' },
-  { code: 'GBP', label: 'GBP — British Pound' },
-  { code: 'QAR', label: 'QAR — Qatari Riyal' },
-  { code: 'KWD', label: 'KWD — Kuwaiti Dinar' },
-  { code: 'EGP', label: 'EGP — Egyptian Pound' },
-  { code: 'JOD', label: 'JOD — Jordanian Dinar' },
-  { code: 'PEN', label: 'PEN — Sol Peruano' },
-];
+const WORLD_CURRENCIES: { code: string; label: string }[] = Array.from(
+  new Map(
+    WORLD_COUNTRIES.map((c) => [
+      c.currency,
+      { code: c.currency, label: `${c.currency} — ${c.label}` },
+    ])
+  ).values()
+).sort((a, b) => a.code.localeCompare(b.code));
 
-const TIMEZONES: { value: string; label: string }[] = [
-  { value: 'Africa/Casablanca', label: 'Africa/Casablanca (GMT+1)' },
-  { value: 'Asia/Riyadh', label: 'Asia/Riyadh (GMT+3)' },
-  { value: 'Asia/Dubai', label: 'Asia/Dubai (GMT+4)' },
-  { value: 'Africa/Cairo', label: 'Africa/Cairo (GMT+2)' },
-  { value: 'Asia/Qatar', label: 'Asia/Qatar (GMT+3)' },
-  { value: 'Asia/Kuwait', label: 'Asia/Kuwait (GMT+3)' },
-  { value: 'Asia/Amman', label: 'Asia/Amman (GMT+3)' },
-  { value: 'Europe/Paris', label: 'Europe/Paris (CET)' },
-  { value: 'Europe/Madrid', label: 'Europe/Madrid (CET)' },
-  { value: 'Europe/London', label: 'Europe/London (GMT/BST)' },
-  { value: 'America/New_York', label: 'America/New_York (EST)' },
-  { value: 'America/Lima', label: 'America/Lima (PET -5)' },
-  { value: 'UTC', label: 'UTC (GMT+0)' },
-];
+const WORLD_TIMEZONES: string[] = Array.from(
+  new Set([
+    ...WORLD_COUNTRIES.map((c) => c.timezone),
+    'America/Los_Angeles',
+    'America/Chicago',
+    'America/Denver',
+    'Asia/Hong_Kong',
+    'Asia/Seoul',
+    'Pacific/Honolulu',
+    'UTC',
+  ])
+).sort((a, b) => a.localeCompare(b));
 
 /* ============================================================
    TRANSLATIONS
@@ -349,6 +468,10 @@ const en = {
   country_label: 'Country',
   currency_label: 'Currency',
   timezone_label: 'Local timezone',
+  custom_option: 'Custom (enter manually)',
+  custom_country_placeholder: 'Country code or name (e.g. MA or Morocco)',
+  custom_currency_placeholder: 'Currency code (e.g. MAD, USD)',
+  custom_timezone_placeholder: 'Timezone (e.g. Africa/Casablanca)',
   fullname_label: 'Full name',
   mobile_label: 'Mobile number',
   preferred_lang_label: 'Preferred language',
@@ -537,6 +660,10 @@ const fr: Shape = {
   country_label: 'Pays',
   currency_label: 'Devise',
   timezone_label: 'Fuseau horaire local',
+  custom_option: 'Personnalisé (saisie manuelle)',
+  custom_country_placeholder: 'Code ou nom du pays (ex. MA)',
+  custom_currency_placeholder: 'Code devise (ex. MAD, USD)',
+  custom_timezone_placeholder: 'Fuseau (ex. Africa/Casablanca)',
   fullname_label: 'Nom complet',
   mobile_label: 'Mobile',
   preferred_lang_label: 'Langue préférée',
@@ -717,6 +844,10 @@ const ru: Shape = {
   country_label: 'Страна',
   currency_label: 'Валюта',
   timezone_label: 'Часовой пояс',
+  custom_option: 'Другое (ввести вручную)',
+  custom_country_placeholder: 'Код или страна (напр. MA)',
+  custom_currency_placeholder: 'Код валюты (напр. USD)',
+  custom_timezone_placeholder: 'Часовой пояс (напр. UTC)',
   fullname_label: 'Полное имя',
   mobile_label: 'Телефон',
   preferred_lang_label: 'Язык',
@@ -777,7 +908,7 @@ const ru: Shape = {
 };
 
 const ar: Shape = {
-  brand_tag: 'النظام الشامل لإدارة وتشغيل المطاعم',
+  brand_tag: 'All-In-One Restaurant Operation System',
   nav_features: 'الوحدات',
   nav_platform: 'المنصة',
   nav_pricing: 'الأسعار',
@@ -898,6 +1029,10 @@ const ar: Shape = {
   country_label: 'البلد',
   currency_label: 'العملة',
   timezone_label: 'الوقت المحلي',
+  custom_option: 'مخصص (إدخال يدوي)',
+  custom_country_placeholder: 'رمز أو اسم البلد (مثال: MA)',
+  custom_currency_placeholder: 'رمز العملة (مثال: MAD, USD)',
+  custom_timezone_placeholder: 'المنطقة الزمنية (مثال: Africa/Casablanca)',
   fullname_label: 'الاسم الكامل',
   mobile_label: 'رقم الهاتف',
   preferred_lang_label: 'اللغة المفضلة',
@@ -1079,6 +1214,10 @@ const es: Shape = {
   country_label: 'País',
   currency_label: 'Moneda',
   timezone_label: 'Zona horaria local',
+  custom_option: 'Personalizado (escribir)',
+  custom_country_placeholder: 'Código o país (ej. MA)',
+  custom_currency_placeholder: 'Código moneda (ej. USD)',
+  custom_timezone_placeholder: 'Zona (ej. America/Lima)',
   fullname_label: 'Nombre completo',
   mobile_label: 'Móvil',
   preferred_lang_label: 'Idioma',
@@ -1672,9 +1811,13 @@ function AuthModal({
   const [fullName, setFullName] = useState('');
   const [mobile, setMobile] = useState('');
   const [restaurantName, setRestaurantName] = useState('');
+
   const [countryCode, setCountryCode] = useState('MA');
+  const [customCountry, setCustomCountry] = useState('');
   const [currencyCode, setCurrencyCode] = useState('MAD');
+  const [customCurrency, setCustomCurrency] = useState('');
   const [timezone, setTimezone] = useState('Africa/Casablanca');
+  const [customTimezone, setCustomTimezone] = useState('');
 
   const preserveEmailForNextModeRef = useRef<string | null>(null);
 
@@ -1695,8 +1838,11 @@ function AuthModal({
       setMobile('');
       setRestaurantName('');
       setCountryCode('MA');
+      setCustomCountry('');
       setCurrencyCode('MAD');
+      setCustomCurrency('');
       setTimezone('Africa/Casablanca');
+      setCustomTimezone('');
       setAccountType('restaurant');
       setAgree(true);
     } else if (mode === 'login') {
@@ -1746,12 +1892,32 @@ function AuthModal({
 
   const handleCountryChange = (nextCode: string) => {
     setCountryCode(nextCode);
-    const matched = COUNTRIES.find((c) => c.code === nextCode);
+    if (nextCode === CUSTOM_VALUE) {
+      setCurrencyCode(CUSTOM_VALUE);
+      setTimezone(CUSTOM_VALUE);
+      return;
+    }
+    const matched = WORLD_COUNTRIES.find((c) => c.code === nextCode);
     if (matched) {
-      setCurrencyCode(matched.defaultCurrency);
-      setTimezone(matched.defaultTimezone);
+      setCurrencyCode(matched.currency);
+      setTimezone(matched.timezone);
     }
   };
+
+  const resolveCountryValue = () =>
+    countryCode === CUSTOM_VALUE
+      ? customCountry.trim().toUpperCase().slice(0, 10) || 'US'
+      : countryCode;
+
+  const resolveCurrencyValue = () =>
+    currencyCode === CUSTOM_VALUE
+      ? customCurrency.trim().toUpperCase().slice(0, 10) || 'USD'
+      : currencyCode;
+
+  const resolveTimezoneValue = () =>
+    timezone === CUSTOM_VALUE
+      ? customTimezone.trim() || 'UTC'
+      : timezone;
 
   const routeSignedInUser = async (
     supabase: SupabaseClient,
@@ -1788,6 +1954,18 @@ function AuthModal({
       metaType ??
       'client';
 
+    const resolvedLang: Language =
+      opts?.preferredLang ||
+      (typeof user.user_metadata?.preferred_language === 'string' &&
+      locales[user.user_metadata.preferred_language as Language]
+        ? (user.user_metadata.preferred_language as Language)
+        : null) ||
+      (profile?.preferred_language &&
+      locales[profile.preferred_language as Language]
+        ? (profile.preferred_language as Language)
+        : null) ||
+      lang;
+
     const resolvedCountry =
       opts?.countryCode ||
       (typeof user.user_metadata?.country_code === 'string'
@@ -1796,15 +1974,17 @@ function AuthModal({
       profile?.country_code ||
       'MA';
 
-    const matchedCountry = COUNTRIES.find((c) => c.code === resolvedCountry);
+    const matchedCountry = WORLD_COUNTRIES.find(
+      (c) => c.code === resolvedCountry
+    );
     const resolvedCurrency =
       opts?.currencyCode ||
       (typeof user.user_metadata?.currency_code === 'string'
         ? user.user_metadata.currency_code
         : null) ||
       profile?.currency_code ||
-      matchedCountry?.defaultCurrency ||
-      'MAD';
+      matchedCountry?.currency ||
+      'USD';
 
     const resolvedTimezone =
       opts?.timezone ||
@@ -1812,7 +1992,7 @@ function AuthModal({
         ? user.user_metadata.timezone
         : null) ||
       profile?.timezone ||
-      matchedCountry?.defaultTimezone ||
+      matchedCountry?.timezone ||
       'Africa/Casablanca';
 
     if (resolvedType === 'restaurant') {
@@ -1842,12 +2022,18 @@ function AuthModal({
             country_code: resolvedCountry,
             currency_code: resolvedCurrency,
             timezone: resolvedTimezone,
+            preferred_language: resolvedLang,
           })
           .select('id')
           .single();
 
         if (insertRestoErr) throw insertRestoErr;
         restaurantId = createdResto?.id;
+      } else {
+        await supabase
+          .from('restaurants')
+          .update({ preferred_language: resolvedLang })
+          .eq('id', restaurantId);
       }
 
       if (restaurantId) {
@@ -1885,8 +2071,7 @@ function AuthModal({
               (typeof user.user_metadata?.mobile_number === 'string'
                 ? user.user_metadata.mobile_number
                 : null),
-            preferred_language:
-              opts?.preferredLang || profile?.preferred_language || lang,
+            preferred_language: resolvedLang,
           },
           { onConflict: 'user_id' }
         )
@@ -1930,6 +2115,10 @@ function AuthModal({
     try {
       if (mode === 'signup') {
         const cleanRestoName = restaurantName.trim() || 'My Restaurant';
+        const finalCountry = resolveCountryValue();
+        const finalCurrency = resolveCurrencyValue();
+        const finalTimezone = resolveTimezoneValue();
+
         const { data, error } = await supabase.auth.signUp({
           email: trimmedEmail,
           password,
@@ -1941,9 +2130,9 @@ function AuthModal({
               preferred_language: lang,
               restaurant_name:
                 accountType === 'restaurant' ? cleanRestoName : null,
-              country_code: countryCode,
-              currency_code: currencyCode,
-              timezone,
+              country_code: finalCountry,
+              currency_code: finalCurrency,
+              timezone: finalTimezone,
             },
           },
         });
@@ -1960,9 +2149,9 @@ function AuthModal({
               mobile_number: mobile.trim(),
               account_type: accountType,
               preferred_language: lang,
-              country_code: countryCode,
-              currency_code: currencyCode,
-              timezone,
+              country_code: finalCountry,
+              currency_code: finalCurrency,
+              timezone: finalTimezone,
             },
             { onConflict: 'id' }
           );
@@ -1973,9 +2162,9 @@ function AuthModal({
             fullName: fullName.trim(),
             mobile: mobile.trim(),
             restaurantName: cleanRestoName,
-            countryCode,
-            currencyCode,
-            timezone,
+            countryCode: finalCountry,
+            currencyCode: finalCurrency,
+            timezone: finalTimezone,
             preferredLang: lang,
           });
         }
@@ -2172,74 +2361,119 @@ function AuthModal({
                     />
                   </Field>
 
-                  <Field
-                    id="country"
-                    label={t('country_label')}
-                    icon={<Globe className={iconCls} aria-hidden />}
-                  >
-                    <select
+                  <div className="space-y-2">
+                    <Field
                       id="country"
-                      value={countryCode}
-                      onChange={(e) => handleCountryChange(e.target.value)}
-                      className={`${inputBase} appearance-none cursor-pointer`}
+                      label={t('country_label')}
+                      icon={<Globe className={iconCls} aria-hidden />}
                     >
-                      {COUNTRIES.map((c) => (
-                        <option key={c.code} value={c.code}>
-                          {c.label}
+                      <select
+                        id="country"
+                        value={countryCode}
+                        onChange={(e) => handleCountryChange(e.target.value)}
+                        className={`${inputBase} appearance-none cursor-pointer`}
+                      >
+                        {WORLD_COUNTRIES.map((c) => (
+                          <option key={c.code} value={c.code}>
+                            {c.label}
+                          </option>
+                        ))}
+                        <option value={CUSTOM_VALUE}>
+                          {t('custom_option')}
                         </option>
-                      ))}
-                    </select>
-                    <ChevronDown
-                      className="absolute end-3.5 top-1/2 -translate-y-1/2 w-4 h-4 opacity-55 pointer-events-none"
-                      aria-hidden
-                    />
-                  </Field>
+                      </select>
+                      <ChevronDown
+                        className="absolute end-3.5 top-1/2 -translate-y-1/2 w-4 h-4 opacity-55 pointer-events-none"
+                        aria-hidden
+                      />
+                    </Field>
+                    {countryCode === CUSTOM_VALUE && (
+                      <input
+                        type="text"
+                        required
+                        value={customCountry}
+                        onChange={(e) => setCustomCountry(e.target.value)}
+                        placeholder={t('custom_country_placeholder')}
+                        className={inputBase.replace('ps-10 sm:ps-11', 'ps-3.5')}
+                      />
+                    )}
+                  </div>
 
-                  <Field
-                    id="currency"
-                    label={t('currency_label')}
-                    icon={<Coins className={iconCls} aria-hidden />}
-                  >
-                    <select
+                  <div className="space-y-2">
+                    <Field
                       id="currency"
-                      value={currencyCode}
-                      onChange={(e) => setCurrencyCode(e.target.value)}
-                      className={`${inputBase} appearance-none cursor-pointer`}
+                      label={t('currency_label')}
+                      icon={<Coins className={iconCls} aria-hidden />}
                     >
-                      {CURRENCIES.map((curr) => (
-                        <option key={curr.code} value={curr.code}>
-                          {curr.label}
+                      <select
+                        id="currency"
+                        value={currencyCode}
+                        onChange={(e) => setCurrencyCode(e.target.value)}
+                        className={`${inputBase} appearance-none cursor-pointer`}
+                      >
+                        {WORLD_CURRENCIES.map((curr) => (
+                          <option key={curr.code} value={curr.code}>
+                            {curr.label}
+                          </option>
+                        ))}
+                        <option value={CUSTOM_VALUE}>
+                          {t('custom_option')}
                         </option>
-                      ))}
-                    </select>
-                    <ChevronDown
-                      className="absolute end-3.5 top-1/2 -translate-y-1/2 w-4 h-4 opacity-55 pointer-events-none"
-                      aria-hidden
-                    />
-                  </Field>
+                      </select>
+                      <ChevronDown
+                        className="absolute end-3.5 top-1/2 -translate-y-1/2 w-4 h-4 opacity-55 pointer-events-none"
+                        aria-hidden
+                      />
+                    </Field>
+                    {currencyCode === CUSTOM_VALUE && (
+                      <input
+                        type="text"
+                        required
+                        value={customCurrency}
+                        onChange={(e) => setCustomCurrency(e.target.value)}
+                        placeholder={t('custom_currency_placeholder')}
+                        className={inputBase.replace('ps-10 sm:ps-11', 'ps-3.5')}
+                      />
+                    )}
+                  </div>
 
-                  <Field
-                    id="timezone"
-                    label={t('timezone_label')}
-                    icon={<Timer className={iconCls} aria-hidden />}
-                  >
-                    <select
+                  <div className="space-y-2">
+                    <Field
                       id="timezone"
-                      value={timezone}
-                      onChange={(e) => setTimezone(e.target.value)}
-                      className={`${inputBase} appearance-none cursor-pointer`}
+                      label={t('timezone_label')}
+                      icon={<Timer className={iconCls} aria-hidden />}
                     >
-                      {TIMEZONES.map((tz) => (
-                        <option key={tz.value} value={tz.value}>
-                          {tz.label}
+                      <select
+                        id="timezone"
+                        value={timezone}
+                        onChange={(e) => setTimezone(e.target.value)}
+                        className={`${inputBase} appearance-none cursor-pointer`}
+                      >
+                        {WORLD_TIMEZONES.map((tz) => (
+                          <option key={tz} value={tz}>
+                            {tz}
+                          </option>
+                        ))}
+                        <option value={CUSTOM_VALUE}>
+                          {t('custom_option')}
                         </option>
-                      ))}
-                    </select>
-                    <ChevronDown
-                      className="absolute end-3.5 top-1/2 -translate-y-1/2 w-4 h-4 opacity-55 pointer-events-none"
-                      aria-hidden
-                    />
-                  </Field>
+                      </select>
+                      <ChevronDown
+                        className="absolute end-3.5 top-1/2 -translate-y-1/2 w-4 h-4 opacity-55 pointer-events-none"
+                        aria-hidden
+                      />
+                    </Field>
+                    {timezone === CUSTOM_VALUE && (
+                      <input
+                        type="text"
+                        required
+                        value={customTimezone}
+                        onChange={(e) => setCustomTimezone(e.target.value)}
+                        placeholder={t('custom_timezone_placeholder')}
+                        className={inputBase.replace('ps-10 sm:ps-11', 'ps-3.5')}
+                      />
+                    )}
+                  </div>
                 </>
               )}
 
@@ -2586,16 +2820,14 @@ export default function AllInOneRestaurantPlatform() {
       <header className="sticky top-0 z-40 border-b border-[rgb(var(--line)/0.08)] bg-[rgb(var(--bg)/0.88)] backdrop-blur-xl">
         <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-16 sm:h-20 flex items-center justify-between gap-2 min-w-0">
           <a href="#" className="flex items-center gap-2 sm:gap-3 min-w-0">
-            <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl bg-gradient-to-tr from-indigo-600 to-violet-500 flex items-center justify-center shadow-lg shadow-indigo-600/30 shrink-0">
-              <ChefHat
-                className="w-4 h-4 sm:w-5 sm:h-5 text-white"
-                aria-hidden
-              />
-            </div>
+            <img
+              src="/images/aior-logo.png"
+              alt="All-In-One Restaurant Operation System"
+              className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl object-contain bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] p-0.5 shrink-0"
+            />
             <div className="leading-[1.2] min-w-0">
               <span className="block text-xs sm:text-base font-black tracking-tight truncate">
-                All-In-One
-                <span className="text-indigo-500"> Restaurant OS</span>
+                All-In-One Restaurant Operation System
               </span>
               <span className="hidden md:block text-[9px] text-[rgb(var(--muted))] uppercase tracking-[0.1em] font-bold truncate">
                 {t('brand_tag')}
@@ -3356,12 +3588,13 @@ export default function AllInOneRestaurantPlatform() {
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-8 mb-10 sm:mb-12">
             <div className="sm:col-span-2">
               <div className="flex items-center gap-3 mb-4">
-                <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-indigo-600 to-violet-500 flex items-center justify-center shrink-0">
-                  <Store className="w-5 h-5 text-white" aria-hidden />
-                </div>
+                <img
+                  src="/images/aior-logo.png"
+                  alt="All-In-One Restaurant Operation System"
+                  className="w-10 h-10 rounded-2xl object-contain bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] p-0.5 shrink-0"
+                />
                 <span className="font-black text-sm sm:text-base leading-[1.25]">
-                  All-In-One
-                  <span className="text-indigo-500"> Restaurant OS</span>
+                  All-In-One Restaurant Operation System
                 </span>
               </div>
               <p className="text-xs text-[rgb(var(--muted))] leading-[1.65] max-w-xs break-words">
@@ -3396,7 +3629,8 @@ export default function AllInOneRestaurantPlatform() {
 
           <div className="pt-7 border-t border-[rgb(var(--line)/0.08)] text-center sm:text-start">
             <p className="text-[11px] text-[rgb(var(--muted))] leading-[1.5]">
-              © 2026 All-In-One Restaurant. {t('footer_rights')}
+              © 2026 All-In-One Restaurant Operation System.{' '}
+              {t('footer_rights')}
             </p>
           </div>
         </div>
