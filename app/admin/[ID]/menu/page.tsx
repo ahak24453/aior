@@ -28,7 +28,6 @@ import {
   UtensilsCrossed,
   Layers,
   Image as ImageIcon,
-  CopyCheck,
   Copy,
   QrCode,
   ExternalLink,
@@ -84,6 +83,383 @@ const LANGS: { code: LangCode; label: string; short: string }[] = [
 ];
 
 const SUPPORTED_LANGS: LangCode[] = ['ar', 'en', 'es', 'fr', 'ru'];
+
+const UI_TEXT: Record<
+  LangCode,
+  {
+    menuBuilder: string;
+    back: string;
+    ordersPlatforms: string;
+    customerQrMenu: string;
+    customerMenu: string;
+    copyLink: string;
+    openPlatform: string;
+    openMenu: string;
+    addCategory: string;
+    newCategory: string;
+    editCategory: string;
+    addItem: string;
+    newItem: string;
+    editItem: string;
+    categories: string;
+    totalItems: string;
+    availableCount: string;
+    loadingMenu: string;
+    noCategories: string;
+    itemsLabel: string;
+    active: string;
+    hidden: string;
+    searchPlaceholder: string;
+    noItemsInView: string;
+    minutesShort: string;
+    minutesFull: string;
+    available: string;
+    unavailable: string;
+    restaurantName: string;
+    categoryTitles: string;
+    categoryActive: string;
+    saveCategory: string;
+    category: string;
+    noCategory: string;
+    price: string;
+    priceLabel: string;
+    prepTime: string;
+    itemPhoto: string;
+    deletePhoto: string;
+    name: string;
+    description: string;
+    itemAvailable: string;
+    saveItem: string;
+    close: string;
+    toggleTheme: string;
+    linkCopiedOrders: string;
+    linkCopiedMenu: string;
+    copyFailed: string;
+    imageDeleted: string;
+    imageDeleteFailed: string;
+    enterCategoryTitle: string;
+    categoryUpdated: string;
+    categorySaved: string;
+    categoryDeleted: string;
+    enterItemName: string;
+    itemUpdated: string;
+    itemSaved: string;
+    itemDeleted: string;
+    rlsCategoryError: string;
+    rlsItemError: string;
+  }
+> = {
+  en: {
+    menuBuilder: 'Menu Builder',
+    back: 'Back',
+    ordersPlatforms: 'Orders & Delivery Platforms',
+    customerQrMenu: 'Customer QR Menu',
+    customerMenu: 'Customer Menu',
+    copyLink: 'Copy Link',
+    openPlatform: 'Open Platform',
+    openMenu: 'Open Menu',
+    addCategory: 'Add Category',
+    newCategory: 'New Category',
+    editCategory: 'Edit Category',
+    addItem: 'Add Item',
+    newItem: 'New Menu Item',
+    editItem: 'Edit Menu Item',
+    categories: 'Categories',
+    totalItems: 'Total Items',
+    availableCount: 'Available',
+    loadingMenu: 'Loading menu...',
+    noCategories: 'No categories yet.',
+    itemsLabel: 'items',
+    active: 'Active',
+    hidden: 'Hidden',
+    searchPlaceholder: 'Search item or description...',
+    noItemsInView: 'No menu items in this view.',
+    minutesShort: 'min',
+    minutesFull: 'min',
+    available: 'Available',
+    unavailable: 'Unavailable',
+    restaurantName: 'Restaurant Name',
+    categoryTitles: 'Category Titles',
+    categoryActive: 'Category is active',
+    saveCategory: 'Save Category',
+    category: 'Category',
+    noCategory: 'No category',
+    price: 'Price',
+    priceLabel: 'Price label',
+    prepTime: 'Preparation Time (minutes)',
+    itemPhoto: 'Item photo',
+    deletePhoto: 'Delete Product Image',
+    name: 'Name',
+    description: 'Description',
+    itemAvailable: 'Item is available',
+    saveItem: 'Save Item',
+    close: 'Close',
+    toggleTheme: 'Toggle theme',
+    linkCopiedOrders: 'Orders & Delivery Platforms link copied.',
+    linkCopiedMenu: 'Menu link copied.',
+    copyFailed: 'Failed to copy link.',
+    imageDeleted: 'Item image deleted from storage.',
+    imageDeleteFailed: 'Failed to delete image.',
+    enterCategoryTitle: 'Please enter a category title.',
+    categoryUpdated: 'Category updated.',
+    categorySaved: 'Category saved.',
+    categoryDeleted: 'Category deleted.',
+    enterItemName: 'Please enter an item name.',
+    itemUpdated: 'Menu item updated.',
+    itemSaved: 'Menu item saved.',
+    itemDeleted: 'Menu item deleted.',
+    rlsCategoryError: 'Category was not updated (check RLS policies).',
+    rlsItemError: 'Menu item was not updated (check RLS policies or item ID).',
+  },
+  ar: {
+    menuBuilder: 'بناء المنيو',
+    back: 'رجوع',
+    ordersPlatforms: 'الطلبات ومنصات التوصيل',
+    customerQrMenu: 'QR منيو الزبناء',
+    customerMenu: 'منيو الزبناء',
+    copyLink: 'نسخ الرابط',
+    openPlatform: 'فتح المنصة',
+    openMenu: 'فتح المنيو',
+    addCategory: 'إضافة قسم',
+    newCategory: 'إضافة قسم جديد',
+    editCategory: 'تعديل القسم',
+    addItem: 'إضافة صنف',
+    newItem: 'إضافة صنف جديد',
+    editItem: 'تعديل الصنف',
+    categories: 'الأقسام',
+    totalItems: 'إجمالي الأصناف',
+    availableCount: 'المتوفرة حالياً',
+    loadingMenu: 'جاري تحميل المنيو...',
+    noCategories: 'لا توجد أقسام بعد.',
+    itemsLabel: 'أصناف',
+    active: 'نشط',
+    hidden: 'مخفي',
+    searchPlaceholder: 'ابحث عن صنف أو وصف...',
+    noItemsInView: 'لا توجد أصناف في هذا العرض حالياً.',
+    minutesShort: 'د',
+    minutesFull: 'دقائق',
+    available: 'متوفر',
+    unavailable: 'غير متوفر',
+    restaurantName: 'اسم المطعم',
+    categoryTitles: 'عناوين القسم',
+    categoryActive: 'القسم نشط',
+    saveCategory: 'حفظ القسم',
+    category: 'القسم',
+    noCategory: 'بدون قسم',
+    price: 'السعر',
+    priceLabel: 'تسمية السعر',
+    prepTime: 'مدة التحضير (بالدقائق)',
+    itemPhoto: 'صورة الصنف',
+    deletePhoto: 'حذف صورة المنتج',
+    name: 'الاسم',
+    description: 'الوصف',
+    itemAvailable: 'الصنف متوفر للطلب',
+    saveItem: 'حفظ الصنف',
+    close: 'إغلاق',
+    toggleTheme: 'تبديل المظهر',
+    linkCopiedOrders: 'تم نسخ رابط الطلبات والمنصات.',
+    linkCopiedMenu: 'تم نسخ رابط المنيو.',
+    copyFailed: 'تعذر نسخ الرابط.',
+    imageDeleted: 'تم حذف صورة الصنف من التخزين.',
+    imageDeleteFailed: 'تعذر حذف الصورة.',
+    enterCategoryTitle: 'يرجى إدخال عنوان القسم.',
+    categoryUpdated: 'تم تحديث القسم بنجاح.',
+    categorySaved: 'تم حفظ القسم بنجاح.',
+    categoryDeleted: 'تم حذف القسم.',
+    enterItemName: 'يرجى إدخال اسم الصنف.',
+    itemUpdated: 'تم تحديث الصنف بنجاح.',
+    itemSaved: 'تم حفظ الصنف بنجاح.',
+    itemDeleted: 'تم حذف الصنف.',
+    rlsCategoryError: 'لم يتم تحديث القسم (تحقق من صلاحيات RLS).',
+    rlsItemError: 'لم يتم تحديث الصنف (تحقق من صلاحيات RLS أو معرف الصنف).',
+  },
+  fr: {
+    menuBuilder: 'Créateur de menu',
+    back: 'Retour',
+    ordersPlatforms: 'Commandes & plateformes',
+    customerQrMenu: 'QR menu client',
+    customerMenu: 'Menu client',
+    copyLink: 'Copier le lien',
+    openPlatform: 'Ouvrir la plateforme',
+    openMenu: 'Ouvrir le menu',
+    addCategory: 'Ajouter catégorie',
+    newCategory: 'Nouvelle catégorie',
+    editCategory: 'Modifier la catégorie',
+    addItem: 'Ajouter plat',
+    newItem: 'Nouveau plat',
+    editItem: 'Modifier le plat',
+    categories: 'Catégories',
+    totalItems: 'Total plats',
+    availableCount: 'Disponibles',
+    loadingMenu: 'Chargement du menu...',
+    noCategories: 'Aucune catégorie pour le moment.',
+    itemsLabel: 'plats',
+    active: 'Actif',
+    hidden: 'Masqué',
+    searchPlaceholder: 'Rechercher un plat ou une description...',
+    noItemsInView: 'Aucun plat dans cette vue.',
+    minutesShort: 'min',
+    minutesFull: 'min',
+    available: 'Disponible',
+    unavailable: 'Indisponible',
+    restaurantName: 'Nom du restaurant',
+    categoryTitles: 'Titres de catégorie',
+    categoryActive: 'Catégorie active',
+    saveCategory: 'Enregistrer',
+    category: 'Catégorie',
+    noCategory: 'Sans catégorie',
+    price: 'Prix',
+    priceLabel: 'Libellé du prix',
+    prepTime: 'Temps de préparation (min)',
+    itemPhoto: 'Photo du plat',
+    deletePhoto: 'Supprimer la photo',
+    name: 'Nom',
+    description: 'Description',
+    itemAvailable: 'Plat disponible',
+    saveItem: 'Enregistrer',
+    close: 'Fermer',
+    toggleTheme: 'Changer le thème',
+    linkCopiedOrders: 'Lien commandes & plateformes copié.',
+    linkCopiedMenu: 'Lien du menu copié.',
+    copyFailed: 'Impossible de copier le lien.',
+    imageDeleted: 'Image supprimée du stockage.',
+    imageDeleteFailed: "Échec de la suppression de l'image.",
+    enterCategoryTitle: 'Veuillez saisir un titre de catégorie.',
+    categoryUpdated: 'Catégorie mise à jour.',
+    categorySaved: 'Catégorie enregistrée.',
+    categoryDeleted: 'Catégorie supprimée.',
+    enterItemName: 'Veuillez saisir un nom de plat.',
+    itemUpdated: 'Plat mis à jour.',
+    itemSaved: 'Plat enregistré.',
+    itemDeleted: 'Plat supprimé.',
+    rlsCategoryError: 'Catégorie non mise à jour (vérifiez RLS).',
+    rlsItemError: 'Plat non mis à jour (vérifiez RLS ou ID).',
+  },
+  es: {
+    menuBuilder: 'Editor de menú',
+    back: 'Volver',
+    ordersPlatforms: 'Pedidos y plataformas',
+    customerQrMenu: 'QR menú cliente',
+    customerMenu: 'Menú cliente',
+    copyLink: 'Copiar enlace',
+    openPlatform: 'Abrir plataforma',
+    openMenu: 'Abrir menú',
+    addCategory: 'Añadir categoría',
+    newCategory: 'Nueva categoría',
+    editCategory: 'Editar categoría',
+    addItem: 'Añadir plato',
+    newItem: 'Nuevo plato',
+    editItem: 'Editar plato',
+    categories: 'Categorías',
+    totalItems: 'Total platos',
+    availableCount: 'Disponibles',
+    loadingMenu: 'Cargando menú...',
+    noCategories: 'Aún no hay categorías.',
+    itemsLabel: 'platos',
+    active: 'Activo',
+    hidden: 'Oculto',
+    searchPlaceholder: 'Buscar plato o descripción...',
+    noItemsInView: 'No hay platos en esta vista.',
+    minutesShort: 'min',
+    minutesFull: 'min',
+    available: 'Disponible',
+    unavailable: 'No disponible',
+    restaurantName: 'Nombre del restaurante',
+    categoryTitles: 'Títulos de categoría',
+    categoryActive: 'Categoría activa',
+    saveCategory: 'Guardar categoría',
+    category: 'Categoría',
+    noCategory: 'Sin categoría',
+    price: 'Precio',
+    priceLabel: 'Etiqueta de precio',
+    prepTime: 'Tiempo de preparación (min)',
+    itemPhoto: 'Foto del plato',
+    deletePhoto: 'Eliminar foto',
+    name: 'Nombre',
+    description: 'Descripción',
+    itemAvailable: 'Plato disponible',
+    saveItem: 'Guardar plato',
+    close: 'Cerrar',
+    toggleTheme: 'Cambiar tema',
+    linkCopiedOrders: 'Enlace de pedidos y plataformas copiado.',
+    linkCopiedMenu: 'Enlace del menú copiado.',
+    copyFailed: 'No se pudo copiar el enlace.',
+    imageDeleted: 'Imagen eliminada del almacenamiento.',
+    imageDeleteFailed: 'Error al eliminar la imagen.',
+    enterCategoryTitle: 'Introduce un título para la categoría.',
+    categoryUpdated: 'Categoría actualizada.',
+    categorySaved: 'Categoría guardada.',
+    categoryDeleted: 'Categoría eliminada.',
+    enterItemName: 'Introduce un nombre para el plato.',
+    itemUpdated: 'Plato actualizado.',
+    itemSaved: 'Plato guardado.',
+    itemDeleted: 'Plato eliminado.',
+    rlsCategoryError: 'Categoría no actualizada (revisa RLS).',
+    rlsItemError: 'Plato no actualizado (revisa RLS o ID).',
+  },
+  ru: {
+    menuBuilder: 'Конструктор меню',
+    back: 'Назад',
+    ordersPlatforms: 'Заказы и площадки',
+    customerQrMenu: 'QR-меню гостей',
+    customerMenu: 'Меню гостей',
+    copyLink: 'Копировать ссылку',
+    openPlatform: 'Открыть платформу',
+    openMenu: 'Открыть меню',
+    addCategory: 'Добавить раздел',
+    newCategory: 'Новый раздел',
+    editCategory: 'Изменить раздел',
+    addItem: 'Добавить блюдо',
+    newItem: 'Новое блюдо',
+    editItem: 'Изменить блюдо',
+    categories: 'Разделы',
+    totalItems: 'Всего блюд',
+    availableCount: 'Доступно',
+    loadingMenu: 'Загрузка меню...',
+    noCategories: 'Разделов пока нет.',
+    itemsLabel: 'блюд',
+    active: 'Активен',
+    hidden: 'Скрыт',
+    searchPlaceholder: 'Поиск блюда или описания...',
+    noItemsInView: 'В этом разделе нет блюд.',
+    minutesShort: 'мин',
+    minutesFull: 'мин',
+    available: 'Доступно',
+    unavailable: 'Недоступно',
+    restaurantName: 'Название ресторана',
+    categoryTitles: 'Названия раздела',
+    categoryActive: 'Раздел активен',
+    saveCategory: 'Сохранить раздел',
+    category: 'Раздел',
+    noCategory: 'Без раздела',
+    price: 'Цена',
+    priceLabel: 'Подпись цены',
+    prepTime: 'Время готовки (мин)',
+    itemPhoto: 'Фото блюда',
+    deletePhoto: 'Удалить фото',
+    name: 'Название',
+    description: 'Описание',
+    itemAvailable: 'Блюдо доступно',
+    saveItem: 'Сохранить блюдо',
+    close: 'Закрыть',
+    toggleTheme: 'Сменить тему',
+    linkCopiedOrders: 'Ссылка на заказы и площадки скопирована.',
+    linkCopiedMenu: 'Ссылка на меню скопирована.',
+    copyFailed: 'Не удалось скопировать ссылку.',
+    imageDeleted: 'Изображение удалено из хранилища.',
+    imageDeleteFailed: 'Не удалось удалить изображение.',
+    enterCategoryTitle: 'Введите название раздела.',
+    categoryUpdated: 'Раздел обновлён.',
+    categorySaved: 'Раздел сохранён.',
+    categoryDeleted: 'Раздел удалён.',
+    enterItemName: 'Введите название блюда.',
+    itemUpdated: 'Блюдо обновлено.',
+    itemSaved: 'Блюдо сохранено.',
+    itemDeleted: 'Блюдо удалено.',
+    rlsCategoryError: 'Раздел не обновлён (проверьте RLS).',
+    rlsItemError: 'Блюдо не обновлено (проверьте RLS или ID).',
+  },
+};
 
 function isLangCode(val: unknown): val is LangCode {
   return typeof val === 'string' && SUPPORTED_LANGS.includes(val as LangCode);
@@ -210,44 +586,6 @@ function RealQrCodeBox({ value }: { value: string }) {
   );
 }
 
-function fillEmptyCategoryLangs(
-  titles: TitleI18nMap,
-  sourceLang: LangCode
-): TitleI18nMap {
-  const sourceVal = titles[sourceLang]?.trim();
-  if (!sourceVal) return { ...titles };
-
-  const next = { ...titles };
-  SUPPORTED_LANGS.forEach((lang) => {
-    if (lang !== sourceLang && !next[lang]?.trim()) {
-      next[lang] = sourceVal;
-    }
-  });
-  return next;
-}
-
-function fillEmptyItemLangs(
-  translations: TranslationsMap,
-  sourceLang: LangCode
-): TranslationsMap {
-  const src = translations[sourceLang];
-  const srcName = src?.name?.trim() || '';
-  const srcDesc = src?.description?.trim() || '';
-  if (!srcName && !srcDesc) return normalizeTranslations(translations);
-
-  const next = normalizeTranslations(translations);
-  SUPPORTED_LANGS.forEach((lang) => {
-    if (lang === sourceLang) return;
-    if (srcName && !next[lang].name.trim()) {
-      next[lang].name = srcName;
-    }
-    if (srcDesc && !next[lang].description.trim()) {
-      next[lang].description = srcDesc;
-    }
-  });
-  return next;
-}
-
 type GlobalWithSupabase = typeof globalThis & {
   __allinone_supabase_default__?: SupabaseClient;
 };
@@ -277,6 +615,33 @@ const inputCls =
 
 const readOnlyInputCls =
   'w-full min-w-0 bg-[rgb(var(--panel-2)/0.65)] border border-[rgb(var(--line)/0.1)] rounded-xl px-3.5 py-2.5 text-xs font-semibold text-[rgb(var(--muted))] select-all cursor-not-allowed';
+
+function FeedbackBanner({
+  feedback,
+  className = '',
+}: {
+  feedback: { type: 'success' | 'error'; text: string } | null;
+  className?: string;
+}) {
+  if (!feedback) return null;
+  return (
+    <div
+      role="status"
+      className={`flex items-center gap-2.5 rounded-2xl px-4 py-3 text-xs font-bold border ${
+        feedback.type === 'success'
+          ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-500'
+          : 'bg-rose-500/10 border-rose-500/25 text-rose-500'
+      } ${className}`}
+    >
+      {feedback.type === 'success' ? (
+        <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden />
+      ) : (
+        <AlertCircle className="w-4 h-4 shrink-0" aria-hidden />
+      )}
+      <span className="break-words">{feedback.text}</span>
+    </div>
+  );
+}
 
 export default function MenuBuilderPage() {
   const params = useParams<{ id: string }>();
@@ -319,7 +684,7 @@ export default function MenuBuilderPage() {
 
   const [categories, setCategories] = useState<MenuCategory[]>([]);
   const [items, setItems] = useState<MenuItem[]>([]);
-  const [selectedCategoryId, setSelectedCategoryId] = useState<string>('all');
+  const [selectedCategoryId, setSelectedCategoryId] = useState<string>('');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [loading, setLoading] = useState<boolean>(true);
   const [saving, setSaving] = useState<boolean>(false);
@@ -351,6 +716,7 @@ export default function MenuBuilderPage() {
     useState<TranslationsMap>(emptyTranslations());
 
   const rtl = accountLang === 'ar';
+  const trUi = UI_TEXT[accountLang] ?? UI_TEXT.en;
 
   useEffect(() => {
     setMounted(true);
@@ -367,8 +733,16 @@ export default function MenuBuilderPage() {
 
   useEffect(() => {
     if (!mounted) return;
+    const prevLang = document.documentElement.lang;
+    const prevDir = document.documentElement.dir;
+
     document.documentElement.lang = accountLang;
     document.documentElement.dir = rtl ? 'rtl' : 'ltr';
+
+    return () => {
+      if (prevLang) document.documentElement.lang = prevLang;
+      if (prevDir) document.documentElement.dir = prevDir;
+    };
   }, [mounted, accountLang, rtl]);
 
   useEffect(() => {
@@ -384,6 +758,17 @@ export default function MenuBuilderPage() {
     document.addEventListener('mousedown', handleOutside);
     return () => document.removeEventListener('mousedown', handleOutside);
   }, [menuDropdownOpen]);
+
+  useEffect(() => {
+    const anyModalOpen =
+      qrModalOpen || ordersModalOpen || catModalOpen || itemModalOpen;
+    if (!anyModalOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [qrModalOpen, ordersModalOpen, catModalOpen, itemModalOpen]);
 
   useEffect(() => {
     const handleEsc = (e: KeyboardEvent) => {
@@ -432,41 +817,22 @@ export default function MenuBuilderPage() {
     return ordersPlatformsPath;
   }, [ordersPlatformsPath]);
 
-  const handleCopyOrdersPlatformsLink = async () => {
-    setMenuDropdownOpen(false);
-    const fullUrl = getFullOrdersPlatformsUrl();
-    try {
-      await navigator.clipboard.writeText(fullUrl);
-      notify(
-        'success',
-        rtl
-          ? 'تم نسخ رابط الطلبات والمنصات.'
-          : 'Orders & Delivery Platforms link copied.'
-      );
-    } catch {
-      notify('error', rtl ? 'تعذر نسخ الرابط.' : 'Failed to copy link.');
-    }
-  };
-
-  const handleOpenPlatform = () => {
-    setOrdersModalOpen(false);
-    router.push(ordersPlatformsPath);
-  };
-
-  const handleOpenOrdersModal = () => {
+  const closeAllModals = () => {
     setMenuDropdownOpen(false);
     setQrModalOpen(false);
-    setCatModalOpen(false);
-    setItemModalOpen(false);
-    setOrdersModalOpen(true);
-  };
-
-  const handleOpenQrModal = () => {
-    setMenuDropdownOpen(false);
     setOrdersModalOpen(false);
     setCatModalOpen(false);
     setItemModalOpen(false);
-    setQrModalOpen(true);
+  };
+
+  const handleCopyOrdersPlatformsLink = async () => {
+    setMenuDropdownOpen(false);
+    try {
+      await navigator.clipboard.writeText(getFullOrdersPlatformsUrl());
+      notify('success', trUi.linkCopiedOrders);
+    } catch {
+      notify('error', trUi.copyFailed);
+    }
   };
 
   const deleteStorageImageIfExists = useCallback(
@@ -514,15 +880,11 @@ export default function MenuBuilderPage() {
         }
       }
 
-      notify(
-        'success',
-        rtl ? 'تم حذف صورة الصنف من التخزين.' : 'Item image deleted from storage.'
-      );
+      notify('success', trUi.imageDeleted);
     } catch (err) {
       notify(
         'error',
-        (err as { message?: string })?.message ||
-          (rtl ? 'تعذر حذف الصورة.' : 'Failed to delete image.')
+        (err as { message?: string })?.message || trUi.imageDeleteFailed
       );
     } finally {
       setDeletingImage(false);
@@ -540,35 +902,10 @@ export default function MenuBuilderPage() {
 
     setLoading(true);
     try {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
-
-      let resolvedLang: LangCode = isLangCode(
-        user?.user_metadata?.preferred_language
-      )
-        ? user.user_metadata.preferred_language
-        : 'en';
-
-      if (user?.id) {
-        const { data: profile } = await supabase
-          .from('profiles')
-          .select('preferred_language')
-          .eq('id', user.id)
-          .maybeSingle();
-
-        if (isLangCode(profile?.preferred_language)) {
-          resolvedLang = profile.preferred_language;
-        }
-      }
-
-      setAccountLang(resolvedLang);
-      setModalLangTab(resolvedLang);
-
-      const [restoRes, catsRes, itemsRes] = await Promise.all([
+      const [restoRes, catsRes, itemsRes, authRes] = await Promise.all([
         supabase
           .from('restaurants')
-          .select('name, logo_url, currency_code')
+          .select('name, logo_url, currency_code, preferred_language')
           .eq('id', resolvedRestaurantId)
           .maybeSingle(),
         supabase
@@ -583,9 +920,36 @@ export default function MenuBuilderPage() {
           .eq('restaurant_id', resolvedRestaurantId)
           .order('sort_order', { ascending: true })
           .order('created_at', { ascending: true }),
+        supabase.auth.getUser(),
       ]);
 
       if (restoRes.error) throw restoRes.error;
+
+      let resolvedLang: LangCode = 'en';
+      if (isLangCode(restoRes.data?.preferred_language)) {
+        resolvedLang = restoRes.data.preferred_language;
+      } else {
+        const user = authRes.data?.user;
+        if (user?.id) {
+          const { data: profile } = await supabase
+            .from('profiles')
+            .select('preferred_language')
+            .eq('id', user.id)
+            .maybeSingle();
+
+          if (isLangCode(profile?.preferred_language)) {
+            resolvedLang = profile.preferred_language;
+          } else if (isLangCode(user.user_metadata?.preferred_language)) {
+            resolvedLang = user.user_metadata.preferred_language;
+          }
+        } else if (isLangCode(user?.user_metadata?.preferred_language)) {
+          resolvedLang = user.user_metadata.preferred_language;
+        }
+      }
+
+      setAccountLang(resolvedLang);
+      setModalLangTab(resolvedLang);
+
       if (restoRes.data) {
         setRestaurantName(
           typeof restoRes.data.name === 'string' ? restoRes.data.name : ''
@@ -633,6 +997,11 @@ export default function MenuBuilderPage() {
 
       setCategories(parsedCats);
       setItems(parsedItems);
+      setSelectedCategoryId((prev) =>
+        prev && parsedCats.some((c) => c.id === prev)
+          ? prev
+          : parsedCats[0]?.id ?? ''
+      );
     } catch (err) {
       notify(
         'error',
@@ -680,16 +1049,15 @@ export default function MenuBuilderPage() {
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return items.filter((item) => {
-      const matchesCat =
-        selectedCategoryId === 'all' || item.category_id === selectedCategoryId;
+      const matchesCat = !selectedCategoryId || item.category_id === selectedCategoryId;
       if (!matchesCat) return false;
       if (!q) return true;
 
       const tr = getItemTranslation(item, accountLang);
       const anyMatch = Object.values(item.translations).some(
-        (t) =>
-          t.name.toLowerCase().includes(q) ||
-          t.description.toLowerCase().includes(q)
+        (entry) =>
+          entry.name.toLowerCase().includes(q) ||
+          entry.description.toLowerCase().includes(q)
       );
       return (
         anyMatch ||
@@ -701,10 +1069,7 @@ export default function MenuBuilderPage() {
 
   const openNewCategoryModal = () => {
     setFeedback(null);
-    setMenuDropdownOpen(false);
-    setQrModalOpen(false);
-    setOrdersModalOpen(false);
-    setItemModalOpen(false);
+    closeAllModals();
     setEditingCat(null);
     setCatTitles(emptyTitles());
     setCatActive(true);
@@ -713,10 +1078,7 @@ export default function MenuBuilderPage() {
 
   const openEditCategoryModal = (cat: MenuCategory) => {
     setFeedback(null);
-    setMenuDropdownOpen(false);
-    setQrModalOpen(false);
-    setOrdersModalOpen(false);
-    setItemModalOpen(false);
+    closeAllModals();
     setEditingCat(cat);
     setCatTitles({ ...cat.title_i18n });
     setCatActive(cat.is_active);
@@ -728,64 +1090,40 @@ export default function MenuBuilderPage() {
     if (saving) return;
 
     const supabase = getSupabaseClient();
-    if (!supabase) {
-      notify('error', 'Supabase client is unavailable.');
-      return;
-    }
-    if (!resolvedRestaurantId) {
-      notify('error', 'Missing restaurant_id.');
+    if (!supabase || !resolvedRestaurantId) {
+      notify('error', 'Supabase or restaurant_id is missing.');
       return;
     }
 
     const sourceTitle =
       catTitles[accountLang]?.trim() ||
-      catTitles.en?.trim() ||
-      catTitles.ar?.trim() ||
-      catTitles.es?.trim() ||
-      catTitles.fr?.trim() ||
-      catTitles.ru?.trim() ||
+      SUPPORTED_LANGS.map((l) => catTitles[l]?.trim()).find(Boolean) ||
       '';
 
     if (!sourceTitle) {
-      notify(
-        'error',
-        rtl ? 'يرجى إدخال عنوان القسم.' : 'Please enter a category title.'
-      );
+      notify('error', trUi.enterCategoryTitle);
       return;
     }
-
-    const baseKey = slugifyKey(sourceTitle);
-    const finalKey = editingCat
-      ? editingCat.category_key
-      : `${baseKey}_${Date.now().toString(36)}`;
 
     setSaving(true);
     try {
       if (editingCat) {
         const { data: updatedCat, error } = await supabase
           .from('menu_categories')
-          .update({
-            title_i18n: catTitles,
-            is_active: catActive,
-          })
+          .update({ title_i18n: catTitles, is_active: catActive })
           .eq('id', editingCat.id)
           .select('id')
           .maybeSingle();
 
         if (error) throw error;
-        if (!updatedCat) {
-          throw new Error(
-            rtl
-              ? 'لم يتم تحديث القسم (تحقق من صلاحيات RLS).'
-              : 'Category was not updated (check RLS policies).'
-          );
-        }
-        notify('success', rtl ? 'تم تحديث القسم بنجاح.' : 'Category updated.');
+        if (!updatedCat) throw new Error(trUi.rlsCategoryError);
+        notify('success', trUi.categoryUpdated);
       } else {
         const nextOrder =
           categories.length > 0
             ? Math.max(...categories.map((c) => c.sort_order)) + 1
             : 0;
+        const finalKey = `${slugifyKey(sourceTitle)}_${Date.now().toString(36)}`;
 
         const { data: inserted, error } = await supabase
           .from('menu_categories')
@@ -800,10 +1138,8 @@ export default function MenuBuilderPage() {
           .single();
 
         if (error) throw error;
-        if (inserted) {
-          setSelectedCategoryId(inserted.id);
-        }
-        notify('success', rtl ? 'تم حفظ القسم بنجاح.' : 'Category saved.');
+        if (inserted) setSelectedCategoryId(inserted.id);
+        notify('success', trUi.categorySaved);
       }
 
       setCatModalOpen(false);
@@ -875,8 +1211,8 @@ export default function MenuBuilderPage() {
         .delete()
         .eq('id', cat.id);
       if (error) throw error;
-      if (selectedCategoryId === cat.id) setSelectedCategoryId('all');
-      notify('success', rtl ? 'تم حذف القسم.' : 'Category deleted.');
+      if (selectedCategoryId === cat.id) setSelectedCategoryId('');
+      notify('success', trUi.categoryDeleted);
       await loadMenuData();
     } catch (err) {
       notify(
@@ -890,14 +1226,9 @@ export default function MenuBuilderPage() {
 
   const openNewItemModal = () => {
     setFeedback(null);
-    setMenuDropdownOpen(false);
-    setQrModalOpen(false);
-    setOrdersModalOpen(false);
-    setCatModalOpen(false);
+    closeAllModals();
     const defaultCat =
-      selectedCategoryId !== 'all'
-        ? categories.find((c) => c.id === selectedCategoryId)
-        : categories[0];
+      categories.find((c) => c.id === selectedCategoryId) ?? categories[0];
     setEditingItem(null);
     setInitialItemImageUrl(null);
     setModalLangTab(accountLang);
@@ -913,10 +1244,7 @@ export default function MenuBuilderPage() {
 
   const openEditItemModal = (item: MenuItem) => {
     setFeedback(null);
-    setMenuDropdownOpen(false);
-    setQrModalOpen(false);
-    setOrdersModalOpen(false);
-    setCatModalOpen(false);
+    closeAllModals();
     setEditingItem(item);
     setInitialItemImageUrl(item.image_url ?? null);
     setModalLangTab(accountLang);
@@ -937,14 +1265,9 @@ export default function MenuBuilderPage() {
     if (saving) return;
 
     const supabase = getSupabaseClient();
-    if (!supabase) {
-      notify('error', 'Supabase client is unavailable.');
-      return;
-    }
-
     const targetRestaurantId = editingItem?.restaurant_id || resolvedRestaurantId;
-    if (!targetRestaurantId) {
-      notify('error', 'Missing restaurant_id.');
+    if (!supabase || !targetRestaurantId) {
+      notify('error', 'Supabase or restaurant_id is missing.');
       return;
     }
 
@@ -953,10 +1276,7 @@ export default function MenuBuilderPage() {
       (l) => normalizedTr[l]?.name?.trim().length > 0
     );
     if (!hasAnyName) {
-      notify(
-        'error',
-        rtl ? 'يرجى إدخال اسم الصنف.' : 'Please enter an item name.'
-      );
+      notify('error', trUi.enterItemName);
       return;
     }
 
@@ -964,22 +1284,19 @@ export default function MenuBuilderPage() {
     const fallbackKey =
       chosenCat?.category_key ||
       editingItem?.category_key ||
-      (selectedCategoryId !== 'all'
-        ? categories.find((c) => c.id === selectedCategoryId)?.category_key
-        : categories[0]?.category_key) ||
+      categories.find((c) => c.id === selectedCategoryId)?.category_key ||
+      categories[0]?.category_key ||
       'general';
 
     const parsedNum = Number(itemPrice);
     const numericPrice = Number.isFinite(parsedNum)
       ? Math.max(0, Number(parsedNum.toFixed(2)))
       : 0;
-
     const prepMinutes = normalizePrepMinutes(itemPrepMinutes);
+    const nextImageUrl = itemImageUrl?.trim() || null;
 
     setSaving(true);
     try {
-      const nextImageUrl = itemImageUrl?.trim() || null;
-
       if (editingItem) {
         const updatePayload = {
           category_id: chosenCat ? chosenCat.id : null,
@@ -1001,13 +1318,7 @@ export default function MenuBuilderPage() {
           .maybeSingle();
 
         if (error) throw error;
-        if (!updatedRow) {
-          throw new Error(
-            rtl
-              ? 'لم يتم تحديث الصنف (تحقق من صلاحيات RLS أو معرف الصنف).'
-              : 'Menu item was not updated (check RLS policies or item ID).'
-          );
-        }
+        if (!updatedRow) throw new Error(trUi.rlsItemError);
 
         if (initialItemImageUrl && initialItemImageUrl !== nextImageUrl) {
           await deleteStorageImageIfExists(initialItemImageUrl);
@@ -1018,41 +1329,31 @@ export default function MenuBuilderPage() {
             m.id === editingItem.id
               ? {
                   ...m,
-                  category_id: updatePayload.category_id,
-                  category_key: updatePayload.category_key,
-                  price: updatePayload.price,
-                  price_label: updatePayload.price_label,
-                  image_url: updatePayload.image_url,
-                  preparation_time_minutes:
-                    updatePayload.preparation_time_minutes,
+                  ...updatePayload,
                   translations: normalizeTranslations(updatePayload.translations),
-                  is_available: updatePayload.is_available,
                 }
               : m
           )
         );
-
-        notify('success', rtl ? 'تم تحديث الصنف بنجاح.' : 'Menu item updated.');
+        notify('success', trUi.itemUpdated);
       } else {
         const nextOrder =
           items.length > 0 ? Math.max(...items.map((m) => m.sort_order)) + 1 : 0;
 
-        const insertPayload = {
-          restaurant_id: targetRestaurantId,
-          category_id: chosenCat ? chosenCat.id : null,
-          category_key: fallbackKey,
-          price: numericPrice,
-          price_label: itemPriceLabel.trim() || null,
-          image_url: nextImageUrl,
-          preparation_time_minutes: prepMinutes,
-          translations: normalizedTr,
-          is_available: itemAvailable,
-          sort_order: nextOrder,
-        };
-
         const { data: inserted, error } = await supabase
           .from('menu_items')
-          .insert(insertPayload)
+          .insert({
+            restaurant_id: targetRestaurantId,
+            category_id: chosenCat ? chosenCat.id : null,
+            category_key: fallbackKey,
+            price: numericPrice,
+            price_label: itemPriceLabel.trim() || null,
+            image_url: nextImageUrl,
+            preparation_time_minutes: prepMinutes,
+            translations: normalizedTr,
+            is_available: itemAvailable,
+            sort_order: nextOrder,
+          })
           .select()
           .single();
 
@@ -1077,8 +1378,7 @@ export default function MenuBuilderPage() {
             },
           ]);
         }
-
-        notify('success', rtl ? 'تم حفظ الصنف بنجاح.' : 'Menu item saved.');
+        notify('success', trUi.itemSaved);
       }
 
       setItemModalOpen(false);
@@ -1124,9 +1424,8 @@ export default function MenuBuilderPage() {
       if (error) throw error;
 
       await deleteStorageImageIfExists(item.image_url);
-
       setItems((prev) => prev.filter((m) => m.id !== item.id));
-      notify('success', rtl ? 'تم حذف الصنف.' : 'Menu item deleted.');
+      notify('success', trUi.itemDeleted);
     } catch (err) {
       notify(
         'error',
@@ -1143,9 +1442,7 @@ export default function MenuBuilderPage() {
     <div
       dir={mounted && rtl ? 'rtl' : 'ltr'}
       suppressHydrationWarning
-      className={`${
-        theme === 'dark' ? 'dark' : ''
-      } bg-[rgb(var(--bg))] text-[rgb(var(--fg))] min-h-dvh w-full max-w-full overflow-x-clip`}
+      className="bg-[rgb(var(--bg))] text-[rgb(var(--fg))] min-h-dvh w-full max-w-full overflow-x-clip"
     >
       <header className="sticky top-0 z-30 border-b border-[rgb(var(--line)/0.08)] bg-[rgb(var(--bg)/0.92)] backdrop-blur-xl">
         <div className="max-w-7xl mx-auto px-2.5 sm:px-6 lg:px-8 h-14 sm:h-20 flex items-center justify-between gap-2 min-w-0">
@@ -1159,7 +1456,7 @@ export default function MenuBuilderPage() {
                 className="w-4 h-4 rtl:rotate-180 shrink-0"
                 aria-hidden
               />
-              <span className="hidden sm:inline">{rtl ? 'رجوع' : 'Back'}</span>
+              <span className="hidden sm:inline">{trUi.back}</span>
             </button>
 
             {restaurantLogoUrl ? (
@@ -1178,11 +1475,11 @@ export default function MenuBuilderPage() {
             )}
 
             <div className="min-w-0 leading-[1.25]">
-              <h1 className="text-xs sm:text-base font-black truncate max-w-[110px] sm:max-w-[260px]">
+              <h1 className="text-xs sm:text-base font-black truncate max-w-[105px] sm:max-w-[260px]">
                 {displayRestaurantName}
               </h1>
               <p className="text-[10px] text-[rgb(var(--muted))] font-semibold truncate">
-                Menu Builder
+                {trUi.menuBuilder}
               </p>
             </div>
           </div>
@@ -1192,7 +1489,7 @@ export default function MenuBuilderPage() {
               <button
                 type="button"
                 onClick={() => setMenuDropdownOpen((prev) => !prev)}
-                aria-label="Customer Menu options"
+                aria-label={trUi.customerQrMenu}
                 aria-expanded={menuDropdownOpen}
                 className="w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] hover:border-indigo-500/40 transition cursor-pointer shrink-0"
               >
@@ -1207,27 +1504,33 @@ export default function MenuBuilderPage() {
                   <button
                     type="button"
                     role="menuitem"
-                    onClick={handleOpenOrdersModal}
+                    onClick={() => {
+                      closeAllModals();
+                      setOrdersModalOpen(true);
+                    }}
                     className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-bold text-start hover:bg-[rgb(var(--panel-2))] transition cursor-pointer"
                   >
                     <ShoppingBag
                       className="w-4 h-4 text-indigo-500 shrink-0"
                       aria-hidden
                     />
-                    <span className="truncate">Orders & Delivery Platforms</span>
+                    <span className="truncate">{trUi.ordersPlatforms}</span>
                   </button>
 
                   <button
                     type="button"
                     role="menuitem"
-                    onClick={handleOpenQrModal}
+                    onClick={() => {
+                      closeAllModals();
+                      setQrModalOpen(true);
+                    }}
                     className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-bold text-start hover:bg-[rgb(var(--panel-2))] transition cursor-pointer"
                   >
                     <QrCode
                       className="w-4 h-4 text-emerald-500 shrink-0"
                       aria-hidden
                     />
-                    <span className="truncate">Customer QR Menu</span>
+                    <span className="truncate">{trUi.customerQrMenu}</span>
                   </button>
                 </div>
               )}
@@ -1236,7 +1539,7 @@ export default function MenuBuilderPage() {
             <button
               type="button"
               onClick={toggleTheme}
-              aria-label="Toggle theme"
+              aria-label={trUi.toggleTheme}
               className="w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] transition cursor-pointer shrink-0"
             >
               {theme === 'dark' ? (
@@ -1252,7 +1555,7 @@ export default function MenuBuilderPage() {
               className="hidden sm:inline-flex items-center gap-1.5 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 px-3.5 py-2.5 rounded-xl text-xs font-bold transition cursor-pointer shrink-0"
             >
               <Layers className="w-4 h-4 text-indigo-500" aria-hidden />
-              <span>{rtl ? 'قسم جديد' : 'Add Category'}</span>
+              <span>{trUi.addCategory}</span>
             </button>
 
             <button
@@ -1261,53 +1564,39 @@ export default function MenuBuilderPage() {
               className="inline-flex items-center gap-1 bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white px-2.5 sm:px-3.5 py-2 sm:py-2.5 rounded-xl text-xs font-black shadow-lg shadow-indigo-600/25 transition cursor-pointer shrink-0"
             >
               <Plus className="w-4 h-4 shrink-0" aria-hidden />
-              <span>{rtl ? 'صنف' : 'Add Item'}</span>
+              <span>{trUi.addItem}</span>
             </button>
           </div>
         </div>
       </header>
 
-      <main className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-5 sm:py-8 space-y-5 sm:space-y-6">
-        {feedback && !itemModalOpen && !catModalOpen && (
-          <div
-            role="status"
-            className={`flex items-center gap-2.5 rounded-2xl px-4 py-3 text-xs font-bold border ${
-              feedback.type === 'success'
-                ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-500'
-                : 'bg-rose-500/10 border-rose-500/25 text-rose-500'
-            }`}
-          >
-            {feedback.type === 'success' ? (
-              <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden />
-            ) : (
-              <AlertCircle className="w-4 h-4 shrink-0" aria-hidden />
-            )}
-            <span className="break-words">{feedback.text}</span>
-          </div>
+      <main className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6 space-y-4 sm:space-y-5">
+        {!itemModalOpen && !catModalOpen && (
+          <FeedbackBanner feedback={feedback} />
         )}
 
-        <div className="grid grid-cols-3 gap-2.5 sm:gap-4">
-          <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-3 sm:p-4 min-w-0">
+        <div className="grid grid-cols-3 gap-2.5 sm:gap-3">
+          <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-3 sm:p-3.5 min-w-0">
             <div className="text-[10px] sm:text-[11px] font-bold text-[rgb(var(--muted))] truncate">
-              {rtl ? 'الأقسام' : 'Categories'}
+              {trUi.categories}
             </div>
-            <div className="text-lg sm:text-2xl font-black mt-1 tabular-nums">
+            <div className="text-lg sm:text-2xl font-black mt-0.5 tabular-nums">
               {categories.length}
             </div>
           </div>
-          <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-3 sm:p-4 min-w-0">
+          <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-3 sm:p-3.5 min-w-0">
             <div className="text-[10px] sm:text-[11px] font-bold text-[rgb(var(--muted))] truncate">
-              {rtl ? 'إجمالي الأصناف' : 'Total Items'}
+              {trUi.totalItems}
             </div>
-            <div className="text-lg sm:text-2xl font-black mt-1 tabular-nums">
+            <div className="text-lg sm:text-2xl font-black mt-0.5 tabular-nums">
               {items.length}
             </div>
           </div>
-          <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-3 sm:p-4 min-w-0">
+          <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-3 sm:p-3.5 min-w-0">
             <div className="text-[10px] sm:text-[11px] font-bold text-[rgb(var(--muted))] truncate">
-              {rtl ? 'المتوفرة حالياً' : 'Available'}
+              {trUi.availableCount}
             </div>
-            <div className="text-lg sm:text-2xl font-black text-emerald-500 mt-1 tabular-nums">
+            <div className="text-lg sm:text-2xl font-black text-emerald-500 mt-0.5 tabular-nums">
               {items.filter((i) => i.is_available).length}
             </div>
           </div>
@@ -1320,7 +1609,7 @@ export default function MenuBuilderPage() {
             className="flex-1 inline-flex items-center justify-center gap-1.5 bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] py-2.5 rounded-xl text-xs font-bold cursor-pointer"
           >
             <Layers className="w-4 h-4 text-indigo-500 shrink-0" aria-hidden />
-            <span>{rtl ? 'إضافة قسم' : 'New Category'}</span>
+            <span>{trUi.addCategory}</span>
           </button>
         </div>
 
@@ -1330,51 +1619,25 @@ export default function MenuBuilderPage() {
               className="w-5 h-5 animate-spin text-indigo-500"
               aria-hidden
             />
-            <span>{rtl ? 'جاري تحميل المنيو...' : 'Loading menu...'}</span>
+            <span>{trUi.loadingMenu}</span>
           </div>
         ) : (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6 items-start">
-            <aside className="lg:col-span-4 bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-5 space-y-3 min-w-0">
-              <div className="flex items-center justify-between gap-2 pb-2 border-b border-[rgb(var(--line)/0.08)]">
-                <h2 className="text-sm font-black flex items-center gap-2 min-w-0">
-                  <Layers
-                    className="w-4 h-4 text-indigo-500 shrink-0"
-                    aria-hidden
-                  />
-                  <span className="truncate">
-                    {rtl ? 'أقسام المنيو' : 'Categories'}
-                  </span>
-                </h2>
-                <button
-                  type="button"
-                  onClick={openNewCategoryModal}
-                  className="text-xs font-bold text-indigo-500 hover:underline cursor-pointer shrink-0"
-                >
-                  + {rtl ? 'إضافة' : 'Add'}
-                </button>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => setSelectedCategoryId('all')}
-                className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-2xl text-xs font-bold transition cursor-pointer ${
-                  selectedCategoryId === 'all'
-                    ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20'
-                    : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))]'
-                }`}
-              >
-                <span className="truncate">
-                  {rtl ? 'كل الأصناف' : 'All Items'}
-                </span>
-                <span className="tabular-nums shrink-0">{items.length}</span>
-              </button>
+          <div className="space-y-4 sm:space-y-5">
+            <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-3.5 sm:p-4 space-y-3">
+              <h2 className="text-xs sm:text-sm font-black flex items-center gap-2">
+                <Layers
+                  className="w-4 h-4 text-indigo-500 shrink-0"
+                  aria-hidden
+                />
+                <span>{trUi.categories}</span>
+              </h2>
 
               {categories.length === 0 ? (
-                <p className="text-xs text-[rgb(var(--muted))] py-6 text-center">
-                  {rtl ? 'لا توجد أقسام بعد.' : 'No categories yet.'}
+                <p className="text-xs text-[rgb(var(--muted))] py-3 text-center">
+                  {trUi.noCategories}
                 </p>
               ) : (
-                <div className="space-y-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
                   {categories.map((cat, idx) => {
                     const count = items.filter(
                       (i) => i.category_id === cat.id
@@ -1383,7 +1646,7 @@ export default function MenuBuilderPage() {
                     return (
                       <div
                         key={cat.id}
-                        className={`rounded-2xl border p-3 transition ${
+                        className={`rounded-2xl border p-2.5 transition flex flex-col justify-between gap-2 min-w-0 ${
                           active
                             ? 'bg-indigo-500/10 border-indigo-500/40'
                             : 'bg-[rgb(var(--panel-2))] border-[rgb(var(--line)/0.08)]'
@@ -1399,36 +1662,30 @@ export default function MenuBuilderPage() {
                               {getCategoryTitle(cat, accountLang)}
                             </div>
                             <div className="text-[10px] text-[rgb(var(--muted))] truncate">
-                              {count} {rtl ? 'أصناف' : 'items'}
+                              {count} {trUi.itemsLabel}
                             </div>
                           </button>
 
                           <button
                             type="button"
                             onClick={() => toggleCategoryActive(cat)}
-                            className={`px-2 py-1 rounded-lg text-[10px] font-bold cursor-pointer shrink-0 ${
+                            className={`px-2 py-0.5 rounded-lg text-[10px] font-bold cursor-pointer shrink-0 ${
                               cat.is_active
                                 ? 'bg-emerald-500/15 text-emerald-500'
                                 : 'bg-[rgb(var(--panel))] text-[rgb(var(--muted))]'
                             }`}
                           >
-                            {cat.is_active
-                              ? rtl
-                                ? 'نشط'
-                                : 'Active'
-                              : rtl
-                              ? 'مخفي'
-                              : 'Hidden'}
+                            {cat.is_active ? trUi.active : trUi.hidden}
                           </button>
                         </div>
 
-                        <div className="flex items-center justify-end gap-1 mt-2 pt-2 border-t border-[rgb(var(--line)/0.06)]">
+                        <div className="flex items-center justify-end gap-1 pt-1.5 border-t border-[rgb(var(--line)/0.06)]">
                           <button
                             type="button"
                             disabled={idx === 0}
                             onClick={() => moveCategory(idx, -1)}
                             aria-label="Move category up"
-                            className="p-1.5 rounded-lg hover:bg-[rgb(var(--panel))] disabled:opacity-30 cursor-pointer"
+                            className="p-1 rounded-lg hover:bg-[rgb(var(--panel))] disabled:opacity-30 cursor-pointer"
                           >
                             <ArrowUp className="w-3.5 h-3.5" aria-hidden />
                           </button>
@@ -1437,7 +1694,7 @@ export default function MenuBuilderPage() {
                             disabled={idx === categories.length - 1}
                             onClick={() => moveCategory(idx, 1)}
                             aria-label="Move category down"
-                            className="p-1.5 rounded-lg hover:bg-[rgb(var(--panel))] disabled:opacity-30 cursor-pointer"
+                            className="p-1 rounded-lg hover:bg-[rgb(var(--panel))] disabled:opacity-30 cursor-pointer"
                           >
                             <ArrowDown className="w-3.5 h-3.5" aria-hidden />
                           </button>
@@ -1445,7 +1702,7 @@ export default function MenuBuilderPage() {
                             type="button"
                             onClick={() => openEditCategoryModal(cat)}
                             aria-label="Edit category"
-                            className="p-1.5 rounded-lg hover:bg-[rgb(var(--panel))] text-indigo-500 cursor-pointer"
+                            className="p-1 rounded-lg hover:bg-[rgb(var(--panel))] text-indigo-500 cursor-pointer"
                           >
                             <Pencil className="w-3.5 h-3.5" aria-hidden />
                           </button>
@@ -1453,7 +1710,7 @@ export default function MenuBuilderPage() {
                             type="button"
                             onClick={() => deleteCategory(cat)}
                             aria-label="Delete category"
-                            className="p-1.5 rounded-lg hover:bg-[rgb(var(--panel))] text-rose-500 cursor-pointer"
+                            className="p-1 rounded-lg hover:bg-[rgb(var(--panel))] text-rose-500 cursor-pointer"
                           >
                             <Trash2 className="w-3.5 h-3.5" aria-hidden />
                           </button>
@@ -1463,10 +1720,10 @@ export default function MenuBuilderPage() {
                   })}
                 </div>
               )}
-            </aside>
+            </section>
 
-            <section className="lg:col-span-8 space-y-4 min-w-0">
-              <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-3 sm:p-4 flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 sm:gap-3">
+            <section className="space-y-3 min-w-0">
+              <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-2.5 sm:p-3 flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
                 <div className="relative flex-1 min-w-0">
                   <Search
                     className="w-4 h-4 opacity-50 absolute start-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
@@ -1476,11 +1733,7 @@ export default function MenuBuilderPage() {
                     type="search"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder={
-                      rtl
-                        ? 'ابحث عن صنف أو وصف...'
-                        : 'Search item or description...'
-                    }
+                    placeholder={trUi.searchPlaceholder}
                     className={`${inputCls} ps-10`}
                   />
                 </div>
@@ -1490,24 +1743,22 @@ export default function MenuBuilderPage() {
                   className="inline-flex items-center justify-center gap-1.5 bg-indigo-600 hover:bg-indigo-500 text-white px-4 py-2.5 rounded-xl text-xs font-black transition cursor-pointer shrink-0"
                 >
                   <Plus className="w-4 h-4 shrink-0" aria-hidden />
-                  <span>{rtl ? 'إضافة صنف' : 'New Item'}</span>
+                  <span>{trUi.addItem}</span>
                 </button>
               </div>
 
               {filteredItems.length === 0 ? (
-                <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-10 text-center space-y-3">
+                <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-10 text-center space-y-2.5">
                   <UtensilsCrossed
                     className="w-8 h-8 text-indigo-500 mx-auto"
                     aria-hidden
                   />
                   <p className="text-sm font-bold text-[rgb(var(--muted))]">
-                    {rtl
-                      ? 'لا توجد أصناف في هذا العرض حالياً.'
-                      : 'No menu items in this view.'}
+                    {trUi.noItemsInView}
                   </p>
                 </div>
               ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                   {filteredItems.map((item) => {
                     const tr = getItemTranslation(item, accountLang);
                     const catObj = categories.find(
@@ -1523,79 +1774,75 @@ export default function MenuBuilderPage() {
                     return (
                       <article
                         key={item.id}
-                        className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 flex flex-col justify-between gap-3.5 min-w-0"
+                        className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-3 flex flex-col justify-between gap-2.5 min-w-0"
                       >
-                        <div className="flex items-start gap-3 min-w-0">
+                        <div className="flex items-start gap-2.5 min-w-0">
                           {item.image_url ? (
                             <img
                               src={item.image_url}
                               alt={tr.name}
-                              className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl object-cover border border-[rgb(var(--line)/0.1)] shrink-0"
+                              className="w-12 h-12 sm:w-14 sm:h-14 rounded-xl object-cover border border-[rgb(var(--line)/0.1)] shrink-0"
                             />
                           ) : (
-                            <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] flex items-center justify-center shrink-0">
+                            <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] flex items-center justify-center shrink-0">
                               <ImageIcon
-                                className="w-5 h-5 sm:w-6 sm:h-6 text-[rgb(var(--muted))]"
+                                className="w-5 h-5 text-[rgb(var(--muted))]"
                                 aria-hidden
                               />
                             </div>
                           )}
 
                           <div className="flex-1 min-w-0">
-                            <h3 className="text-sm font-black truncate">
+                            <h3 className="text-xs sm:text-sm font-black truncate">
                               {tr.name}
                             </h3>
-                            <div className="flex items-center gap-2 flex-wrap text-[11px] text-[rgb(var(--muted))] mt-0.5">
+                            <div className="flex items-center gap-1.5 flex-wrap text-[10px] text-[rgb(var(--muted))] mt-0.5">
                               <span className="truncate">{catLabel}</span>
-                              <span className="inline-flex items-center gap-1 font-bold text-amber-500 tabular-nums shrink-0">
+                              <span className="inline-flex items-center gap-0.5 font-bold text-amber-500 tabular-nums shrink-0">
                                 <Clock className="w-3 h-3" aria-hidden />
-                                {prepMins} {rtl ? 'د' : 'min'}
+                                {prepMins} {trUi.minutesShort}
                               </span>
                             </div>
                             {tr.description && (
-                              <p className="text-xs text-[rgb(var(--muted))] mt-1.5 line-clamp-2 leading-[1.55]">
+                              <p className="text-[11px] text-[rgb(var(--muted))] mt-1 line-clamp-2 leading-[1.45]">
                                 {tr.description}
                               </p>
                             )}
                           </div>
                         </div>
 
-                        <div className="flex items-center justify-between flex-wrap gap-2 pt-3 border-t border-[rgb(var(--line)/0.08)] min-w-0">
-                          <div className="flex items-baseline gap-1.5 min-w-0">
-                            <span className="text-sm font-black text-indigo-500 tabular-nums shrink-0">
+                        <div className="flex items-center justify-between gap-1.5 pt-2 border-t border-[rgb(var(--line)/0.08)] min-w-0">
+                          <div className="flex items-baseline gap-1 min-w-0">
+                            <span className="text-xs sm:text-sm font-black text-indigo-500 tabular-nums shrink-0">
                               {Number(item.price).toFixed(2)} {currencyCode}
                             </span>
                             {item.price_label && (
-                              <span className="text-[11px] font-bold text-[rgb(var(--muted))] truncate">
+                              <span className="text-[10px] font-bold text-[rgb(var(--muted))] truncate">
                                 ({item.price_label})
                               </span>
                             )}
                           </div>
 
-                          <div className="flex items-center gap-1.5 shrink-0">
+                          <div className="flex items-center gap-1 shrink-0">
                             <button
                               type="button"
                               onClick={() => toggleItemAvailable(item)}
-                              className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold transition cursor-pointer ${
+                              className={`px-2 py-1 rounded-lg text-[10px] font-bold transition cursor-pointer ${
                                 item.is_available
                                   ? 'bg-emerald-500/15 text-emerald-500'
                                   : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))]'
                               }`}
                             >
                               {item.is_available
-                                ? rtl
-                                  ? 'متوفر'
-                                  : 'Available'
-                                : rtl
-                                ? 'غير متوفر'
-                                : 'Unavailable'}
+                                ? trUi.available
+                                : trUi.unavailable}
                             </button>
 
                             <button
                               type="button"
                               onClick={() => openEditItemModal(item)}
                               aria-label="Edit item"
-                              className="p-2 rounded-xl bg-[rgb(var(--panel-2))] hover:text-indigo-500 transition cursor-pointer"
+                              className="p-1.5 rounded-lg bg-[rgb(var(--panel-2))] hover:text-indigo-500 transition cursor-pointer"
                             >
                               <Pencil className="w-3.5 h-3.5" aria-hidden />
                             </button>
@@ -1604,7 +1851,7 @@ export default function MenuBuilderPage() {
                               type="button"
                               onClick={() => deleteItem(item)}
                               aria-label="Delete item"
-                              className="p-2 rounded-xl bg-[rgb(var(--panel-2))] hover:text-rose-500 transition cursor-pointer"
+                              className="p-1.5 rounded-lg bg-[rgb(var(--panel-2))] hover:text-rose-500 transition cursor-pointer"
                             >
                               <Trash2 className="w-3.5 h-3.5" aria-hidden />
                             </button>
@@ -1634,16 +1881,14 @@ export default function MenuBuilderPage() {
             <button
               type="button"
               onClick={() => setOrdersModalOpen(false)}
-              aria-label="Close"
+              aria-label={trUi.close}
               className="absolute top-4 end-4 w-8 h-8 rounded-full bg-[rgb(var(--panel-2))] flex items-center justify-center cursor-pointer"
             >
               <X className="w-4 h-4" aria-hidden />
             </button>
 
             <div className="space-y-1 pe-8">
-              <h3 className="text-base font-black">
-                Orders & Delivery Platforms
-              </h3>
+              <h3 className="text-base font-black">{trUi.ordersPlatforms}</h3>
               <p className="text-[11px] text-[rgb(var(--muted))] font-mono break-all">
                 {getFullOrdersPlatformsUrl()}
               </p>
@@ -1659,16 +1904,19 @@ export default function MenuBuilderPage() {
                   className="w-3.5 h-3.5 text-indigo-500 shrink-0"
                   aria-hidden
                 />
-                <span className="truncate">Copy Link</span>
+                <span className="truncate">{trUi.copyLink}</span>
               </button>
 
               <button
                 type="button"
-                onClick={handleOpenPlatform}
+                onClick={() => {
+                  setOrdersModalOpen(false);
+                  router.push(ordersPlatformsPath);
+                }}
                 className="inline-flex items-center justify-center gap-1.5 bg-gradient-to-r from-indigo-600 to-violet-600 text-white py-2.5 rounded-xl text-xs font-black transition cursor-pointer"
               >
                 <ExternalLink className="w-3.5 h-3.5 shrink-0" aria-hidden />
-                <span className="truncate">Open Platform</span>
+                <span className="truncate">{trUi.openPlatform}</span>
               </button>
             </div>
           </div>
@@ -1689,14 +1937,16 @@ export default function MenuBuilderPage() {
             <button
               type="button"
               onClick={() => setQrModalOpen(false)}
-              aria-label="Close"
+              aria-label={trUi.close}
               className="absolute top-4 end-4 w-8 h-8 rounded-full bg-[rgb(var(--panel-2))] flex items-center justify-center cursor-pointer"
             >
               <X className="w-4 h-4" aria-hidden />
             </button>
 
             <div className="space-y-1 pe-6">
-              <h3 className="text-base sm:text-lg font-black"> Customer Menu</h3>
+              <h3 className="text-base sm:text-lg font-black">
+                {trUi.customerMenu}
+              </h3>
               <p className="text-[11px] text-[rgb(var(--muted))] font-mono break-all">
                 {getFullCustomerMenuUrl()}
               </p>
@@ -1712,12 +1962,9 @@ export default function MenuBuilderPage() {
                 onClick={async () => {
                   try {
                     await navigator.clipboard.writeText(getFullCustomerMenuUrl());
-                    notify(
-                      'success',
-                      rtl ? 'تم نسخ رابط المنيو.' : 'Menu link copied.'
-                    );
+                    notify('success', trUi.linkCopiedMenu);
                   } catch {
-                    notify('error', rtl ? 'تعذر نسخ الرابط.' : 'Copy failed.');
+                    notify('error', trUi.copyFailed);
                   }
                 }}
                 className="inline-flex items-center justify-center gap-1.5 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 py-2.5 rounded-xl text-xs font-bold transition cursor-pointer"
@@ -1726,7 +1973,7 @@ export default function MenuBuilderPage() {
                   className="w-3.5 h-3.5 text-indigo-500 shrink-0"
                   aria-hidden
                 />
-                <span className="truncate">Copy Link</span>
+                <span className="truncate">{trUi.copyLink}</span>
               </button>
 
               <button
@@ -1737,7 +1984,7 @@ export default function MenuBuilderPage() {
                 className="inline-flex items-center justify-center gap-1.5 bg-gradient-to-r from-indigo-600 to-violet-600 text-white py-2.5 rounded-xl text-xs font-black transition cursor-pointer"
               >
                 <ExternalLink className="w-3.5 h-3.5 shrink-0" aria-hidden />
-                <span className="truncate">Open Menu</span>
+                <span className="truncate">{trUi.openMenu}</span>
               </button>
             </div>
           </div>
@@ -1758,45 +2005,23 @@ export default function MenuBuilderPage() {
             <button
               type="button"
               onClick={() => setCatModalOpen(false)}
-              aria-label="Close"
+              aria-label={trUi.close}
               className="absolute top-4 end-4 w-8 h-8 rounded-full bg-[rgb(var(--panel-2))] flex items-center justify-center cursor-pointer"
             >
               <X className="w-4 h-4" aria-hidden />
             </button>
 
             <h3 className="text-base sm:text-lg font-black mb-4 pe-8">
-              {editingCat
-                ? rtl
-                  ? 'تعديل القسم'
-                  : 'Edit Category'
-                : rtl
-                ? 'إضافة قسم جديد'
-                : 'New Category'}
+              {editingCat ? trUi.editCategory : trUi.newCategory}
             </h3>
 
-            {feedback && (
-              <div
-                role="status"
-                className={`mb-4 flex items-center gap-2 rounded-2xl px-3.5 py-2.5 text-xs font-bold border ${
-                  feedback.type === 'success'
-                    ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-500'
-                    : 'bg-rose-500/10 border-rose-500/25 text-rose-500'
-                }`}
-              >
-                {feedback.type === 'success' ? (
-                  <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden />
-                ) : (
-                  <AlertCircle className="w-4 h-4 shrink-0" aria-hidden />
-                )}
-                <span className="break-words">{feedback.text}</span>
-              </div>
-            )}
+            <FeedbackBanner feedback={feedback} className="mb-4" />
 
             <form onSubmit={saveCategory} noValidate className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded-2xl bg-[rgb(var(--panel-2)/0.5)] border border-[rgb(var(--line)/0.08)]">
                 <div className="min-w-0">
                   <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                    {rtl ? 'اسم المطعم' : 'Restaurant Name'}
+                    {trUi.restaurantName}
                   </label>
                   <input
                     type="text"
@@ -1819,27 +2044,9 @@ export default function MenuBuilderPage() {
               </div>
 
               <div className="space-y-2.5">
-                <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <label className="text-[11px] font-bold text-[rgb(var(--muted))]">
-                    {rtl ? 'عناوين القسم' : 'Category Titles'}
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setCatTitles((prev) =>
-                        fillEmptyCategoryLangs(prev, accountLang)
-                      )
-                    }
-                    className="inline-flex items-center gap-1 text-[11px] font-bold text-indigo-500 hover:underline cursor-pointer"
-                  >
-                    <CopyCheck className="w-3 h-3 shrink-0" aria-hidden />
-                    <span>
-                      {rtl
-                        ? 'نسخ للحقول الفارغة'
-                        : 'Copy to empty languages'}
-                    </span>
-                  </button>
-                </div>
+                <label className="block text-[11px] font-bold text-[rgb(var(--muted))]">
+                  {trUi.categoryTitles}
+                </label>
 
                 {LANGS.map((l) => (
                   <div key={l.code} className="flex items-center gap-2 min-w-0">
@@ -1868,7 +2075,7 @@ export default function MenuBuilderPage() {
                   onChange={(e) => setCatActive(e.target.checked)}
                   className="accent-indigo-600"
                 />
-                <span>{rtl ? 'القسم نشط' : 'Category is active'}</span>
+                <span>{trUi.categoryActive}</span>
               </label>
 
               <button
@@ -1879,7 +2086,7 @@ export default function MenuBuilderPage() {
                 {saving && (
                   <Loader2 className="w-4 h-4 animate-spin" aria-hidden />
                 )}
-                <span>{rtl ? 'حفظ القسم' : 'Save Category'}</span>
+                <span>{trUi.saveCategory}</span>
               </button>
             </form>
           </div>
@@ -1900,45 +2107,23 @@ export default function MenuBuilderPage() {
             <button
               type="button"
               onClick={() => setItemModalOpen(false)}
-              aria-label="Close"
+              aria-label={trUi.close}
               className="absolute top-4 end-4 w-8 h-8 rounded-full bg-[rgb(var(--panel-2))] flex items-center justify-center cursor-pointer"
             >
               <X className="w-4 h-4" aria-hidden />
             </button>
 
             <h3 className="text-base sm:text-lg font-black mb-4 pe-8">
-              {editingItem
-                ? rtl
-                  ? 'تعديل الصنف'
-                  : 'Edit Menu Item'
-                : rtl
-                ? 'إضافة صنف جديد'
-                : 'New Menu Item'}
+              {editingItem ? trUi.editItem : trUi.newItem}
             </h3>
 
-            {feedback && (
-              <div
-                role="status"
-                className={`mb-4 flex items-center gap-2 rounded-2xl px-3.5 py-2.5 text-xs font-bold border ${
-                  feedback.type === 'success'
-                    ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-500'
-                    : 'bg-rose-500/10 border-rose-500/25 text-rose-500'
-                }`}
-              >
-                {feedback.type === 'success' ? (
-                  <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden />
-                ) : (
-                  <AlertCircle className="w-4 h-4 shrink-0" aria-hidden />
-                )}
-                <span className="break-words">{feedback.text}</span>
-              </div>
-            )}
+            <FeedbackBanner feedback={feedback} className="mb-4" />
 
             <form onSubmit={saveItem} noValidate className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded-2xl bg-[rgb(var(--panel-2)/0.5)] border border-[rgb(var(--line)/0.08)]">
                 <div className="min-w-0">
                   <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                    {rtl ? 'اسم المطعم' : 'Restaurant Name'}
+                    {trUi.restaurantName}
                   </label>
                   <input
                     type="text"
@@ -1963,16 +2148,14 @@ export default function MenuBuilderPage() {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="min-w-0">
                   <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1.5">
-                    {rtl ? 'القسم' : 'Category'}
+                    {trUi.category}
                   </label>
                   <select
                     value={itemCategoryId}
                     onChange={(e) => setItemCategoryId(e.target.value)}
                     className={inputCls}
                   >
-                    <option value="">
-                      {rtl ? 'بدون قسم' : 'No category'}
-                    </option>
+                    <option value="">{trUi.noCategory}</option>
                     {categories.map((c) => (
                       <option key={c.id} value={c.id}>
                         {getCategoryTitle(c, accountLang)}
@@ -1983,7 +2166,7 @@ export default function MenuBuilderPage() {
 
                 <div className="min-w-0">
                   <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1.5">
-                    {rtl ? 'السعر' : 'Price'} ({currencyCode})
+                    {trUi.price} ({currencyCode})
                   </label>
                   <input
                     type="number"
@@ -1999,7 +2182,7 @@ export default function MenuBuilderPage() {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="min-w-0">
                   <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1.5">
-                    {rtl ? 'تسمية السعر' : 'Price label'}
+                    {trUi.priceLabel}
                   </label>
                   <input
                     value={itemPriceLabel}
@@ -2014,11 +2197,7 @@ export default function MenuBuilderPage() {
                       className="w-3.5 h-3.5 text-amber-500 shrink-0"
                       aria-hidden
                     />
-                    <span>
-                      {rtl
-                        ? 'مدة التحضير (بالدقائق)'
-                        : 'Preparation Time (minutes)'}
-                    </span>
+                    <span>{trUi.prepTime}</span>
                   </label>
                   <div className="relative flex items-center">
                     <input
@@ -2031,7 +2210,7 @@ export default function MenuBuilderPage() {
                       className={`${inputCls} pe-14 tabular-nums`}
                     />
                     <span className="pointer-events-none absolute end-3 text-[11px] font-black text-[rgb(var(--muted))]">
-                      {rtl ? 'دقائق' : 'min'}
+                      {trUi.minutesFull}
                     </span>
                   </div>
                 </div>
@@ -2039,7 +2218,7 @@ export default function MenuBuilderPage() {
 
               <div>
                 <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1.5">
-                  {rtl ? 'صورة الصنف' : 'Item photo'}
+                  {trUi.itemPhoto}
                 </label>
                 <div className="flex items-center gap-3 flex-wrap">
                   <MenuImageUploader
@@ -2067,52 +2246,33 @@ export default function MenuBuilderPage() {
                       ) : (
                         <Trash2 className="w-3.5 h-3.5" aria-hidden />
                       )}
-                      <span>
-                        {rtl ? 'حذف صورة المنتج' : 'Delete Product Image'}
-                      </span>
+                      <span>{trUi.deletePhoto}</span>
                     </button>
                   )}
                 </div>
               </div>
 
               <div className="space-y-3 pt-2 border-t border-[rgb(var(--line)/0.08)]">
-                <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setItemTranslations((prev) =>
-                        fillEmptyItemLangs(prev, modalLangTab)
-                      )
-                    }
-                    className="inline-flex items-center gap-1 text-[11px] font-bold text-indigo-500 hover:underline cursor-pointer"
-                  >
-                    <CopyCheck className="w-3 h-3 shrink-0" aria-hidden />
-                    <span>
-                      {rtl ? 'نسخ للحقول الفارغة' : 'Copy to empty languages'}
-                    </span>
-                  </button>
-
-                  <div className="flex items-center gap-1 flex-wrap">
-                    {LANGS.map((l) => (
-                      <button
-                        key={l.code}
-                        type="button"
-                        onClick={() => setModalLangTab(l.code)}
-                        className={`px-2.5 py-1 rounded-lg text-[10px] font-black cursor-pointer ${
-                          modalLangTab === l.code
-                            ? 'bg-indigo-600 text-white'
-                            : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))]'
-                        }`}
-                      >
-                        {l.short}
-                      </button>
-                    ))}
-                  </div>
+                <div className="flex items-center justify-end gap-1 flex-wrap">
+                  {LANGS.map((l) => (
+                    <button
+                      key={l.code}
+                      type="button"
+                      onClick={() => setModalLangTab(l.code)}
+                      className={`px-2.5 py-1 rounded-lg text-[10px] font-black cursor-pointer ${
+                        modalLangTab === l.code
+                          ? 'bg-indigo-600 text-white'
+                          : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))]'
+                      }`}
+                    >
+                      {l.short}
+                    </button>
+                  ))}
                 </div>
 
                 <div>
                   <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                    {rtl ? 'الاسم' : 'Name'} ({modalLangTab.toUpperCase()})
+                    {trUi.name} ({modalLangTab.toUpperCase()})
                   </label>
                   <input
                     value={itemTranslations[modalLangTab].name}
@@ -2131,8 +2291,7 @@ export default function MenuBuilderPage() {
 
                 <div>
                   <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                    {rtl ? 'الوصف' : 'Description'} (
-                    {modalLangTab.toUpperCase()})
+                    {trUi.description} ({modalLangTab.toUpperCase()})
                   </label>
                   <textarea
                     rows={2}
@@ -2158,7 +2317,7 @@ export default function MenuBuilderPage() {
                   onChange={(e) => setItemAvailable(e.target.checked)}
                   className="accent-indigo-600"
                 />
-                <span>{rtl ? 'الصنف متوفر للطلب' : 'Item is available'}</span>
+                <span>{trUi.itemAvailable}</span>
               </label>
 
               <button
@@ -2169,7 +2328,7 @@ export default function MenuBuilderPage() {
                 {saving && (
                   <Loader2 className="w-4 h-4 animate-spin" aria-hidden />
                 )}
-                <span>{rtl ? 'حفظ الصنف' : 'Save Item'}</span>
+                <span>{trUi.saveItem}</span>
               </button>
             </form>
           </div>

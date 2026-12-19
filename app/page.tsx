@@ -30,7 +30,6 @@ import {
   Receipt,
   Sparkles,
   ShieldCheck,
-  Zap,
   ChevronDown,
   Eye,
   EyeOff,
@@ -58,6 +57,8 @@ import {
   KeyRound,
   Coins,
   Timer,
+  Store,
+  CalendarCheck,
 } from 'lucide-react';
 
 /* ============================================================
@@ -320,7 +321,7 @@ const WORLD_TIMEZONES: string[] = Array.from(
 ).sort((a, b) => a.localeCompare(b));
 
 /* ============================================================
-   TRANSLATIONS
+   TRANSLATIONS (DEFAULT: ENGLISH)
    ============================================================ */
 const en = {
   brand_tag: 'AIOR Operation System',
@@ -335,11 +336,11 @@ const en = {
   hero_title_1: 'Run your entire restaurant',
   hero_title_2: 'from one powerful platform.',
   hero_desc:
-    'POS, inventory, finance, staff, suppliers and live P&L — plus a beautiful guest app for menus, reservations and loyalty. Everything your venue needs, in one place.',
+    'Command every margin, shift, and guest touchpoint with surgical clarity — uniting high-velocity POS, real-time inventory, live P&L, finance, staff, and suppliers with a bespoke guest experience for menus, reservations, and loyalty.',
   hero_cta: 'Start free trial',
   hero_demo: 'Explore modules',
   hero_note: 'No credit card required · Cancel anytime',
-  trust_label: 'Trusted by modern restaurants & cafés in 40+ countries',
+  trust_label: 'Trusted by high-performing restaurants & cafés in 40+ countries',
 
   stat_1_label: 'Active venues',
   stat_2_label: 'Lower food costs',
@@ -348,32 +349,36 @@ const en = {
 
   feat_title: 'One suite. Every operation.',
   feat_subtitle:
-    'Replace a dozen disconnected tools with a single, elegant platform built for hospitality.',
+    'Replace fragmented software and spreadsheets with a unified hospitality operating system engineered for speed and margin control.',
   feat_1_title: 'Smart POS & Digital Menus',
   feat_1_desc:
-    'Lightning-fast point of sale with real-time digital menus and QR ordering.',
+    'Lightning-fast point of sale with real-time digital menus, split bills, and instant QR ordering.',
   feat_2_title: 'Inventory Control',
   feat_2_desc:
-    'Automatic stock tracking with low-stock alerts and precise recipe costing.',
+    'Automated stock depletion, low-stock alerts, waste tracking, and precise recipe costing.',
   feat_3_title: 'Finance & Live P&L',
   feat_3_desc:
-    'Real-time profit & loss, expenses and revenue reports at your fingertips.',
+    'Real-time profit & loss, cash flow, tax summaries, and expense intelligence at your fingertips.',
   feat_4_title: 'Staff & Attendance',
   feat_4_desc:
-    'Shifts, clock-in/out, payroll-ready timesheets and performance in one view.',
+    'Shift scheduling, biometric-ready clock-in/out, payroll timesheets, and performance tracking.',
   feat_5_title: 'Supplier & Kitchen Invoices',
   feat_5_desc:
-    'Purchase orders, vendor invoices and delivery schedules — fully streamlined.',
+    'Purchase orders, vendor invoice matching, price-drift alerts, and delivery schedules.',
   feat_6_title: 'Menu Builder & Loyalty',
   feat_6_desc:
-    'Design menus in minutes and turn guests into lifetime VIPs with rewards.',
+    'Launch seasonal menus in minutes and turn first-time diners into high-retention VIPs.',
 
-  plat_title: 'Two apps. One system.',
+  plat_title: 'Three apps in one system',
   plat_subtitle:
-    'A powerful back office for your team, and a delightful app for your guests.',
+    'Dedicated workspaces for your venue operations, your floor and kitchen crew, and your guests.',
+  plat_resto_title: 'For your restaurant',
+  plat_resto_1: 'POS, inventory, live P&L & finance control',
+  plat_resto_2: 'Team management, roles & supplier invoicing',
+  plat_resto_3: 'Menu builder, multi-branch analytics & pricing',
   plat_team_title: 'For your team',
   plat_team_1: 'Clock in / clock out with live attendance',
-  plat_team_2: 'Shift scheduling & roles',
+  plat_team_2: 'Shift scheduling, roles & handoffs',
   plat_team_3: 'Tasks, checklists & performance',
   plat_guest_title: 'For your guests',
   plat_guest_1: 'Digital menu, photos & prices',
@@ -382,15 +387,15 @@ const en = {
 
   how_title: 'Live in minutes, not months',
   how_subtitle:
-    'No hardware. No installs. Launch your entire operation in three simple steps.',
+    'Zero proprietary hardware. Zero IT delays. Launch your entire operation in three steps.',
   how_1_title: 'Create your account',
-  how_1_desc: 'Sign up free and set up your restaurant profile in under two minutes.',
+  how_1_desc: 'Sign up free and configure your restaurant profile in under two minutes.',
   how_2_title: 'Add menu, team & suppliers',
   how_2_desc:
-    'Import your menu, invite staff, and connect inventory and suppliers.',
+    'Import your menu, invite staff with granular roles, and sync inventory and vendors.',
   how_3_title: 'Go live & grow',
   how_3_desc:
-    'Start selling, watch live P&L, and turn guests into loyal regulars.',
+    'Process orders, monitor live P&L, and compound guest loyalty automatically.',
 
   compare_title: 'Why teams switch to us',
   compare_col_feature: 'Capability',
@@ -404,7 +409,7 @@ const en = {
 
   roi_title: 'Estimate your monthly savings',
   roi_subtitle:
-    'Configure your restaurant metrics to calculate precise operational savings.',
+    'Configure your restaurant metrics to model revenue throughput and operational savings.',
   roi_tables: 'Tables count',
   roi_ticket: 'Avg. ticket ($)',
   roi_days: 'Open days / month',
@@ -414,43 +419,43 @@ const en = {
   roi_revenue: 'Est. monthly revenue',
   roi_saving: 'Est. monthly savings',
   roi_note:
-    'Based on advanced throughput calculation & 8% operational efficiency gain.',
+    'Based on table-turnover throughput modeling & an 8% operational efficiency gain.',
 
-  pricing_title: 'Free during platform completion',
+  pricing_title: 'Billing starting from Feb 1, 2027',
   pricing_subtitle:
-    'Enjoy full access completely free until January 2027 while we finalize all modules.',
-  popular: 'Special Offer',
+    'Full platform access at $0 before launch billing begins on Feb 1, 2027 — lock in early onboarding now.',
+  popular: 'Early Access',
   plan_name: 'AIOR Pro',
   price_amount: 'Free',
-  per_month: 'then $99 / month after Jan 2027',
+  per_month: 'Billing starting from Feb 1, 2027 · $99 / mo after',
   plan_desc:
-    'Full access to every operations module, unlimited branches, and 24/7 support during the buildout phase.',
-  feature_check: 'POS, Inventory, Finance & P&L',
-  plan_f2: 'Unlimited staff accounts',
+    'Complete access to POS, inventory, live P&L, team management, menu builder, and loyalty before billing starts on Feb 1, 2027.',
+  feature_check: 'POS, Inventory, Finance & Live P&L',
+  plan_f2: 'Unlimited staff accounts & roles',
   plan_f3: 'Supplier & purchase management',
-  plan_f4: 'Automated loyalty wallet',
-  plan_f5: 'Priority 24/7 support',
+  plan_f4: 'Menu builder & automated loyalty wallet',
+  plan_f5: 'Priority 24/7 human support',
   select_plan: 'Start free trial now',
 
   faq_title: 'Frequently asked questions',
   faq_1_q: 'Do I need special hardware?',
-  faq_1_a: 'No. It runs in any browser on phones, tablets and computers.',
+  faq_1_a: 'No. It runs in any modern browser on phones, tablets, POS terminals, and desktops.',
   faq_2_q: 'Can each staff member have their own login?',
   faq_2_a:
-    'Yes. Invite unlimited team members with roles, and they clock in and out from their own account.',
+    'Yes. Invite unlimited team members with role permissions, and they clock in and out from their own accounts.',
   faq_3_q: 'Is there a guest-facing app?',
   faq_3_a:
-    'Yes — every venue gets a public page with menu, hours, reservations and loyalty.',
-  faq_4_q: 'How long is the free trial?',
+    'Yes — every venue gets a guest experience with live menus, opening hours, reservations, and loyalty rewards.',
+  faq_4_q: 'When does billing start?',
   faq_4_a:
-    'Completely free until January 2027 during our completion phase.',
+    'Billing starts from Feb 1, 2027. Until then, you can onboard your venue and test every module free.',
   faq_5_q: 'Can I cancel anytime?',
-  faq_5_a: 'Yes. Cancel in one click — no contracts.',
+  faq_5_a: 'Yes. Cancel in one click with zero lock-in contracts.',
 
   cta_title: 'Ready to run smarter?',
-  cta_desc: 'Join thousands of venues managing everything on one platform.',
+  cta_desc: 'Join modern hospitality teams managing every margin on one platform.',
   cta_button: 'Start free trial',
-  cta_note: 'Free until Jan 2027 · No credit card',
+  cta_note: 'Billing starting from Feb 1, 2027 · No credit card',
 
   modal_login_title: 'Welcome back',
   modal_signup_title: 'Create your account',
@@ -547,8 +552,19 @@ const fr: Shape = {
   signup: 'Essai Gratuit',
   hero_title_1: 'Gérez tout votre restaurant',
   hero_title_2: 'depuis une seule plateforme.',
+  hero_desc:
+    'Pilotez vos marges, équipes et parcours clients avec précision : caisse POS, stock temps réel, P&L en direct, finance et fournisseurs, unis à une app dédiée pour menus, réservations et fidélité.',
   hero_cta: "Démarrer l'essai",
   hero_demo: 'Explorer les modules',
+  plat_title: 'Trois apps dans un seul système',
+  plat_resto_title: 'Pour votre restaurant',
+  plat_resto_1: 'POS, stock, P&L en direct & finance',
+  plat_resto_2: 'Gestion équipe, rôles & factures fournisseurs',
+  plat_resto_3: 'Créateur de menu, multi-sites & tarifs',
+  pricing_title: 'Facturation à partir du 1er février 2027',
+  pricing_subtitle:
+    'Accès complet à 0 $ avant le début de la facturation le 1er février 2027.',
+  per_month: 'Facturation à partir du 1er février 2027 · 99 $ / mois ensuite',
   modal_login_title: 'Bon retour',
   modal_signup_title: 'Créez votre compte',
   modal_login_sub: 'Saisissez vos identifiants pour accéder au tableau de bord.',
@@ -583,8 +599,19 @@ const ru: Shape = {
   signup: 'Пробный период',
   hero_title_1: 'Управляйте всем рестораном',
   hero_title_2: 'с одной мощной платформы.',
+  hero_desc:
+    'Контролируйте маржу, смены и путь гостя: POS, склад в реальном времени, live P&L, финансы и поставщики плюс гостевое приложение для меню, бронирования и лояльности.',
   hero_cta: 'Начать бесплатно',
   hero_demo: 'Посмотреть модули',
+  plat_title: 'Три приложения в одной системе',
+  plat_resto_title: 'Для вашего ресторана',
+  plat_resto_1: 'POS, склад, live P&L и финансы',
+  plat_resto_2: 'Управление командой, роли и счета поставщиков',
+  plat_resto_3: 'Конструктор меню, сети и аналитика',
+  pricing_title: 'Оплата с 1 февраля 2027 года',
+  pricing_subtitle:
+    'Полный доступ бесплатно до старта биллинга 1 февраля 2027 года.',
+  per_month: 'Оплата с 1 февраля 2027 · далее $99 / мес',
   modal_login_title: 'С возвращением',
   modal_signup_title: 'Создайте аккаунт',
   account_type_label: 'Тип аккаунта',
@@ -620,7 +647,7 @@ const ar: Shape = {
   hero_title_1: 'أدر مطعمك بالكامل',
   hero_title_2: 'من منصة واحدة قوية.',
   hero_desc:
-    'نقاط البيع، المخزون، المالية، الموظفون، الموردون وتحليلات الأرباح الفورية — مع تطبيق أنيق لزبائنك: المنيو، الحجوزات والولاء.',
+    'تحكّم في الهوامش والورديات وتجربة الضيف بدقة عالية — عبر منظومة تجمع نقاط البيع السريعة، المخزون اللحظي، P&L المباشر، المالية، الموظفين والموردين مع تجربة متكاملة للمنيو والحجوزات والولاء.',
   hero_cta: 'ابدأ التجربة المجانية',
   hero_demo: 'استكشف الوحدات',
   hero_note: 'بدون بطاقة · إلغاء في أي وقت',
@@ -630,21 +657,26 @@ const ar: Shape = {
   stat_3_label: 'جهوزية النظام',
   stat_4_label: 'دعم بشري',
   feat_title: 'منظومة واحدة. كل العمليات.',
-  feat_subtitle: 'استغن عن عشرات الأدوات بمنصة واحدة أنيقة.',
+  feat_subtitle:
+    'استغنِ عن الأدوات المتفرقة والجداول بمنصة تشغيل متكاملة مصممة لسرعة الضيافة وضبط الهوامش.',
   feat_1_title: 'نقاط بيع ومنيو رقمي',
-  feat_1_desc: 'كاشير فائق السرعة مع منيو رقمي وطلب عبر QR.',
+  feat_1_desc: 'كاشير فائق السرعة مع منيو رقمي، تقسيم الفواتير، وطلب عبر QR.',
   feat_2_title: 'إدارة المخزون',
-  feat_2_desc: 'تتبع تلقائي مع تنبيهات النقص وحساب تكلفة الوصفات.',
-  feat_3_title: 'المالية والأرباح',
-  feat_3_desc: 'تقارير أرباح وخسائر لحظية ومصروفات وإيرادات.',
+  feat_2_desc: 'تتبع تلقائي مع تنبيهات النقص، رصد الهدر، وحساب تكلفة الوصفات.',
+  feat_3_title: 'المالية والأرباح اللحظية',
+  feat_3_desc: 'تقارير أرباح وخسائر لحظية، تدفق نقدي، ومصروفات بدقة.',
   feat_4_title: 'الموظفون والحضور',
-  feat_4_desc: 'ورديات، تسجيل حضور وانصراف، ورواتب وأداء.',
+  feat_4_desc: 'ورديات، تسجيل حضور وانصراف، كشوف رواتب، ومتابعة الأداء.',
   feat_5_title: 'الموردون وفواتير المطبخ',
-  feat_5_desc: 'أوامر شراء، فواتير موردين، وجداول توريد بسلاسة.',
+  feat_5_desc: 'أوامر شراء، مطابقة فواتير الموردين، وتنبيهات تغيّر الأسعار.',
   feat_6_title: 'بناء المنيو والولاء',
-  feat_6_desc: 'صمّم منيوك في دقائق وحوّل الزوار إلى عملاء دائمين.',
-  plat_title: 'تطبيقان. نظام واحد.',
-  plat_subtitle: 'لوحة تحكم قوية لفريقك، وتطبيق ممتع لزبائنك.',
+  feat_6_desc: 'صمّم منيوك في دقائق وحوّل الزوار إلى عملاء دائمين بمحفظة ولاء.',
+  plat_title: 'ثلاثة تطبيقات في نظام واحد',
+  plat_subtitle: 'مساحات مخصصة لإدارة المطعم، وفريق العمل، والزبائن.',
+  plat_resto_title: 'لمطعمك',
+  plat_resto_1: 'POS، المخزون، P&L المباشر والمالية',
+  plat_resto_2: 'إدارة الفريق، الصلاحيات وفواتير الموردين',
+  plat_resto_3: 'بناء المنيو، تعدد الفروع والتسعير',
   plat_team_title: 'لفريقك',
   plat_team_1: 'تسجيل حضور وانصراف فوري',
   plat_team_2: 'جدولة الورديات والأدوار',
@@ -654,11 +686,11 @@ const ar: Shape = {
   plat_guest_2: 'الحجوزات وأوقات العمل',
   plat_guest_3: 'التخفيضات والنقاط ومحفظة الولاء',
   how_title: 'انطلق في دقائق',
-  how_subtitle: 'بدون أجهزة ولا تثبيت. ثلاث خطوات.',
+  how_subtitle: 'بدون أجهزة خاصة ولا تعقيد. ثلاث خطوات.',
   how_1_title: 'أنشئ حسابك',
   how_1_desc: 'سجّل مجاناً وأنشئ ملف مطعمك في دقيقتين.',
   how_2_title: 'أضف المنيو والفريق',
-  how_2_desc: 'استورد منيوك، ادعُ موظفيك، واربط المخزون.',
+  how_2_desc: 'استورد منيوك، ادعُ موظفيك، واربط المخزون والموردين.',
   how_3_title: 'انطلق وطوّر',
   how_3_desc: 'ابدأ البيع وتابع أرباحك وحوّل الزوار لعملاء دائمين.',
   compare_title: 'لماذا يختاروننا',
@@ -671,8 +703,7 @@ const ar: Shape = {
   compare_4: 'أرباح فورية بلا جداول',
   compare_5: 'دخول واحد لكل الفريق',
   roi_title: 'احسب وفرك الشهري بدقة',
-  roi_subtitle:
-    'قم بضبط إعدادات مطعمك لحساب العائدات والوفر التشغيلي بدقة احترافية.',
+  roi_subtitle: 'اضبط إعدادات مطعمك لحساب العائدات والوفر التشغيلي.',
   roi_tables: 'عدد الطاولات',
   roi_ticket: 'متوسط الفاتورة ($)',
   roi_days: 'أيام العمل / شهر',
@@ -681,39 +712,37 @@ const ar: Shape = {
   roi_time: 'الوقت الإجمالي لكل زبون (دقيقة)',
   roi_revenue: 'الإيراد الشهري المتوقع',
   roi_saving: 'الوفر الشهري المتوقع',
-  roi_note:
-    'بناءً على حساب الطاقة الاستيعابية اليومية وتحسين كفاءة التشغيل بنسبة 8%.',
-  pricing_title: 'مجاني خلال فترة استكمال الموقع',
+  roi_note: 'بناءً على حساب الطاقة الاستيعابية وتحسين الكفاءة بنسبة 8%.',
+  pricing_title: 'تبدأ الفوترة من 1 فبراير 2027',
   pricing_subtitle:
-    'استمتع بالوصول الكامل مجاناً بالكامل إلى غاية يناير 2027 بينما نعمل على إكمال جميع وحدات الموقع.',
-  popular: 'عرض خاص',
+    'وصول كامل مجاناً قبل بدء الفوترة في 1 فبراير 2027 — جهّز مطعمك مبكراً.',
+  popular: 'وصول مبكر',
   plan_name: 'باقة AIOR الاحترافية',
   price_amount: 'مجاناً',
-  per_month: 'ثم 99$ / شهرياً بعد يناير 2027',
+  per_month: 'تبدأ الفوترة من 1 فبراير 2027 · ثم 99$ / شهرياً',
   plan_desc:
-    'وصول كامل لجميع وحدات التشغيل، فروع غير محدودة، ودعم 24/7 طوال فترة التطوير.',
-  feature_check: 'نقاط البيع والمخزون والمالية',
-  plan_f2: 'حسابات موظفين غير محدودة',
+    'وصول كامل لـ POS والمخزون و P&L المباشر وإدارة الفريق وبناء المنيو والولاء قبل بدء الفوترة في 1 فبراير 2027.',
+  feature_check: 'نقاط البيع والمخزون والمالية و P&L المباشر',
+  plan_f2: 'حسابات موظفين وصلاحيات غير محدودة',
   plan_f3: 'إدارة الموردين والمشتريات',
-  plan_f4: 'محفظة ولاء تلقائية',
-  plan_f5: 'دعم ذو أولوية',
+  plan_f4: 'بناء المنيو ومحفظة ولاء تلقائية',
+  plan_f5: 'دعم بشري 24/7 ذو أولوية',
   select_plan: 'ابدأ التجربة المجانية',
   faq_title: 'الأسئلة الشائعة',
   faq_1_q: 'هل أحتاج أجهزة خاصة؟',
   faq_1_a: 'لا. يعمل في أي متصفح على الهاتف واللوحي والحاسوب.',
   faq_2_q: 'هل لكل موظف حساب خاص؟',
-  faq_2_a: 'نعم. ادعُ فريقك بأدوار، ويسجلون حضورهم من حساباتهم.',
+  faq_2_a: 'نعم. ادعُ فريقك بصلاحيات، ويسجلون حضورهم من حساباتهم.',
   faq_3_q: 'هل هناك تطبيق للزبائن؟',
-  faq_3_a:
-    'نعم — صفحة عامة لكل مطعم فيها المنيو والأوقات والحجوزات والولاء.',
-  faq_4_q: 'كم تدوم فترة المجاني؟',
-  faq_4_a: 'مجاني بالكامل لغاية يناير 2027 طوال مرحلة استكمال بناء المنصة.',
+  faq_3_a: 'نعم — تجربة متكاملة للزبون فيها المنيو والأوقات والحجوزات والولاء.',
+  faq_4_q: 'متى تبدأ الفوترة؟',
+  faq_4_a: 'تبدأ الفوترة من 1 فبراير 2027، وقبلها يمكنك تهيئة مطعمك مجاناً.',
   faq_5_q: 'هل يمكن الإلغاء؟',
   faq_5_a: 'نعم، بنقرة واحدة وبدون التزام.',
   cta_title: 'جاهز لإدارة أذكى؟',
-  cta_desc: 'انضم لآلاف المنشآت التي تدير كل شيء من منصة واحدة.',
+  cta_desc: 'انضم لفرق الضيافة التي تدير كل هوامشها من منصة واحدة.',
   cta_button: 'ابدأ التجربة المجانية',
-  cta_note: 'مجاني لغاية يناير 2027 · بدون بطاقة',
+  cta_note: 'تبدأ الفوترة من 1 فبراير 2027 · بدون بطاقة',
   modal_login_title: 'مرحباً بعودتك',
   modal_signup_title: 'أنشئ حسابك',
   modal_login_sub: 'أدخل بياناتك للدخول إلى لوحة التحكم.',
@@ -769,8 +798,19 @@ const es: Shape = {
   signup: 'Prueba gratis',
   hero_title_1: 'Administra todo tu restaurante',
   hero_title_2: 'desde una sola plataforma.',
+  hero_desc:
+    'Controla márgenes, turnos y experiencia del cliente: POS de alta velocidad, inventario en tiempo real, P&L en vivo, finanzas y proveedores junto con una app para menús, reservas y fidelidad.',
   hero_cta: 'Prueba gratis',
   hero_demo: 'Explorar módulos',
+  plat_title: 'Tres apps en un sistema',
+  plat_resto_title: 'Para tu restaurante',
+  plat_resto_1: 'POS, inventario, P&L en vivo y finanzas',
+  plat_resto_2: 'Gestión de equipo, roles y facturas de proveedores',
+  plat_resto_3: 'Constructor de menús, multisucursal y precios',
+  pricing_title: 'Facturación desde el 1 de febrero de 2027',
+  pricing_subtitle:
+    'Acceso completo gratis antes de que inicie la facturación el 1 de febrero de 2027.',
+  per_month: 'Facturación desde el 1 de febrero de 2027 · $99 / mes después',
   modal_login_title: 'Bienvenido',
   modal_signup_title: 'Crea tu cuenta',
   account_type_label: 'Tipo de cuenta',
@@ -798,8 +838,8 @@ type Language = keyof typeof locales;
 type TranslationKey = keyof typeof en;
 
 const LANGS: { code: Language; label: string; short: string; flag: string }[] = [
-  { code: 'ar', label: 'العربية', short: 'AR', flag: '🇸🇦' },
   { code: 'en', label: 'English', short: 'EN', flag: '🇺🇸' },
+  { code: 'ar', label: 'العربية', short: 'AR', flag: '🇸🇦' },
   { code: 'fr', label: 'Français', short: 'FR', flag: '🇫🇷' },
   { code: 'es', label: 'Español', short: 'ES', flag: '🇪🇸' },
   { code: 'ru', label: 'Русский', short: 'RU', flag: '🇷🇺' },
@@ -1259,7 +1299,7 @@ function CookieBanner({ t, mounted }: { t: T; mounted: boolean }) {
   };
 
   return (
-    <div className="fixed bottom-20 sm:bottom-5 inset-x-0 z-40 px-3 sm:px-4 pointer-events-none">
+    <div className="fixed bottom-20 sm:bottom-5 inset-x-0 z-30 px-3 sm:px-4 pointer-events-none">
       <div className="pointer-events-auto max-w-2xl mx-auto bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-2xl shadow-2xl p-3.5 sm:p-4 flex flex-col sm:flex-row items-center gap-3">
         <div className="flex items-center gap-2.5 flex-1 min-w-0">
           <Cookie className="w-5 h-5 text-indigo-500 shrink-0" aria-hidden />
@@ -1372,11 +1412,11 @@ function AuthModal({
   const [mobile, setMobile] = useState('');
   const [restaurantName, setRestaurantName] = useState('');
 
-  const [countryCode, setCountryCode] = useState('MA');
+  const [countryCode, setCountryCode] = useState('US');
   const [customCountry, setCustomCountry] = useState('');
-  const [currencyCode, setCurrencyCode] = useState('MAD');
+  const [currencyCode, setCurrencyCode] = useState('USD');
   const [customCurrency, setCustomCurrency] = useState('');
-  const [timezone, setTimezone] = useState('Africa/Casablanca');
+  const [timezone, setTimezone] = useState('America/New_York');
   const [customTimezone, setCustomTimezone] = useState('');
 
   const preserveEmailForNextModeRef = useRef<string | null>(null);
@@ -1397,11 +1437,11 @@ function AuthModal({
       setFullName('');
       setMobile('');
       setRestaurantName('');
-      setCountryCode('MA');
+      setCountryCode('US');
       setCustomCountry('');
-      setCurrencyCode('MAD');
+      setCurrencyCode('USD');
       setCustomCurrency('');
-      setTimezone('Africa/Casablanca');
+      setTimezone('America/New_York');
       setCustomTimezone('');
       setAccountType('restaurant');
       setAgree(true);
@@ -1644,15 +1684,15 @@ function AuthModal({
                 ? meta.restaurant_name.trim()
                 : 'My Restaurant',
             countryCode:
-              typeof meta.country_code === 'string' ? meta.country_code : 'MA',
+              typeof meta.country_code === 'string' ? meta.country_code : 'US',
             currencyCode:
               typeof meta.currency_code === 'string'
                 ? meta.currency_code
-                : 'MAD',
+                : 'USD',
             timezone:
               typeof meta.timezone === 'string'
                 ? meta.timezone
-                : 'Africa/Casablanca',
+                : 'America/New_York',
             preferredLang:
               typeof meta.preferred_language === 'string' &&
               locales[meta.preferred_language as Language]
@@ -2013,7 +2053,7 @@ function AuthModal({
                 required
                 value={mobile}
                 onChange={(e) => setMobile(e.target.value)}
-                placeholder="+212 600 000 000"
+                placeholder="+1 555 000 0000"
                 className={inputBase}
                 autoComplete="tel"
                 inputMode="tel"
@@ -2217,7 +2257,7 @@ function AuthModal({
    ============================================================ */
 export default function AllInOneRestaurantPlatform() {
   const mounted = useMounted();
-  const [lang, setLang] = useState<Language>('ar');
+  const [lang, setLang] = useState<Language>('en');
   const [mode, setMode] = useState<Mode>('none');
   const [mobileOpen, setMobileOpen] = useState(false);
   const { theme, toggle: toggleTheme } = useTheme();
@@ -2445,7 +2485,7 @@ export default function AllInOneRestaurantPlatform() {
           </Reveal>
 
           <Reveal delay={80}>
-            <p className="mt-4 sm:mt-6 text-[rgb(var(--muted))] text-xs sm:text-base lg:text-lg max-w-2xl mx-auto font-medium leading-[1.75] break-words">
+            <p className="mt-4 sm:mt-6 text-[rgb(var(--muted))] text-xs sm:text-base lg:text-lg max-w-3xl mx-auto font-medium leading-[1.78] break-words">
               {t('hero_desc')}
             </p>
           </Reveal>
@@ -2623,10 +2663,6 @@ export default function AllInOneRestaurantPlatform() {
       <section id="features" className="py-16 sm:py-24 px-4 sm:px-6 lg:px-8">
         <div className="max-w-7xl mx-auto">
           <Reveal className="text-center max-w-3xl mx-auto mb-12 sm:mb-14">
-            <div className="inline-flex items-center gap-2 text-[11px] font-black text-indigo-500 uppercase tracking-[0.16em] mb-3 leading-[1.4]">
-              <Zap className="w-3.5 h-3.5 shrink-0" aria-hidden />
-              <span>{t('nav_features')}</span>
-            </div>
             <h2 className="text-2xl sm:text-4xl lg:text-5xl font-black tracking-tight leading-[1.25] break-words">
               {t('feat_title')}
             </h2>
@@ -2663,12 +2699,12 @@ export default function AllInOneRestaurantPlatform() {
         </div>
       </section>
 
-      {/* PLATFORM */}
+      {/* PLATFORM (3 APPS IN ONE SYSTEM) */}
       <section
         id="platform"
         className="py-16 sm:py-24 px-4 bg-[rgb(var(--panel)/0.4)] border-y border-[rgb(var(--line)/0.08)]"
       >
-        <div className="max-w-6xl mx-auto">
+        <div className="max-w-7xl mx-auto">
           <Reveal className="text-center max-w-2xl mx-auto mb-12 sm:mb-14">
             <h2 className="text-2xl sm:text-4xl lg:text-5xl font-black tracking-tight leading-[1.25] break-words">
               {t('plat_title')}
@@ -2678,25 +2714,31 @@ export default function AllInOneRestaurantPlatform() {
             </p>
           </Reveal>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-6">
             {[
+              {
+                Icon: Store,
+                title: 'plat_resto_title',
+                items: ['plat_resto_1', 'plat_resto_2', 'plat_resto_3'],
+                grad: 'from-violet-600 to-indigo-500',
+              },
               {
                 Icon: Users,
                 title: 'plat_team_title',
                 items: ['plat_team_1', 'plat_team_2', 'plat_team_3'],
-                grad: 'from-indigo-600 to-violet-500',
+                grad: 'from-indigo-600 to-sky-500',
               },
               {
-                Icon: Smartphone,
+                Icon: CalendarCheck,
                 title: 'plat_guest_title',
                 items: ['plat_guest_1', 'plat_guest_2', 'plat_guest_3'],
                 grad: 'from-amber-500 to-pink-500',
               },
             ].map((card, i) => (
-              <Reveal key={card.title} delay={i * 100}>
-                <div className="h-full bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl sm:rounded-3xl p-5 sm:p-7">
+              <Reveal key={card.title} delay={i * 90}>
+                <div className="h-full bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] hover:border-indigo-500/35 rounded-2xl sm:rounded-3xl p-5 sm:p-7 transition-colors">
                   <div
-                    className={`w-11 h-11 sm:w-12 sm:h-12 rounded-2xl bg-gradient-to-tr ${card.grad} flex items-center justify-center mb-4 sm:mb-5`}
+                    className={`w-11 h-11 sm:w-12 sm:h-12 rounded-2xl bg-gradient-to-tr ${card.grad} flex items-center justify-center mb-4 sm:mb-5 shadow-lg shadow-indigo-600/15`}
                   >
                     <card.Icon
                       className="w-5 h-5 sm:w-6 sm:h-6 text-white"
@@ -2961,7 +3003,7 @@ export default function AllInOneRestaurantPlatform() {
               <span>{t('popular')}</span>
             </div>
 
-            <h3 className="text-lg sm:text-xl font-black relative leading-[1.35] break-words pe-20">
+            <h3 className="text-lg sm:text-xl font-black relative leading-[1.35] break-words pe-24">
               {t('plan_name')}
             </h3>
 

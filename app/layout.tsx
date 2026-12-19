@@ -1,4 +1,4 @@
-import type { Metadata } from 'next';
+import type { Metadata, Viewport } from 'next';
 import { Inter } from 'next/font/google';
 import './globals.css';
 
@@ -11,6 +11,16 @@ export const metadata: Metadata = {
   title: 'AIOR - All In One Restaurant Management',
   description:
     'The ultimate restaurant management platform combining POS, inventory, analytics, and customer experience.',
+  manifest: '/manifest.webmanifest',
+  appleWebApp: {
+    capable: true,
+    title: 'AIOR OS',
+    statusBarStyle: 'black-translucent',
+  },
+};
+
+export const viewport: Viewport = {
+  themeColor: '#4f46e5',
 };
 
 export default function RootLayout({
@@ -24,6 +34,17 @@ export default function RootLayout({
         className={`${inter.variable} font-sans antialiased min-h-dvh selection:bg-indigo-600 selection:text-white`}
       >
         {children}
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `
+              if ('serviceWorker' in navigator) {
+                window.addEventListener('load', function () {
+                  navigator.serviceWorker.register('/sw.js').catch(function () {});
+                });
+              }
+            `,
+          }}
+        />
       </body>
     </html>
   );

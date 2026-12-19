@@ -11,11 +11,9 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { useParams, usePathname, useRouter } from 'next/navigation';
 import {
   ArrowLeft,
-  Percent,
   Tag,
   Calendar,
   Store,
-  Users,
   CheckCircle2,
   AlertCircle,
   Loader2,
@@ -41,6 +39,7 @@ interface RestaurantRow {
   name: string;
   logo_url: string | null;
   currency_code: string;
+  preferred_language: LangCode | null;
 }
 
 interface CategoryRow {
@@ -164,8 +163,7 @@ export default function OffersAndDiscountsPage() {
     return match?.[1] ? decodeURIComponent(match[1]) : '';
   }, [params?.id, pathname]);
 
-  // Keep initial SSR & first client render identical to avoid hydration mismatch
-  const [ownerLang, setOwnerLang] = useState<LangCode>('en');
+  const [ownerLang, setOwnerLang] = useState<LangCode>('ar');
   const [theme, setTheme] = useState<'light' | 'dark'>('dark');
   const [todayIso, setTodayIso] = useState<string>('2026-12-18');
 
@@ -183,7 +181,6 @@ export default function OffersAndDiscountsPage() {
 
   // Full menu promotion state
   const [fullDiscount, setFullDiscount] = useState('15');
-  const [fullAudience, setFullAudience] = useState<AudienceType>('everyone');
   const [fullStartDate, setFullStartDate] = useState('2026-12-18');
   const [fullEndDate, setFullEndDate] = useState('');
   const [fullScheduleMode, setFullScheduleMode] =
@@ -198,7 +195,6 @@ export default function OffersAndDiscountsPage() {
 
   // Selected items / categories promotion state
   const [itemDiscount, setItemDiscount] = useState('20');
-  const [itemAudience, setItemAudience] = useState<AudienceType>('everyone');
   const [itemStartDate, setItemStartDate] = useState('2026-12-18');
   const [itemEndDate, setItemEndDate] = useState('');
   const [itemScheduleMode, setItemScheduleMode] =
@@ -292,17 +288,13 @@ export default function OffersAndDiscountsPage() {
         data: { user },
       } = await supabase.auth.getUser();
 
-      let resolvedLang: LangCode = isLangCode(
-        user?.user_metadata?.preferred_language
-      )
-        ? user.user_metadata.preferred_language
-        : 'en';
-
       const [restoRes, catsRes, itemsRes, promosRes, promoItemsRes] =
         await Promise.all([
           supabase
             .from('restaurants')
-            .select('id, owner_id, name, logo_url, currency_code')
+            .select(
+              'id, owner_id, name, logo_url, currency_code, preferred_language'
+            )
             .eq('id', restaurantId)
             .maybeSingle(),
           supabase
@@ -312,7 +304,9 @@ export default function OffersAndDiscountsPage() {
             .order('sort_order', { ascending: true }),
           supabase
             .from('menu_items')
-            .select('id, category_id, category_key, price, is_available, translations')
+            .select(
+              'id, category_id, category_key, price, is_available, translations'
+            )
             .eq('restaurant_id', restaurantId)
             .order('sort_order', { ascending: true }),
           supabase
@@ -333,16 +327,25 @@ export default function OffersAndDiscountsPage() {
       const resto = (restoRes.data as RestaurantRow | null) ?? null;
       setRestaurant(resto);
 
-      const profileLookupId = resto?.owner_id || user?.id;
-      if (profileLookupId) {
-        const { data: profile } = await supabase
-          .from('profiles')
-          .select('preferred_language')
-          .eq('id', profileLookupId)
-          .maybeSingle();
+      let resolvedLang: LangCode = 'ar';
+      if (isLangCode(resto?.preferred_language)) {
+        resolvedLang = resto.preferred_language;
+      } else {
+        const profileLookupId = resto?.owner_id || user?.id;
+        if (profileLookupId) {
+          const { data: profile } = await supabase
+            .from('profiles')
+            .select('preferred_language')
+            .eq('id', profileLookupId)
+            .maybeSingle();
 
-        if (isLangCode(profile?.preferred_language)) {
-          resolvedLang = profile.preferred_language;
+          if (isLangCode(profile?.preferred_language)) {
+            resolvedLang = profile.preferred_language;
+          } else if (isLangCode(user?.user_metadata?.preferred_language)) {
+            resolvedLang = user.user_metadata.preferred_language;
+          }
+        } else if (isLangCode(user?.user_metadata?.preferred_language)) {
+          resolvedLang = user.user_metadata.preferred_language;
         }
       }
       setOwnerLang(resolvedLang);
@@ -359,10 +362,12 @@ export default function OffersAndDiscountsPage() {
         mapByPromo.set(row.promotion_id, list);
       });
 
-      const parsedPromos = ((promosRes.data ?? []) as PromotionRow[]).map((p) => ({
-        ...p,
-        item_ids: mapByPromo.get(p.id) ?? [],
-      }));
+      const parsedPromos = ((promosRes.data ?? []) as PromotionRow[]).map(
+        (p) => ({
+          ...p,
+          item_ids: mapByPromo.get(p.id) ?? [],
+        })
+      );
       setPromotions(parsedPromos);
       setSelectedPromoIds((prev) =>
         prev.filter((id) => parsedPromos.some((p) => p.id === id))
@@ -383,7 +388,9 @@ export default function OffersAndDiscountsPage() {
 
   const openDaysModal = (target: 'full_menu' | 'selected_items') => {
     setDaysModalTarget(target);
-    setDraftDays(target === 'full_menu' ? [...fullCustomDays] : [...itemCustomDays]);
+    setDraftDays(
+      target === 'full_menu' ? [...fullCustomDays] : [...itemCustomDays]
+    );
   };
 
   const handleScheduleSelectChange = (
@@ -418,7 +425,6 @@ export default function OffersAndDiscountsPage() {
     setDaysModalTarget(null);
   };
 
-  // Group items inside each category (plus uncategorized if any)
   const groupedCategories = useMemo(() => {
     const q = itemSearch.trim().toLowerCase();
     const groups: {
@@ -519,12 +525,11 @@ export default function OffersAndDiscountsPage() {
       const { error } = await supabase.from('restaurant_promotions').insert({
         restaurant_id: restaurantId,
         scope: 'full_menu',
-        title:
-          ownerLang === 'ar'
-            ? `تخفيض المنيو كامل ${pct}%`
-            : `Full menu ${pct}% off`,
+        title: rtl
+          ? `تخفيض المنيو كامل ${pct}%`
+          : `Full menu ${pct}% off`,
         discount_percent: pct,
-        target_audience: fullAudience,
+        target_audience: 'everyone',
         starts_at: fullStartDate || todayIso,
         ends_at: fullEndDate || null,
         schedule_mode: fullScheduleMode,
@@ -594,12 +599,11 @@ export default function OffersAndDiscountsPage() {
         .insert({
           restaurant_id: restaurantId,
           scope: 'selected_items',
-          title:
-            ownerLang === 'ar'
-              ? `تخفيض أصناف مختارة ${pct}%`
-              : `Selected items ${pct}% off`,
+          title: rtl
+            ? `تخفيض أصناف مختارة ${pct}%`
+            : `Selected items ${pct}% off`,
           discount_percent: pct,
-          target_audience: itemAudience,
+          target_audience: 'everyone',
           starts_at: itemStartDate || todayIso,
           ends_at: itemEndDate || null,
           schedule_mode: itemScheduleMode,
@@ -731,12 +735,18 @@ export default function OffersAndDiscountsPage() {
       : `${rtl ? 'من' : 'From'} ${formatDateDMY(startDate)}`;
 
     if (mode === 'full_day_full_week') {
-      return `${range}, ${rtl ? 'طوال اليوم، طوال الأسبوع' : 'Full day, Full week'}`;
+      return `${range}, ${
+        rtl ? 'طوال اليوم، طوال الأسبوع' : 'Full day, Full week'
+      }`;
     }
-    const dayLabels = (days && days.length > 0 ? days : ['mon', 'tue', 'wed', 'thu', 'fri'])
+    const dayLabels = (
+      days && days.length > 0 ? days : ['mon', 'tue', 'wed', 'thu', 'fri']
+    )
       .map((k) => ALL_DAYS.find((d) => d.key === k)?.[rtl ? 'ar' : 'en'] || k)
       .join(', ');
-    return `${range}, ${rtl ? 'أيام مخصصة:' : 'Custom days:'} ${dayLabels}`;
+    return `${range}, ${
+      rtl ? 'أيام مخصصة:' : 'Custom days:'
+    } ${dayLabels}`;
   };
 
   return (
@@ -750,7 +760,8 @@ export default function OffersAndDiscountsPage() {
           <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <button
               type="button"
-              onClick={() => router.push(`/admin/${restaurantId}/menu`)}
+              onClick={() => router.push(`/admin/${restaurantId}`)}
+              aria-label={rtl ? 'رجوع' : 'Back'}
               className="inline-flex items-center gap-1.5 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] px-3 py-2 rounded-xl text-xs font-bold cursor-pointer shrink-0"
             >
               <ArrowLeft
@@ -758,7 +769,7 @@ export default function OffersAndDiscountsPage() {
                 aria-hidden
               />
               <span className="hidden sm:inline">
-                {rtl ? 'المنيو' : 'Menu'}
+                {rtl ? 'رجوع' : 'Back'}
               </span>
             </button>
 
@@ -838,61 +849,26 @@ export default function OffersAndDiscountsPage() {
                 className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-5 sm:p-6 space-y-4 min-w-0"
               >
                 <div>
-                  <span className="inline-flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider text-indigo-500">
-                    <Percent className="w-3.5 h-3.5" aria-hidden />
+                  <span className="inline-flex items-center text-[11px] font-black uppercase tracking-wider text-indigo-500">
                     {rtl ? 'المنيو كامل' : 'Full menu'}
                   </span>
                   <h2 className="text-base sm:text-lg font-black mt-1">
                     {rtl
-                      ? 'زيادة الطلبات عبر تخفيض شامل للمنيو'
-                      : 'Drive more orders with a store-wide discount'}
-                  </h2>
-                  <p className="text-xs text-[rgb(var(--muted))] mt-0.5">
-                    {rtl
                       ? 'إنشاء عرض على المنيو بالكامل'
                       : 'Create a full menu promotion'}
-                  </p>
+                  </h2>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                  <div className="rounded-2xl bg-[rgb(var(--panel-2))] p-3 border border-[rgb(var(--line)/0.08)] min-w-0">
-                    <div className="text-[11px] font-bold text-[rgb(var(--muted))] flex items-center gap-1.5">
-                      <Store
-                        className="w-3.5 h-3.5 text-indigo-500 shrink-0"
-                        aria-hidden
-                      />
-                      <span>{rtl ? 'الفروع المختارة' : 'Selected stores'}</span>
-                    </div>
-                    <div className="text-xs font-black mt-1 truncate">
-                      {storeLabel}
-                    </div>
+                <div className="rounded-2xl bg-[rgb(var(--panel-2))] p-3 border border-[rgb(var(--line)/0.08)] min-w-0">
+                  <div className="text-[11px] font-bold text-[rgb(var(--muted))] flex items-center gap-1.5">
+                    <Store
+                      className="w-3.5 h-3.5 text-indigo-500 shrink-0"
+                      aria-hidden
+                    />
+                    <span>{rtl ? 'الفروع المختارة' : 'Selected stores'}</span>
                   </div>
-
-                  <div className="rounded-2xl bg-[rgb(var(--panel-2))] p-3 border border-[rgb(var(--line)/0.08)] min-w-0">
-                    <label className="text-[11px] font-bold text-[rgb(var(--muted))] flex items-center gap-1.5">
-                      <Users
-                        className="w-3.5 h-3.5 text-indigo-500 shrink-0"
-                        aria-hidden
-                      />
-                      <span>{rtl ? 'الجمهور المستهدف' : 'Target audience'}</span>
-                    </label>
-                    <select
-                      value={fullAudience}
-                      onChange={(e) =>
-                        setFullAudience(e.target.value as AudienceType)
-                      }
-                      className="mt-1 w-full bg-transparent text-xs font-black focus:outline-none cursor-pointer"
-                    >
-                      <option value="everyone">
-                        {rtl ? 'الجميع' : 'Everyone'}
-                      </option>
-                      <option value="new_customers">
-                        {rtl ? 'زبناء جدد' : 'New customers'}
-                      </option>
-                      <option value="returning_customers">
-                        {rtl ? 'زبناء دائمون' : 'Returning customers'}
-                      </option>
-                    </select>
+                  <div className="text-xs font-black mt-1 truncate">
+                    {storeLabel}
                   </div>
                 </div>
 
@@ -1016,55 +992,21 @@ export default function OffersAndDiscountsPage() {
                   </span>
                   <h2 className="text-base sm:text-lg font-black mt-1">
                     {rtl
-                      ? 'إبراز الأكثر مبيعاً بتخفيضات على أصناف محددة'
-                      : 'Highlight bestsellers with discounts on top items'}
-                  </h2>
-                  <p className="text-xs text-[rgb(var(--muted))] mt-0.5">
-                    {rtl
                       ? 'إنشاء عرض على مستوى الأصناف أو الأقسام'
                       : 'Create an item level promotion'}
-                  </p>
+                  </h2>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                  <div className="rounded-2xl bg-[rgb(var(--panel-2))] p-3 border border-[rgb(var(--line)/0.08)] min-w-0">
-                    <div className="text-[11px] font-bold text-[rgb(var(--muted))] flex items-center gap-1.5">
-                      <Store
-                        className="w-3.5 h-3.5 text-amber-500 shrink-0"
-                        aria-hidden
-                      />
-                      <span>{rtl ? 'الفروع المختارة' : 'Selected stores'}</span>
-                    </div>
-                    <div className="text-xs font-black mt-1 truncate">
-                      {storeLabel}
-                    </div>
+                <div className="rounded-2xl bg-[rgb(var(--panel-2))] p-3 border border-[rgb(var(--line)/0.08)] min-w-0">
+                  <div className="text-[11px] font-bold text-[rgb(var(--muted))] flex items-center gap-1.5">
+                    <Store
+                      className="w-3.5 h-3.5 text-amber-500 shrink-0"
+                      aria-hidden
+                    />
+                    <span>{rtl ? 'الفروع المختارة' : 'Selected stores'}</span>
                   </div>
-
-                  <div className="rounded-2xl bg-[rgb(var(--panel-2))] p-3 border border-[rgb(var(--line)/0.08)] min-w-0">
-                    <label className="text-[11px] font-bold text-[rgb(var(--muted))] flex items-center gap-1.5">
-                      <Users
-                        className="w-3.5 h-3.5 text-amber-500 shrink-0"
-                        aria-hidden
-                      />
-                      <span>{rtl ? 'الجمهور المستهدف' : 'Target audience'}</span>
-                    </label>
-                    <select
-                      value={itemAudience}
-                      onChange={(e) =>
-                        setItemAudience(e.target.value as AudienceType)
-                      }
-                      className="mt-1 w-full bg-transparent text-xs font-black focus:outline-none cursor-pointer"
-                    >
-                      <option value="everyone">
-                        {rtl ? 'الجميع' : 'Everyone'}
-                      </option>
-                      <option value="new_customers">
-                        {rtl ? 'زبناء جدد' : 'New customers'}
-                      </option>
-                      <option value="returning_customers">
-                        {rtl ? 'زبناء دائمون' : 'Returning customers'}
-                      </option>
-                    </select>
+                  <div className="text-xs font-black mt-1 truncate">
+                    {storeLabel}
                   </div>
                 </div>
 

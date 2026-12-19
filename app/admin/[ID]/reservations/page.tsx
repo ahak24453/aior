@@ -73,13 +73,13 @@ type GlobalWithSupabase = typeof globalThis & {
   __allinone_supabase__?: SupabaseClient;
 };
 
+const SUPPORTED_LANGS: LangCode[] = ['en', 'fr', 'es', 'ru', 'ar'];
 const STATUS_OPTIONS: ReservationStatus[] = [
   'pending',
   'confirmed',
   'cancelled',
   'completed',
 ];
-
 const NEXT_PAGE_SIZE = 2;
 
 const UI_TEXT: Record<
@@ -137,17 +137,17 @@ const UI_TEXT: Record<
     back: 'رجوع',
     refresh: 'تحديث الحجوزات',
     loading: 'جاري التحميل...',
-    nextReservations: 'Next Reservations',
+    nextReservations: 'الحجوزات القادمة',
     prev: 'السابق',
     next: 'التالي',
     noUpcoming: 'لا توجد حجوزات قادمة حالياً.',
     now: 'حان الوقت الآن',
     people: 'أشخاص',
-    viewProfile: 'View Profile',
-    attend: 'Attend',
-    noShow: 'No-Show',
-    guestAttend: 'Guest Attend',
-    guestNotAttend: 'Guest Not Attend',
+    viewProfile: 'الملف',
+    attend: 'حضور',
+    noShow: 'لم يحضر',
+    guestAttend: 'حضور الزبون',
+    guestNotAttend: 'عدم حضور الزبون',
     dayReservations: 'حجوزات يوم',
     reservationCount: 'حجز',
     noDayReservations: 'لا توجد حجوزات في هذا اليوم.',
@@ -194,7 +194,7 @@ const UI_TEXT: Record<
     noUpcoming: 'No upcoming reservations.',
     now: 'Time is now',
     people: 'guests',
-    viewProfile: 'View Profile',
+    viewProfile: 'Profile',
     attend: 'Attend',
     noShow: 'No-Show',
     guestAttend: 'Guest Attend',
@@ -245,7 +245,7 @@ const UI_TEXT: Record<
     noUpcoming: 'Aucune réservation à venir.',
     now: "C'est l'heure",
     people: 'personnes',
-    viewProfile: 'Voir profil',
+    viewProfile: 'Profil',
     attend: 'Présent',
     noShow: 'Absent',
     guestAttend: 'Client présent',
@@ -296,7 +296,7 @@ const UI_TEXT: Record<
     noUpcoming: 'No hay próximas reservas.',
     now: 'Es la hora',
     people: 'personas',
-    viewProfile: 'Ver perfil',
+    viewProfile: 'Perfil',
     attend: 'Asistió',
     noShow: 'No asistió',
     guestAttend: 'Cliente asistió',
@@ -423,13 +423,10 @@ function isUuid(val: string): boolean {
 }
 
 function normalizeLang(val: unknown): LangCode {
-  if (
-    typeof val === 'string' &&
-    (['en', 'fr', 'es', 'ru', 'ar'] as string[]).includes(val)
-  ) {
+  if (typeof val === 'string' && SUPPORTED_LANGS.includes(val as LangCode)) {
     return val as LangCode;
   }
-  return 'en';
+  return 'ar';
 }
 
 function getZonedDateKey(isoString: string, timeZone: string): string {
@@ -586,16 +583,21 @@ export default function RestaurantReservationsPage({
 
   const t = UI_TEXT[restaurantLang];
   const isRtl = restaurantLang === 'ar';
-  const locale =
-    restaurantLang === 'ar'
-      ? 'ar-MA'
-      : restaurantLang === 'fr'
-      ? 'fr-FR'
-      : restaurantLang === 'es'
-      ? 'es-ES'
-      : restaurantLang === 'ru'
-      ? 'ru-RU'
-      : 'en-US';
+
+  const locale = useMemo(() => {
+    switch (restaurantLang) {
+      case 'ar':
+        return 'ar-MA';
+      case 'fr':
+        return 'fr-FR';
+      case 'es':
+        return 'es-ES';
+      case 'ru':
+        return 'ru-RU';
+      default:
+        return 'en-US';
+    }
+  }, [restaurantLang]);
 
   const timeZone = restaurant?.timezone || 'Africa/Casablanca';
   const todayKey = useMemo(
@@ -620,6 +622,30 @@ export default function RestaurantReservationsPage({
     return target ? `/admin/${target}` : '/admin';
   }, [params, restaurant?.id, propRestaurantId]);
 
+  useEffect(() => {
+    document.documentElement.lang = restaurantLang;
+    document.documentElement.dir = isRtl ? 'rtl' : 'ltr';
+  }, [restaurantLang, isRtl]);
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  useEffect(() => {
+    if (!profileReservation) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setProfileReservation(null);
+    };
+    window.addEventListener('keydown', onEsc);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onEsc);
+    };
+  }, [profileReservation]);
+
   const showToast = useCallback(
     (type: 'success' | 'error', text: string) => {
       setToast({ type, text });
@@ -629,11 +655,6 @@ export default function RestaurantReservationsPage({
     },
     []
   );
-
-  useEffect(() => {
-    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
-    return () => window.clearInterval(id);
-  }, []);
 
   const openProfileModal = useCallback((res: ReservationRow) => {
     setProfileReservation(res);
@@ -654,27 +675,16 @@ export default function RestaurantReservationsPage({
         searchParams?.get('restaurantId') ?? searchParams?.get('id');
 
       const candidate = (fromProp || fromRoute || fromQuery || '').trim();
-
       const selectCols =
         'id, owner_id, slug, name, logo_url, timezone, preferred_language';
 
       if (candidate) {
         const col = isUuid(candidate) ? 'id' : 'slug';
-        let { data, error } = await supabase
+        const { data, error } = await supabase
           .from('restaurants')
           .select(selectCols)
           .eq(col, candidate)
           .maybeSingle();
-
-        if (error && String(error.message || '').includes('preferred_language')) {
-          const fallback = await supabase
-            .from('restaurants')
-            .select('id, owner_id, slug, name, logo_url, timezone')
-            .eq(col, candidate)
-            .maybeSingle();
-          data = fallback.data as typeof data;
-          error = fallback.error;
-        }
 
         if (!error && data) {
           return {
@@ -684,10 +694,9 @@ export default function RestaurantReservationsPage({
             name: String(data.name || ''),
             logo_url: data.logo_url ? String(data.logo_url) : null,
             timezone: String(data.timezone || 'Africa/Casablanca'),
-            preferred_language:
-              'preferred_language' in data && data.preferred_language
-                ? String(data.preferred_language)
-                : null,
+            preferred_language: data.preferred_language
+              ? String(data.preferred_language)
+              : null,
           };
         }
       }
@@ -697,7 +706,7 @@ export default function RestaurantReservationsPage({
       if (uid) {
         const { data: owned } = await supabase
           .from('restaurants')
-          .select('id, owner_id, slug, name, logo_url, timezone')
+          .select(selectCols)
           .eq('owner_id', uid)
           .order('created_at', { ascending: true })
           .limit(1)
@@ -710,6 +719,9 @@ export default function RestaurantReservationsPage({
             name: String(owned.name || ''),
             logo_url: owned.logo_url ? String(owned.logo_url) : null,
             timezone: String(owned.timezone || 'Africa/Casablanca'),
+            preferred_language: owned.preferred_language
+              ? String(owned.preferred_language)
+              : null,
           };
         }
       }
@@ -743,7 +755,7 @@ export default function RestaurantReservationsPage({
       const tz = rest.timezone || 'Africa/Casablanca';
       const currentTodayKey = getZonedDateKey(new Date().toISOString(), tz);
 
-      // لغة المطعم أولاً ثم fallback إلى profiles.preferred_language لصاحب المطعم
+      // اللغة المفضلة للمطعم أولاً ثم fallback لملف صاحب المطعم
       let resolvedLang: LangCode = 'ar';
       if (rest.preferred_language) {
         resolvedLang = normalizeLang(rest.preferred_language);
@@ -758,6 +770,11 @@ export default function RestaurantReservationsPage({
         }
       }
       setRestaurantLang(resolvedLang);
+
+      if (currentTodayKey) {
+        const [y, m] = currentTodayKey.split('-').map(Number);
+        if (y && m) setMonthCursor(new Date(y, m - 1, 1));
+      }
 
       const { data, error } = await supabase
         .from('reservations')
@@ -926,15 +943,11 @@ export default function RestaurantReservationsPage({
 
   const orderedUpcomingReservations = useMemo(() => {
     const active = reservations.filter((r) => r.status !== 'cancelled');
-    return [...active].sort((a, b) => {
-      const diffA = Math.abs(new Date(a.reserved_at).getTime() - nowMs);
-      const diffB = Math.abs(new Date(b.reserved_at).getTime() - nowMs);
-      const futureA = new Date(a.reserved_at).getTime() >= nowMs ? 0 : 1;
-      const futureB = new Date(b.reserved_at).getTime() >= nowMs ? 0 : 1;
-      if (futureA !== futureB) return futureA - futureB;
-      return diffA - diffB;
-    });
-  }, [reservations, nowMs]);
+    return [...active].sort(
+      (a, b) =>
+        new Date(a.reserved_at).getTime() - new Date(b.reserved_at).getTime()
+    );
+  }, [reservations]);
 
   const totalNextPages = Math.max(
     1,
@@ -997,21 +1010,21 @@ export default function RestaurantReservationsPage({
   return (
     <div
       dir={isRtl ? 'rtl' : 'ltr'}
-      className="min-h-dvh w-full bg-[#06080d] text-[#f4f6fa]"
+      className="min-h-dvh w-full overflow-x-clip bg-[#06080d] text-[#f4f6fa]"
     >
-      <div className="mx-auto w-full max-w-[1160px] min-h-dvh px-4 sm:px-6 py-4 sm:py-6 pb-14 space-y-5">
+      <div className="mx-auto w-full max-w-[1200px] min-h-dvh px-3 sm:px-6 lg:px-8 py-4 sm:py-6 pb-14 space-y-5">
         {/* HEADER */}
-        <header className="flex items-center justify-between gap-3 bg-[#0d1019] border border-white/10 rounded-2xl px-4 py-3">
-          <div className="flex items-center gap-3 min-w-0">
+        <header className="flex items-center justify-between gap-2.5 bg-[#0d1019] border border-white/10 rounded-2xl px-3.5 sm:px-5 py-3 min-w-0">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
             <button
               type="button"
               onClick={() => router.push(adminBackHref)}
               className="h-9 px-3 rounded-xl bg-[#131724] border border-white/15 hover:border-indigo-500/60 transition inline-flex items-center gap-1.5 text-xs font-black cursor-pointer shrink-0"
             >
               {isRtl ? (
-                <ArrowRight className="w-4 h-4 text-indigo-400" />
+                <ArrowRight className="w-4 h-4 text-indigo-400" aria-hidden />
               ) : (
-                <ArrowLeft className="w-4 h-4 text-indigo-400" />
+                <ArrowLeft className="w-4 h-4 text-indigo-400" aria-hidden />
               )}
               <span>{t.back}</span>
             </button>
@@ -1020,10 +1033,10 @@ export default function RestaurantReservationsPage({
               <img
                 src={restaurant.logo_url}
                 alt={restaurant.name}
-                className="w-10 h-10 rounded-xl object-cover border border-white/15 shrink-0"
+                className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl object-cover border border-white/15 shrink-0"
               />
             ) : (
-              <div className="w-10 h-10 rounded-xl bg-indigo-500/15 border border-indigo-400/30 flex items-center justify-center shrink-0">
+              <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-indigo-500/15 border border-indigo-400/30 flex items-center justify-center shrink-0">
                 <UtensilsCrossed
                   className="w-5 h-5 text-indigo-400"
                   aria-hidden
@@ -1031,9 +1044,14 @@ export default function RestaurantReservationsPage({
               </div>
             )}
 
-            <h1 className="text-base sm:text-lg font-black truncate">
-              {restaurant?.name || t.pageTitle}
-            </h1>
+            <div className="min-w-0">
+              <h1 className="text-sm sm:text-lg font-black truncate">
+                {restaurant?.name || t.pageTitle}
+              </h1>
+              <p className="text-[11px] text-[#98a1b2] truncate hidden sm:block">
+                {t.pageTitle}
+              </p>
+            </div>
           </div>
 
           <button
@@ -1041,7 +1059,7 @@ export default function RestaurantReservationsPage({
             onClick={loadReservationsData}
             disabled={loading}
             aria-label={t.refresh}
-            className="w-9 h-9 rounded-xl bg-[#131724] border border-white/15 flex items-center justify-center hover:border-indigo-500/60 transition cursor-pointer shrink-0 disabled:opacity-60"
+            className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-[#131724] border border-white/15 flex items-center justify-center hover:border-indigo-500/60 transition cursor-pointer shrink-0 disabled:opacity-60"
           >
             <RefreshCw
               className={`w-4 h-4 text-indigo-400 ${
@@ -1067,20 +1085,20 @@ export default function RestaurantReservationsPage({
             ) : (
               <AlertCircle className="w-4 h-4 shrink-0" aria-hidden />
             )}
-            <span>{toast.text}</span>
+            <span className="break-words">{toast.text}</span>
           </div>
         )}
 
-        {/* RESPONSIVE GRID: MOBILE STACKED, DESKTOP 12-COL */}
+        {/* MAIN GRID */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-          {/* LEFT / TOP COLUMN: NEXT RESERVATIONS (MAX 2) + CALENDAR */}
-          <div className="lg:col-span-5 space-y-5">
+          {/* LEFT / TOP COLUMN */}
+          <div className="lg:col-span-5 space-y-5 min-w-0">
             {/* NEXT RESERVATIONS */}
-            <section className="rounded-3xl bg-gradient-to-br from-indigo-600/20 via-[#0d1019] to-violet-600/15 border border-indigo-500/35 p-4 shadow-xl space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <div className="inline-flex items-center gap-2 text-xs font-black text-indigo-300">
+            <section className="rounded-3xl bg-gradient-to-br from-indigo-600/20 via-[#0d1019] to-violet-600/15 border border-indigo-500/35 p-4 sm:p-5 shadow-xl space-y-3 min-w-0">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="inline-flex items-center gap-2 text-xs sm:text-sm font-black text-indigo-300">
                   <CalendarClock
-                    className="w-4 h-4 text-indigo-400"
+                    className="w-4 h-4 text-indigo-400 shrink-0"
                     aria-hidden
                   />
                   <span>{t.nextReservations}</span>
@@ -1100,9 +1118,9 @@ export default function RestaurantReservationsPage({
                     className="h-7 px-2 rounded-lg bg-[#131724] border border-white/15 text-[11px] font-bold inline-flex items-center gap-0.5 hover:border-indigo-500/60 cursor-pointer disabled:opacity-35"
                   >
                     {isRtl ? (
-                      <ChevronRight className="w-3.5 h-3.5" />
+                      <ChevronRight className="w-3.5 h-3.5" aria-hidden />
                     ) : (
-                      <ChevronLeft className="w-3.5 h-3.5" />
+                      <ChevronLeft className="w-3.5 h-3.5" aria-hidden />
                     )}
                     <span>{t.prev}</span>
                   </button>
@@ -1119,9 +1137,9 @@ export default function RestaurantReservationsPage({
                   >
                     <span>{t.next}</span>
                     {isRtl ? (
-                      <ChevronLeft className="w-3.5 h-3.5" />
+                      <ChevronLeft className="w-3.5 h-3.5" aria-hidden />
                     ) : (
-                      <ChevronRight className="w-3.5 h-3.5" />
+                      <ChevronRight className="w-3.5 h-3.5" aria-hidden />
                     )}
                   </button>
                 </div>
@@ -1129,7 +1147,10 @@ export default function RestaurantReservationsPage({
 
               {loading ? (
                 <div className="py-6 flex items-center justify-center gap-2 text-xs text-[#98a1b2]">
-                  <Loader2 className="w-4 h-4 animate-spin text-indigo-400" />
+                  <Loader2
+                    className="w-4 h-4 animate-spin text-indigo-400"
+                    aria-hidden
+                  />
                   <span>{t.loading}</span>
                 </div>
               ) : visibleNextReservations.length === 0 ? (
@@ -1147,7 +1168,7 @@ export default function RestaurantReservationsPage({
                     return (
                       <div
                         key={res.id}
-                        className="rounded-2xl bg-black/35 border border-white/10 p-3.5 space-y-2.5"
+                        className="rounded-2xl bg-black/35 border border-white/10 p-3.5 space-y-2.5 min-w-0"
                       >
                         <div className="flex items-center justify-between gap-2">
                           <div className="flex items-center gap-2 min-w-0">
@@ -1172,18 +1193,18 @@ export default function RestaurantReservationsPage({
                         </div>
 
                         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#cbd5e1]">
-                          <span>
+                          <span className="truncate">
                             {getZonedDateTimeLabel(
                               res.reserved_at,
                               timeZone,
                               locale
                             )}
                           </span>
-                          <span className="font-bold tabular-nums">
+                          <span className="font-bold tabular-nums shrink-0">
                             {res.party_size} {t.people}
                           </span>
                           <span
-                            className={`px-2 py-0.5 rounded-lg text-[10px] font-black border ${
+                            className={`px-2 py-0.5 rounded-lg text-[10px] font-black border shrink-0 ${
                               STATUS_BADGE_CLS[res.status]
                             }`}
                           >
@@ -1197,8 +1218,8 @@ export default function RestaurantReservationsPage({
                             onClick={() => openProfileModal(res)}
                             className="py-2 px-2 rounded-xl bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-400/30 text-indigo-200 text-[11px] font-black inline-flex items-center justify-center gap-1 cursor-pointer"
                           >
-                            <Eye className="w-3.5 h-3.5" aria-hidden />
-                            <span>{t.viewProfile}</span>
+                            <Eye className="w-3.5 h-3.5 shrink-0" aria-hidden />
+                            <span className="truncate">{t.viewProfile}</span>
                           </button>
 
                           <button
@@ -1208,11 +1229,17 @@ export default function RestaurantReservationsPage({
                             className="py-2 px-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-black inline-flex items-center justify-center gap-1 cursor-pointer disabled:opacity-60"
                           >
                             {deletingId === res.id ? (
-                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              <Loader2
+                                className="w-3.5 h-3.5 animate-spin shrink-0"
+                                aria-hidden
+                              />
                             ) : (
-                              <UserCheck className="w-3.5 h-3.5" />
+                              <UserCheck
+                                className="w-3.5 h-3.5 shrink-0"
+                                aria-hidden
+                              />
                             )}
-                            <span>{t.attend}</span>
+                            <span className="truncate">{t.attend}</span>
                           </button>
 
                           <button
@@ -1222,11 +1249,17 @@ export default function RestaurantReservationsPage({
                             className="py-2 px-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-black inline-flex items-center justify-center gap-1 cursor-pointer disabled:opacity-60"
                           >
                             {deletingId === res.id ? (
-                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              <Loader2
+                                className="w-3.5 h-3.5 animate-spin shrink-0"
+                                aria-hidden
+                              />
                             ) : (
-                              <UserX className="w-3.5 h-3.5" />
+                              <UserX
+                                className="w-3.5 h-3.5 shrink-0"
+                                aria-hidden
+                              />
                             )}
-                            <span>{t.noShow}</span>
+                            <span className="truncate">{t.noShow}</span>
                           </button>
                         </div>
                       </div>
@@ -1237,14 +1270,17 @@ export default function RestaurantReservationsPage({
             </section>
 
             {/* CALENDAR */}
-            <section className="bg-[#0d1019] border border-white/10 rounded-3xl p-4 space-y-3">
-              <div className="flex items-center justify-between">
-                <div className="inline-flex items-center gap-2 text-sm font-black">
-                  <Calendar className="w-4 h-4 text-emerald-400" />
-                  <span>{monthTitle}</span>
+            <section className="bg-[#0d1019] border border-white/10 rounded-3xl p-4 sm:p-5 space-y-3 min-w-0">
+              <div className="flex items-center justify-between gap-2">
+                <div className="inline-flex items-center gap-2 text-sm font-black min-w-0">
+                  <Calendar
+                    className="w-4 h-4 text-emerald-400 shrink-0"
+                    aria-hidden
+                  />
+                  <span className="truncate">{monthTitle}</span>
                 </div>
 
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1.5 shrink-0">
                   <button
                     type="button"
                     aria-label="Previous month"
@@ -1257,9 +1293,9 @@ export default function RestaurantReservationsPage({
                     className="w-8 h-8 rounded-xl bg-[#131724] border border-white/10 flex items-center justify-center hover:border-indigo-500/50 cursor-pointer"
                   >
                     {isRtl ? (
-                      <ChevronRight className="w-4 h-4" />
+                      <ChevronRight className="w-4 h-4" aria-hidden />
                     ) : (
-                      <ChevronLeft className="w-4 h-4" />
+                      <ChevronLeft className="w-4 h-4" aria-hidden />
                     )}
                   </button>
                   <button
@@ -1274,9 +1310,9 @@ export default function RestaurantReservationsPage({
                     className="w-8 h-8 rounded-xl bg-[#131724] border border-white/10 flex items-center justify-center hover:border-indigo-500/50 cursor-pointer"
                   >
                     {isRtl ? (
-                      <ChevronLeft className="w-4 h-4" />
+                      <ChevronLeft className="w-4 h-4" aria-hidden />
                     ) : (
-                      <ChevronRight className="w-4 h-4" />
+                      <ChevronRight className="w-4 h-4" aria-hidden />
                     )}
                   </button>
                 </div>
@@ -1330,9 +1366,9 @@ export default function RestaurantReservationsPage({
             </section>
           </div>
 
-          {/* RIGHT / BOTTOM COLUMN: SELECTED DAY RESERVATIONS */}
-          <section className="lg:col-span-7 space-y-3">
-            <div className="flex items-center justify-between px-1">
+          {/* RIGHT / BOTTOM COLUMN */}
+          <section className="lg:col-span-7 space-y-3 min-w-0">
+            <div className="flex items-center justify-between gap-2 px-1 flex-wrap">
               <h2 className="text-sm sm:text-base font-black">
                 {t.dayReservations}{' '}
                 <span className="text-emerald-400 tabular-nums">
@@ -1346,15 +1382,15 @@ export default function RestaurantReservationsPage({
 
             {errorMsg ? (
               <div className="bg-rose-500/10 border border-rose-500/25 text-rose-300 rounded-2xl p-4 text-xs font-bold flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0" />
-                <span>{errorMsg}</span>
+                <AlertCircle className="w-4 h-4 shrink-0" aria-hidden />
+                <span className="break-words">{errorMsg}</span>
               </div>
             ) : dayReservations.length === 0 ? (
               <div className="bg-[#0d1019] border border-white/10 rounded-2xl p-8 text-center text-xs text-[#98a1b2] font-bold">
                 {t.noDayReservations}
               </div>
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 {dayReservations.map((res) => {
                   const draftStatus = draftStatuses[res.id] ?? res.status;
                   const isBusy = deletingId === res.id || savingId === res.id;
@@ -1362,12 +1398,12 @@ export default function RestaurantReservationsPage({
                   return (
                     <article
                       key={res.id}
-                      className="bg-[#0d1019] border border-white/10 rounded-2xl p-4 space-y-3"
+                      className="bg-[#0d1019] border border-white/10 rounded-2xl p-4 space-y-3 min-w-0"
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div className="flex items-center gap-2 min-w-0">
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-500/15 text-emerald-300 text-xs font-black tabular-nums">
-                            <Clock className="w-3.5 h-3.5" />
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-500/15 text-emerald-300 text-xs font-black tabular-nums shrink-0">
+                            <Clock className="w-3.5 h-3.5" aria-hidden />
                             {getZonedTimeLabel(res.reserved_at, timeZone)}
                           </span>
                           <h3 className="text-sm font-black truncate">
@@ -1383,7 +1419,7 @@ export default function RestaurantReservationsPage({
                             title={t.viewProfile}
                             className="w-8 h-8 rounded-xl bg-indigo-500/15 border border-indigo-400/30 text-indigo-300 flex items-center justify-center hover:bg-indigo-500/25 cursor-pointer"
                           >
-                            <Eye className="w-4 h-4" />
+                            <Eye className="w-4 h-4" aria-hidden />
                           </button>
                           <span
                             className={`px-2 py-1 rounded-lg text-[10px] font-black border ${
@@ -1396,16 +1432,22 @@ export default function RestaurantReservationsPage({
                       </div>
 
                       <div className="grid grid-cols-2 gap-2 text-xs text-[#cbd5e1]">
-                        <div className="bg-[#131724] rounded-xl px-3 py-2 flex items-center gap-2">
-                          <Phone className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+                        <div className="bg-[#131724] rounded-xl px-3 py-2 flex items-center gap-2 min-w-0">
+                          <Phone
+                            className="w-3.5 h-3.5 text-indigo-400 shrink-0"
+                            aria-hidden
+                          />
                           <span className="truncate tabular-nums" dir="ltr">
                             {res.guest_phone || '—'}
                           </span>
                         </div>
 
-                        <div className="bg-[#131724] rounded-xl px-3 py-2 flex items-center gap-2">
-                          <Users className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                          <span className="font-bold tabular-nums">
+                        <div className="bg-[#131724] rounded-xl px-3 py-2 flex items-center gap-2 min-w-0">
+                          <Users
+                            className="w-3.5 h-3.5 text-emerald-400 shrink-0"
+                            aria-hidden
+                          />
+                          <span className="font-bold tabular-nums truncate">
                             {res.party_size} {t.people}
                           </span>
                         </div>
@@ -1413,12 +1455,14 @@ export default function RestaurantReservationsPage({
 
                       {res.notes && (
                         <div className="bg-[#131724] rounded-xl px-3 py-2 text-xs text-[#98a1b2] flex items-start gap-2">
-                          <FileText className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+                          <FileText
+                            className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5"
+                            aria-hidden
+                          />
                           <span className="break-words">{res.notes}</span>
                         </div>
                       )}
 
-                      {/* STATUS SELECT + SAVE */}
                       <div className="flex items-center gap-2">
                         <select
                           aria-label={t.status}
@@ -1430,7 +1474,7 @@ export default function RestaurantReservationsPage({
                               [res.id]: e.target.value as ReservationStatus,
                             }))
                           }
-                          className="flex-1 bg-[#131724] border border-white/15 rounded-xl px-3 py-2 text-xs font-bold text-[#f4f6fa] focus:outline-none focus:border-indigo-500"
+                          className="flex-1 min-w-0 bg-[#131724] border border-white/15 rounded-xl px-3 py-2 text-xs font-bold text-[#f4f6fa] focus:outline-none focus:border-indigo-500"
                         >
                           {STATUS_OPTIONS.map((st) => (
                             <option key={st} value={st}>
@@ -1446,13 +1490,14 @@ export default function RestaurantReservationsPage({
                           className="py-2 px-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 shrink-0"
                         >
                           {savingId === res.id ? (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            <Loader2
+                              className="w-3.5 h-3.5 animate-spin"
+                              aria-hidden
+                            />
                           ) : (
-                            <Save className="w-3.5 h-3.5" />
+                            <Save className="w-3.5 h-3.5" aria-hidden />
                           )}
-                          <span>
-                            {savingId === res.id ? t.saving : t.save}
-                          </span>
+                          <span>{savingId === res.id ? t.saving : t.save}</span>
                         </button>
                       </div>
 
@@ -1464,11 +1509,14 @@ export default function RestaurantReservationsPage({
                           className="py-2 px-3 rounded-xl bg-emerald-600/90 hover:bg-emerald-500 text-white text-xs font-black inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
                         >
                           {deletingId === res.id ? (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            <Loader2
+                              className="w-3.5 h-3.5 animate-spin"
+                              aria-hidden
+                            />
                           ) : (
-                            <UserCheck className="w-3.5 h-3.5" />
+                            <UserCheck className="w-3.5 h-3.5" aria-hidden />
                           )}
-                          <span>{t.guestAttend}</span>
+                          <span className="truncate">{t.guestAttend}</span>
                         </button>
 
                         <button
@@ -1478,11 +1526,14 @@ export default function RestaurantReservationsPage({
                           className="py-2 px-3 rounded-xl bg-rose-600/90 hover:bg-rose-500 text-white text-xs font-black inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
                         >
                           {deletingId === res.id ? (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            <Loader2
+                              className="w-3.5 h-3.5 animate-spin"
+                              aria-hidden
+                            />
                           ) : (
-                            <UserX className="w-3.5 h-3.5" />
+                            <UserX className="w-3.5 h-3.5" aria-hidden />
                           )}
-                          <span>{t.guestNotAttend}</span>
+                          <span className="truncate">{t.guestNotAttend}</span>
                         </button>
                       </div>
                     </article>
@@ -1497,7 +1548,7 @@ export default function RestaurantReservationsPage({
       {/* VIEW PROFILE MODAL */}
       {profileReservation && (
         <div
-          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
           onClick={() => setProfileReservation(null)}
         >
           <div
@@ -1505,20 +1556,20 @@ export default function RestaurantReservationsPage({
             aria-modal="true"
             dir={isRtl ? 'rtl' : 'ltr'}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-3xl bg-[#0d1019] border border-white/15 p-5 space-y-4 shadow-2xl"
+            className="w-full max-w-md rounded-3xl bg-[#0d1019] border border-white/15 p-5 space-y-4 shadow-2xl max-h-[90dvh] overflow-y-auto"
           >
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <div className="inline-flex items-center gap-2 text-base font-black">
-                <User className="w-4 h-4 text-indigo-400" />
+                <User className="w-4 h-4 text-indigo-400" aria-hidden />
                 <span>{t.modalTitle}</span>
               </div>
               <button
                 type="button"
                 aria-label={t.close}
                 onClick={() => setProfileReservation(null)}
-                className="w-8 h-8 rounded-full bg-[#131724] flex items-center justify-center cursor-pointer"
+                className="w-8 h-8 rounded-full bg-[#131724] flex items-center justify-center cursor-pointer shrink-0"
               >
-                <X className="w-4 h-4" />
+                <X className="w-4 h-4" aria-hidden />
               </button>
             </div>
 
@@ -1528,7 +1579,7 @@ export default function RestaurantReservationsPage({
               </div>
               <div className="flex justify-between gap-2">
                 <span className="text-[#98a1b2]">{t.fullName}:</span>
-                <span className="font-bold">
+                <span className="font-bold text-end">
                   {selectedClientProfile?.full_name ||
                     profileReservation.guest_name}
                 </span>
@@ -1559,7 +1610,7 @@ export default function RestaurantReservationsPage({
               </div>
               <div className="flex justify-between gap-2">
                 <span className="text-[#98a1b2]">{t.dateTime}:</span>
-                <span className="font-bold">
+                <span className="font-bold text-end">
                   {getZonedDateTimeLabel(
                     profileReservation.reserved_at,
                     timeZone,
@@ -1596,15 +1647,15 @@ export default function RestaurantReservationsPage({
               </div>
               <div className="flex justify-between gap-2">
                 <span className="text-[#98a1b2]">{t.notes}:</span>
-                <span className="font-bold text-start">
+                <span className="font-bold text-end break-words">
                   {profileReservation.notes || '—'}
                 </span>
               </div>
               <div className="flex justify-between gap-2 font-mono text-[10px] text-[#98a1b2]">
-                <span className="inline-flex items-center gap-1">
-                  <Mail className="w-3 h-3" /> {t.createdAt}:
+                <span className="inline-flex items-center gap-1 shrink-0">
+                  <Mail className="w-3 h-3" aria-hidden /> {t.createdAt}:
                 </span>
-                <span>
+                <span className="text-end">
                   {new Date(profileReservation.created_at).toLocaleString(locale)}
                 </span>
               </div>
@@ -1620,9 +1671,9 @@ export default function RestaurantReservationsPage({
               className="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
             >
               {savingId === profileReservation.id ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
+                <Loader2 className="w-4 h-4 animate-spin" aria-hidden />
               ) : (
-                <Save className="w-4 h-4" />
+                <Save className="w-4 h-4" aria-hidden />
               )}
               <span>
                 {savingId === profileReservation.id ? t.saving : t.save}
