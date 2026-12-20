@@ -1,12 +1,20 @@
 'use client';
 
-import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import {
+  useState,
+  useEffect,
+  useMemo,
+  useCallback,
+  useRef,
+  useDeferredValue,
+} from 'react';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { useRouter } from 'next/navigation';
 import {
   Search,
   Save,
   MessageSquareWarning,
+  BadgeCheck,
   CheckCircle2,
   AlertTriangle,
   Ban,
@@ -21,10 +29,16 @@ import {
   Check,
   ArrowRight,
   X,
+  Mail,
+  Copy,
 } from 'lucide-react';
 
 type SubscriptionStatus = 'paid' | 'unpaid' | 'suspended';
 type Language = 'en' | 'ar' | 'fr' | 'es' | 'ru';
+
+const PLATFORM_OWNER_RESTAURANT_ID = 'ae98b6f1-01d6-4e2f-8726-7c569ff81509';
+const PROOF_BUCKET = 'payment-proofs';
+const MEDIA_BUCKET = 'restaurant-media';
 
 interface RestaurantBillingRow {
   id: string;
@@ -34,6 +48,7 @@ interface RestaurantBillingRow {
   logo_url: string | null;
   country_code: string;
   currency_code: string;
+  timezone: string;
   is_active: boolean;
   whatsapp_phone: string | null;
   preferred_language: string;
@@ -43,6 +58,7 @@ interface RestaurantBillingRow {
   last_paid_at: string | null;
   delivery_platform_url: string | null;
   payment_proof_url: string | null;
+  owner_email: string | null;
 }
 
 interface BillingDraftState {
@@ -65,20 +81,22 @@ interface BillingTranslations {
   search_placeholder: string;
   all_statuses: string;
   no_results: string;
-  country: string;
-  currency: string;
+  email: string;
+  copy_email: string;
+  copied: string;
   whatsapp: string;
   not_registered: string;
-  contact_restaurant: string;
+  remind_restaurant_whatsapp: string;
   save: string;
+  update_restaurant_payment: string;
   check_payment_proof: string;
+  loading_proof: string;
   no_payment_proof: string;
   back_from_proof: string;
   close: string;
   subscription_status: string;
   whatsapp_phone: string;
   expires_at: string;
-  activate_restaurant: string;
   saved_ok: string;
   no_valid_phone: string;
   proof_alt: string;
@@ -91,27 +109,29 @@ const TRANSLATIONS: Record<Language, BillingTranslations> = {
     loading_restaurants: 'جاري تحميل المطاعم...',
     refresh: 'تحديث',
     logout: 'خروج',
-    total_restaurants: 'إجمالي المطاعم',
-    paid_label: 'مدفوع (paid)',
-    unpaid_label: 'غير مدفوع (unpaid)',
-    suspended_label: 'معلّق (suspended)',
-    search_placeholder: 'ابحث باسم المطعم، رقم الواتساب، أو رمز البلد...',
+    total_restaurants: 'الإجمالي',
+    paid_label: 'مدفوع',
+    unpaid_label: 'غير مدفوع',
+    suspended_label: 'معلّق',
+    search_placeholder: 'ابحث باسم المطعم، الإيميل، رقم الواتساب، أو رمز البلد...',
     all_statuses: 'كل الحالات',
     no_results: 'لا توجد مطاعم مطابقة للبحث.',
-    country: 'البلد',
-    currency: 'العملة',
+    email: 'البريد الإلكتروني',
+    copy_email: 'نسخ البريد',
+    copied: 'تم النسخ',
     whatsapp: 'واتساب',
     not_registered: 'غير مسجل',
-    contact_restaurant: 'Contact Restaurant',
+    remind_restaurant_whatsapp: 'remind restaurant by whatsapp',
     save: 'حفظ',
+    update_restaurant_payment: 'update restaurant payment',
     check_payment_proof: 'Check Payment Proof',
+    loading_proof: 'جاري تحميل صورة إثبات الدفع...',
     no_payment_proof: 'لا توجد صورة إثبات دفع مسجلة لهذا المطعم.',
     back_from_proof: 'العودة',
     close: 'إغلاق',
     subscription_status: 'حالة الاشتراك',
     whatsapp_phone: 'رقم الواتساب',
     expires_at: 'تاريخ انتهاء الاشتراك',
-    activate_restaurant: 'تفعيل المطعم (is_active)',
     saved_ok: 'تم حفظ حالة الاشتراك وبيانات الدفع للمطعم',
     no_valid_phone: 'لا يتوفر على رقم واتساب صالح.',
     proof_alt: 'إيصال دفع',
@@ -122,27 +142,29 @@ const TRANSLATIONS: Record<Language, BillingTranslations> = {
     loading_restaurants: 'Loading restaurants...',
     refresh: 'Refresh',
     logout: 'Logout',
-    total_restaurants: 'Total Restaurants',
+    total_restaurants: 'Total',
     paid_label: 'Paid',
     unpaid_label: 'Unpaid',
     suspended_label: 'Suspended',
-    search_placeholder: 'Search by restaurant name, WhatsApp, or country code...',
+    search_placeholder: 'Search by restaurant name, email, WhatsApp, or country code...',
     all_statuses: 'All Statuses',
     no_results: 'No restaurants match your filter.',
-    country: 'Country',
-    currency: 'Currency',
+    email: 'Email',
+    copy_email: 'Copy email',
+    copied: 'Copied',
     whatsapp: 'WhatsApp',
     not_registered: 'Not set',
-    contact_restaurant: 'Contact Restaurant',
+    remind_restaurant_whatsapp: 'remind restaurant by whatsapp',
     save: 'Save',
+    update_restaurant_payment: 'update restaurant payment',
     check_payment_proof: 'Check Payment Proof',
+    loading_proof: 'Loading payment proof image...',
     no_payment_proof: 'No payment proof image is registered for this restaurant.',
     back_from_proof: 'Back',
     close: 'Close',
     subscription_status: 'Subscription Status',
     whatsapp_phone: 'WhatsApp Phone',
     expires_at: 'Subscription Expires At',
-    activate_restaurant: 'Active Venue (is_active)',
     saved_ok: 'Saved subscription status and billing details for',
     no_valid_phone: 'does not have a valid WhatsApp number.',
     proof_alt: 'Payment proof for',
@@ -153,27 +175,29 @@ const TRANSLATIONS: Record<Language, BillingTranslations> = {
     loading_restaurants: 'Chargement des restaurants...',
     refresh: 'Actualiser',
     logout: 'Déconnexion',
-    total_restaurants: 'Total Restaurants',
+    total_restaurants: 'Total',
     paid_label: 'Payé',
     unpaid_label: 'Impayé',
     suspended_label: 'Suspendu',
-    search_placeholder: 'Rechercher par nom, WhatsApp ou code pays...',
+    search_placeholder: 'Rechercher par nom, e-mail, WhatsApp ou code pays...',
     all_statuses: 'Tous les statuts',
     no_results: 'Aucun restaurant correspondant.',
-    country: 'Pays',
-    currency: 'Devise',
+    email: 'E-mail',
+    copy_email: 'Copier',
+    copied: 'Copié',
     whatsapp: 'WhatsApp',
     not_registered: 'Non renseigné',
-    contact_restaurant: 'Contact Restaurant',
+    remind_restaurant_whatsapp: 'remind restaurant by whatsapp',
     save: 'Enregistrer',
+    update_restaurant_payment: 'update restaurant payment',
     check_payment_proof: 'Check Payment Proof',
+    loading_proof: 'Chargement de la preuve de paiement...',
     no_payment_proof: 'Aucune preuve de paiement enregistrée pour ce restaurant.',
     back_from_proof: 'Retour',
     close: 'Fermer',
     subscription_status: 'Statut abonnement',
     whatsapp_phone: 'Numéro WhatsApp',
     expires_at: "Date d'expiration",
-    activate_restaurant: 'Actif (is_active)',
     saved_ok: 'Statut enregistré pour',
     no_valid_phone: "n'a pas de numéro WhatsApp valide.",
     proof_alt: 'Preuve de paiement de',
@@ -184,27 +208,29 @@ const TRANSLATIONS: Record<Language, BillingTranslations> = {
     loading_restaurants: 'Cargando restaurantes...',
     refresh: 'Actualizar',
     logout: 'Salir',
-    total_restaurants: 'Total Restaurantes',
+    total_restaurants: 'Total',
     paid_label: 'Pagado',
     unpaid_label: 'Pendiente',
     suspended_label: 'Suspendido',
-    search_placeholder: 'Buscar por nombre, WhatsApp o código de país...',
+    search_placeholder: 'Buscar por nombre, correo, WhatsApp o código de país...',
     all_statuses: 'Todos los estados',
     no_results: 'No hay restaurantes que coincidan.',
-    country: 'País',
-    currency: 'Moneda',
+    email: 'Correo',
+    copy_email: 'Copiar',
+    copied: 'Copiado',
     whatsapp: 'WhatsApp',
     not_registered: 'No registrado',
-    contact_restaurant: 'Contact Restaurant',
+    remind_restaurant_whatsapp: 'remind restaurant by whatsapp',
     save: 'Guardar',
+    update_restaurant_payment: 'update restaurant payment',
     check_payment_proof: 'Check Payment Proof',
+    loading_proof: 'Cargando comprobante de pago...',
     no_payment_proof: 'No hay comprobante de pago registrado para este restaurante.',
     back_from_proof: 'Volver',
     close: 'Cerrar',
     subscription_status: 'Estado de suscripción',
     whatsapp_phone: 'Teléfono WhatsApp',
     expires_at: 'Vencimiento',
-    activate_restaurant: 'Activo (is_active)',
     saved_ok: 'Estado guardado para',
     no_valid_phone: 'no tiene un número de WhatsApp válido.',
     proof_alt: 'Comprobante de pago de',
@@ -215,27 +241,29 @@ const TRANSLATIONS: Record<Language, BillingTranslations> = {
     loading_restaurants: 'Загрузка ресторанов...',
     refresh: 'Обновить',
     logout: 'Выйти',
-    total_restaurants: 'Всего ресторанов',
+    total_restaurants: 'Всего',
     paid_label: 'Оплачено',
     unpaid_label: 'Не оплачено',
     suspended_label: 'Приостановлено',
-    search_placeholder: 'Поиск по названию, WhatsApp или стране...',
+    search_placeholder: 'Поиск по названию, email, WhatsApp или стране...',
     all_statuses: 'Все статусы',
     no_results: 'Рестораны не найдены.',
-    country: 'Страна',
-    currency: 'Валюта',
+    email: 'Email',
+    copy_email: 'Копировать',
+    copied: 'Скопировано',
     whatsapp: 'WhatsApp',
     not_registered: 'Не указан',
-    contact_restaurant: 'Contact Restaurant',
+    remind_restaurant_whatsapp: 'remind restaurant by whatsapp',
     save: 'Сохранить',
+    update_restaurant_payment: 'update restaurant payment',
     check_payment_proof: 'Check Payment Proof',
+    loading_proof: 'Загрузка чека об оплате...',
     no_payment_proof: 'Чек об оплате для этого ресторана не загружен.',
     back_from_proof: 'Назад',
     close: 'Закрыть',
     subscription_status: 'Статус подписки',
     whatsapp_phone: 'Телефон WhatsApp',
     expires_at: 'Дата окончания',
-    activate_restaurant: 'Активен (is_active)',
     saved_ok: 'Статус сохранён для',
     no_valid_phone: 'не имеет корректного номера WhatsApp.',
     proof_alt: 'Чек оплаты',
@@ -252,9 +280,104 @@ const LANGS: { code: Language; short: string; label: string; flag: string }[] = 
 
 const SUPPORTED_LANGS = new Set<Language>(['ar', 'en', 'fr', 'es', 'ru']);
 
+const LOCALE_MAP: Record<Language, string> = {
+  ar: 'ar-MA',
+  en: 'en-US',
+  fr: 'fr-FR',
+  es: 'es-ES',
+  ru: 'ru-RU',
+};
+
+const OWNER_EMAILS = new Set(
+  (process.env.NEXT_PUBLIC_AIOR_OWNER_EMAIL ?? '')
+    .split(',')
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean)
+);
+
 function normalizeLanguage(value: string | null | undefined): Language {
   const clean = (value ?? '').trim().toLowerCase() as Language;
   return SUPPORTED_LANGS.has(clean) ? clean : 'en';
+}
+
+function getHourInTimezone(timezone: string | null | undefined): number {
+  const tz = timezone?.trim() || 'Africa/Casablanca';
+  try {
+    const hourStr = new Intl.DateTimeFormat('en-US', {
+      hour: 'numeric',
+      hour12: false,
+      timeZone: tz,
+    }).format(new Date());
+    const parsed = Number.parseInt(hourStr, 10);
+    if (!Number.isNaN(parsed)) return parsed % 24;
+  } catch {
+    // Fallback to device clock
+  }
+  return new Date().getHours();
+}
+
+function getGreetingByTimezone(
+  timezone: string | null | undefined,
+  lang: Language
+): string {
+  const hour = getHourInTimezone(timezone);
+  const period: 'morning' | 'afternoon' | 'evening' =
+    hour >= 5 && hour < 12
+      ? 'morning'
+      : hour >= 12 && hour < 18
+      ? 'afternoon'
+      : 'evening';
+
+  if (lang === 'ar') return period === 'morning' ? 'صباح الخير' : 'مساء الخير';
+  if (lang === 'fr') {
+    return period === 'morning'
+      ? 'Bonjour'
+      : period === 'afternoon'
+      ? 'Bon après-midi'
+      : 'Bonsoir';
+  }
+  if (lang === 'es') {
+    return period === 'morning'
+      ? 'Buenos días'
+      : period === 'afternoon'
+      ? 'Buenas tardes'
+      : 'Buenas noches';
+  }
+  if (lang === 'ru') {
+    return period === 'morning'
+      ? 'Доброе утро'
+      : period === 'afternoon'
+      ? 'Добрый день'
+      : 'Добрый вечер';
+  }
+  return period === 'morning'
+    ? 'Good morning'
+    : period === 'afternoon'
+    ? 'Good afternoon'
+    : 'Good evening';
+}
+
+function formatExpirationDate(
+  isoOrDate: string | null | undefined,
+  lang: Language
+): string {
+  if (!isoOrDate?.trim()) return '—';
+  const raw = isoOrDate.trim();
+  const parsed = /^\d{4}-\d{2}-\d{2}$/.test(raw)
+    ? new Date(`${raw}T00:00:00.000Z`)
+    : new Date(raw);
+  if (Number.isNaN(parsed.getTime())) return raw;
+
+  try {
+    return new Intl.DateTimeFormat(LOCALE_MAP[lang], {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+      timeZone: 'UTC',
+    }).format(parsed);
+  } catch {
+    return parsed.toISOString().slice(0, 10);
+  }
 }
 
 function buildReminderMessageByLang(
@@ -333,6 +456,74 @@ function buildReminderMessageByLang(
   ].join('\n');
 }
 
+function buildPaymentUpdatedMessageByLang(
+  restaurantName: string,
+  expiresAtRaw: string | null | undefined,
+  timezone: string | null | undefined,
+  preferredLang: string | null | undefined
+): string {
+  const lang = normalizeLanguage(preferredLang);
+  const greeting = getGreetingByTimezone(timezone, lang);
+  const formattedDate = formatExpirationDate(expiresAtRaw, lang);
+
+  if (lang === 'ar') {
+    return [
+      `${greeting}، ${restaurantName}`,
+      'هذا فريق AIOR',
+      'شكراً لكم على الدفع',
+      `موعد الدفع القادم هو ${formattedDate}`,
+      'يرجى تحميل فاتورتكم من لوحة التحكم',
+      'مع التحية',
+    ].join('\n');
+  }
+
+  if (lang === 'fr') {
+    return [
+      `${greeting}, ${restaurantName}`,
+      "C'est l'équipe AIOR",
+      'Merci pour votre paiement',
+      `Votre prochain paiement est le ${formattedDate}`,
+      'Veuillez télécharger votre facture depuis votre tableau de bord',
+      'Cordialement',
+    ].join('\n');
+  }
+
+  if (lang === 'es') {
+    return [
+      `${greeting}, ${restaurantName}`,
+      'Este es el equipo de AIOR',
+      'Gracias por su pago',
+      `Su próximo pago es el ${formattedDate}`,
+      'Por favor descargue su factura desde su panel',
+      'Saludos',
+    ].join('\n');
+  }
+
+  if (lang === 'ru') {
+    return [
+      `${greeting}, ${restaurantName}`,
+      'Это команда AIOR',
+      'Спасибо за оплату',
+      `Ваш следующий платёж — ${formattedDate}`,
+      'Пожалуйста, скачайте счёт в личном кабинете',
+      'С уважением',
+    ].join('\n');
+  }
+
+  return [
+    `${greeting}, ${restaurantName}`,
+    'This is AIOR team',
+    'Thank you for your payment',
+    `You next payment is ${formattedDate}`,
+    'Please donwnload your invoice from your dashboard',
+    'Regards',
+  ].join('\n');
+}
+
+function buildWhatsAppUrl(phoneDigits: string, message: string): string {
+  return `https://wa.me/${phoneDigits}?text=${encodeURIComponent(message)}`;
+}
+
 let cachedSupabase: SupabaseClient | null = null;
 
 function getSupabaseClient(): SupabaseClient | null {
@@ -350,12 +541,74 @@ function getSupabaseClient(): SupabaseClient | null {
   return cachedSupabase;
 }
 
-const OWNER_EMAILS = new Set(
-  (process.env.NEXT_PUBLIC_AIOR_OWNER_EMAIL ?? '')
-    .split(',')
-    .map((e) => e.trim().toLowerCase())
-    .filter(Boolean)
-);
+function extractStorageBucketAndPath(
+  rawUrl: string
+): { bucket: string; path: string } | null {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+
+  if (!trimmed.startsWith('http://') && !trimmed.startsWith('https://')) {
+    const normalized = trimmed.replace(/^\/+/, '');
+    if (normalized.startsWith(`${PROOF_BUCKET}/`)) {
+      return {
+        bucket: PROOF_BUCKET,
+        path: normalized.slice(PROOF_BUCKET.length + 1),
+      };
+    }
+    if (normalized.startsWith(`${MEDIA_BUCKET}/`)) {
+      return {
+        bucket: MEDIA_BUCKET,
+        path: normalized.slice(MEDIA_BUCKET.length + 1),
+      };
+    }
+    return { bucket: PROOF_BUCKET, path: normalized };
+  }
+
+  try {
+    const parsed = new URL(trimmed);
+    const match = parsed.pathname.match(
+      /\/storage\/v1\/object\/(?:public|sign|authenticated)\/([^/]+)\/(.+)$/
+    );
+    if (!match) return null;
+    return {
+      bucket: decodeURIComponent(match[1]),
+      path: decodeURIComponent(match[2]),
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function resolvePaymentProofUrl(
+  rawUrl: string | null | undefined,
+  supabase: SupabaseClient | null
+): Promise<string | null> {
+  if (!rawUrl || !rawUrl.trim()) return null;
+  const trimmed = rawUrl.trim();
+
+  const storageRef = extractStorageBucketAndPath(trimmed);
+  if (supabase && storageRef?.bucket === PROOF_BUCKET) {
+    const { data, error } = await supabase.storage
+      .from(PROOF_BUCKET)
+      .createSignedUrl(storageRef.path, 60 * 60);
+    if (!error && data?.signedUrl) return data.signedUrl;
+  }
+
+  if (
+    trimmed.startsWith('http://') ||
+    trimmed.startsWith('https://') ||
+    trimmed.startsWith('data:') ||
+    trimmed.startsWith('blob:')
+  ) {
+    return trimmed;
+  }
+
+  if (!supabase || !storageRef) return null;
+  const { data } = supabase.storage
+    .from(storageRef.bucket)
+    .getPublicUrl(storageRef.path);
+  return data?.publicUrl || null;
+}
 
 function normalizePhoneForWhatsApp(raw: string | null | undefined): string {
   if (!raw) return '';
@@ -367,6 +620,37 @@ function toDateInputValue(iso: string | null): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
   return d.toISOString().slice(0, 10);
+}
+
+function StatusBadge({
+  status,
+  t,
+}: {
+  status: SubscriptionStatus;
+  t: BillingTranslations;
+}) {
+  if (status === 'paid') {
+    return (
+      <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full border bg-emerald-500/15 text-emerald-300 border-emerald-500/30">
+        <CheckCircle2 className="w-3.5 h-3.5" />
+        {t.paid_label}
+      </span>
+    );
+  }
+  if (status === 'unpaid') {
+    return (
+      <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full border bg-amber-500/15 text-amber-300 border-amber-500/30">
+        <AlertTriangle className="w-3.5 h-3.5" />
+        {t.unpaid_label}
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full border bg-rose-500/15 text-rose-300 border-rose-500/30">
+      <Ban className="w-3.5 h-3.5" />
+      {t.suspended_label}
+    </span>
+  );
 }
 
 function TopBarLanguageMenu({
@@ -454,8 +738,12 @@ export default function BillingPage() {
   const [restaurants, setRestaurants] = useState<RestaurantBillingRow[]>([]);
   const [drafts, setDrafts] = useState<Record<string, BillingDraftState>>({});
   const [savingId, setSavingId] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
   const [proofViewerRow, setProofViewerRow] =
     useState<RestaurantBillingRow | null>(null);
+  const [proofViewerUrl, setProofViewerUrl] = useState<string | null>(null);
+  const [proofViewerLoading, setProofViewerLoading] = useState(false);
 
   const [feedback, setFeedback] = useState<{
     type: 'success' | 'error';
@@ -463,6 +751,7 @@ export default function BillingPage() {
   } | null>(null);
 
   const [search, setSearch] = useState('');
+  const deferredSearch = useDeferredValue(search);
   const [statusFilter, setStatusFilter] = useState<'all' | SubscriptionStatus>(
     'all'
   );
@@ -491,8 +780,9 @@ export default function BillingPage() {
       const { data, error } = await supabase
         .from('restaurants')
         .select(
-          'id, owner_id, slug, name, logo_url, country_code, currency_code, is_active, whatsapp_phone, preferred_language, subscription_status, subscription_expires_at, grace_period_started_at, last_paid_at, delivery_platform_url, payment_proof_url'
+          'id, owner_id, slug, name, logo_url, country_code, currency_code, timezone, is_active, whatsapp_phone, preferred_language, subscription_status, subscription_expires_at, grace_period_started_at, last_paid_at, delivery_platform_url, payment_proof_url'
         )
+        .neq('id', PLATFORM_OWNER_RESTAURANT_ID)
         .order('created_at', { ascending: false });
 
       if (error) {
@@ -500,7 +790,35 @@ export default function BillingPage() {
         return;
       }
 
-      const rows = (data ?? []) as RestaurantBillingRow[];
+      const baseRows = (
+        (data ?? []) as Omit<RestaurantBillingRow, 'owner_email'>[]
+      ).filter((r) => r.id !== PLATFORM_OWNER_RESTAURANT_ID);
+
+      const ownerIds = Array.from(
+        new Set(baseRows.map((r) => r.owner_id).filter(Boolean))
+      );
+      const emailByOwnerId = new Map<string, string | null>();
+
+      if (ownerIds.length > 0) {
+        const { data: profilesData } = await supabase
+          .from('profiles')
+          .select('id, email')
+          .in('id', ownerIds);
+
+        for (const p of (profilesData ?? []) as {
+          id: string;
+          email: string | null;
+        }[]) {
+          emailByOwnerId.set(p.id, p.email?.trim() || null);
+        }
+      }
+
+      const rows: RestaurantBillingRow[] = baseRows.map((r) => ({
+        ...r,
+        timezone: r.timezone || 'Africa/Casablanca',
+        owner_email: emailByOwnerId.get(r.owner_id) ?? null,
+      }));
+
       setRestaurants(rows);
       hydrateDrafts(rows);
     } finally {
@@ -559,6 +877,44 @@ export default function BillingPage() {
     };
   }, [router, loadRestaurants]);
 
+  const closeProofViewer = useCallback(() => {
+    setProofViewerRow(null);
+    setProofViewerUrl(null);
+  }, []);
+
+  const handleOpenProofViewer = useCallback(async (row: RestaurantBillingRow) => {
+    setProofViewerRow(row);
+    setProofViewerUrl(null);
+
+    const rawProof = row.payment_proof_url?.trim();
+    if (!rawProof) {
+      setProofViewerLoading(false);
+      return;
+    }
+
+    setProofViewerLoading(true);
+    try {
+      const supabase = getSupabaseClient();
+      const resolved = await resolvePaymentProofUrl(rawProof, supabase);
+      setProofViewerUrl(resolved);
+    } finally {
+      setProofViewerLoading(false);
+    }
+  }, []);
+
+  const handleCopyEmail = useCallback(async (row: RestaurantBillingRow) => {
+    if (!row.owner_email) return;
+    try {
+      await navigator.clipboard.writeText(row.owner_email);
+      setCopiedId(row.id);
+      window.setTimeout(() => {
+        setCopiedId((prev) => (prev === row.id ? null : prev));
+      }, 1800);
+    } catch {
+      // Clipboard API unavailable
+    }
+  }, []);
+
   const updateDraft = useCallback(
     (id: string, patch: Partial<BillingDraftState>) => {
       setDrafts((prev) => ({
@@ -572,118 +928,154 @@ export default function BillingPage() {
     []
   );
 
-  const handleSave = async (row: RestaurantBillingRow) => {
-    const supabase = getSupabaseClient();
-    const draft = drafts[row.id];
-    if (!supabase || !draft) return;
+  const handleSave = useCallback(
+    async (row: RestaurantBillingRow) => {
+      const supabase = getSupabaseClient();
+      const draft = drafts[row.id];
+      if (!supabase || !draft) return;
 
-    setSavingId(row.id);
-    setFeedback(null);
+      setSavingId(row.id);
+      setFeedback(null);
 
-    try {
-      const expiresIso = draft.subscription_expires_at
-        ? new Date(
-            `${draft.subscription_expires_at}T23:59:59.000Z`
-          ).toISOString()
-        : null;
+      try {
+        const expiresIso = draft.subscription_expires_at
+          ? new Date(
+              `${draft.subscription_expires_at}T23:59:59.000Z`
+            ).toISOString()
+          : null;
 
-      const payload: Record<string, unknown> = {
-        subscription_status: draft.subscription_status,
-        is_active: draft.is_active,
-        whatsapp_phone: draft.whatsapp_phone.trim() || null,
-        subscription_expires_at: expiresIso,
-      };
+        const isNowPaid = draft.subscription_status === 'paid';
+        const payload: Record<string, unknown> = {
+          subscription_status: draft.subscription_status,
+          is_active: draft.is_active,
+          whatsapp_phone: draft.whatsapp_phone.trim() || null,
+          subscription_expires_at: expiresIso,
+        };
 
-      if (
-        draft.subscription_status === 'paid' &&
-        row.subscription_status !== 'paid'
-      ) {
-        payload.last_paid_at = new Date().toISOString();
+        if (isNowPaid) {
+          payload.payment_proof_url = null;
+          if (row.subscription_status !== 'paid') {
+            payload.last_paid_at = new Date().toISOString();
+          }
+        }
+
+        const { error } = await supabase
+          .from('restaurants')
+          .update(payload)
+          .eq('id', row.id);
+
+        if (error) {
+          setFeedback({ type: 'error', text: error.message });
+          return;
+        }
+
+        if (isNowPaid && row.payment_proof_url) {
+          const storageRef = extractStorageBucketAndPath(row.payment_proof_url);
+          if (storageRef?.bucket === PROOF_BUCKET) {
+            await supabase.storage.from(PROOF_BUCKET).remove([storageRef.path]);
+          }
+        }
+
+        const nextProofUrl = isNowPaid ? null : row.payment_proof_url;
+
+        setRestaurants((prev) =>
+          prev.map((item) =>
+            item.id === row.id
+              ? {
+                  ...item,
+                  subscription_status: draft.subscription_status,
+                  is_active: draft.is_active,
+                  whatsapp_phone: draft.whatsapp_phone.trim() || null,
+                  subscription_expires_at: expiresIso,
+                  payment_proof_url: nextProofUrl,
+                  last_paid_at:
+                    isNowPaid && row.subscription_status !== 'paid'
+                      ? (payload.last_paid_at as string)
+                      : item.last_paid_at,
+                }
+              : item
+          )
+        );
+
+        if (proofViewerRow?.id === row.id && isNowPaid) {
+          setProofViewerRow((prev) =>
+            prev ? { ...prev, payment_proof_url: null } : prev
+          );
+          setProofViewerUrl(null);
+        }
+
+        setFeedback({
+          type: 'success',
+          text: `${t.saved_ok} "${row.name}".`,
+        });
+      } finally {
+        setSavingId(null);
       }
+    },
+    [drafts, proofViewerRow?.id, t.saved_ok]
+  );
 
-      const { error } = await supabase
-        .from('restaurants')
-        .update(payload)
-        .eq('id', row.id);
+  const openWhatsAppForRow = useCallback(
+    (row: RestaurantBillingRow, mode: 'remind' | 'payment') => {
+      const draft = drafts[row.id];
+      const phone = normalizePhoneForWhatsApp(
+        draft?.whatsapp_phone ?? row.whatsapp_phone
+      );
 
-      if (error) {
-        setFeedback({ type: 'error', text: error.message });
+      if (!phone) {
+        setFeedback({
+          type: 'error',
+          text: `"${row.name}" ${t.no_valid_phone}`,
+        });
         return;
       }
 
-      setRestaurants((prev) =>
-        prev.map((item) =>
-          item.id === row.id
-            ? {
-                ...item,
-                subscription_status: draft.subscription_status,
-                is_active: draft.is_active,
-                whatsapp_phone: draft.whatsapp_phone.trim() || null,
-                subscription_expires_at: expiresIso,
-                last_paid_at:
-                  draft.subscription_status === 'paid' &&
-                  row.subscription_status !== 'paid'
-                    ? (payload.last_paid_at as string)
-                    : item.last_paid_at,
-              }
-            : item
-        )
+      const message =
+        mode === 'remind'
+          ? buildReminderMessageByLang(
+              row.name,
+              draft?.subscription_status ?? row.subscription_status,
+              row.preferred_language
+            )
+          : buildPaymentUpdatedMessageByLang(
+              row.name,
+              draft?.subscription_expires_at || row.subscription_expires_at,
+              row.timezone,
+              row.preferred_language
+            );
+
+      window.open(
+        buildWhatsAppUrl(phone, message),
+        '_blank',
+        'noopener,noreferrer'
       );
+    },
+    [drafts, t.no_valid_phone]
+  );
 
-      setFeedback({
-        type: 'success',
-        text: `${t.saved_ok} "${row.name}".`,
-      });
-    } finally {
-      setSavingId(null);
-    }
-  };
-
-  const handleContactRestaurant = (row: RestaurantBillingRow) => {
-    const draft = drafts[row.id];
-    const phone = normalizePhoneForWhatsApp(
-      draft?.whatsapp_phone ?? row.whatsapp_phone
-    );
-
-    if (!phone) {
-      setFeedback({
-        type: 'error',
-        text: `"${row.name}" ${t.no_valid_phone}`,
-      });
-      return;
-    }
-
-    const status = draft?.subscription_status ?? row.subscription_status;
-    const message = buildReminderMessageByLang(
-      row.name,
-      status,
-      row.preferred_language
-    );
-    const waUrl = `https://wa.me/${phone}?text=${encodeURIComponent(message)}`;
-    window.open(waUrl, '_blank', 'noopener,noreferrer');
-  };
-
-  const handleLogout = async () => {
+  const handleLogout = useCallback(async () => {
     const supabase = getSupabaseClient();
     if (supabase) {
       await supabase.auth.signOut();
     }
     router.replace('/');
-  };
+  }, [router]);
 
   const filteredRestaurants = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = deferredSearch.trim().toLowerCase();
     return restaurants.filter((r) => {
+      if (r.id === PLATFORM_OWNER_RESTAURANT_ID) return false;
       const status = drafts[r.id]?.subscription_status ?? r.subscription_status;
       if (statusFilter !== 'all' && status !== statusFilter) return false;
       if (!q) return true;
       return (
         r.name.toLowerCase().includes(q) ||
+        (r.owner_email ?? '').toLowerCase().includes(q) ||
         (r.whatsapp_phone ?? '').toLowerCase().includes(q) ||
         r.country_code.toLowerCase().includes(q)
       );
     });
-  }, [restaurants, drafts, search, statusFilter]);
+  }, [restaurants, drafts, deferredSearch, statusFilter]);
 
   const counts = useMemo(() => {
     let paid = 0;
@@ -713,8 +1105,10 @@ export default function BillingPage() {
   if (!authorized) return null;
 
   return (
-    <div dir={isRtl ? 'rtl' : 'ltr'} className="min-h-dvh bg-slate-950 text-slate-100">
-      {/* Top Bar */}
+    <div
+      dir={isRtl ? 'rtl' : 'ltr'}
+      className="min-h-dvh bg-slate-950 text-slate-100"
+    >
       <header className="sticky top-0 z-30 border-b border-slate-800/80 bg-slate-950/95 backdrop-blur-xl">
         <div className="max-w-7xl mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-2 min-w-0">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -750,37 +1144,45 @@ export default function BillingPage() {
         </div>
       </header>
 
-      <main className="max-w-7xl mx-auto px-3 sm:px-6 py-5 sm:py-6 space-y-5">
-        {/* Stats */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-          <div className="rounded-2xl bg-slate-900/80 border border-slate-800 p-4">
-            <div className="text-xs text-slate-400">{t.total_restaurants}</div>
-            <div className="text-2xl font-black mt-1 tabular-nums">
+      <main className="max-w-7xl mx-auto px-3 sm:px-6 py-4 sm:py-6 space-y-4">
+        {/* Compact Single-Row Stats */}
+        <div className="grid grid-cols-4 gap-1.5 sm:gap-3">
+          <div className="rounded-xl sm:rounded-2xl bg-slate-900/80 border border-slate-800 px-2.5 py-2 sm:px-4 sm:py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-0.5 min-w-0">
+            <span className="text-[10px] sm:text-xs font-bold text-slate-400 truncate">
+              {t.total_restaurants}
+            </span>
+            <span className="text-base sm:text-xl font-black tabular-nums">
               {counts.total}
-            </div>
+            </span>
           </div>
-          <div className="rounded-2xl bg-emerald-500/10 border border-emerald-500/30 p-4">
-            <div className="text-xs text-emerald-300">{t.paid_label}</div>
-            <div className="text-2xl font-black text-emerald-400 mt-1 tabular-nums">
+          <div className="rounded-xl sm:rounded-2xl bg-emerald-500/10 border border-emerald-500/30 px-2.5 py-2 sm:px-4 sm:py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-0.5 min-w-0">
+            <span className="text-[10px] sm:text-xs font-bold text-emerald-300 truncate">
+              {t.paid_label}
+            </span>
+            <span className="text-base sm:text-xl font-black text-emerald-400 tabular-nums">
               {counts.paid}
-            </div>
+            </span>
           </div>
-          <div className="rounded-2xl bg-amber-500/10 border border-amber-500/30 p-4">
-            <div className="text-xs text-amber-300">{t.unpaid_label}</div>
-            <div className="text-2xl font-black text-amber-400 mt-1 tabular-nums">
+          <div className="rounded-xl sm:rounded-2xl bg-amber-500/10 border border-amber-500/30 px-2.5 py-2 sm:px-4 sm:py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-0.5 min-w-0">
+            <span className="text-[10px] sm:text-xs font-bold text-amber-300 truncate">
+              {t.unpaid_label}
+            </span>
+            <span className="text-base sm:text-xl font-black text-amber-400 tabular-nums">
               {counts.unpaid}
-            </div>
+            </span>
           </div>
-          <div className="rounded-2xl bg-rose-500/10 border border-rose-500/30 p-4">
-            <div className="text-xs text-rose-300">{t.suspended_label}</div>
-            <div className="text-2xl font-black text-rose-400 mt-1 tabular-nums">
+          <div className="rounded-xl sm:rounded-2xl bg-rose-500/10 border border-rose-500/30 px-2.5 py-2 sm:px-4 sm:py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-0.5 min-w-0">
+            <span className="text-[10px] sm:text-xs font-bold text-rose-300 truncate">
+              {t.suspended_label}
+            </span>
+            <span className="text-base sm:text-xl font-black text-rose-400 tabular-nums">
               {counts.suspended}
-            </div>
+            </span>
           </div>
         </div>
 
         {/* Search & Filter */}
-        <div className="flex flex-col sm:flex-row gap-3">
+        <div className="flex flex-col sm:flex-row gap-2.5">
           <div className="relative flex-1 min-w-0">
             <Search className="w-4 h-4 text-slate-400 absolute start-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
@@ -806,7 +1208,6 @@ export default function BillingPage() {
           </select>
         </div>
 
-        {/* Feedback */}
         {feedback && (
           <div
             role="status"
@@ -825,7 +1226,6 @@ export default function BillingPage() {
           </div>
         )}
 
-        {/* Restaurants List */}
         {loading ? (
           <div className="flex items-center justify-center py-16 gap-2 text-slate-400 text-sm">
             <Loader2 className="w-5 h-5 animate-spin text-indigo-400" />
@@ -836,44 +1236,24 @@ export default function BillingPage() {
             {t.no_results}
           </div>
         ) : (
-          <div className="space-y-4">
+          <div className="space-y-3.5">
             {filteredRestaurants.map((row) => {
               const draft = drafts[row.id];
               if (!draft) return null;
-
-              const badge =
-                draft.subscription_status === 'paid'
-                  ? {
-                      text: t.paid_label,
-                      cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
-                      Icon: CheckCircle2,
-                    }
-                  : draft.subscription_status === 'unpaid'
-                  ? {
-                      text: t.unpaid_label,
-                      cls: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
-                      Icon: AlertTriangle,
-                    }
-                  : {
-                      text: t.suspended_label,
-                      cls: 'bg-rose-500/15 text-rose-300 border-rose-500/30',
-                      Icon: Ban,
-                    };
-
-              const BadgeIcon = badge.Icon;
+              const isEmailCopied = copiedId === row.id;
 
               return (
                 <article
                   key={row.id}
                   className="rounded-2xl border border-slate-800 bg-slate-900/80 p-4 sm:p-5 space-y-4"
                 >
-                  {/* Top Row */}
                   <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
                     <div className="flex items-center gap-3 min-w-0">
                       {row.logo_url ? (
                         <img
                           src={row.logo_url}
                           alt={row.name}
+                          loading="lazy"
                           className="w-12 h-12 rounded-xl object-cover border border-slate-700 shrink-0"
                         />
                       ) : (
@@ -882,34 +1262,64 @@ export default function BillingPage() {
                         </div>
                       )}
 
-                      <div className="min-w-0">
+                      <div className="min-w-0 space-y-1">
                         <div className="flex items-center gap-2 flex-wrap">
                           <h2 className="text-base font-black truncate">
                             {row.name}
                           </h2>
-                          <span
-                            className={`inline-flex items-center gap-1 text-xs font-bold px-2.5 py-0.5 rounded-full border ${badge.cls}`}
-                          >
-                            <BadgeIcon className="w-3.5 h-3.5" />
-                            {badge.text}
-                          </span>
+                          <StatusBadge
+                            status={draft.subscription_status}
+                            t={t}
+                          />
                           <span className="text-[11px] font-bold uppercase px-2 py-0.5 rounded-md bg-slate-800 text-slate-300">
                             {normalizeLanguage(row.preferred_language)}
                           </span>
                         </div>
-                        <p className="text-xs text-slate-400 mt-0.5 truncate">
-                          {t.country}: {row.country_code} · {t.currency}:{' '}
-                          {row.currency_code} · {t.whatsapp}:{' '}
-                          {draft.whatsapp_phone || t.not_registered}
+
+                        <p className="text-xs text-slate-400 truncate">
+                          {t.whatsapp}:{' '}
+                          <span dir="ltr" className="text-slate-200">
+                            {draft.whatsapp_phone || t.not_registered}
+                          </span>
                         </p>
+
+                        <div className="flex items-center gap-1.5 text-xs text-slate-400 min-w-0">
+                          <Mail className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+                          <span className="shrink-0">{t.email}:</span>
+                          <span
+                            dir="ltr"
+                            className="text-slate-200 font-medium truncate"
+                          >
+                            {row.owner_email || t.not_registered}
+                          </span>
+                          {row.owner_email && (
+                            <button
+                              type="button"
+                              onClick={() => handleCopyEmail(row)}
+                              aria-label={t.copy_email}
+                              title={isEmailCopied ? t.copied : t.copy_email}
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-slate-800 hover:bg-slate-700 text-[11px] font-bold text-slate-200 shrink-0 cursor-pointer transition"
+                            >
+                              {isEmailCopied ? (
+                                <>
+                                  <Check className="w-3 h-3 text-emerald-400" />
+                                  <span className="text-emerald-300">
+                                    {t.copied}
+                                  </span>
+                                </>
+                              ) : (
+                                <Copy className="w-3 h-3 text-slate-300" />
+                              )}
+                            </button>
+                          )}
+                        </div>
                       </div>
                     </div>
 
-                    {/* Action Buttons */}
-                    <div className="grid grid-cols-1 sm:grid-cols-3 lg:flex items-center gap-2 shrink-0">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 xl:flex flex-wrap items-center gap-2 shrink-0">
                       <button
                         type="button"
-                        onClick={() => setProofViewerRow(row)}
+                        onClick={() => handleOpenProofViewer(row)}
                         className="px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 text-xs font-black flex items-center justify-center gap-2 cursor-pointer transition"
                       >
                         <ImageIcon className="w-4 h-4 text-indigo-400 shrink-0" />
@@ -918,11 +1328,11 @@ export default function BillingPage() {
 
                       <button
                         type="button"
-                        onClick={() => handleContactRestaurant(row)}
+                        onClick={() => openWhatsAppForRow(row, 'remind')}
                         className="px-3.5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black flex items-center justify-center gap-2 cursor-pointer transition"
                       >
                         <MessageSquareWarning className="w-4 h-4 shrink-0" />
-                        <span>{t.contact_restaurant}</span>
+                        <span>{t.remind_restaurant_whatsapp}</span>
                       </button>
 
                       <button
@@ -938,11 +1348,19 @@ export default function BillingPage() {
                         )}
                         <span>{t.save}</span>
                       </button>
+
+                      <button
+                        type="button"
+                        onClick={() => openWhatsAppForRow(row, 'payment')}
+                        className="px-3.5 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-black flex items-center justify-center gap-2 cursor-pointer transition"
+                      >
+                        <BadgeCheck className="w-4 h-4 shrink-0" />
+                        <span>{t.update_restaurant_payment}</span>
+                      </button>
                     </div>
                   </div>
 
-                  {/* Controls Grid */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-3 border-t border-slate-800">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-3 border-t border-slate-800">
                     <div>
                       <label className="block text-[11px] font-bold text-slate-400 mb-1">
                         {t.subscription_status}
@@ -995,20 +1413,6 @@ export default function BillingPage() {
                         className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-xs focus:outline-none focus:border-indigo-500"
                       />
                     </div>
-
-                    <div className="flex items-end">
-                      <label className="w-full flex items-center justify-between rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-xs font-bold cursor-pointer">
-                        <span>{t.activate_restaurant}</span>
-                        <input
-                          type="checkbox"
-                          checked={draft.is_active}
-                          onChange={(e) =>
-                            updateDraft(row.id, { is_active: e.target.checked })
-                          }
-                          className="accent-indigo-500 w-4 h-4"
-                        />
-                      </label>
-                    </div>
                   </div>
                 </article>
               );
@@ -1017,12 +1421,11 @@ export default function BillingPage() {
         )}
       </main>
 
-      {/* Payment Proof Modal */}
       {proofViewerRow && (
         <div
           role="dialog"
           aria-modal="true"
-          onClick={() => setProofViewerRow(null)}
+          onClick={closeProofViewer}
           className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6"
         >
           <div
@@ -1036,17 +1439,22 @@ export default function BillingPage() {
               <button
                 type="button"
                 aria-label={t.close}
-                onClick={() => setProofViewerRow(null)}
+                onClick={closeProofViewer}
                 className="w-8 h-8 rounded-full bg-slate-800 hover:bg-slate-700 flex items-center justify-center cursor-pointer shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            {proofViewerRow.payment_proof_url?.trim() ? (
+            {proofViewerLoading ? (
+              <div className="rounded-2xl border border-slate-800 bg-slate-950/70 py-14 px-4 flex items-center justify-center gap-2 text-sm text-slate-300">
+                <Loader2 className="w-5 h-5 animate-spin text-indigo-400" />
+                <span>{t.loading_proof}</span>
+              </div>
+            ) : proofViewerUrl ? (
               <div className="rounded-2xl border border-slate-800 bg-slate-950 p-2 flex items-center justify-center">
                 <img
-                  src={proofViewerRow.payment_proof_url.trim()}
+                  src={proofViewerUrl}
                   alt={`${t.proof_alt} ${proofViewerRow.name}`}
                   className="max-h-[62dvh] w-auto max-w-full rounded-xl object-contain"
                 />
@@ -1060,7 +1468,7 @@ export default function BillingPage() {
             <div className="flex justify-end">
               <button
                 type="button"
-                onClick={() => setProofViewerRow(null)}
+                onClick={closeProofViewer}
                 className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black inline-flex items-center gap-2 cursor-pointer transition"
               >
                 <ArrowRight className="w-4 h-4 rtl:rotate-180" />

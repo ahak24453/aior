@@ -5,17 +5,17 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { Upload, Loader2, Image as ImageIcon, CheckCircle2 } from 'lucide-react';
 
 export interface MenuImageUploaderProps {
-  // Props used in admin menu / settings pages
   restaurantId?: string;
   currentImageUrl?: string | null;
   onImageChange?: (url: string | null) => void;
   rtl?: boolean;
 
-  // Alternative / direct props
   value?: string | null;
   onChange?: (url: string) => void;
   bucket?: string;
   folder?: 'logos' | 'menu-images' | (string & {});
+  storagePath?: string;
+  returnPath?: boolean;
   label?: string;
   accept?: string;
   maxSizeMb?: number;
@@ -30,7 +30,13 @@ function getUploaderSupabase(): SupabaseClient | null {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
   const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim();
   if (!url || !key) return null;
-  return createClient(url, key);
+  return createClient(url, key, {
+    auth: {
+      persistSession: true,
+      autoRefreshToken: true,
+      detectSessionInUrl: true,
+    },
+  });
 }
 
 export default function MenuImageUploader({
@@ -42,6 +48,8 @@ export default function MenuImageUploader({
   onChange,
   bucket = DEFAULT_BUCKET,
   folder = DEFAULT_FOLDER,
+  storagePath,
+  returnPath = false,
   label,
   accept = 'image/*',
   maxSizeMb = 4,
@@ -53,9 +61,7 @@ export default function MenuImageUploader({
   const activeImageUrl =
     currentImageUrl !== undefined ? currentImageUrl : value ?? null;
 
-  const buttonLabel =
-    label ||
-    (rtl ? 'رفع صورة' : 'Upload Photo');
+  const buttonLabel = label || (rtl ? 'رفع صورة' : 'Upload Photo');
 
   const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -92,34 +98,40 @@ export default function MenuImageUploader({
     setUploading(true);
     try {
       const targetBucket = bucket?.trim() || DEFAULT_BUCKET;
+      const ext = file.name.split('.').pop()?.toLowerCase() || 'jpg';
       const cleanFolder =
         folder?.trim().replace(/^\/+|\/+$/g, '') || DEFAULT_FOLDER;
-      const ext = file.name.split('.').pop()?.toLowerCase() || 'jpg';
       const prefix = restaurantId
         ? `${cleanFolder}/${restaurantId}`
         : cleanFolder;
-      const filePath = `${prefix}/${Date.now()}-${Math.random()
-        .toString(36)
-        .slice(2, 8)}.${ext}`;
+
+      const filePath =
+        storagePath?.trim().replace(/^\/+/, '') ||
+        `${prefix}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
 
       const { error: uploadError } = await supabase.storage
         .from(targetBucket)
         .upload(filePath, file, {
           cacheControl: '3600',
-          upsert: false,
+          upsert: true,
           contentType: file.type,
         });
 
       if (uploadError) throw uploadError;
 
-      const { data: publicData } = supabase.storage
-        .from(targetBucket)
-        .getPublicUrl(filePath);
+      let outputValue: string | null = null;
+      if (returnPath) {
+        outputValue = filePath;
+      } else {
+        const { data: publicData } = supabase.storage
+          .from(targetBucket)
+          .getPublicUrl(filePath);
+        outputValue = publicData?.publicUrl || null;
+      }
 
-      const url = publicData?.publicUrl || null;
-      if (url) {
-        onImageChange?.(url);
-        onChange?.(url);
+      if (outputValue) {
+        onImageChange?.(outputValue);
+        onChange?.(outputValue);
       }
     } catch (err) {
       setErrorMsg(

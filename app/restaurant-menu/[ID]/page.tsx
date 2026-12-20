@@ -110,6 +110,9 @@ interface ResolvedItemContent {
 }
 
 interface Dictionary {
+  selectLanguage: string;
+  restaurantInfo: string;
+  toggleTheme: string;
   openNow: string;
   closedNow: string;
   workingHoursTitle: string;
@@ -154,6 +157,9 @@ const LANG_OPTIONS: { code: LangCode; label: string; short: string }[] = [
 
 const DICTIONARY: Record<LangCode, Dictionary> = {
   ar: {
+    selectLanguage: 'اختر اللغة',
+    restaurantInfo: 'معلومات المطعم',
+    toggleTheme: 'تغيير المظهر',
     openNow: 'مفتوح الآن',
     closedNow: 'مغلق الآن',
     workingHoursTitle: 'أوقات العمل اليومية',
@@ -164,7 +170,7 @@ const DICTIONARY: Record<LangCode, Dictionary> = {
     noItems: 'لا توجد أطباق متاحة في هذا التصنيف حالياً.',
     loadingMenu: 'جاري تحميل قائمة الطعام...',
     unavailableBadge: 'غير متوفر',
-    unavailableRestaurant: 'this restaurant is unavailable now. Please try later',
+    unavailableRestaurant: 'هذا المطعم غير متوفر حالياً، يرجى المحاولة لاحقاً.',
     loadError: 'تعذر تحميل بيانات المطعم أو القائمة.',
     notFound: 'المطعم غير موجود أو غير نشط.',
     viewDetails: 'عرض التفاصيل',
@@ -180,6 +186,9 @@ const DICTIONARY: Record<LangCode, Dictionary> = {
     },
   },
   en: {
+    selectLanguage: 'Select language',
+    restaurantInfo: 'Restaurant information',
+    toggleTheme: 'Toggle theme',
     openNow: 'Open Now',
     closedNow: 'Closed',
     workingHoursTitle: 'Daily Working Hours',
@@ -190,7 +199,7 @@ const DICTIONARY: Record<LangCode, Dictionary> = {
     noItems: 'No menu items available in this category.',
     loadingMenu: 'Loading menu...',
     unavailableBadge: 'Unavailable',
-    unavailableRestaurant: 'this restaurant is unavailable now. Please try later',
+    unavailableRestaurant: 'This restaurant is unavailable now. Please try later.',
     loadError: 'Failed to load restaurant menu.',
     notFound: 'Restaurant not found.',
     viewDetails: 'View details',
@@ -206,6 +215,9 @@ const DICTIONARY: Record<LangCode, Dictionary> = {
     },
   },
   es: {
+    selectLanguage: 'Seleccionar idioma',
+    restaurantInfo: 'Información del restaurante',
+    toggleTheme: 'Cambiar tema',
     openNow: 'Abierto',
     closedNow: 'Cerrado',
     workingHoursTitle: 'Horario Diario',
@@ -233,6 +245,9 @@ const DICTIONARY: Record<LangCode, Dictionary> = {
     },
   },
   fr: {
+    selectLanguage: 'Choisir la langue',
+    restaurantInfo: 'Informations du restaurant',
+    toggleTheme: 'Changer le thème',
     openNow: 'Ouvert',
     closedNow: 'Fermé',
     workingHoursTitle: 'Horaires Quotidiens',
@@ -260,6 +275,9 @@ const DICTIONARY: Record<LangCode, Dictionary> = {
     },
   },
   ru: {
+    selectLanguage: 'Выбрать язык',
+    restaurantInfo: 'Информация о ресторане',
+    toggleTheme: 'Сменить тему',
     openNow: 'Открыто',
     closedNow: 'Закрыто',
     workingHoursTitle: 'Ежедневные часы работы',
@@ -326,10 +344,6 @@ function normalizeLangKey(raw: unknown): LangCode | null {
     return base as LangCode;
   }
   return null;
-}
-
-function isValidLang(val: unknown): val is LangCode {
-  return normalizeLangKey(val) !== null;
 }
 
 function normalizeLocaleMap<T>(
@@ -748,9 +762,11 @@ function buildMapsHref(restaurant: RestaurantRow | null): string | null {
 
 function LanguageMenuButton({
   lang,
+  ariaLabel,
   onSelect,
 }: {
   lang: LangCode;
+  ariaLabel: string;
   onSelect: (nextLang: LangCode) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -782,7 +798,7 @@ function LanguageMenuButton({
       <button
         type="button"
         onClick={() => setOpen((prev) => !prev)}
-        aria-label="Select language"
+        aria-label={ariaLabel}
         aria-expanded={open}
         aria-haspopup="menu"
         className="h-8 px-2 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] flex items-center gap-1 text-indigo-500 dark:text-indigo-400 hover:border-indigo-500/40 transition cursor-pointer shrink-0"
@@ -1219,10 +1235,7 @@ function CompactProductTile({
         )}
       </button>
 
-      <div
-        dir="ltr"
-        className="flex items-start justify-between gap-1 px-0.5 min-w-0"
-      >
+      <div className="flex items-start justify-between gap-1 px-0.5 min-w-0">
         <div className="min-w-0 flex-1 space-y-0.5">
           <h3 className="text-[10.5px] font-black leading-tight line-clamp-1">
             {resolved.name}
@@ -1302,9 +1315,8 @@ export default function RestaurantMenuPage() {
   useEffect(() => {
     let resolvedTheme: 'light' | 'dark' = 'dark';
     try {
-      const savedLang = localStorage.getItem(STORAGE_LANG_KEY);
-      const parsedLang = normalizeLangKey(savedLang);
-      if (parsedLang) setLang(parsedLang);
+      const savedLang = normalizeLangKey(localStorage.getItem(STORAGE_LANG_KEY));
+      if (savedLang) setLang(savedLang);
 
       const savedTheme = localStorage.getItem('theme');
       if (savedTheme === 'light' || savedTheme === 'dark') {
@@ -1315,34 +1327,6 @@ export default function RestaurantMenuPage() {
     }
     setTheme(resolvedTheme);
     document.documentElement.classList.toggle('dark', resolvedTheme === 'dark');
-
-    const supabase = getSupabaseClient();
-    if (!supabase) return;
-
-    (async () => {
-      try {
-        const { data: authData } = await supabase.auth.getUser();
-        const uid = authData?.user?.id;
-        if (!uid) return;
-        const { data: clientRow } = await supabase
-          .from('clients')
-          .select('preferred_language')
-          .eq('user_id', uid)
-          .maybeSingle();
-
-        const parsedDbLang = normalizeLangKey(clientRow?.preferred_language);
-        if (parsedDbLang && isValidLang(parsedDbLang)) {
-          setLang(parsedDbLang);
-          try {
-            localStorage.setItem(STORAGE_LANG_KEY, parsedDbLang);
-          } catch {
-            // ignore
-          }
-        }
-      } catch {
-        // ignore
-      }
-    })();
   }, []);
 
   useEffect(() => {
@@ -1364,27 +1348,13 @@ export default function RestaurantMenuPage() {
 
   const handleLanguageChange = useCallback((nextLang: LangCode) => {
     setLang(nextLang);
+    document.documentElement.lang = nextLang;
+    document.documentElement.dir = nextLang === 'ar' ? 'rtl' : 'ltr';
     try {
       localStorage.setItem(STORAGE_LANG_KEY, nextLang);
     } catch {
       // ignore
     }
-
-    const supabase = getSupabaseClient();
-    if (!supabase) return;
-    void (async () => {
-      try {
-        const { data: authData } = await supabase.auth.getUser();
-        const uid = authData?.user?.id;
-        if (!uid) return;
-        await supabase
-          .from('clients')
-          .update({ preferred_language: nextLang })
-          .eq('user_id', uid);
-      } catch {
-        // ignore
-      }
-    })();
   }, []);
 
   const handleToggleTheme = () => {
@@ -1578,11 +1548,11 @@ export default function RestaurantMenuPage() {
         err && typeof err === 'object' && 'message' in err
           ? String((err as { message?: string }).message || '')
           : '';
-      setErrorMsg(msg || DICTIONARY.ar.loadError);
+      setErrorMsg(msg || DICTIONARY[lang].loadError);
     } finally {
       setLoading(false);
     }
-  }, [rawParam]);
+  }, [rawParam, lang]);
 
   useEffect(() => {
     loadMenuData();
@@ -1718,19 +1688,23 @@ export default function RestaurantMenuPage() {
               <button
                 type="button"
                 onClick={() => setInfoModalOpen(true)}
-                aria-label="Restaurant information"
+                aria-label={t.restaurantInfo}
                 className="w-8 h-8 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] flex items-center justify-center text-indigo-500 dark:text-indigo-400 hover:border-indigo-500/40 transition cursor-pointer shrink-0"
               >
                 <Info className="w-4 h-4" aria-hidden />
               </button>
             )}
 
-            <LanguageMenuButton lang={lang} onSelect={handleLanguageChange} />
+            <LanguageMenuButton
+              lang={lang}
+              ariaLabel={t.selectLanguage}
+              onSelect={handleLanguageChange}
+            />
 
             <button
               type="button"
               onClick={handleToggleTheme}
-              aria-label="Toggle theme"
+              aria-label={t.toggleTheme}
               className="w-8 h-8 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] flex items-center justify-center text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] transition cursor-pointer shrink-0"
             >
               {theme === 'dark' ? (

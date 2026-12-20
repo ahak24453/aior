@@ -146,12 +146,16 @@ declare global {
 interface Dictionary {
   appTitle: string;
   searchPlaceholder: string;
+  clearSearch: string;
+  closeModal: string;
+  dismissNotice: string;
   suggestionsRestaurants: string;
   suggestionsDishes: string;
   enableGpsNotice: string;
   enableGpsBtn: string;
   nearMe: string;
   locating: string;
+  loadingCatalog: string;
   searchAreaBtn: string;
   rangeLabel: string;
   rangeHint: string;
@@ -193,14 +197,18 @@ const FALLBACK_LANG_ORDER: LangCode[] = ['en', 'ar', 'fr', 'es', 'ru'];
 
 const DICTIONARY: Record<LangCode, Dictionary> = {
   ar: {
-    appTitle: 'Restaurant Platforms',
+    appTitle: 'منصات المطاعم',
     searchPlaceholder: 'ابحث عن طبق أو مطعم...',
+    clearSearch: 'مسح البحث',
+    closeModal: 'إغلاق',
+    dismissNotice: 'إخفاء التنبيه',
     suggestionsRestaurants: 'المطاعم',
     suggestionsDishes: 'الأطباق',
     enableGpsNotice: 'يرجى تفعيل خدمة GPS لتحديد المسافة والبحث حولك بسلاسة.',
     enableGpsBtn: 'تفعيل GPS',
-    nearMe: 'Restaurant near to me',
-    locating: 'GPS...',
+    nearMe: 'مطاعم قريبة مني',
+    locating: 'جاري التحديد...',
+    loadingCatalog: 'جاري تحميل المطاعم...',
     searchAreaBtn: 'بحث',
     rangeLabel: 'نطاق البحث',
     rangeHint: '100م – 50كم',
@@ -210,16 +218,16 @@ const DICTIONARY: Record<LangCode, Dictionary> = {
     kmAway: 'كم',
     openNow: 'مفتوح',
     closedNow: 'مغلق',
-    viewMenu: 'View Menu',
+    viewMenu: 'عرض القائمة',
     bookBtn: 'احجز',
     noRestaurantsFound: 'لا توجد مطاعم ضمن النطاق المحدد.',
-    bookingModalTitle: 'Reserve a Table',
+    bookingModalTitle: 'حجز طاولة',
     guestName: 'اسم الزبون',
     guestPhone: 'رقم الهاتف',
     dateLabel: 'تاريخ الحجز',
     timeLabel: 'الوقت',
     guestsCount: 'عدد الأفراد',
-    noteLabel: 'ملاحظة (Note)',
+    noteLabel: 'ملاحظة',
     notePlaceholder: 'اكتب ملاحظتك هنا...',
     submitReservation: 'تأكيد الحجز',
     reservationSuccess: 'تم إرسال حجزك بنجاح.',
@@ -237,12 +245,16 @@ const DICTIONARY: Record<LangCode, Dictionary> = {
   en: {
     appTitle: 'Restaurant Platforms',
     searchPlaceholder: 'Search dish or restaurant...',
+    clearSearch: 'Clear search',
+    closeModal: 'Close',
+    dismissNotice: 'Dismiss',
     suggestionsRestaurants: 'Restaurants',
     suggestionsDishes: 'Dishes',
     enableGpsNotice: 'Please enable GPS so distance and nearby search work smoothly.',
     enableGpsBtn: 'Enable GPS',
-    nearMe: 'Restaurant near to me',
-    locating: 'GPS...',
+    nearMe: 'Restaurants near me',
+    locating: 'Locating...',
+    loadingCatalog: 'Loading restaurants...',
     searchAreaBtn: 'Search',
     rangeLabel: 'Search Range',
     rangeHint: '100m – 50km',
@@ -277,27 +289,31 @@ const DICTIONARY: Record<LangCode, Dictionary> = {
     searchPointLabel: 'Search Pin',
   },
   es: {
-    appTitle: 'Restaurant Platforms',
+    appTitle: 'Plataformas de Restaurantes',
     searchPlaceholder: 'Buscar plato o restaurante...',
+    clearSearch: 'Borrar búsqueda',
+    closeModal: 'Cerrar',
+    dismissNotice: 'Descartar',
     suggestionsRestaurants: 'Restaurantes',
     suggestionsDishes: 'Platos',
     enableGpsNotice: 'Activa el GPS para calcular distancias y buscar con fluidez.',
     enableGpsBtn: 'Activar GPS',
-    nearMe: 'Restaurant near to me',
-    locating: 'GPS...',
-    searchAreaBtn: 'Search',
-    rangeLabel: 'Search Range',
+    nearMe: 'Restaurantes cerca de mí',
+    locating: 'Ubicando...',
+    loadingCatalog: 'Cargando restaurantes...',
+    searchAreaBtn: 'Buscar',
+    rangeLabel: 'Rango de búsqueda',
     rangeHint: '100m – 50km',
-    mapPickHint: 'Tap on the map to pick another place, then press Search',
+    mapPickHint: 'Toca el mapa para elegir otro lugar y pulsa Buscar',
     foundInRange: 'restaurantes',
     metersAway: 'm',
     kmAway: 'km',
     openNow: 'Abierto',
     closedNow: 'Cerrado',
-    viewMenu: 'View Menu',
-    bookBtn: 'Book',
+    viewMenu: 'Ver menú',
+    bookBtn: 'Reservar',
     noRestaurantsFound: 'No se encontraron restaurantes en este rango.',
-    bookingModalTitle: 'Reserve a Table',
+    bookingModalTitle: 'Reservar una mesa',
     guestName: 'Nombre del cliente',
     guestPhone: 'Teléfono',
     dateLabel: 'Fecha de reserva',
@@ -307,8 +323,8 @@ const DICTIONARY: Record<LangCode, Dictionary> = {
     notePlaceholder: 'Escribe una nota...',
     submitReservation: 'Confirmar reserva',
     reservationSuccess: 'Reserva guardada con éxito.',
-    profileModalTitle: 'Profile',
-    languageLabel: 'Idioma',
+    profileModalTitle: 'Perfil',
+    languageLabel: 'Idioma de visualización',
     themeLabel: 'Tema',
     saveProfile: 'Guardar',
     profileSaved: 'Perfil guardado.',
@@ -316,30 +332,34 @@ const DICTIONARY: Record<LangCode, Dictionary> = {
     gpsRequiredError: 'No se pudo obtener GPS. Activa la ubicación.',
     gpsUnavailableError: 'El navegador no soporta GPS.',
     fillRequiredFields: 'Completa nombre, teléfono, fecha y hora.',
-    searchPointLabel: 'Punto',
+    searchPointLabel: 'Punto de búsqueda',
   },
   fr: {
-    appTitle: 'Restaurant Platforms',
+    appTitle: 'Plateformes de Restaurants',
     searchPlaceholder: 'Rechercher un plat ou restaurant...',
+    clearSearch: 'Effacer la recherche',
+    closeModal: 'Fermer',
+    dismissNotice: 'Ignorer',
     suggestionsRestaurants: 'Restaurants',
     suggestionsDishes: 'Plats',
     enableGpsNotice: 'Activez le GPS pour afficher les distances et rechercher facilement.',
     enableGpsBtn: 'Activer GPS',
-    nearMe: 'Restaurant near to me',
-    locating: 'GPS...',
-    searchAreaBtn: 'Search',
-    rangeLabel: 'Search Range',
+    nearMe: 'Restaurants près de moi',
+    locating: 'Localisation...',
+    loadingCatalog: 'Chargement des restaurants...',
+    searchAreaBtn: 'Rechercher',
+    rangeLabel: 'Rayon de recherche',
     rangeHint: '100m – 50km',
-    mapPickHint: 'Tap on the map to pick another place, then press Search',
+    mapPickHint: 'Appuyez sur la carte pour choisir un lieu, puis Rechercher',
     foundInRange: 'restaurants',
     metersAway: 'm',
     kmAway: 'km',
     openNow: 'Ouvert',
     closedNow: 'Fermé',
-    viewMenu: 'View Menu',
-    bookBtn: 'Book',
+    viewMenu: 'Voir le menu',
+    bookBtn: 'Réserver',
     noRestaurantsFound: 'Aucun restaurant trouvé dans ce rayon.',
-    bookingModalTitle: 'Reserve a Table',
+    bookingModalTitle: 'Réserver une table',
     guestName: 'Nom du client',
     guestPhone: 'Téléphone',
     dateLabel: 'Date de réservation',
@@ -349,8 +369,8 @@ const DICTIONARY: Record<LangCode, Dictionary> = {
     notePlaceholder: 'Ajouter une note...',
     submitReservation: 'Confirmer',
     reservationSuccess: 'Réservation enregistrée.',
-    profileModalTitle: 'Profile',
-    languageLabel: 'Langue',
+    profileModalTitle: 'Profil',
+    languageLabel: "Langue d'affichage",
     themeLabel: 'Thème',
     saveProfile: 'Enregistrer',
     profileSaved: 'Profil enregistré.',
@@ -358,30 +378,34 @@ const DICTIONARY: Record<LangCode, Dictionary> = {
     gpsRequiredError: 'GPS indisponible. Activez la localisation.',
     gpsUnavailableError: 'Géolocalisation non prise en charge.',
     fillRequiredFields: 'Veuillez remplir nom, téléphone, date et heure.',
-    searchPointLabel: 'Point',
+    searchPointLabel: 'Point de recherche',
   },
   ru: {
-    appTitle: 'Restaurant Platforms',
+    appTitle: 'Платформы ресторанов',
     searchPlaceholder: 'Поиск блюда или ресторана...',
+    clearSearch: 'Очистить поиск',
+    closeModal: 'Закрыть',
+    dismissNotice: 'Скрыть',
     suggestionsRestaurants: 'Рестораны',
     suggestionsDishes: 'Блюда',
     enableGpsNotice: 'Включите GPS для точного расчёта расстояния и поиска.',
     enableGpsBtn: 'Включить GPS',
-    nearMe: 'Restaurant near to me',
-    locating: 'GPS...',
-    searchAreaBtn: 'Search',
-    rangeLabel: 'Search Range',
+    nearMe: 'Рестораны рядом',
+    locating: 'Поиск...',
+    loadingCatalog: 'Загрузка ресторанов...',
+    searchAreaBtn: 'Найти',
+    rangeLabel: 'Радиус поиска',
     rangeHint: '100м – 50км',
-    mapPickHint: 'Tap on the map to pick another place, then press Search',
+    mapPickHint: 'Нажмите на карту, чтобы выбрать точку, затем нажмите Найти',
     foundInRange: 'ресторанов',
     metersAway: 'м',
     kmAway: 'км',
     openNow: 'Открыто',
     closedNow: 'Закрыто',
-    viewMenu: 'View Menu',
-    bookBtn: 'Book',
+    viewMenu: 'Меню',
+    bookBtn: 'Бронь',
     noRestaurantsFound: 'Рестораны в заданном радиусе не найдены.',
-    bookingModalTitle: 'Reserve a Table',
+    bookingModalTitle: 'Бронирование стола',
     guestName: 'Имя клиента',
     guestPhone: 'Телефон',
     dateLabel: 'Дата бронирования',
@@ -391,8 +415,8 @@ const DICTIONARY: Record<LangCode, Dictionary> = {
     notePlaceholder: 'Введите заметку...',
     submitReservation: 'Подтвердить',
     reservationSuccess: 'Бронирование сохранено.',
-    profileModalTitle: 'Profile',
-    languageLabel: 'Язык',
+    profileModalTitle: 'Профиль',
+    languageLabel: 'Язык интерфейса',
     themeLabel: 'Тема',
     saveProfile: 'Сохранить',
     profileSaved: 'Профиль сохранён.',
@@ -400,7 +424,7 @@ const DICTIONARY: Record<LangCode, Dictionary> = {
     gpsRequiredError: 'Не удалось получить GPS. Разрешите доступ.',
     gpsUnavailableError: 'Геолокация не поддерживается.',
     fillRequiredFields: 'Заполните имя, телефон, дату и время.',
-    searchPointLabel: 'Точка',
+    searchPointLabel: 'Точка поиска',
   },
 };
 
@@ -439,11 +463,13 @@ function getSupabaseClient(): SupabaseClient | null {
   return client;
 }
 
-function isValidLang(val: unknown): val is LangCode {
-  return (
-    typeof val === 'string' &&
-    (['ar', 'en', 'es', 'fr', 'ru'] as string[]).includes(val)
-  );
+function normalizeLangCode(val: unknown): LangCode | null {
+  if (typeof val !== 'string') return null;
+  const base = val.trim().toLowerCase().split(/[-_]/)[0];
+  if (base === 'ar' || base === 'en' || base === 'es' || base === 'fr' || base === 'ru') {
+    return base;
+  }
+  return null;
 }
 
 function isRestaurantVisibleToCustomer(rest: RestaurantRow): boolean {
@@ -612,6 +638,14 @@ export default function CustomerRestaurantsPage() {
   const t = DICTIONARY[lang];
   const rtl = lang === 'ar';
 
+  const persistLangLocal = useCallback((nextLang: LangCode) => {
+    try {
+      localStorage.setItem(STORAGE_LANG_KEY, nextLang);
+    } catch {
+      // ignore
+    }
+  }, []);
+
   const formatDistance = useCallback(
     (meters: number | null) => {
       if (meters === null) return null;
@@ -675,9 +709,11 @@ export default function CustomerRestaurantsPage() {
   }, []);
 
   useEffect(() => {
+    let active = true;
+
     try {
-      const savedLang = localStorage.getItem(STORAGE_LANG_KEY);
-      if (isValidLang(savedLang)) setLang(savedLang);
+      const savedLang = normalizeLangCode(localStorage.getItem(STORAGE_LANG_KEY));
+      if (savedLang) setLang(savedLang);
 
       const savedTheme = localStorage.getItem('theme');
       if (savedTheme === 'light' || savedTheme === 'dark') setTheme(savedTheme);
@@ -698,41 +734,56 @@ export default function CustomerRestaurantsPage() {
     const supabase = getSupabaseClient();
     if (!supabase) return;
 
+    const hydrateClientProfile = async (userId: string) => {
+      setClientUserId(userId);
+      const { data: clientRow } = await supabase
+        .from('clients')
+        .select('id, user_id, full_name, mobile_number, preferred_language')
+        .eq('user_id', userId)
+        .maybeSingle();
+
+      if (!active || !clientRow) return;
+
+      setClientRecordId(String(clientRow.id));
+      if (clientRow.full_name) setCustomerName(String(clientRow.full_name));
+      if (clientRow.mobile_number) {
+        setCustomerPhone(String(clientRow.mobile_number));
+      }
+
+      const dbLang = normalizeLangCode(clientRow.preferred_language);
+      if (dbLang) {
+        setLang(dbLang);
+        persistLangLocal(dbLang);
+      }
+    };
+
     (async () => {
       try {
         const { data: authData } = await supabase.auth.getUser();
-        const uid = authData?.user?.id || null;
-        if (!uid) return;
-        setClientUserId(uid);
-
-        const { data: clientRow } = await supabase
-          .from('clients')
-          .select('id, user_id, full_name, mobile_number, preferred_language')
-          .eq('user_id', uid)
-          .maybeSingle();
-
-        if (clientRow) {
-          setClientRecordId(String(clientRow.id));
-          if (clientRow.full_name) setCustomerName(String(clientRow.full_name));
-          if (clientRow.mobile_number)
-            setCustomerPhone(String(clientRow.mobile_number));
-          if (isValidLang(clientRow.preferred_language)) {
-            setLang(clientRow.preferred_language);
-            try {
-              localStorage.setItem(
-                STORAGE_LANG_KEY,
-                clientRow.preferred_language
-              );
-            } catch {
-              // ignore
-            }
-          }
-        }
+        const uid = authData?.user?.id;
+        if (uid) await hydrateClientProfile(uid);
       } catch {
         // ignore
       }
     })();
-  }, []);
+
+    const { data: authListener } = supabase.auth.onAuthStateChange(
+      (_event, session) => {
+        const uid = session?.user?.id;
+        if (uid) {
+          void hydrateClientProfile(uid);
+        } else {
+          setClientUserId(null);
+          setClientRecordId(null);
+        }
+      }
+    );
+
+    return () => {
+      active = false;
+      authListener.subscription.unsubscribe();
+    };
+  }, [persistLangLocal]);
 
   const handleToggleTheme = () => {
     setTheme((prev) => {
@@ -1050,7 +1101,7 @@ export default function CustomerRestaurantsPage() {
       });
 
       L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-        attribution: '&copy; OpenStreetMap',
+        attribution: 'OpenStreetMap',
         maxZoom: 19,
       }).addTo(map);
 
@@ -1122,8 +1173,8 @@ export default function CustomerRestaurantsPage() {
     e.preventDefault();
     setSavingProfile(true);
     try {
+      persistLangLocal(lang);
       try {
-        localStorage.setItem(STORAGE_LANG_KEY, lang);
         localStorage.setItem(
           STORAGE_CLIENT_PROFILE_KEY,
           JSON.stringify({
@@ -1318,7 +1369,8 @@ export default function CustomerRestaurantsPage() {
                     setAppliedQuery('');
                     setSearchFocused(false);
                   }}
-                  aria-label="Clear search"
+                  aria-label={t.clearSearch}
+                  title={t.clearSearch}
                   className="absolute top-1/2 -translate-y-1/2 end-2.5 text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] cursor-pointer"
                 >
                   <X className="w-3.5 h-3.5" aria-hidden />
@@ -1440,7 +1492,8 @@ export default function CustomerRestaurantsPage() {
                 <button
                   type="button"
                   onClick={() => setShowGpsNotice(false)}
-                  aria-label="Dismiss"
+                  aria-label={t.dismissNotice}
+                  title={t.dismissNotice}
                   className="p-1 rounded-lg hover:bg-white/10 cursor-pointer"
                 >
                   <X className="w-3.5 h-3.5" aria-hidden />
@@ -1552,7 +1605,7 @@ export default function CustomerRestaurantsPage() {
                 className="w-4 h-4 animate-spin text-indigo-400"
                 aria-hidden
               />
-              <span>{t.locating}</span>
+              <span>{t.loadingCatalog}</span>
             </div>
           ) : filteredRestaurants.length === 0 ? (
             <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-8 text-center text-xs text-[rgb(var(--muted))]">
@@ -1665,7 +1718,7 @@ export default function CustomerRestaurantsPage() {
             <button
               type="button"
               onClick={() => setProfileModalOpen(false)}
-              aria-label="Close"
+              aria-label={t.closeModal}
               className="absolute top-4 end-4 w-8 h-8 rounded-full bg-[rgb(var(--panel-2))] flex items-center justify-center cursor-pointer"
             >
               <X className="w-4 h-4" aria-hidden />
@@ -1681,7 +1734,11 @@ export default function CustomerRestaurantsPage() {
                 </label>
                 <select
                   value={lang}
-                  onChange={(e) => setLang(e.target.value as LangCode)}
+                  onChange={(e) => {
+                    const next = normalizeLangCode(e.target.value) ?? 'en';
+                    setLang(next);
+                    persistLangLocal(next);
+                  }}
                   className={inputCls}
                 >
                   {LANG_OPTIONS.map((opt) => (
@@ -1746,7 +1803,7 @@ export default function CustomerRestaurantsPage() {
             <button
               type="button"
               onClick={() => setBookingRestaurant(null)}
-              aria-label="Close"
+              aria-label={t.closeModal}
               className="absolute top-4 end-4 w-8 h-8 rounded-full bg-[rgb(var(--panel-2))] flex items-center justify-center cursor-pointer"
             >
               <X className="w-4 h-4" aria-hidden />
