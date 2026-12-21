@@ -57,6 +57,7 @@ import {
   Store,
   CalendarCheck,
   UtensilsCrossed,
+  MessageCircle,
 } from 'lucide-react';
 
 /* ============================================================
@@ -83,6 +84,22 @@ function getSupabaseClient(): SupabaseClient | null {
   });
 
   return cachedSupabase;
+}
+
+/* ============================================================
+   CONSTANTS & TRIAL HELPERS
+   ============================================================ */
+const TRIAL_DAYS = 14;
+const PLATFORM_OWNER_PROFILE_ID = '2d23d212-3f06-4a6a-828e-dcd7a1f56948';
+const FALLBACK_OWNER_WHATSAPP =
+  process.env.NEXT_PUBLIC_OWNER_WHATSAPP?.trim() || '212600000000';
+
+function getTrialEndIso(days = TRIAL_DAYS): string {
+  return new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString();
+}
+
+function normalizeWhatsappDigits(raw: string): string {
+  return raw.replace(/\D/g, '');
 }
 
 /* ============================================================
@@ -373,7 +390,7 @@ const en = {
   hero_title_2: 'from one powerful platform.',
   hero_desc:
     'Command every margin, shift, and guest touchpoint with surgical clarity — uniting high-velocity POS, real-time inventory, live P&L, finance, staff, and suppliers with a bespoke guest experience for menus, reservations, and loyalty.',
-  hero_cta: 'Start free trial',
+  hero_cta: 'Start 14-day free trial',
   hero_demo: 'Explore modules',
   trust_label: 'Active restaurants on AIOR',
   trust_empty: 'Active restaurants will appear here automatically.',
@@ -441,21 +458,25 @@ const en = {
   compare_4: 'Live P&L without spreadsheets',
   compare_5: 'One login for the whole team',
 
-  pricing_title: 'Billing starting from Feb 1, 2027',
+  pricing_title: '14-day free trial, then $99 / month',
   pricing_subtitle:
-    'Full platform access at $0 before launch billing begins on Feb 1, 2027 — lock in early onboarding now.',
-  popular: 'Early Access',
+    'Try AIOR free for 14 days — after the trial ends, billing is $99 per month.',
+  popular: '14-Day Trial',
   plan_name: 'AIOR Pro',
-  price_amount: 'Free',
-  per_month: 'Billing starting from Feb 1, 2027 · $99 / mo after',
+  price_amount: '$99',
+  per_month: 'per month after 14-day free trial',
   plan_desc:
-    'Complete access to POS, inventory, live P&L, team management, menu builder, and loyalty before billing starts on Feb 1, 2027.',
+    'Enjoy a 14-day free trial with full access to POS, inventory, live P&L, team management, menu builder, and loyalty — then $99 / month.',
   feature_check: 'POS, Inventory, Finance & Live P&L',
   plan_f2: 'Unlimited staff accounts & roles',
   plan_f3: 'Supplier & purchase management',
   plan_f4: 'Menu builder & automated loyalty wallet',
   plan_f5: 'Priority 24/7 human support',
-  select_plan: 'Start free trial now',
+  select_plan: 'Start 14-day free trial',
+  custom_service_title: 'Need a specific service only?',
+  custom_service_desc:
+    'Restaurants that want to activate only a specific service must message the platform owner on WhatsApp for verification.',
+  custom_service_cta: 'Message on WhatsApp',
 
   faq_title: 'Frequently asked questions',
   faq_1_q: 'Do I need special hardware?',
@@ -466,16 +487,16 @@ const en = {
   faq_3_q: 'Is there a guest-facing app?',
   faq_3_a:
     'Yes — every venue gets a guest experience with live menus, opening hours, reservations, and loyalty rewards.',
-  faq_4_q: 'When does billing start?',
+  faq_4_q: 'How long is the free trial and what is the price after?',
   faq_4_a:
-    'Billing starts from Feb 1, 2027. Until then, you can onboard your venue and test every module free.',
+    'New restaurants get a 14-day free trial, and after that the subscription is $99 per month.',
   faq_5_q: 'Can I cancel anytime?',
   faq_5_a: 'Yes. Cancel in one click with zero lock-in contracts.',
 
   modal_login_title: 'Welcome back',
   modal_signup_title: 'Create your account',
   modal_login_sub: 'Enter your credentials to access your dashboard.',
-  modal_signup_sub: 'Fill in your details to create your account.',
+  modal_signup_sub: 'Fill in your details to start your 14-day free trial.',
   forgot_title: 'Reset your password',
   forgot_sub: "We'll email you a secure reset link.",
   account_type_label: 'Account type',
@@ -563,12 +584,12 @@ const fr: Shape = {
   nav_pricing: 'Tarifs',
   nav_faq: 'FAQ',
   login: 'Connexion',
-  signup: 'Essai Gratuit',
+  signup: 'Essai 14 jours',
   hero_title_1: 'Gérez tout votre restaurant',
   hero_title_2: 'depuis une seule plateforme.',
   hero_desc:
     'Pilotez vos marges, équipes et parcours clients avec précision : caisse POS, stock temps réel, P&L en direct, finance et fournisseurs, unis à une app dédiée pour menus, réservations et fidélité.',
-  hero_cta: "Démarrer l'essai",
+  hero_cta: 'Essai gratuit 14 jours',
   hero_demo: 'Explorer les modules',
   trust_label: 'Restaurants actifs sur AIOR',
   feat_title: 'All in one platforme',
@@ -577,14 +598,23 @@ const fr: Shape = {
   plat_resto_1: 'POS, stock, P&L en direct & finance',
   plat_resto_2: 'Gestion équipe, rôles & factures fournisseurs',
   plat_resto_3: 'Créateur de menu, multi-sites & tarifs',
-  pricing_title: 'Facturation à partir du 1er février 2027',
+  pricing_title: 'Essai gratuit 14 jours, puis 99 $ / mois',
   pricing_subtitle:
-    'Accès complet à 0 $ avant le début de la facturation le 1er février 2027.',
-  per_month: 'Facturation à partir du 1er février 2027 · 99 $ / mois ensuite',
+    'Testez AIOR gratuitement pendant 14 jours, puis l’abonnement est de 99 $ par mois.',
+  popular: 'Essai 14 jours',
+  price_amount: '99 $',
+  per_month: 'par mois après l’essai gratuit de 14 jours',
+  custom_service_title: 'Besoin d’un seul service ?',
+  custom_service_desc:
+    'Les restaurants souhaitant activer un service spécifique doivent contacter le propriétaire de la plateforme sur WhatsApp pour vérification.',
+  custom_service_cta: 'Contacter sur WhatsApp',
+  faq_4_q: 'Combien dure l’essai gratuit et quel est le tarif ensuite ?',
+  faq_4_a:
+    'L’essai gratuit dure 14 jours, puis l’abonnement est de 99 $ par mois.',
   modal_login_title: 'Bon retour',
   modal_signup_title: 'Créez votre compte',
   modal_login_sub: 'Saisissez vos identifiants pour accéder au tableau de bord.',
-  modal_signup_sub: 'Remplissez vos informations pour créer votre compte.',
+  modal_signup_sub: 'Remplissez vos informations pour démarrer l’essai de 14 jours.',
   account_type_label: 'Type de compte',
   type_restaurant: 'Propriétaire',
   type_client: 'Client',
@@ -612,12 +642,12 @@ const ru: Shape = {
   nav_pricing: 'Цены',
   nav_faq: 'FAQ',
   login: 'Войти',
-  signup: 'Пробный период',
+  signup: '14 дней бесплатно',
   hero_title_1: 'Управляйте всем рестораном',
   hero_title_2: 'с одной мощной платформы.',
   hero_desc:
     'Контролируйте маржу, смены и путь гостя: POS, склад в реальном времени, live P&L, финансы и поставщики плюс гостевое приложение для меню, бронирования и лояльности.',
-  hero_cta: 'Начать бесплатно',
+  hero_cta: 'Начать 14-дневный триал',
   hero_demo: 'Посмотреть модули',
   trust_label: 'Активные рестораны на AIOR',
   feat_title: 'All in one platforme',
@@ -626,10 +656,19 @@ const ru: Shape = {
   plat_resto_1: 'POS, склад, live P&L и финансы',
   plat_resto_2: 'Управление командой, роли и счета поставщиков',
   plat_resto_3: 'Конструктор меню, сети и аналитика',
-  pricing_title: 'Оплата с 1 февраля 2027 года',
+  pricing_title: '14 дней бесплатно, затем $99 / мес',
   pricing_subtitle:
-    'Полный доступ бесплатно до старта биллинга 1 февраля 2027 года.',
-  per_month: 'Оплата с 1 февраля 2027 · далее $99 / мес',
+    'Бесплатный пробный период 14 дней, после чего стоимость составляет $99 в месяц.',
+  popular: 'Триал 14 дней',
+  price_amount: '$99',
+  per_month: 'в месяц после 14 дней бесплатно',
+  custom_service_title: 'Нужен только один сервис?',
+  custom_service_desc:
+    'Ресторанам, которым нужен только отдельный сервис, необходимо написать владельцу платформы в WhatsApp для проверки.',
+  custom_service_cta: 'Написать в WhatsApp',
+  faq_4_q: 'Сколько длится триал и какая цена дальше?',
+  faq_4_a:
+    'Пробный период длится 14 дней, затем подписка стоит $99 в месяц.',
   modal_login_title: 'С возвращением',
   modal_signup_title: 'Создайте аккаунт',
   account_type_label: 'Тип аккаунта',
@@ -660,13 +699,13 @@ const ar: Shape = {
   nav_pricing: 'الأسعار',
   nav_faq: 'الأسئلة',
   login: 'تسجيل الدخول',
-  signup: 'ابدأ مجاناً',
+  signup: 'تجربة 14 يوم',
   skip: 'تخطَّ إلى المحتوى',
   hero_title_1: 'أدر مطعمك بالكامل',
   hero_title_2: 'من منصة واحدة قوية.',
   hero_desc:
     'تحكّم في الهوامش والورديات وتجربة الضيف بدقة عالية — عبر منظومة تجمع نقاط البيع السريعة، المخزون اللحظي، P&L المباشر، المالية، الموظفين والموردين مع تجربة متكاملة للمنيو والحجوزات والولاء.',
-  hero_cta: 'ابدأ التجربة المجانية',
+  hero_cta: 'ابدأ تجربة 14 يوم مجاناً',
   hero_demo: 'استكشف الوحدات',
   trust_label: 'المطاعم النشطة على AIOR',
   trust_empty: 'ستظهر المطاعم المسجلة في قاعدة البيانات هنا تلقائياً.',
@@ -718,21 +757,25 @@ const ar: Shape = {
   compare_3: 'تطبيق الزبون: منيو وحجوزات وولاء',
   compare_4: 'أرباح فورية بلا جداول',
   compare_5: 'دخول واحد لكل الفريق',
-  pricing_title: 'تبدأ الفوترة من 1 فبراير 2027',
+  pricing_title: 'فترة تجريب 14 يوم، ثم 99$ لكل شهر',
   pricing_subtitle:
-    'وصول كامل مجاناً قبل بدء الفوترة في 1 فبراير 2027 — جهّز مطعمك مبكراً.',
-  popular: 'وصول مبكر',
+    'استفد من فترة تجريب مجانية لمدة 14 يوماً، وبعد انتهائها يصبح الاشتراك 99 دولاراً شهرياً.',
+  popular: 'تجريب 14 يوم',
   plan_name: 'باقة AIOR الاحترافية',
-  price_amount: 'مجاناً',
-  per_month: 'تبدأ الفوترة من 1 فبراير 2027 · ثم 99$ / شهرياً',
+  price_amount: '99$',
+  per_month: 'لكل شهر بعد فترة التجريب (14 يوم مجاناً)',
   plan_desc:
-    'وصول كامل لـ POS والمخزون و P&L المباشر وإدارة الفريق وبناء المنيو والولاء قبل بدء الفوترة في 1 فبراير 2027.',
+    'فترة تجريب مجانية لمدة 14 يوماً تشمل POS والمخزون و P&L المباشر وإدارة الفريق وبناء المنيو والولاء، ثم 99$ شهرياً.',
   feature_check: 'نقاط البيع والمخزون والمالية و P&L المباشر',
   plan_f2: 'حسابات موظفين وصلاحيات غير محدودة',
   plan_f3: 'إدارة الموردين والمشتريات',
   plan_f4: 'بناء المنيو ومحفظة ولاء تلقائية',
   plan_f5: 'دعم بشري 24/7 ذو أولوية',
-  select_plan: 'ابدأ التجربة المجانية',
+  select_plan: 'ابدأ تجربة 14 يوم مجاناً',
+  custom_service_title: 'تريد خدمة معينة فقط؟',
+  custom_service_desc:
+    'المطاعم التي ترغب في الاستفادة من خدمة معينة فقط يجب أن تراسل صاحب المنصة عبر واتساب للتحقق.',
+  custom_service_cta: 'راسلنا على واتساب',
   faq_title: 'الأسئلة الشائعة',
   faq_1_q: 'هل أحتاج أجهزة خاصة؟',
   faq_1_a: 'لا. يعمل في أي متصفح على الهاتف واللوحي والحاسوب.',
@@ -740,14 +783,15 @@ const ar: Shape = {
   faq_2_a: 'نعم. ادعُ فريقك بصلاحيات، ويسجلون حضورهم من حساباتهم.',
   faq_3_q: 'هل هناك تطبيق للزبائن؟',
   faq_3_a: 'نعم — تجربة متكاملة للزبون فيها المنيو والأوقات والحجوزات والولاء.',
-  faq_4_q: 'متى تبدأ الفوترة؟',
-  faq_4_a: 'تبدأ الفوترة من 1 فبراير 2027، وقبلها يمكنك تهيئة مطعمك مجاناً.',
+  faq_4_q: 'ما مدة التجريب وكم الثمن بعدها؟',
+  faq_4_a:
+    'فترة التجريب 14 يوماً مجاناً، وبعدها يصبح الاشتراك 99 دولاراً لكل شهر.',
   faq_5_q: 'هل يمكن الإلغاء؟',
   faq_5_a: 'نعم، بنقرة واحدة وبدون التزام.',
   modal_login_title: 'مرحباً بعودتك',
   modal_signup_title: 'أنشئ حسابك',
   modal_login_sub: 'أدخل بياناتك للدخول إلى لوحة التحكم.',
-  modal_signup_sub: 'املأ بياناتك وسيتم حفظها مباشرة في قاعدة البيانات.',
+  modal_signup_sub: 'املأ بياناتك لبدء فترة التجريب المجانية لمدة 14 يوماً.',
   forgot_title: 'إعادة تعيين كلمة المرور',
   forgot_sub: 'سنرسل لك رابطاً آمناً.',
   account_type_label: 'نوع الحساب',
@@ -796,12 +840,12 @@ const es: Shape = {
   nav_pricing: 'Precios',
   nav_faq: 'FAQ',
   login: 'Iniciar sesión',
-  signup: 'Prueba gratis',
+  signup: 'Prueba 14 días',
   hero_title_1: 'Administra todo tu restaurante',
   hero_title_2: 'desde una sola plataforma.',
   hero_desc:
     'Controla márgenes, turnos y experiencia del cliente: POS de alta velocidad, inventario en tiempo real, P&L en vivo, finanzas y proveedores junto con una app para menús, reservas y fidelidad.',
-  hero_cta: 'Prueba gratis',
+  hero_cta: 'Prueba gratis 14 días',
   hero_demo: 'Explorar módulos',
   trust_label: 'Restaurantes activos en AIOR',
   feat_title: 'All in one platforme',
@@ -810,10 +854,19 @@ const es: Shape = {
   plat_resto_1: 'POS, inventario, P&L en vivo y finanzas',
   plat_resto_2: 'Gestión de equipo, roles y facturas de proveedores',
   plat_resto_3: 'Constructor de menús, multisucursal y precios',
-  pricing_title: 'Facturación desde el 1 de febrero de 2027',
+  pricing_title: '14 días gratis, luego $99 / mes',
   pricing_subtitle:
-    'Acceso completo gratis antes de que inicie la facturación el 1 de febrero de 2027.',
-  per_month: 'Facturación desde el 1 de febrero de 2027 · $99 / mes después',
+    'Prueba AIOR gratis durante 14 días; después el precio es de $99 al mes.',
+  popular: 'Prueba 14 días',
+  price_amount: '$99',
+  per_month: 'al mes tras 14 días de prueba gratis',
+  custom_service_title: '¿Solo necesitas un servicio?',
+  custom_service_desc:
+    'Los restaurantes que quieran activar solo un servicio específico deben escribir al propietario por WhatsApp para verificar.',
+  custom_service_cta: 'Escribir por WhatsApp',
+  faq_4_q: '¿Cuánto dura la prueba y cuál es el precio después?',
+  faq_4_a:
+    'La prueba gratuita dura 14 días y luego la suscripción cuesta $99 al mes.',
   modal_login_title: 'Bienvenido',
   modal_signup_title: 'Crea tu cuenta',
   account_type_label: 'Tipo de cuenta',
@@ -868,6 +921,7 @@ interface PendingSignupDraft {
   currencyCode: string;
   timezone: string;
   preferredLang: Language;
+  trialEndsAt?: string;
 }
 
 const DRAFT_STORAGE_KEY = 'aior_pending_signup_draft';
@@ -925,6 +979,7 @@ function isPlatformOwnerIdentity(
   profile: ProfileRow | null,
   authEmail?: string | null
 ): boolean {
+  if (profile?.id === PLATFORM_OWNER_PROFILE_ID) return true;
   if (profile && normalizeAccountType(profile.account_type) === 'AIOR_Owner') {
     return true;
   }
@@ -1676,6 +1731,7 @@ function AuthModal({
 
     if (payload.accountType === 'restaurant') {
       const cleanName = payload.restaurantName.trim() || 'My Restaurant';
+      const trialEndIso = payload.trialEndsAt || getTrialEndIso(TRIAL_DAYS);
 
       const { data: existingResto, error: fetchErr } = await supabase
         .from('restaurants')
@@ -1719,6 +1775,10 @@ function AuthModal({
           timezone: payload.timezone,
           whatsapp_phone: cleanPhone,
           preferred_language: validLang,
+          subscription_status: 'paid',
+          subscription_expires_at: trialEndIso,
+          grace_period_started_at: trialEndIso,
+          last_paid_at: trialEndIso,
         })
         .select('id')
         .single();
@@ -1774,6 +1834,7 @@ function AuthModal({
         const finalCurrency = resolveCurrencyValue();
         const finalTimezone = resolveTimezoneValue();
         const cleanRestoName = restaurantName.trim() || 'My Restaurant';
+        const trialEndIso = getTrialEndIso(TRIAL_DAYS);
 
         const draft: PendingSignupDraft = {
           email: trimmedEmail,
@@ -1785,6 +1846,7 @@ function AuthModal({
           currencyCode: finalCurrency,
           timezone: finalTimezone,
           preferredLang: lang,
+          trialEndsAt: trialEndIso,
         };
 
         const { data, error } = await supabase.auth.signUp({
@@ -1801,6 +1863,7 @@ function AuthModal({
               country_code: draft.countryCode,
               currency_code: draft.currencyCode,
               timezone: draft.timezone,
+              trial_ends_at: trialEndIso,
             },
           },
         });
@@ -1878,6 +1941,10 @@ function AuthModal({
                   locales[meta.preferred_language as Language]
                 ? (meta.preferred_language as Language)
                 : lang,
+            trialEndsAt:
+              typeof meta.trial_ends_at === 'string'
+                ? meta.trial_ends_at
+                : getTrialEndIso(TRIAL_DAYS),
           };
 
           setSuccessKey('success_login');
@@ -2447,6 +2514,9 @@ export default function AllInOneRestaurantPlatform() {
     PublicRestaurantTickerItem[]
   >([]);
   const [loadingRestaurants, setLoadingRestaurants] = useState<boolean>(true);
+  const [ownerWhatsapp, setOwnerWhatsapp] = useState<string>(
+    FALLBACK_OWNER_WHATSAPP
+  );
 
   const t = useMemo<T>(
     () => (k) => locales[lang]?.[k] ?? locales.en[k] ?? k,
@@ -2465,15 +2535,30 @@ export default function AllInOneRestaurantPlatform() {
 
     setLoadingRestaurants(true);
     try {
-      const { data, error } = await supabase
-        .from('restaurants')
-        .select('id, name, logo_url, country_code, slug')
-        .eq('is_active', true)
-        .order('created_at', { ascending: false })
-        .limit(50);
+      const [restRes, ownerRes] = await Promise.all([
+        supabase
+          .from('restaurants')
+          .select('id, name, logo_url, country_code, slug')
+          .eq('is_active', true)
+          .order('created_at', { ascending: false })
+          .limit(50),
+        supabase
+          .from('profiles')
+          .select('mobile_number')
+          .eq('id', PLATFORM_OWNER_PROFILE_ID)
+          .maybeSingle(),
+      ]);
 
-      if (!error && data) {
-        setRestaurantsTicker(data as PublicRestaurantTickerItem[]);
+      if (!restRes.error && restRes.data) {
+        setRestaurantsTicker(restRes.data as PublicRestaurantTickerItem[]);
+      }
+
+      const phone =
+        typeof ownerRes.data?.mobile_number === 'string'
+          ? ownerRes.data.mobile_number.trim()
+          : '';
+      if (phone) {
+        setOwnerWhatsapp(phone);
       }
     } finally {
       setLoadingRestaurants(false);
@@ -2489,6 +2574,16 @@ export default function AllInOneRestaurantPlatform() {
     document.documentElement.lang = lang;
     document.documentElement.dir = rtl ? 'rtl' : 'ltr';
   }, [mounted, lang, rtl]);
+
+  const ownerWhatsappDigits = normalizeWhatsappDigits(ownerWhatsapp);
+  const ownerWhatsappHref = useMemo(() => {
+    const msg = encodeURIComponent(
+      'Hello AIOR Team, I would like to verify and activate a specific service for my restaurant.'
+    );
+    return ownerWhatsappDigits
+      ? `https://wa.me/${ownerWhatsappDigits}?text=${msg}`
+      : 'https://wa.me/';
+  }, [ownerWhatsappDigits]);
 
   const stats = useMemo(
     () => [
@@ -3074,7 +3169,7 @@ export default function AllInOneRestaurantPlatform() {
           </p>
         </Reveal>
 
-        <Reveal delay={100} className="max-w-md mx-auto">
+        <Reveal delay={100} className="max-w-md mx-auto space-y-5">
           <div className="relative bg-[rgb(var(--panel))] p-6 sm:p-8 rounded-2xl sm:rounded-3xl border-2 border-indigo-500/40 shadow-2xl overflow-hidden">
             <div className="absolute top-0 end-0 bg-indigo-500 text-white text-[10px] font-black px-3.5 py-1.5 rounded-es-2xl inline-flex items-center gap-1">
               <Tag className="w-3 h-3 shrink-0" aria-hidden />
@@ -3086,7 +3181,7 @@ export default function AllInOneRestaurantPlatform() {
             </h3>
 
             <div className="my-5 sm:my-6 relative">
-              <span className="text-3xl sm:text-5xl font-black text-indigo-500 leading-[1.2]">
+              <span className="text-3xl sm:text-5xl font-black text-indigo-500 leading-[1.2] tabular-nums">
                 {t('price_amount')}
               </span>
               <span className="text-[rgb(var(--muted))] text-xs font-bold block mt-1.5 leading-[1.5]">
@@ -3128,6 +3223,30 @@ export default function AllInOneRestaurantPlatform() {
             >
               {t('select_plan')}
             </button>
+          </div>
+
+          <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-2xl p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+            <div className="min-w-0 space-y-1">
+              <h4 className="text-sm font-black text-[rgb(var(--fg))]">
+                {t('custom_service_title')}
+              </h4>
+              <p className="text-xs text-[rgb(var(--muted))] leading-[1.6]">
+                {t('custom_service_desc')}
+              </p>
+              <div className="text-xs font-extrabold text-emerald-400 tabular-nums pt-0.5">
+                +{ownerWhatsappDigits || ownerWhatsapp}
+              </div>
+            </div>
+
+            <a
+              href={ownerWhatsappHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="w-full sm:w-auto shrink-0 inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black transition shadow-lg shadow-emerald-600/20"
+            >
+              <MessageCircle className="w-4 h-4 shrink-0" aria-hidden />
+              <span>{t('custom_service_cta')}</span>
+            </a>
           </div>
         </Reveal>
       </section>

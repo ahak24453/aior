@@ -36,6 +36,9 @@ import {
   ExternalLink,
   Phone,
   Languages,
+  KeyRound,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import MenuImageUploader from '@/components/MenuImageUploader';
 import type { ParsedCoords } from '@/lib/googleMaps';
@@ -91,11 +94,13 @@ interface RestaurantRow {
   delivery_platform_url: string | null;
   whatsapp_phone: string | null;
   preferred_language: string | null;
+  edit_void_password: string;
   updated_at?: string;
 }
 
 const STORAGE_BUCKET = 'restaurant-media';
 const LOGO_FOLDER = 'logos';
+const DEFAULT_EDIT_VOID_PASSWORD = '1234';
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -123,11 +128,11 @@ const ORDERED_DAYS: WeekDayKey[] = [
 ];
 
 const LANGS: { code: LangCode; label: string; dir: 'rtl' | 'ltr' }[] = [
-  { code: 'ar', label: 'العربية', dir: 'rtl' },
   { code: 'en', label: 'English', dir: 'ltr' },
   { code: 'fr', label: 'Français', dir: 'ltr' },
   { code: 'es', label: 'Español', dir: 'ltr' },
   { code: 'ru', label: 'Русский', dir: 'ltr' },
+  { code: 'ar', label: 'العربية', dir: 'rtl' },
   { code: 'pe', label: 'Perú (ES)', dir: 'ltr' },
 ];
 
@@ -141,6 +146,11 @@ const UI_TEXT: Record<
   {
     back: string;
     pageTitle: string;
+    toggleTheme: string;
+    zoomIn: string;
+    zoomOut: string;
+    showPassword: string;
+    hidePassword: string;
     loading: string;
     restaurantIdentity: string;
     restaurantName: string;
@@ -173,6 +183,17 @@ const UI_TEXT: Record<
     deliveryPlatformNamePlaceholder: string;
     deliveryPlatformUrl: string;
     deliveryPlatformUrlPlaceholder: string;
+    editVoidSection: string;
+    editVoidPasswordBtn: string;
+    defaultPasswordNotice: string;
+    currentPassword: string;
+    newPassword: string;
+    confirmNewPassword: string;
+    savePasswordBtn: string;
+    passwordMismatch: string;
+    wrongCurrentPassword: string;
+    newPasswordEmpty: string;
+    passwordSavedSuccess: string;
     restaurantLocation: string;
     locateMyRestaurant: string;
     dragHint: string;
@@ -191,66 +212,14 @@ const UI_TEXT: Record<
     rlsError: string;
   }
 > = {
-  ar: {
-    back: 'رجوع',
-    pageTitle: 'إعدادات المطعم',
-    loading: 'جاري تحميل الإعدادات...',
-    restaurantIdentity: 'هوية المطعم',
-    restaurantName: 'اسم المطعم',
-    restaurantNamePlaceholder: 'أدخل اسم المطعم',
-    logo: 'اللوغو',
-    removeLogo: 'إزالة اللوغو',
-    logoNotice:
-      'تنبيه: يجب أن يكون اللوغو مربعاً بصيغة JPG أو دائرياً بصيغة PNG.',
-    regionSection: 'المنطقة والعملة والوقت المحلي ونطاق الحضور',
-    localTime: 'الوقت المحلي:',
-    country: 'البلد',
-    currency: 'العملة',
-    timezone: 'الوقت المحلي',
-    rangeMeters: 'نطاق الدخول والخروج (م)',
-    ordersSection: 'طلبات الواتساب والتوصيل',
-    acceptsWhatsappOrders: 'طلبات الواتساب',
-    readyToAcceptOrder: 'Ready to accept order',
-    busyStatus: 'Busy',
-    acceptsWhatsappOrdersHint:
-      'عند التحويل إلى Busy يتم تعطيل أزرار طلب الواتساب للزبناء.',
-    whatsappPhone: 'رقم واتساب المطعم',
-    whatsappPhonePlaceholder: '+212 6XX XX XX XX',
-    preferredLanguage: 'لغة المطعم المفضلة',
-    hasCompanyDelivery: 'Company-managed delivery',
-    onLabel: 'ON',
-    offLabel: 'OFF',
-    hasCompanyDeliveryHint:
-      'عند التفعيل يكون التوصيل عبر الشركة؛ وعند الإيقاف تظهر منصات التوصيل الخارجية.',
-    deliveryPlatformsTitle: 'منصات التوصيل الخارجية',
-    addDeliveryPlatform: 'Add delivery platform',
-    removePlatform: 'حذف',
-    deliveryPlatformName: 'اسم المنصة',
-    deliveryPlatformNamePlaceholder: 'مثال: Uber Eats, Glovo',
-    deliveryPlatformUrl: 'رابط المنصة',
-    deliveryPlatformUrlPlaceholder: 'https://www.ubereats.com/...',
-    restaurantLocation: 'موقع المطعم على الخريطة',
-    locateMyRestaurant: 'تحديد موقع المطعم',
-    dragHint: 'اسحب الخريطة بالإصبع أو اضغط تحديد موقع المطعم',
-    defaultPinLabel: 'موقع المطعم',
-    workingHours: 'أوقات العمل اليومية',
-    closed: 'مغلق',
-    saveSettings: 'حفظ الإعدادات',
-    savingSuccess: 'تم حفظ الإعدادات والإحداثيات في قاعدة البيانات بنجاح.',
-    gpsUnsupported: 'المتصفح لا يدعم تحديد الموقع GPS.',
-    gpsLocated: 'تم تحديد موقع المطعم بنجاح.',
-    gpsDenied: 'يرجى السماح بالوصول إلى الموقع.',
-    restaurantNotFound: 'تعذر العثور على المطعم في قاعدة البيانات.',
-    invalidId: 'معرف المطعم غير صالح.',
-    enterName: 'يرجى إدخال اسم المطعم.',
-    invalidRange:
-      'نطاق الدخول والخروج يجب أن يكون عدداً صحيحاً بين 1 و 10000 متر.',
-    rlsError:
-      'لم يتم حفظ التعديلات (تحقق من صلاحيات RLS على جدول restaurants).',
-  },
   en: {
     back: 'Back',
     pageTitle: 'Restaurant Settings',
+    toggleTheme: 'Toggle theme',
+    zoomIn: 'Zoom in',
+    zoomOut: 'Zoom out',
+    showPassword: 'Show',
+    hidePassword: 'Hide',
     loading: 'Loading settings...',
     restaurantIdentity: 'Restaurant Identity',
     restaurantName: 'Restaurant Name',
@@ -264,10 +233,10 @@ const UI_TEXT: Record<
     country: 'Country',
     currency: 'Currency',
     timezone: 'Local Timezone',
-    rangeMeters: 'Check in-out range (m)',
+    rangeMeters: 'Check-in / Check-out Range (m)',
     ordersSection: 'WhatsApp Orders & Delivery',
     acceptsWhatsappOrders: 'WhatsApp Orders',
-    readyToAcceptOrder: 'Ready to accept order',
+    readyToAcceptOrder: 'Ready to accept orders',
     busyStatus: 'Busy',
     acceptsWhatsappOrdersHint:
       'When set to Busy, WhatsApp order buttons are disabled for customers.',
@@ -286,6 +255,17 @@ const UI_TEXT: Record<
     deliveryPlatformNamePlaceholder: 'e.g. Uber Eats, Glovo',
     deliveryPlatformUrl: 'Platform URL',
     deliveryPlatformUrlPlaceholder: 'https://www.ubereats.com/...',
+    editVoidSection: 'Edit / Void Items Password',
+    editVoidPasswordBtn: 'Edit / Void Items Password',
+    defaultPasswordNotice: 'Default password is 1234',
+    currentPassword: 'Current password',
+    newPassword: 'New password',
+    confirmNewPassword: 'Confirm new password',
+    savePasswordBtn: 'Save password',
+    passwordMismatch: 'New password and confirmation do not match.',
+    wrongCurrentPassword: 'Current password is incorrect.',
+    newPasswordEmpty: 'Please enter a new password.',
+    passwordSavedSuccess: 'Edit / Void items password updated successfully.',
     restaurantLocation: 'Restaurant location',
     locateMyRestaurant: 'Locate My Restaurant',
     dragHint: 'Drag map with finger or click Locate My Restaurant',
@@ -301,14 +281,19 @@ const UI_TEXT: Record<
     invalidId: 'Invalid restaurant ID.',
     enterName: 'Please enter restaurant name.',
     invalidRange:
-      'Check in-out range must be an integer between 1 and 10000 meters.',
+      'Check-in / check-out range must be an integer between 1 and 10000 meters.',
     rlsError: 'No row updated (check RLS policies on public.restaurants).',
   },
   fr: {
     back: 'Retour',
     pageTitle: 'Paramètres du restaurant',
+    toggleTheme: 'Changer le thème',
+    zoomIn: 'Zoom avant',
+    zoomOut: 'Zoom arrière',
+    showPassword: 'Afficher',
+    hidePassword: 'Masquer',
     loading: 'Chargement des paramètres...',
-    restaurantIdentity: 'Restaurant Identity',
+    restaurantIdentity: 'Identité du restaurant',
     restaurantName: 'Nom du restaurant',
     restaurantNamePlaceholder: 'Entrez le nom du restaurant',
     logo: 'Logo',
@@ -323,29 +308,42 @@ const UI_TEXT: Record<
     rangeMeters: 'Rayon check-in / check-out (m)',
     ordersSection: 'Commandes WhatsApp & Livraison',
     acceptsWhatsappOrders: 'Commandes WhatsApp',
-    readyToAcceptOrder: 'Ready to accept order',
-    busyStatus: 'Busy',
+    readyToAcceptOrder: 'Prêt à accepter les commandes',
+    busyStatus: 'Occupé',
     acceptsWhatsappOrdersHint:
-      'En mode Busy, les boutons WhatsApp sont désactivés pour les clients.',
+      'En mode Occupé, les boutons WhatsApp sont désactivés pour les clients.',
     whatsappPhone: 'Numéro WhatsApp du restaurant',
     whatsappPhonePlaceholder: '+33 6 00 00 00 00',
     preferredLanguage: 'Langue préférée',
-    hasCompanyDelivery: 'Company-managed delivery',
-    onLabel: 'ON',
-    offLabel: 'OFF',
+    hasCompanyDelivery: 'Livraison gérée par l’établissement',
+    onLabel: 'ACTIVÉ',
+    offLabel: 'DÉSACTIVÉ',
     hasCompanyDeliveryHint:
-      'Sur ON, livraison interne ; sur OFF, plateformes de livraison externes.',
+      'Activé : livraison interne ; Désactivé : plateformes de livraison externes affichées.',
     deliveryPlatformsTitle: 'Plateformes de livraison',
-    addDeliveryPlatform: 'Add delivery platform',
+    addDeliveryPlatform: 'Ajouter une plateforme',
     removePlatform: 'Supprimer',
     deliveryPlatformName: 'Nom de la plateforme',
     deliveryPlatformNamePlaceholder: 'Ex. Uber Eats, Glovo',
     deliveryPlatformUrl: 'Lien de la plateforme',
     deliveryPlatformUrlPlaceholder: 'https://www.ubereats.com/...',
-    restaurantLocation: 'Restaurant location',
-    locateMyRestaurant: 'Locate My Restaurant',
+    editVoidSection: 'Mot de passe modification / annulation d’articles',
+    editVoidPasswordBtn: 'Edit / Void Items Password',
+    defaultPasswordNotice: 'Le mot de passe par défaut est 1234',
+    currentPassword: 'Mot de passe actuel',
+    newPassword: 'Nouveau mot de passe',
+    confirmNewPassword: 'Confirmer le nouveau mot de passe',
+    savePasswordBtn: 'Enregistrer le mot de passe',
+    passwordMismatch:
+      'La confirmation ne correspond pas au nouveau mot de passe.',
+    wrongCurrentPassword: 'Le mot de passe actuel est incorrect.',
+    newPasswordEmpty: 'Veuillez saisir un nouveau mot de passe.',
+    passwordSavedSuccess:
+      'Mot de passe de modification / annulation mis à jour.',
+    restaurantLocation: 'Localisation du restaurant',
+    locateMyRestaurant: 'Localiser mon restaurant',
     dragHint:
-      'Faites glisser la carte avec le doigt ou cliquez sur Locate My Restaurant',
+      'Faites glisser la carte ou cliquez sur Localiser mon restaurant',
     defaultPinLabel: 'Restaurant',
     workingHours: 'Horaires d’ouverture',
     closed: 'Fermé',
@@ -358,15 +356,20 @@ const UI_TEXT: Record<
     restaurantNotFound: 'Restaurant introuvable dans la base de données.',
     invalidId: 'Identifiant du restaurant invalide.',
     enterName: 'Veuillez saisir le nom du restaurant.',
-    invalidRange: 'Le rayon doit être compris entre 1 et 10000 mètres.',
+    invalidRange: 'Le rayon doit être un entier entre 1 et 10000 mètres.',
     rlsError:
       'Aucune ligne mise à jour (vérifiez les politiques RLS sur restaurants).',
   },
   es: {
     back: 'Volver',
     pageTitle: 'Ajustes del restaurante',
+    toggleTheme: 'Cambiar tema',
+    zoomIn: 'Acercar',
+    zoomOut: 'Alejar',
+    showPassword: 'Mostrar',
+    hidePassword: 'Ocultar',
     loading: 'Cargando ajustes...',
-    restaurantIdentity: 'Restaurant Identity',
+    restaurantIdentity: 'Identidad del restaurante',
     restaurantName: 'Nombre del restaurante',
     restaurantNamePlaceholder: 'Introduce el nombre del restaurante',
     logo: 'Logo',
@@ -381,28 +384,40 @@ const UI_TEXT: Record<
     rangeMeters: 'Rango de check-in / check-out (m)',
     ordersSection: 'Pedidos WhatsApp y Delivery',
     acceptsWhatsappOrders: 'Pedidos WhatsApp',
-    readyToAcceptOrder: 'Ready to accept order',
-    busyStatus: 'Busy',
+    readyToAcceptOrder: 'Listo para recibir pedidos',
+    busyStatus: 'Ocupado',
     acceptsWhatsappOrdersHint:
-      'En Busy, los botones de WhatsApp quedan desactivados para clientes.',
+      'En Ocupado, los botones de WhatsApp quedan desactivados para los clientes.',
     whatsappPhone: 'Teléfono WhatsApp del local',
-    whatsappPhonePlaceholder: '+51 900 000 000',
+    whatsappPhonePlaceholder: '+34 600 000 000',
     preferredLanguage: 'Idioma preferido',
-    hasCompanyDelivery: 'Company-managed delivery',
-    onLabel: 'ON',
-    offLabel: 'OFF',
+    hasCompanyDelivery: 'Reparto gestionado por el local',
+    onLabel: 'ACTIVO',
+    offLabel: 'INACTIVO',
     hasCompanyDeliveryHint:
-      'En ON, delivery propio; en OFF, se muestran plataformas externas.',
+      'Activo: reparto propio; Inactivo: se muestran plataformas externas.',
     deliveryPlatformsTitle: 'Plataformas de delivery',
-    addDeliveryPlatform: 'Add delivery platform',
+    addDeliveryPlatform: 'Añadir plataforma',
     removePlatform: 'Eliminar',
     deliveryPlatformName: 'Nombre de plataforma',
     deliveryPlatformNamePlaceholder: 'Ej. Uber Eats, Glovo',
     deliveryPlatformUrl: 'Enlace de plataforma',
     deliveryPlatformUrlPlaceholder: 'https://www.ubereats.com/...',
-    restaurantLocation: 'Restaurant location',
-    locateMyRestaurant: 'Locate My Restaurant',
-    dragHint: 'Arrastra el mapa con el dedo o pulsa Locate My Restaurant',
+    editVoidSection: 'Contraseña para editar / anular artículos',
+    editVoidPasswordBtn: 'Edit / Void Items Password',
+    defaultPasswordNotice: 'La contraseña predeterminada es 1234',
+    currentPassword: 'Contraseña actual',
+    newPassword: 'Nueva contraseña',
+    confirmNewPassword: 'Confirmar nueva contraseña',
+    savePasswordBtn: 'Guardar contraseña',
+    passwordMismatch: 'La nueva contraseña y su confirmación no coinciden.',
+    wrongCurrentPassword: 'La contraseña actual es incorrecta.',
+    newPasswordEmpty: 'Ingresa una nueva contraseña.',
+    passwordSavedSuccess:
+      'Contraseña para editar / anular artículos actualizada.',
+    restaurantLocation: 'Ubicación del restaurante',
+    locateMyRestaurant: 'Ubicar mi restaurante',
+    dragHint: 'Arrastra el mapa o pulsa Ubicar mi restaurante',
     defaultPinLabel: 'Restaurante',
     workingHours: 'Horario diario',
     closed: 'Cerrado',
@@ -414,15 +429,20 @@ const UI_TEXT: Record<
     restaurantNotFound: 'No se encontró el restaurante en la base de datos.',
     invalidId: 'ID de restaurante no válido.',
     enterName: 'Introduce el nombre del restaurante.',
-    invalidRange: 'El rango debe estar entre 1 y 10000 metros.',
+    invalidRange: 'El rango debe ser un entero entre 1 y 10000 metros.',
     rlsError:
       'No se actualizó ninguna fila (revisa las políticas RLS en restaurants).',
   },
   ru: {
     back: 'Назад',
     pageTitle: 'Настройки ресторана',
+    toggleTheme: 'Переключить тему',
+    zoomIn: 'Приблизить',
+    zoomOut: 'Отдалить',
+    showPassword: 'Показать',
+    hidePassword: 'Скрыть',
     loading: 'Загрузка настроек...',
-    restaurantIdentity: 'Restaurant Identity',
+    restaurantIdentity: 'Данные ресторана',
     restaurantName: 'Название ресторана',
     restaurantNamePlaceholder: 'Введите название ресторана',
     logo: 'Логотип',
@@ -437,28 +457,40 @@ const UI_TEXT: Record<
     rangeMeters: 'Радиус отметки (м)',
     ordersSection: 'Заказы WhatsApp и доставка',
     acceptsWhatsappOrders: 'Заказы WhatsApp',
-    readyToAcceptOrder: 'Ready to accept order',
-    busyStatus: 'Busy',
+    readyToAcceptOrder: 'Готов принимать заказы',
+    busyStatus: 'Занято',
     acceptsWhatsappOrdersHint:
-      'В режиме Busy кнопки заказа через WhatsApp отключены.',
+      'В режиме «Занято» кнопки заказа через WhatsApp для гостей отключены.',
     whatsappPhone: 'WhatsApp ресторана',
     whatsappPhonePlaceholder: '+7 900 000 00 00',
     preferredLanguage: 'Предпочитаемый язык',
-    hasCompanyDelivery: 'Company-managed delivery',
-    onLabel: 'ON',
-    offLabel: 'OFF',
+    hasCompanyDelivery: 'Собственная доставка',
+    onLabel: 'ВКЛ',
+    offLabel: 'ВЫКЛ',
     hasCompanyDeliveryHint:
-      'При ON доставка собственная; при OFF отображаются внешние сервисы.',
+      'При ВКЛ используется собственная доставка; при ВЫКЛ — внешние сервисы.',
     deliveryPlatformsTitle: 'Сервисы доставки',
-    addDeliveryPlatform: 'Add delivery platform',
+    addDeliveryPlatform: 'Добавить сервис',
     removePlatform: 'Удалить',
     deliveryPlatformName: 'Название сервиса',
     deliveryPlatformNamePlaceholder: 'Напр. Uber Eats, Glovo',
     deliveryPlatformUrl: 'Ссылка на сервис',
     deliveryPlatformUrlPlaceholder: 'https://www.ubereats.com/...',
-    restaurantLocation: 'Restaurant location',
-    locateMyRestaurant: 'Locate My Restaurant',
-    dragHint: 'Перетащите карту или нажмите Locate My Restaurant',
+    editVoidSection: 'Пароль редактирования / отмены позиций',
+    editVoidPasswordBtn: 'Edit / Void Items Password',
+    defaultPasswordNotice: 'Пароль по умолчанию — 1234',
+    currentPassword: 'Текущий пароль',
+    newPassword: 'Новый пароль',
+    confirmNewPassword: 'Подтвердите новый пароль',
+    savePasswordBtn: 'Сохранить пароль',
+    passwordMismatch: 'Новый пароль и подтверждение не совпадают.',
+    wrongCurrentPassword: 'Неверный текущий пароль.',
+    newPasswordEmpty: 'Введите новый пароль.',
+    passwordSavedSuccess:
+      'Пароль редактирования / отмены позиций обновлён.',
+    restaurantLocation: 'Местоположение ресторана',
+    locateMyRestaurant: 'Определить местоположение',
+    dragHint: 'Перетащите карту или нажмите «Определить местоположение»',
     defaultPinLabel: 'Ресторан',
     workingHours: 'Часы работы',
     closed: 'Закрыто',
@@ -473,11 +505,89 @@ const UI_TEXT: Record<
     invalidRange: 'Радиус должен быть целым числом от 1 до 10000 м.',
     rlsError: 'Строка не обновлена (проверьте RLS-политики restaurants).',
   },
+  ar: {
+    back: 'رجوع',
+    pageTitle: 'إعدادات المطعم',
+    toggleTheme: 'تبديل المظهر',
+    zoomIn: 'تكبير',
+    zoomOut: 'تصغير',
+    showPassword: 'إظهار',
+    hidePassword: 'إخفاء',
+    loading: 'جاري تحميل الإعدادات...',
+    restaurantIdentity: 'هوية المطعم',
+    restaurantName: 'اسم المطعم',
+    restaurantNamePlaceholder: 'أدخل اسم المطعم',
+    logo: 'اللوغو',
+    removeLogo: 'إزالة اللوغو',
+    logoNotice:
+      'تنبيه: يجب أن يكون اللوغو مربعاً بصيغة JPG أو دائرياً بصيغة PNG.',
+    regionSection: 'المنطقة والعملة والوقت المحلي ونطاق الحضور',
+    localTime: 'الوقت المحلي:',
+    country: 'البلد',
+    currency: 'العملة',
+    timezone: 'الوقت المحلي',
+    rangeMeters: 'نطاق الدخول والخروج (م)',
+    ordersSection: 'طلبات الواتساب والتوصيل',
+    acceptsWhatsappOrders: 'طلبات الواتساب',
+    readyToAcceptOrder: 'جاهز لاستقبال الطلبات',
+    busyStatus: 'مشغول',
+    acceptsWhatsappOrdersHint:
+      'عند التحويل إلى مشغول يتم تعطيل أزرار طلب الواتساب للزبناء.',
+    whatsappPhone: 'رقم واتساب المطعم',
+    whatsappPhonePlaceholder: '+212 6XX XX XX XX',
+    preferredLanguage: 'لغة المطعم المفضلة',
+    hasCompanyDelivery: 'توصيل بإدارة المطعم',
+    onLabel: 'مفعّل',
+    offLabel: 'متوقف',
+    hasCompanyDeliveryHint:
+      'عند التفعيل يكون التوصيل عبر المطعم؛ وعند الإيقاف تظهر منصات التوصيل الخارجية.',
+    deliveryPlatformsTitle: 'منصات التوصيل الخارجية',
+    addDeliveryPlatform: 'إضافة منصة توصيل',
+    removePlatform: 'حذف',
+    deliveryPlatformName: 'اسم المنصة',
+    deliveryPlatformNamePlaceholder: 'مثال: Uber Eats, Glovo',
+    deliveryPlatformUrl: 'رابط المنصة',
+    deliveryPlatformUrlPlaceholder: 'https://www.ubereats.com/...',
+    editVoidSection: 'كلمة سر تعديل وإلغاء العناصر',
+    editVoidPasswordBtn: 'Edit / Void Items Password',
+    defaultPasswordNotice: 'كلمة السر الافتراضية هي 1234',
+    currentPassword: 'كلمة السر الحالية',
+    newPassword: 'كلمة السر الجديدة',
+    confirmNewPassword: 'إعادة كلمة السر الجديدة',
+    savePasswordBtn: 'حفظ كلمة السر',
+    passwordMismatch: 'كلمة السر الجديدة وإعادة كتابتها غير متطابقين.',
+    wrongCurrentPassword: 'كلمة السر الحالية غير صحيحة.',
+    newPasswordEmpty: 'يرجى إدخال كلمة سر جديدة.',
+    passwordSavedSuccess: 'تم تحديث كلمة سر تعديل وإلغاء العناصر بنجاح.',
+    restaurantLocation: 'موقع المطعم على الخريطة',
+    locateMyRestaurant: 'تحديد موقع المطعم',
+    dragHint: 'اسحب الخريطة أو اضغط تحديد موقع المطعم',
+    defaultPinLabel: 'موقع المطعم',
+    workingHours: 'أوقات العمل اليومية',
+    closed: 'مغلق',
+    saveSettings: 'حفظ الإعدادات',
+    savingSuccess: 'تم حفظ الإعدادات والإحداثيات في قاعدة البيانات بنجاح.',
+    gpsUnsupported: 'المتصفح لا يدعم تحديد الموقع GPS.',
+    gpsLocated: 'تم تحديد موقع المطعم بنجاح.',
+    gpsDenied: 'يرجى السماح بالوصول إلى الموقع.',
+    restaurantNotFound: 'تعذر العثور على المطعم في قاعدة البيانات.',
+    invalidId: 'معرف المطعم غير صالح.',
+    enterName: 'يرجى إدخال اسم المطعم.',
+    invalidRange:
+      'نطاق الدخول والخروج يجب أن يكون عدداً صحيحاً بين 1 و 10000 متر.',
+    rlsError:
+      'لم يتم حفظ التعديلات (تحقق من صلاحيات RLS على جدول restaurants).',
+  },
   pe: {
     back: 'Volver',
     pageTitle: 'Configuración del restaurante',
+    toggleTheme: 'Cambiar tema',
+    zoomIn: 'Acercar',
+    zoomOut: 'Alejar',
+    showPassword: 'Mostrar',
+    hidePassword: 'Ocultar',
     loading: 'Cargando configuración...',
-    restaurantIdentity: 'Restaurant Identity',
+    restaurantIdentity: 'Identidad del restaurante',
     restaurantName: 'Nombre del restaurante',
     restaurantNamePlaceholder: 'Escribe el nombre del restaurante',
     logo: 'Logo',
@@ -492,28 +602,40 @@ const UI_TEXT: Record<
     rangeMeters: 'Rango check-in / check-out (m)',
     ordersSection: 'Pedidos WhatsApp y Delivery',
     acceptsWhatsappOrders: 'Pedidos WhatsApp',
-    readyToAcceptOrder: 'Ready to accept order',
-    busyStatus: 'Busy',
+    readyToAcceptOrder: 'Listo para recibir pedidos',
+    busyStatus: 'Ocupado',
     acceptsWhatsappOrdersHint:
-      'En Busy, los botones de WhatsApp se desactivan para clientes.',
+      'En Ocupado, los botones de WhatsApp se desactivan para los clientes.',
     whatsappPhone: 'WhatsApp del local',
     whatsappPhonePlaceholder: '+51 900 000 000',
     preferredLanguage: 'Idioma preferido',
-    hasCompanyDelivery: 'Company-managed delivery',
-    onLabel: 'ON',
-    offLabel: 'OFF',
+    hasCompanyDelivery: 'Reparto gestionado por el local',
+    onLabel: 'ACTIVO',
+    offLabel: 'INACTIVO',
     hasCompanyDeliveryHint:
-      'En ON, delivery propio; en OFF, plataformas externas como Rappi/Uber Eats.',
+      'Activo: reparto propio; Inactivo: se muestran plataformas externas como Rappi o Uber Eats.',
     deliveryPlatformsTitle: 'Plataformas de delivery',
-    addDeliveryPlatform: 'Add delivery platform',
+    addDeliveryPlatform: 'Agregar plataforma',
     removePlatform: 'Quitar',
     deliveryPlatformName: 'Nombre de plataforma',
     deliveryPlatformNamePlaceholder: 'Ej. Uber Eats, Glovo, Rappi',
     deliveryPlatformUrl: 'Enlace de plataforma',
     deliveryPlatformUrlPlaceholder: 'https://www.ubereats.com/...',
-    restaurantLocation: 'Restaurant location',
-    locateMyRestaurant: 'Locate My Restaurant',
-    dragHint: 'Mueve el mapa con el dedo o toca Locate My Restaurant',
+    editVoidSection: 'Contraseña para editar / anular ítems',
+    editVoidPasswordBtn: 'Edit / Void Items Password',
+    defaultPasswordNotice: 'La contraseña predeterminada es 1234',
+    currentPassword: 'Contraseña actual',
+    newPassword: 'Nueva contraseña',
+    confirmNewPassword: 'Confirmar nueva contraseña',
+    savePasswordBtn: 'Guardar contraseña',
+    passwordMismatch: 'La nueva contraseña y su confirmación no coinciden.',
+    wrongCurrentPassword: 'La contraseña actual es incorrecta.',
+    newPasswordEmpty: 'Ingresa una nueva contraseña.',
+    passwordSavedSuccess:
+      'Contraseña para editar / anular ítems actualizada.',
+    restaurantLocation: 'Ubicación del restaurante',
+    locateMyRestaurant: 'Ubicar mi restaurante',
+    dragHint: 'Mueve el mapa o toca Ubicar mi restaurante',
     defaultPinLabel: 'Restaurante',
     workingHours: 'Horario de atención',
     closed: 'Cerrado',
@@ -534,59 +656,59 @@ const UI_TEXT: Record<
 
 const DAY_LABELS: Record<WeekDayKey, Record<LangCode, string>> = {
   monday: {
-    ar: 'الإثنين',
     en: 'Monday',
     fr: 'Lundi',
     es: 'Lunes',
     ru: 'Понедельник',
+    ar: 'الإثنين',
     pe: 'Lunes',
   },
   tuesday: {
-    ar: 'الثلاثاء',
     en: 'Tuesday',
     fr: 'Mardi',
     es: 'Martes',
     ru: 'Вторник',
+    ar: 'الثلاثاء',
     pe: 'Martes',
   },
   wednesday: {
-    ar: 'الأربعاء',
     en: 'Wednesday',
     fr: 'Mercredi',
     es: 'Miércoles',
     ru: 'Среда',
+    ar: 'الأربعاء',
     pe: 'Miércoles',
   },
   thursday: {
-    ar: 'الخميس',
     en: 'Thursday',
     fr: 'Jeudi',
     es: 'Jueves',
     ru: 'Четверг',
+    ar: 'الخميس',
     pe: 'Jueves',
   },
   friday: {
-    ar: 'الجمعة',
     en: 'Friday',
     fr: 'Vendredi',
     es: 'Viernes',
     ru: 'Пятница',
+    ar: 'الجمعة',
     pe: 'Viernes',
   },
   saturday: {
-    ar: 'السبت',
     en: 'Saturday',
     fr: 'Samedi',
     es: 'Sábado',
     ru: 'Суббота',
+    ar: 'السبت',
     pe: 'Sábado',
   },
   sunday: {
-    ar: 'الأحد',
     en: 'Sunday',
     fr: 'Dimanche',
     es: 'Domingo',
     ru: 'Воскресенье',
+    ar: 'الأحد',
     pe: 'Domingo',
   },
 };
@@ -598,104 +720,39 @@ const COUNTRIES: {
   defaultTimezone: string;
 }[] = [
   {
-    code: 'MA',
+    code: 'US',
     names: {
-      ar: 'المغرب',
-      en: 'Morocco',
-      fr: 'Maroc',
-      es: 'Marruecos',
-      ru: 'Марокко',
-      pe: 'Marruecos',
+      en: 'United States',
+      fr: 'États-Unis',
+      es: 'Estados Unidos',
+      ru: 'США',
+      ar: 'الولايات المتحدة',
+      pe: 'Estados Unidos',
     },
-    defaultCurrency: 'MAD',
-    defaultTimezone: 'Africa/Casablanca',
+    defaultCurrency: 'USD',
+    defaultTimezone: 'America/New_York',
   },
   {
-    code: 'SA',
+    code: 'GB',
     names: {
-      ar: 'السعودية',
-      en: 'Saudi Arabia',
-      fr: 'Arabie saoudite',
-      es: 'Arabia Saudita',
-      ru: 'Саудовская Аравия',
-      pe: 'Arabia Saudita',
+      en: 'United Kingdom',
+      fr: 'Royaume-Uni',
+      es: 'Reino Unido',
+      ru: 'Великобритания',
+      ar: 'المملكة المتحدة',
+      pe: 'Reino Unido',
     },
-    defaultCurrency: 'SAR',
-    defaultTimezone: 'Asia/Riyadh',
-  },
-  {
-    code: 'AE',
-    names: {
-      ar: 'الإمارات',
-      en: 'UAE',
-      fr: 'Émirats arabes unis',
-      es: 'EAU',
-      ru: 'ОАЭ',
-      pe: 'EAU',
-    },
-    defaultCurrency: 'AED',
-    defaultTimezone: 'Asia/Dubai',
-  },
-  {
-    code: 'EG',
-    names: {
-      ar: 'مصر',
-      en: 'Egypt',
-      fr: 'Égypte',
-      es: 'Egipto',
-      ru: 'Египет',
-      pe: 'Egipto',
-    },
-    defaultCurrency: 'EGP',
-    defaultTimezone: 'Africa/Cairo',
-  },
-  {
-    code: 'QA',
-    names: {
-      ar: 'قطر',
-      en: 'Qatar',
-      fr: 'Qatar',
-      es: 'Catar',
-      ru: 'Катар',
-      pe: 'Catar',
-    },
-    defaultCurrency: 'QAR',
-    defaultTimezone: 'Asia/Qatar',
-  },
-  {
-    code: 'KW',
-    names: {
-      ar: 'الكويت',
-      en: 'Kuwait',
-      fr: 'Koweït',
-      es: 'Kuwait',
-      ru: 'Кувейт',
-      pe: 'Kuwait',
-    },
-    defaultCurrency: 'KWD',
-    defaultTimezone: 'Asia/Kuwait',
-  },
-  {
-    code: 'JO',
-    names: {
-      ar: 'الأردن',
-      en: 'Jordan',
-      fr: 'Jordanie',
-      es: 'Jordania',
-      ru: 'Иордания',
-      pe: 'Jordania',
-    },
-    defaultCurrency: 'JOD',
-    defaultTimezone: 'Asia/Amman',
+    defaultCurrency: 'GBP',
+    defaultTimezone: 'Europe/London',
   },
   {
     code: 'FR',
     names: {
-      ar: 'فرنسا',
       en: 'France',
       fr: 'France',
       es: 'Francia',
       ru: 'Франция',
+      ar: 'فرنسا',
       pe: 'Francia',
     },
     defaultCurrency: 'EUR',
@@ -704,50 +761,24 @@ const COUNTRIES: {
   {
     code: 'ES',
     names: {
-      ar: 'إسبانيا',
       en: 'Spain',
       fr: 'Espagne',
       es: 'España',
       ru: 'Испания',
+      ar: 'إسبانيا',
       pe: 'España',
     },
     defaultCurrency: 'EUR',
     defaultTimezone: 'Europe/Madrid',
   },
   {
-    code: 'GB',
-    names: {
-      ar: 'المملكة المتحدة',
-      en: 'United Kingdom',
-      fr: 'Royaume-Uni',
-      es: 'Reino Unido',
-      ru: 'Великобритания',
-      pe: 'Reino Unido',
-    },
-    defaultCurrency: 'GBP',
-    defaultTimezone: 'Europe/London',
-  },
-  {
-    code: 'US',
-    names: {
-      ar: 'الولايات المتحدة',
-      en: 'United States',
-      fr: 'États-Unis',
-      es: 'Estados Unidos',
-      ru: 'США',
-      pe: 'Estados Unidos',
-    },
-    defaultCurrency: 'USD',
-    defaultTimezone: 'America/New_York',
-  },
-  {
     code: 'RU',
     names: {
-      ar: 'روسيا',
       en: 'Russia',
       fr: 'Russie',
       es: 'Rusia',
       ru: 'Россия',
+      ar: 'روسيا',
       pe: 'Rusia',
     },
     defaultCurrency: 'RUB',
@@ -756,34 +787,131 @@ const COUNTRIES: {
   {
     code: 'PE',
     names: {
-      ar: 'البيرو',
       en: 'Peru',
       fr: 'Pérou',
       es: 'Perú',
       ru: 'Перу',
+      ar: 'البيرو',
       pe: 'Perú',
     },
     defaultCurrency: 'PEN',
     defaultTimezone: 'America/Lima',
   },
+  {
+    code: 'MA',
+    names: {
+      en: 'Morocco',
+      fr: 'Maroc',
+      es: 'Marruecos',
+      ru: 'Марокко',
+      ar: 'المغرب',
+      pe: 'Marruecos',
+    },
+    defaultCurrency: 'MAD',
+    defaultTimezone: 'Africa/Casablanca',
+  },
+  {
+    code: 'SA',
+    names: {
+      en: 'Saudi Arabia',
+      fr: 'Arabie saoudite',
+      es: 'Arabia Saudita',
+      ru: 'Саудовская Аравия',
+      ar: 'السعودية',
+      pe: 'Arabia Saudita',
+    },
+    defaultCurrency: 'SAR',
+    defaultTimezone: 'Asia/Riyadh',
+  },
+  {
+    code: 'AE',
+    names: {
+      en: 'UAE',
+      fr: 'Émirats arabes unis',
+      es: 'EAU',
+      ru: 'ОАЭ',
+      ar: 'الإمارات',
+      pe: 'EAU',
+    },
+    defaultCurrency: 'AED',
+    defaultTimezone: 'Asia/Dubai',
+  },
+  {
+    code: 'EG',
+    names: {
+      en: 'Egypt',
+      fr: 'Égypte',
+      es: 'Egipto',
+      ru: 'Египет',
+      ar: 'مصر',
+      pe: 'Egipto',
+    },
+    defaultCurrency: 'EGP',
+    defaultTimezone: 'Africa/Cairo',
+  },
+  {
+    code: 'QA',
+    names: {
+      en: 'Qatar',
+      fr: 'Qatar',
+      es: 'Catar',
+      ru: 'Катар',
+      ar: 'قطر',
+      pe: 'Catar',
+    },
+    defaultCurrency: 'QAR',
+    defaultTimezone: 'Asia/Qatar',
+  },
+  {
+    code: 'KW',
+    names: {
+      en: 'Kuwait',
+      fr: 'Koweït',
+      es: 'Kuwait',
+      ru: 'Кувейт',
+      ar: 'الكويت',
+      pe: 'Kuwait',
+    },
+    defaultCurrency: 'KWD',
+    defaultTimezone: 'Asia/Kuwait',
+  },
+  {
+    code: 'JO',
+    names: {
+      en: 'Jordan',
+      fr: 'Jordanie',
+      es: 'Jordania',
+      ru: 'Иордания',
+      ar: 'الأردن',
+      pe: 'Jordania',
+    },
+    defaultCurrency: 'JOD',
+    defaultTimezone: 'Asia/Amman',
+  },
 ];
 
 const CURRENCIES: { code: string; label: string }[] = [
-  { code: 'MAD', label: 'MAD' },
   { code: 'USD', label: 'USD' },
   { code: 'EUR', label: 'EUR' },
+  { code: 'GBP', label: 'GBP' },
   { code: 'RUB', label: 'RUB' },
+  { code: 'PEN', label: 'PEN' },
+  { code: 'MAD', label: 'MAD' },
   { code: 'SAR', label: 'SAR' },
   { code: 'AED', label: 'AED' },
-  { code: 'GBP', label: 'GBP' },
   { code: 'QAR', label: 'QAR' },
   { code: 'KWD', label: 'KWD' },
   { code: 'EGP', label: 'EGP' },
   { code: 'JOD', label: 'JOD' },
-  { code: 'PEN', label: 'PEN' },
 ];
 
 const TIMEZONES: { value: string; label: string }[] = [
+  { value: 'America/New_York', label: 'America/New_York (EST)' },
+  { value: 'Europe/London', label: 'Europe/London (GMT/BST)' },
+  { value: 'Europe/Paris', label: 'Europe/Paris (CET)' },
+  { value: 'Europe/Madrid', label: 'Europe/Madrid (CET)' },
+  { value: 'Europe/Moscow', label: 'Europe/Moscow (MSK)' },
+  { value: 'America/Lima', label: 'America/Lima (PET -5)' },
   { value: 'Africa/Casablanca', label: 'Africa/Casablanca (GMT+1)' },
   { value: 'Asia/Riyadh', label: 'Asia/Riyadh (GMT+3)' },
   { value: 'Asia/Dubai', label: 'Asia/Dubai (GMT+4)' },
@@ -791,12 +919,6 @@ const TIMEZONES: { value: string; label: string }[] = [
   { value: 'Asia/Qatar', label: 'Asia/Qatar (GMT+3)' },
   { value: 'Asia/Kuwait', label: 'Asia/Kuwait (GMT+3)' },
   { value: 'Asia/Amman', label: 'Asia/Amman (GMT+3)' },
-  { value: 'Europe/Paris', label: 'Europe/Paris (CET)' },
-  { value: 'Europe/Madrid', label: 'Europe/Madrid (CET)' },
-  { value: 'Europe/Moscow', label: 'Europe/Moscow (MSK)' },
-  { value: 'Europe/London', label: 'Europe/London (GMT/BST)' },
-  { value: 'America/New_York', label: 'America/New_York (EST)' },
-  { value: 'America/Lima', label: 'America/Lima (PET -5)' },
   { value: 'UTC', label: 'UTC (GMT+0)' },
 ];
 
@@ -848,11 +970,11 @@ function normalizeLangCode(raw?: string | null): LangCode | null {
   if (normalized === 'pe' || normalized === 'es-pe') return 'pe';
   const base = normalized.slice(0, 2);
   if (
-    base === 'ar' ||
     base === 'en' ||
     base === 'fr' ||
     base === 'es' ||
-    base === 'ru'
+    base === 'ru' ||
+    base === 'ar'
   ) {
     return base;
   }
@@ -898,7 +1020,6 @@ function detectPreferredLang(
   if (countryCode === 'ES') return 'es';
   if (countryCode === 'FR') return 'fr';
   if (countryCode === 'RU') return 'ru';
-  if (countryCode === 'GB' || countryCode === 'US') return 'en';
   if (
     countryCode &&
     ['MA', 'SA', 'AE', 'EG', 'QA', 'KW', 'JO'].includes(countryCode)
@@ -906,7 +1027,7 @@ function detectPreferredLang(
     return 'ar';
   }
 
-  return 'ar';
+  return 'en';
 }
 
 function normalizeWorkingHours(raw: unknown): WorkingHoursMap {
@@ -1075,7 +1196,7 @@ export default function RestaurantSettingsPage() {
   const activeRestaurantId = restaurantUuid || routeParamId;
 
   const [mounted, setMounted] = useState(false);
-  const [lang, setLang] = useState<LangCode>('ar');
+  const [lang, setLang] = useState<LangCode>('en');
   const userPickedLangRef = useRef<LangCode | null>(null);
   const [theme, setTheme] = useState<'light' | 'dark'>('dark');
 
@@ -1101,9 +1222,9 @@ export default function RestaurantSettingsPage() {
     startCenter: DEFAULT_COORDS,
   });
 
-  const [countryCode, setCountryCode] = useState('MA');
-  const [currencyCode, setCurrencyCode] = useState('MAD');
-  const [timezone, setTimezone] = useState('Africa/Casablanca');
+  const [countryCode, setCountryCode] = useState('US');
+  const [currencyCode, setCurrencyCode] = useState('USD');
+  const [timezone, setTimezone] = useState('America/New_York');
   const [liveLocalClock, setLiveLocalClock] = useState<string>('');
   const [checkinRangeMeters, setCheckinRangeMeters] = useState<string>('150');
   const [workingHours, setWorkingHours] = useState<WorkingHoursMap>(
@@ -1116,6 +1237,20 @@ export default function RestaurantSettingsPage() {
   const [deliveryPlatforms, setDeliveryPlatforms] = useState<
     DeliveryPlatformItem[]
   >([]);
+
+  const [editVoidPassword, setEditVoidPassword] = useState(
+    DEFAULT_EDIT_VOID_PASSWORD
+  );
+  const [passwordEditorOpen, setPasswordEditorOpen] = useState(false);
+  const [currentPasswordInput, setCurrentPasswordInput] = useState('');
+  const [newPasswordInput, setNewPasswordInput] = useState('');
+  const [confirmPasswordInput, setConfirmPasswordInput] = useState('');
+  const [showPasswords, setShowPasswords] = useState(false);
+  const [savingPassword, setSavingPassword] = useState(false);
+  const [passwordFeedback, setPasswordFeedback] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -1316,7 +1451,7 @@ export default function RestaurantSettingsPage() {
       let query = supabase
         .from('restaurants')
         .select(
-          'id, owner_id, slug, name, logo_url, currency_code, is_active, working_hours, checkin_checkout_range_meters, country_code, timezone, google_maps_url, latitude, longitude, accepts_whatsapp_orders, has_company_delivery, delivery_platform_name, delivery_platform_url, whatsapp_phone, preferred_language, updated_at'
+          'id, owner_id, slug, name, logo_url, currency_code, is_active, working_hours, checkin_checkout_range_meters, country_code, timezone, google_maps_url, latitude, longitude, accepts_whatsapp_orders, has_company_delivery, delivery_platform_name, delivery_platform_url, whatsapp_phone, preferred_language, edit_void_password, updated_at'
         );
 
       query = UUID_RE.test(routeParamId)
@@ -1357,7 +1492,7 @@ export default function RestaurantSettingsPage() {
       const nextCountry =
         typeof row.country_code === 'string' && row.country_code
           ? row.country_code
-          : 'MA';
+          : 'US';
       setCountryCode(nextCountry);
 
       const resolvedLang =
@@ -1370,12 +1505,12 @@ export default function RestaurantSettingsPage() {
       setCurrencyCode(
         typeof row.currency_code === 'string' && row.currency_code
           ? row.currency_code
-          : matchedCountry?.defaultCurrency || 'MAD'
+          : matchedCountry?.defaultCurrency || 'USD'
       );
       setTimezone(
         typeof row.timezone === 'string' && row.timezone
           ? row.timezone
-          : matchedCountry?.defaultTimezone || 'Africa/Casablanca'
+          : matchedCountry?.defaultTimezone || 'America/New_York'
       );
       setCheckinRangeMeters(String(row.checkin_checkout_range_meters ?? 150));
       setWorkingHours(normalizeWorkingHours(row.working_hours));
@@ -1398,6 +1533,12 @@ export default function RestaurantSettingsPage() {
           row.delivery_platform_name,
           row.delivery_platform_url
         )
+      );
+
+      setEditVoidPassword(
+        typeof row.edit_void_password === 'string' && row.edit_void_password
+          ? row.edit_void_password
+          : DEFAULT_EDIT_VOID_PASSWORD
       );
     } catch (err) {
       notify(
@@ -1453,6 +1594,65 @@ export default function RestaurantSettingsPage() {
 
   const handleRemoveDeliveryPlatform = (id: string) => {
     setDeliveryPlatforms((prev) => prev.filter((p) => p.id !== id));
+  };
+
+  const handleSaveEditVoidPassword = async () => {
+    setPasswordFeedback(null);
+
+    if (currentPasswordInput !== editVoidPassword) {
+      setPasswordFeedback({ type: 'error', text: t.wrongCurrentPassword });
+      return;
+    }
+
+    const trimmedNew = newPasswordInput.trim();
+    if (!trimmedNew) {
+      setPasswordFeedback({ type: 'error', text: t.newPasswordEmpty });
+      return;
+    }
+
+    if (trimmedNew !== confirmPasswordInput.trim()) {
+      setPasswordFeedback({ type: 'error', text: t.passwordMismatch });
+      return;
+    }
+
+    const supabase = getSupabaseClient();
+    const targetId = restaurantUuid || routeParamId;
+    if (!supabase || !targetId || !UUID_RE.test(targetId)) {
+      setPasswordFeedback({ type: 'error', text: t.invalidId });
+      return;
+    }
+
+    setSavingPassword(true);
+    try {
+      const { data: updatedRows, error } = await supabase
+        .from('restaurants')
+        .update({
+          edit_void_password: trimmedNew,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', targetId)
+        .select('id');
+
+      if (error) throw error;
+      if (!updatedRows || updatedRows.length === 0) {
+        throw new Error(t.rlsError);
+      }
+
+      setEditVoidPassword(trimmedNew);
+      setCurrentPasswordInput('');
+      setNewPasswordInput('');
+      setConfirmPasswordInput('');
+      setPasswordEditorOpen(false);
+      setPasswordFeedback({ type: 'success', text: t.passwordSavedSuccess });
+      notify('success', t.passwordSavedSuccess);
+    } catch (err) {
+      setPasswordFeedback({
+        type: 'error',
+        text: (err as { message?: string })?.message || t.rlsError,
+      });
+    } finally {
+      setSavingPassword(false);
+    }
   };
 
   const handleSave = async (e: FormEvent) => {
@@ -1527,6 +1727,7 @@ export default function RestaurantSettingsPage() {
         has_company_delivery: hasCompanyDelivery,
         delivery_platform_name: serializedPlatformsName,
         delivery_platform_url: primaryPlatform?.url || null,
+        edit_void_password: editVoidPassword || DEFAULT_EDIT_VOID_PASSWORD,
         updated_at: new Date().toISOString(),
       };
 
@@ -1643,7 +1844,7 @@ export default function RestaurantSettingsPage() {
               <button
                 type="button"
                 onClick={toggleTheme}
-                aria-label="Toggle theme"
+                aria-label={t.toggleTheme}
                 className="w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] transition cursor-pointer shrink-0"
               >
                 {theme === 'dark' ? (
@@ -2034,6 +2235,144 @@ export default function RestaurantSettingsPage() {
                 )}
               </section>
 
+              <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-4 min-w-0">
+                <div className="flex items-center justify-between gap-3 flex-wrap">
+                  <div className="space-y-1 min-w-0">
+                    <h2 className="text-sm font-black flex items-center gap-2">
+                      <KeyRound
+                        className="w-4 h-4 text-amber-500 shrink-0"
+                        aria-hidden
+                      />
+                      <span>{t.editVoidSection}</span>
+                    </h2>
+                    <p className="text-xs text-[rgb(var(--muted))]">
+                      {t.defaultPasswordNotice}
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPasswordFeedback(null);
+                      setPasswordEditorOpen((prev) => !prev);
+                    }}
+                    className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-400 text-xs font-black transition cursor-pointer"
+                  >
+                    <KeyRound className="w-3.5 h-3.5" aria-hidden />
+                    <span>{t.editVoidPasswordBtn}</span>
+                  </button>
+                </div>
+
+                {passwordFeedback && (
+                  <div
+                    role="status"
+                    className={`flex items-center gap-2 rounded-2xl px-3.5 py-2.5 text-xs font-bold border ${
+                      passwordFeedback.type === 'success'
+                        ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-500'
+                        : 'bg-rose-500/10 border-rose-500/25 text-rose-500'
+                    }`}
+                  >
+                    {passwordFeedback.type === 'success' ? (
+                      <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden />
+                    ) : (
+                      <AlertCircle className="w-4 h-4 shrink-0" aria-hidden />
+                    )}
+                    <span>{passwordFeedback.text}</span>
+                  </div>
+                )}
+
+                {passwordEditorOpen && (
+                  <div className="rounded-2xl bg-[rgb(var(--panel-2))] border border-amber-500/25 p-4 space-y-3.5">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div className="flex items-center gap-2 text-xs font-black text-amber-400">
+                        <Info className="w-4 h-4 shrink-0" aria-hidden />
+                        <span>{t.defaultPasswordNotice}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setShowPasswords((s) => !s)}
+                        className="inline-flex items-center gap-1 text-[11px] font-bold text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] cursor-pointer"
+                      >
+                        {showPasswords ? (
+                          <EyeOff className="w-3.5 h-3.5" aria-hidden />
+                        ) : (
+                          <Eye className="w-3.5 h-3.5" aria-hidden />
+                        )}
+                        <span>
+                          {showPasswords ? t.hidePassword : t.showPassword}
+                        </span>
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div className="min-w-0">
+                        <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                          {t.currentPassword}
+                        </label>
+                        <input
+                          type={showPasswords ? 'text' : 'password'}
+                          value={currentPasswordInput}
+                          onChange={(e) =>
+                            setCurrentPasswordInput(e.target.value)
+                          }
+                          placeholder={DEFAULT_EDIT_VOID_PASSWORD}
+                          className={inputCls}
+                        />
+                      </div>
+
+                      <div className="min-w-0">
+                        <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                          {t.newPassword}
+                        </label>
+                        <input
+                          type={showPasswords ? 'text' : 'password'}
+                          value={newPasswordInput}
+                          onChange={(e) => setNewPasswordInput(e.target.value)}
+                          placeholder="••••"
+                          className={inputCls}
+                        />
+                      </div>
+
+                      <div className="min-w-0">
+                        <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                          {t.confirmNewPassword}
+                        </label>
+                        <input
+                          type={showPasswords ? 'text' : 'password'}
+                          value={confirmPasswordInput}
+                          onChange={(e) =>
+                            setConfirmPasswordInput(e.target.value)
+                          }
+                          placeholder="••••"
+                          className={inputCls}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        disabled={savingPassword}
+                        onClick={() => {
+                          void handleSaveEditVoidPassword();
+                        }}
+                        className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black transition cursor-pointer disabled:opacity-60"
+                      >
+                        {savingPassword ? (
+                          <Loader2
+                            className="w-3.5 h-3.5 animate-spin"
+                            aria-hidden
+                          />
+                        ) : (
+                          <Save className="w-3.5 h-3.5" aria-hidden />
+                        )}
+                        <span>{t.savePasswordBtn}</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </section>
+
               <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-3.5 min-w-0">
                 <h2 className="text-sm font-black flex items-center gap-2">
                   <MapPin
@@ -2115,7 +2454,7 @@ export default function RestaurantSettingsPage() {
                       <button
                         type="button"
                         onClick={() => setMapZoom((z) => Math.min(19, z + 1))}
-                        aria-label="Zoom in"
+                        aria-label={t.zoomIn}
                         className="w-8 h-8 rounded-xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] flex items-center justify-center shadow cursor-pointer"
                       >
                         <Plus className="w-4 h-4" aria-hidden />
@@ -2123,7 +2462,7 @@ export default function RestaurantSettingsPage() {
                       <button
                         type="button"
                         onClick={() => setMapZoom((z) => Math.max(4, z - 1))}
-                        aria-label="Zoom out"
+                        aria-label={t.zoomOut}
                         className="w-8 h-8 rounded-xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] flex items-center justify-center shadow cursor-pointer"
                       >
                         <Minus className="w-4 h-4" aria-hidden />
