@@ -40,8 +40,7 @@ import {
   ChevronRight,
   MonitorSmartphone,
   ShieldCheck,
-  Sparkles,
-  RefreshCw,
+  ShieldAlert,
 } from 'lucide-react';
 import {
   extractCoordsFromMapsUrl,
@@ -189,7 +188,6 @@ const PORTAL_COPY: Record<
     checkOut: string;
     checkedOut: string;
     holidaysRequestCard: string;
-    pendingOnlyLabel: string;
     delayAbsentOvertimeStatus: string;
     myAttendanceTitle: string;
     thisWeekSchedule: string;
@@ -215,26 +213,22 @@ const PORTAL_COPY: Record<
     outCol: string;
     punctualityCol: string;
     durationCol: string;
-    onTime: string;
     late: string;
     overtime: string;
-    earlyExit: string;
-    dayOff: string;
     absent: string;
-    present: string;
     notSet: string;
     today: string;
     faceSaved: string;
     shiftEndedTitle: string;
     shiftEndedDesc: string;
     stopNotification: string;
-    timesLabel: string;
     currentStatusLabel: string;
     workedDurationLabel: string;
-    retakePhoto: string;
     verifyAndPunch: string;
     enrollAndPunch: string;
-    restaurantClockLabel: string;
+    faceConfirmed: string;
+    faceNotConfirmed: string;
+    faceFirstEnroll: string;
   }
 > = {
   en: {
@@ -277,15 +271,13 @@ const PORTAL_COPY: Record<
     checkOut: 'Check Out',
     checkedOut: 'Checked Out',
     holidaysRequestCard: 'Holidays Request',
-    pendingOnlyLabel: 'Pending only',
     delayAbsentOvertimeStatus: 'Delay / Absent / Overtime',
     myAttendanceTitle: 'My Attendance',
     thisWeekSchedule: 'Weekly Schedule (Mon → Sun)',
     nextWeekBtn: 'Next Week',
     currentWeekBtn: 'Current Week',
     vacationRequestTitle: 'Vacation / Holiday Request',
-    vacationRequestDesc:
-      'Submit a request for owner approval. Synced with staff_leaves_holidays.',
+    vacationRequestDesc: 'Submit a request for owner approval',
     leaveType: 'Request Type',
     vacation: 'vacation',
     holiday: 'holiday',
@@ -304,13 +296,9 @@ const PORTAL_COPY: Record<
     outCol: 'Check Out',
     punctualityCol: 'Status / Delay / OT',
     durationCol: 'Worked Duration',
-    onTime: 'On Time',
     late: 'Late',
     overtime: 'Overtime',
-    earlyExit: 'Early Exit',
-    dayOff: 'off',
     absent: 'absent',
-    present: 'present',
     notSet: 'Not set',
     today: 'Today',
     faceSaved: 'Face ID Enrolled',
@@ -318,13 +306,13 @@ const PORTAL_COPY: Record<
     shiftEndedDesc:
       'Your shift ends in 10 minutes or less. Repeats every 10 minutes until stopped or checked out.',
     stopNotification: 'Stop Notification',
-    timesLabel: 'times',
     currentStatusLabel: 'Current Status',
-    workedDurationLabel: 'Worked Duration',
-    retakePhoto: 'Retake',
+    workedDurationLabel: 'Today working hours',
     verifyAndPunch: 'Verify & Confirm',
-    enrollAndPunch: 'Enroll & Confirm',
-    restaurantClockLabel: 'Restaurant Time',
+    enrollAndPunch: 'Verify & Confirm',
+    faceConfirmed: 'Confirmed',
+    faceNotConfirmed: 'Not confirmed',
+    faceFirstEnroll: 'First-time Face ID enrollment',
   },
   ar: {
     portalSubtitle: 'بوابة فريق العمل',
@@ -365,15 +353,13 @@ const PORTAL_COPY: Record<
     checkOut: 'Check Out',
     checkedOut: 'Checked Out',
     holidaysRequestCard: 'Holidays Request',
-    pendingOnlyLabel: 'pending فقط',
     delayAbsentOvertimeStatus: 'Delay / Absent / Overtime',
     myAttendanceTitle: 'My Attendance',
     thisWeekSchedule: 'Weekly Schedule (Mon → Sun)',
     nextWeekBtn: 'الأسبوع المقبل',
     currentWeekBtn: 'الأسبوع الحالي',
     vacationRequestTitle: 'طلب إجازة أو عطلة',
-    vacationRequestDesc:
-      'أرسل طلبك إلى إدارة المطعم (مرتبط بجدول staff_leaves_holidays).',
+    vacationRequestDesc: 'Submit a request for owner approval',
     leaveType: 'نوع الطلب',
     vacation: 'vacation',
     holiday: 'holiday',
@@ -382,8 +368,8 @@ const PORTAL_COPY: Record<
     reason: 'السبب',
     reasonPlaceholder: 'سبب الإجازة أو العطلة (اختياري)',
     submitRequest: 'إرسال الطلب',
-    myRequests: 'الطلبات المعلقة (pending)',
-    noRequests: 'لا توجد طلبات pending.',
+    myRequests: 'الطلبات المعلقة',
+    noRequests: 'لا توجد طلبات معلقة.',
     pending: 'pending',
     dateCol: 'اليوم / التاريخ',
     scheduledCol: 'المجدول',
@@ -392,13 +378,9 @@ const PORTAL_COPY: Record<
     outCol: 'الخروج',
     punctualityCol: 'الحالة / التأخير / الإضافي',
     durationCol: 'Worked Duration',
-    onTime: 'في الوقت',
     late: 'تأخير',
     overtime: 'Overtime',
-    earlyExit: 'خروج مبكر',
-    dayOff: 'off',
     absent: 'absent',
-    present: 'present',
     notSet: 'غير محدد',
     today: 'اليوم',
     faceSaved: 'Face ID Enrolled',
@@ -406,13 +388,13 @@ const PORTAL_COPY: Record<
     shiftEndedDesc:
       'يظهر التنبيه قبل نهاية الدوام بـ 10 دقائق ويتكرر كل 10 دقائق حتى توقفه أو تسجل الخروج.',
     stopNotification: 'إيقاف التنبيه',
-    timesLabel: 'مرات',
     currentStatusLabel: 'Current Status',
-    workedDurationLabel: 'Worked Duration',
-    retakePhoto: 'إعادة الالتقاط',
-    verifyAndPunch: 'تحقق وتأكيد',
-    enrollAndPunch: 'حفظ وتأكيد',
-    restaurantClockLabel: 'توقيت المطعم',
+    workedDurationLabel: 'Today working hours',
+    verifyAndPunch: 'Verify & Confirm',
+    enrollAndPunch: 'Verify & Confirm',
+    faceConfirmed: 'Confirmed',
+    faceNotConfirmed: 'Not confirmed',
+    faceFirstEnroll: 'تسجيل Face ID لأول مرة',
   },
   fr: {
     portalSubtitle: 'Portail équipe',
@@ -454,14 +436,13 @@ const PORTAL_COPY: Record<
     checkOut: 'Check Out',
     checkedOut: 'Checked Out',
     holidaysRequestCard: 'Holidays Request',
-    pendingOnlyLabel: 'pending only',
     delayAbsentOvertimeStatus: 'Delay / Absent / Overtime',
     myAttendanceTitle: 'My Attendance',
     thisWeekSchedule: 'Weekly Schedule (Mon → Sun)',
     nextWeekBtn: 'Semaine prochaine',
     currentWeekBtn: 'Semaine actuelle',
     vacationRequestTitle: 'Demande de congé / jour férié',
-    vacationRequestDesc: 'Envoyez votre demande à la direction.',
+    vacationRequestDesc: 'Submit a request for owner approval',
     leaveType: 'Type',
     vacation: 'vacation',
     holiday: 'holiday',
@@ -480,13 +461,9 @@ const PORTAL_COPY: Record<
     outCol: 'Départ',
     punctualityCol: 'Statut / Retard / Sup.',
     durationCol: 'Worked Duration',
-    onTime: 'À l’heure',
     late: 'Retard',
     overtime: 'Overtime',
-    earlyExit: 'Départ anticipé',
-    dayOff: 'off',
     absent: 'absent',
-    present: 'present',
     notSet: 'Non défini',
     today: 'Aujourd’hui',
     faceSaved: 'Face ID Enrolled',
@@ -494,13 +471,13 @@ const PORTAL_COPY: Record<
     shiftEndedDesc:
       'Alerte à 10 min de la fin du service, répétée toutes les 10 min jusqu’à arrêt ou départ.',
     stopNotification: 'Stop Notification',
-    timesLabel: 'fois',
     currentStatusLabel: 'Current Status',
-    workedDurationLabel: 'Worked Duration',
-    retakePhoto: 'Reprendre',
-    verifyAndPunch: 'Vérifier',
-    enrollAndPunch: 'Enregistrer',
-    restaurantClockLabel: 'Heure restaurant',
+    workedDurationLabel: 'Today working hours',
+    verifyAndPunch: 'Verify & Confirm',
+    enrollAndPunch: 'Verify & Confirm',
+    faceConfirmed: 'Confirmed',
+    faceNotConfirmed: 'Not confirmed',
+    faceFirstEnroll: 'Première inscription Face ID',
   },
   es: {
     portalSubtitle: 'Portal del equipo',
@@ -542,14 +519,13 @@ const PORTAL_COPY: Record<
     checkOut: 'Check Out',
     checkedOut: 'Checked Out',
     holidaysRequestCard: 'Holidays Request',
-    pendingOnlyLabel: 'pending only',
     delayAbsentOvertimeStatus: 'Delay / Absent / Overtime',
     myAttendanceTitle: 'My Attendance',
     thisWeekSchedule: 'Weekly Schedule (Mon → Sun)',
     nextWeekBtn: 'Próxima semana',
     currentWeekBtn: 'Semana actual',
     vacationRequestTitle: 'Solicitud de vacaciones / festivo',
-    vacationRequestDesc: 'Envía tu solicitud para aprobación.',
+    vacationRequestDesc: 'Submit a request for owner approval',
     leaveType: 'Tipo',
     vacation: 'vacation',
     holiday: 'holiday',
@@ -568,13 +544,9 @@ const PORTAL_COPY: Record<
     outCol: 'Salida',
     punctualityCol: 'Estado / Retraso / Extra',
     durationCol: 'Worked Duration',
-    onTime: 'A tiempo',
     late: 'Tarde',
     overtime: 'Overtime',
-    earlyExit: 'Salida temprana',
-    dayOff: 'off',
     absent: 'absent',
-    present: 'present',
     notSet: 'No definido',
     today: 'Hoy',
     faceSaved: 'Face ID Enrolled',
@@ -582,13 +554,13 @@ const PORTAL_COPY: Record<
     shiftEndedDesc:
       'Aviso 10 min antes del fin del turno, repetido cada 10 min hasta detenerlo o salir.',
     stopNotification: 'Stop Notification',
-    timesLabel: 'veces',
     currentStatusLabel: 'Current Status',
-    workedDurationLabel: 'Worked Duration',
-    retakePhoto: 'Repetir',
-    verifyAndPunch: 'Verificar',
-    enrollAndPunch: 'Guardar',
-    restaurantClockLabel: 'Hora local',
+    workedDurationLabel: 'Today working hours',
+    verifyAndPunch: 'Verify & Confirm',
+    enrollAndPunch: 'Verify & Confirm',
+    faceConfirmed: 'Confirmed',
+    faceNotConfirmed: 'Not confirmed',
+    faceFirstEnroll: 'Registro inicial de Face ID',
   },
   ru: {
     portalSubtitle: 'Портал команды',
@@ -629,14 +601,13 @@ const PORTAL_COPY: Record<
     checkOut: 'Check Out',
     checkedOut: 'Checked Out',
     holidaysRequestCard: 'Holidays Request',
-    pendingOnlyLabel: 'pending only',
     delayAbsentOvertimeStatus: 'Delay / Absent / Overtime',
     myAttendanceTitle: 'My Attendance',
     thisWeekSchedule: 'Weekly Schedule (Mon → Sun)',
     nextWeekBtn: 'След. неделя',
     currentWeekBtn: 'Тек. неделя',
     vacationRequestTitle: 'Заявка на отпуск / выходной',
-    vacationRequestDesc: 'Отправьте заявку на одобрение.',
+    vacationRequestDesc: 'Submit a request for owner approval',
     leaveType: 'Тип',
     vacation: 'vacation',
     holiday: 'holiday',
@@ -655,13 +626,9 @@ const PORTAL_COPY: Record<
     outCol: 'Уход',
     punctualityCol: 'Статус / Опозд. / Сверхур.',
     durationCol: 'Worked Duration',
-    onTime: 'Вовремя',
     late: 'Опоздание',
     overtime: 'Overtime',
-    earlyExit: 'Ранний уход',
-    dayOff: 'off',
     absent: 'absent',
-    present: 'present',
     notSet: 'Не задано',
     today: 'Сегодня',
     faceSaved: 'Face ID Enrolled',
@@ -669,13 +636,13 @@ const PORTAL_COPY: Record<
     shiftEndedDesc:
       'Уведомление за 10 мин до конца смены, повтор каждые 10 мин до отключения или ухода.',
     stopNotification: 'Stop Notification',
-    timesLabel: 'раз',
     currentStatusLabel: 'Current Status',
-    workedDurationLabel: 'Worked Duration',
-    retakePhoto: 'Переснять',
-    verifyAndPunch: 'Проверить',
-    enrollAndPunch: 'Сохранить',
-    restaurantClockLabel: 'Время ресторана',
+    workedDurationLabel: 'Today working hours',
+    verifyAndPunch: 'Verify & Confirm',
+    enrollAndPunch: 'Verify & Confirm',
+    faceConfirmed: 'Confirmed',
+    faceNotConfirmed: 'Not confirmed',
+    faceFirstEnroll: 'Первичная регистрация Face ID',
   },
 };
 
@@ -688,6 +655,7 @@ const DEFAULT_RANGE_METERS = 150;
 const SHIFT_END_REMINDER_MS = 10 * 60 * 1000;
 const SHIFT_END_LEAD_MINUTES = 10;
 const EARLY_CHECKIN_GRACE_MINUTES = 15;
+const FACE_MATCH_THRESHOLD = 0.35;
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -877,10 +845,6 @@ function formatDurationHoursMinutes(
   return `${mins}m`;
 }
 
-/**
- * حساب Overtime حصراً بعد نهاية الدوام المجدول في schedule:
- * نقارن check_out مع end_time؛ إذا كان check_out > end_time نرجع الفرق بالدقائق.
- */
 function computeOvertimeMinutesFromSchedule(params: {
   schedule: MonthlyScheduleRow | null | undefined;
   checkOut: string | null | undefined;
@@ -921,7 +885,12 @@ function resolveCurrentStatusValue(params: {
   if (schedule?.is_day_off_or_leave || attendance?.status === 'off') {
     return 'off';
   }
-  if (attendance?.check_in || attendance?.status === 'present' || attendance?.status === 'late' || attendance?.status === 'overtime') {
+  if (
+    attendance?.check_in ||
+    attendance?.status === 'present' ||
+    attendance?.status === 'late' ||
+    attendance?.status === 'overtime'
+  ) {
     return 'present';
   }
   if (attendance?.status === 'absent' || dateIso <= todayIso) {
@@ -1455,10 +1424,11 @@ export default function RestaurantStaffPortalPage() {
   const [pendingFaceAction, setPendingFaceAction] = useState<
     'check_in' | 'check_out' | null
   >(null);
-  const [capturedSnapUrl, setCapturedSnapUrl] = useState<string | null>(null);
   const [cameraError, setCameraError] = useState<string | null>(null);
-  const [faceMatchScore, setFaceMatchScore] = useState<number | null>(null);
-  const [faceStatusHint, setFaceStatusHint] = useState<string>('');
+  const [faceVerifyState, setFaceVerifyState] = useState<{
+    status: 'idle' | 'verifying' | 'confirmed' | 'failed' | 'enrolled';
+    score: number | null;
+  }>({ status: 'idle', score: null });
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const enrollFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -2013,7 +1983,6 @@ export default function RestaurantStaffPortalPage() {
     return isWithinShiftWindow;
   }, [isAtRestaurantSite, isPunchBusy, hasOpenShift, isWithinShiftWindow]);
 
-  // مجموع استراحات اليوم فقط (مفتوحة أو مكتملة)
   const todayBreakMinutes = useMemo(() => {
     if (todayIntervals.breaks.length === 0) return 0;
     return computeTotalRangeMinutes(
@@ -2022,7 +1991,6 @@ export default function RestaurantStaffPortalPage() {
     );
   }, [todayIntervals.breaks, hasOpenBreak, restaurantNowHhMm]);
 
-  // Worked duration: من check_in لليوم إلى check_out أو حتى الساعة الحالية ناقص الاستراحة
   const todayWorkedMinutes = useMemo(() => {
     const checkInStart = todayAttendance?.check_in
       ? formatTimeHhMm(todayAttendance.check_in)
@@ -2047,7 +2015,6 @@ export default function RestaurantStaffPortalPage() {
     todayBreakMinutes,
   ]);
 
-  // Current Status لليوم (present | absent | off | vacation)
   const todayCurrentStatus = useMemo<CurrentStatusValue>(
     () =>
       resolveCurrentStatusValue({
@@ -2059,7 +2026,6 @@ export default function RestaurantStaffPortalPage() {
     [todaySchedule, todayAttendance, todayStr]
   );
 
-  // Delay / Absent / Overtime لليوم حصراً
   const todayMetrics = useMemo(() => {
     const schedStartMin = todaySchedule?.is_day_off_or_leave
       ? null
@@ -2098,7 +2064,7 @@ export default function RestaurantStaffPortalPage() {
   }, [todaySchedule]);
 
   /* ============================================================
-     SMART SHIFT-END ALERT (10 MIN BEFORE END, REPEAT 10 MIN, STOP BTN)
+     SMART SHIFT-END ALERT
      ============================================================ */
   const currentAlertKey = useMemo(() => {
     if (!staffMember || !todayScheduledEndTime) return '';
@@ -2407,10 +2373,8 @@ export default function RestaurantStaffPortalPage() {
   useEffect(() => {
     if (!faceModalOpen) {
       stopCameraStream();
-      setCapturedSnapUrl(null);
       setCameraError(null);
-      setFaceMatchScore(null);
-      setFaceStatusHint('');
+      setFaceVerifyState({ status: 'idle', score: null });
       return;
     }
     let cancelled = false;
@@ -2447,17 +2411,15 @@ export default function RestaurantStaffPortalPage() {
     };
   }, [faceModalOpen, stopCameraStream]);
 
-  const evaluateFaceSnap = useCallback(
-    async (snapDataUrl: string) => {
+  const compareFaceWithReference = useCallback(
+    async (liveDataUrl: string): Promise<{ verified: boolean; score: number }> => {
       if (!facePhotoUrl) {
-        setFaceMatchScore(null);
-        setFaceStatusHint('First-time enrollment ready');
-        return;
+        return { verified: true, score: 100 };
       }
       const refImg = new Image();
       refImg.src = facePhotoUrl;
       const liveImg = new Image();
-      liveImg.src = snapDataUrl;
+      liveImg.src = liveDataUrl;
 
       await Promise.all([
         new Promise<void>((res) => {
@@ -2481,23 +2443,10 @@ export default function RestaurantStaffPortalPage() {
         computeFaceVector(liveImg)
       );
       const pct = Math.max(0, Math.min(100, Math.round(score * 100)));
-      setFaceMatchScore(pct);
-      setFaceStatusHint(
-        score >= 0.35
-          ? `Biometric match verified (${pct}%)`
-          : `Low match (${pct}%) — adjust lighting or retake`
-      );
+      return { verified: score >= FACE_MATCH_THRESHOLD, score: pct };
     },
     [facePhotoUrl]
   );
-
-  const handleCaptureCameraPhoto = async () => {
-    const video = videoRef.current;
-    if (!video) return;
-    const dataUrl = captureUnmirroredSquare(video, 512);
-    setCapturedSnapUrl(dataUrl);
-    await evaluateFaceSnap(dataUrl);
-  };
 
   const handleLogin = async (e: FormEvent) => {
     e.preventDefault();
@@ -2868,16 +2817,14 @@ export default function RestaurantStaffPortalPage() {
 
     if (actionType === 'check_in' || actionType === 'check_out') {
       setPendingFaceAction(actionType);
-      setCapturedSnapUrl(null);
-      setFaceMatchScore(null);
-      setFaceStatusHint('');
+      setFaceVerifyState({ status: 'idle', score: null });
       setFaceModalOpen(true);
       return;
     }
     await executePunchInDatabase(actionType, false);
   };
 
-  const handleConfirmFaceVerification = async () => {
+  const handleVerifyAndConfirmFace = async () => {
     if (
       punchLockRef.current ||
       isPunchBusy ||
@@ -2886,18 +2833,29 @@ export default function RestaurantStaffPortalPage() {
     ) {
       return;
     }
-    if (!capturedSnapUrl) {
-      notify('error', 'Capture a face photo first.');
+
+    const video = videoRef.current;
+    if (!video || video.readyState < 2) {
+      setCameraError('Camera stream is not ready yet.');
+      setFaceVerifyState({ status: 'failed', score: null });
+      return;
+    }
+
+    setFaceVerifyState({ status: 'verifying', score: null });
+    const liveSnap = captureUnmirroredSquare(video, 512);
+    if (!liveSnap) {
+      setFaceVerifyState({ status: 'failed', score: null });
       return;
     }
 
     if (!facePhotoUrl) {
-      setFacePhotoUrl(capturedSnapUrl);
+      setFacePhotoUrl(liveSnap);
       try {
-        localStorage.setItem(faceStorageKey(staffMember.id), capturedSnapUrl);
+        localStorage.setItem(faceStorageKey(staffMember.id), liveSnap);
       } catch {
         // ignore
       }
+      setFaceVerifyState({ status: 'enrolled', score: 100 });
       const nextAction = pendingFaceAction;
       setFaceModalOpen(false);
       setPendingFaceAction(null);
@@ -2905,37 +2863,14 @@ export default function RestaurantStaffPortalPage() {
       return;
     }
 
-    const refImg = new Image();
-    refImg.src = facePhotoUrl;
-    const liveImg = new Image();
-    liveImg.src = capturedSnapUrl;
-
-    await Promise.all([
-      new Promise<void>((res) => {
-        if (refImg.complete) res();
-        else {
-          refImg.onload = () => res();
-          refImg.onerror = () => res();
-        }
-      }),
-      new Promise<void>((res) => {
-        if (liveImg.complete) res();
-        else {
-          liveImg.onload = () => res();
-          liveImg.onerror = () => res();
-        }
-      }),
-    ]);
-
-    const score = cosineSimilarity(
-      computeFaceVector(refImg),
-      computeFaceVector(liveImg)
-    );
-    if (score < 0.35) {
-      notify('error', 'Face verification failed. Please retry.');
+    const result = await compareFaceWithReference(liveSnap);
+    if (!result.verified) {
+      setFaceVerifyState({ status: 'failed', score: result.score });
+      notify('error', `${copy.faceNotConfirmed} (${result.score}%)`);
       return;
     }
 
+    setFaceVerifyState({ status: 'confirmed', score: result.score });
     const nextAction = pendingFaceAction;
     setFaceModalOpen(false);
     setPendingFaceAction(null);
@@ -3289,10 +3224,6 @@ export default function RestaurantStaffPortalPage() {
                       <Store className="w-3.5 h-3.5" aria-hidden />
                       <span>{displayStoreName}</span>
                     </span>
-                    <span className="text-[11px] font-mono text-[rgb(var(--muted))] tabular-nums">
-                      {copy.restaurantClockLabel}: {todayStr}{' '}
-                      {restaurantNowHhMm} ({restaurantTimezone})
-                    </span>
                   </div>
                   <h2 className="text-lg sm:text-xl font-black truncate">
                     {staffMember.full_name}
@@ -3336,13 +3267,6 @@ export default function RestaurantStaffPortalPage() {
                 <div className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)] p-3.5">
                   <div className="text-[11px] font-bold text-[rgb(var(--muted))]">
                     {copy.workedDurationLabel}
-                    {todayAttendance?.check_in
-                      ? ` (${formatTimeHhMm(todayAttendance.check_in)} → ${
-                          todayAttendance.check_out
-                            ? formatTimeHhMm(todayAttendance.check_out)
-                            : restaurantNowHhMm
-                        })`
-                      : ''}
                   </div>
                   <div className="text-sm font-mono font-black text-indigo-400 tabular-nums mt-1">
                     {formatDurationHoursMinutes(todayWorkedMinutes, rtl)}
@@ -3487,7 +3411,7 @@ export default function RestaurantStaffPortalPage() {
               </div>
             </section>
 
-            {/* STATS: PENDING HOLIDAYS REQUEST & TODAY DELAY / ABSENT / OVERTIME */}
+            {/* STATS: HOLIDAYS REQUEST & TODAY DELAY / ABSENT / OVERTIME */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4">
               <button
                 type="button"
@@ -3495,14 +3419,9 @@ export default function RestaurantStaffPortalPage() {
                 className="text-start bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] hover:border-indigo-500/40 rounded-2xl p-4 transition cursor-pointer flex flex-col justify-between gap-2"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-bold text-[rgb(var(--muted))]">
-                      {copy.holidaysRequestCard}
-                    </span>
-                    <span className="px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-400 text-[10px] font-black">
-                      {copy.pendingOnlyLabel}
-                    </span>
-                  </div>
+                  <span className="text-xs font-bold text-[rgb(var(--muted))]">
+                    {copy.holidaysRequestCard}
+                  </span>
                   <span className="text-lg font-black text-amber-400 tabular-nums">
                     {pendingLeaves.length}
                   </span>
@@ -3548,7 +3467,7 @@ export default function RestaurantStaffPortalPage() {
                       {copy.absent}
                     </div>
                     <div className="text-xs sm:text-sm font-black text-rose-300 tabular-nums mt-0.5">
-                      {todayMetrics.isAbsent ? `1 ${copy.timesLabel}` : `0 ${copy.timesLabel}`}
+                      {todayMetrics.isAbsent ? '1' : '0'}
                     </div>
                   </div>
 
@@ -3725,15 +3644,12 @@ export default function RestaurantStaffPortalPage() {
               </section>
             )}
 
-            {/* TAB: MY ATTENDANCE (مرتبط بجدول staff_attendance مباشرة) */}
+            {/* TAB: MY ATTENDANCE */}
             {activeTab === 'attendance' && (
               <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-4">
                 <h3 className="text-sm sm:text-base font-black flex items-center gap-2 flex-wrap">
                   <Clock className="w-4 h-4 text-indigo-500" aria-hidden />
                   <span>{copy.myAttendanceTitle}</span>
-                  <span className="text-[11px] font-mono text-[rgb(var(--muted))]">
-                    (staff_attendance)
-                  </span>
                 </h3>
 
                 <div className="overflow-x-auto rounded-2xl border border-[rgb(var(--line)/0.12)]">
@@ -3905,7 +3821,7 @@ export default function RestaurantStaffPortalPage() {
               </section>
             )}
 
-            {/* TAB: VACATION REQUEST (مرتبط بجدول staff_leaves_holidays - pending فقط) */}
+            {/* TAB: VACATION REQUEST */}
             {activeTab === 'vacation' && (
               <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-5">
                 <div className="space-y-1">
@@ -4127,9 +4043,14 @@ export default function RestaurantStaffPortalPage() {
                   onChange={async (e) => {
                     const file = e.target.files?.[0];
                     if (!file) return;
-                    const dataUrl = await readFileAsPortraitDataUrl(file);
-                    setProfileFaceDraft(dataUrl);
-                    e.target.value = '';
+                    try {
+                      const dataUrl = await readFileAsPortraitDataUrl(file);
+                      setProfileFaceDraft(dataUrl);
+                    } catch {
+                      notify('error', 'Failed to process image.');
+                    } finally {
+                      e.target.value = '';
+                    }
                   }}
                 />
 
@@ -4288,7 +4209,7 @@ export default function RestaurantStaffPortalPage() {
         </div>
       )}
 
-      {/* BIOMETRIC FACE ID MODAL */}
+      {/* FACE ID CAMERA MODAL (NO CAPTURE BUTTON - VERIFY & CONFIRM ONLY) */}
       {faceModalOpen && (
         <div
           className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-xl flex items-center justify-center p-3 sm:p-4"
@@ -4310,31 +4231,19 @@ export default function RestaurantStaffPortalPage() {
             </button>
 
             <div className="space-y-1 pe-8">
-              <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-indigo-500/20 border border-indigo-400/30 text-indigo-300 text-[10px] font-black uppercase tracking-wider">
-                <Sparkles className="w-3 h-3" aria-hidden />
-                <span>Biometric Guard</span>
-              </div>
               <h3 className="text-base sm:text-lg font-black flex items-center gap-2">
                 <ScanFace className="w-5 h-5 text-indigo-400" aria-hidden />
-                <span>
-                  {facePhotoUrl ? 'Face ID Verification' : 'Face ID Enrollment'}
-                </span>
+                <span>{copy.faceIdPhoto}</span>
               </h3>
               <p className="text-[11px] text-slate-400">
                 {pendingFaceAction === 'check_out'
-                  ? 'Confirm your identity to complete Check Out.'
-                  : 'Align your face inside the biometric frame to Check In.'}
+                  ? 'Align your face in the frame and press Verify & Confirm to Check Out.'
+                  : 'Align your face in the frame and press Verify & Confirm to Check In.'}
               </p>
             </div>
 
-            <div className="relative w-56 sm:w-64 mx-auto aspect-square max-h-[48dvh] rounded-full overflow-hidden bg-black border-2 border-indigo-400/45 shadow-inner flex items-center justify-center">
-              {capturedSnapUrl ? (
-                <img
-                  src={capturedSnapUrl}
-                  alt="Captured face"
-                  className="w-full h-full object-cover"
-                />
-              ) : cameraError ? (
+            <div className="relative w-56 sm:w-64 mx-auto aspect-square max-h-[48dvh] rounded-full overflow-hidden bg-black border-2 border-indigo-400/50 shadow-inner flex items-center justify-center">
+              {cameraError ? (
                 <p className="text-xs text-rose-400 p-4 text-center">
                   {cameraError}
                 </p>
@@ -4349,25 +4258,36 @@ export default function RestaurantStaffPortalPage() {
                   <div className="pointer-events-none absolute inset-x-0 top-0 h-16 bg-gradient-to-b from-indigo-400/35 to-transparent face-scan-line" />
                 </>
               )}
-
               <div className="pointer-events-none absolute inset-3 rounded-full border border-indigo-300/35" />
             </div>
 
-            {(faceStatusHint || faceMatchScore !== null) && (
+            {faceVerifyState.status !== 'idle' && (
               <div
                 className={`rounded-2xl px-3.5 py-2.5 border text-xs font-bold flex items-center justify-between gap-2 ${
-                  faceMatchScore === null || faceMatchScore >= 35
-                    ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-300'
-                    : 'bg-rose-500/15 border-rose-400/35 text-rose-300'
+                  faceVerifyState.status === 'failed'
+                    ? 'bg-rose-500/15 border-rose-400/35 text-rose-300'
+                    : 'bg-emerald-500/15 border-emerald-400/35 text-emerald-300'
                 }`}
               >
                 <span className="inline-flex items-center gap-1.5">
-                  <ShieldCheck className="w-4 h-4 shrink-0" aria-hidden />
-                  <span>{faceStatusHint}</span>
+                  {faceVerifyState.status === 'failed' ? (
+                    <ShieldAlert className="w-4 h-4 shrink-0" aria-hidden />
+                  ) : (
+                    <ShieldCheck className="w-4 h-4 shrink-0" aria-hidden />
+                  )}
+                  <span>
+                    {faceVerifyState.status === 'verifying'
+                      ? 'Verifying...'
+                      : faceVerifyState.status === 'failed'
+                      ? copy.faceNotConfirmed
+                      : faceVerifyState.status === 'enrolled'
+                      ? copy.faceFirstEnroll
+                      : copy.faceConfirmed}
+                  </span>
                 </span>
-                {faceMatchScore !== null && (
+                {faceVerifyState.score !== null && (
                   <span className="font-mono font-black tabular-nums">
-                    {faceMatchScore}%
+                    {faceVerifyState.score}%
                   </span>
                 )}
               </div>
@@ -4382,11 +4302,17 @@ export default function RestaurantStaffPortalPage() {
                   className="hidden"
                   onChange={async (e) => {
                     const file = e.target.files?.[0];
-                    if (!file) return;
-                    const dataUrl = await readFileAsPortraitDataUrl(file);
-                    setCapturedSnapUrl(dataUrl);
-                    await evaluateFaceSnap(dataUrl);
-                    e.target.value = '';
+                    if (!file || !staffMember) return;
+                    try {
+                      const dataUrl = await readFileAsPortraitDataUrl(file);
+                      setFacePhotoUrl(dataUrl);
+                      localStorage.setItem(faceStorageKey(staffMember.id), dataUrl);
+                      setFaceVerifyState({ status: 'enrolled', score: 100 });
+                    } catch {
+                      notify('error', 'Failed to upload photo.');
+                    } finally {
+                      e.target.value = '';
+                    }
                   }}
                 />
                 <button
@@ -4400,36 +4326,23 @@ export default function RestaurantStaffPortalPage() {
               </div>
             )}
 
-            <div className="flex items-center gap-2 pt-1">
-              <button
-                type="button"
-                onClick={handleCaptureCameraPhoto}
-                className="flex-1 py-2.5 px-3 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer"
-              >
-                {capturedSnapUrl ? (
-                  <RefreshCw className="w-4 h-4 text-indigo-400" aria-hidden />
-                ) : (
-                  <Camera className="w-4 h-4 text-indigo-400" aria-hidden />
-                )}
-                <span>
-                  {capturedSnapUrl ? copy.retakePhoto : copy.captureNow}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                disabled={isPunchBusy || !capturedSnapUrl}
-                onClick={handleConfirmFaceVerification}
-                className="flex-1 py-2.5 px-3 rounded-xl bg-gradient-to-r from-indigo-500 to-violet-600 hover:from-indigo-400 hover:to-violet-500 text-white text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
-              >
-                {isPunchBusy && (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden />
-                )}
-                <span>
-                  {facePhotoUrl ? copy.verifyAndPunch : copy.enrollAndPunch}
-                </span>
-              </button>
-            </div>
+            <button
+              type="button"
+              disabled={
+                isPunchBusy ||
+                faceVerifyState.status === 'verifying' ||
+                Boolean(cameraError)
+              }
+              onClick={handleVerifyAndConfirmFace}
+              className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-indigo-500 to-violet-600 hover:from-indigo-400 hover:to-violet-500 text-white text-xs sm:text-sm font-black flex items-center justify-center gap-2 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+            >
+              {(isPunchBusy || faceVerifyState.status === 'verifying') && (
+                <Loader2 className="w-4 h-4 animate-spin" aria-hidden />
+              )}
+              <span>
+                {facePhotoUrl ? copy.verifyAndPunch : copy.enrollAndPunch}
+              </span>
+            </button>
           </div>
         </div>
       )}
