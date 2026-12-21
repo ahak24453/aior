@@ -9,7 +9,7 @@ import {
   type FormEvent,
 } from 'react';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import { useParams, usePathname } from 'next/navigation';
+import { useParams, usePathname, useRouter } from 'next/navigation';
 import {
   ChefHat,
   KeyRound,
@@ -38,6 +38,7 @@ import {
   Send,
   ChevronLeft,
   ChevronRight,
+  MonitorSmartphone,
 } from 'lucide-react';
 import {
   extractCoordsFromMapsUrl,
@@ -129,6 +130,16 @@ const SUPPORTED_LANGS: { code: LangCode; label: string }[] = [
   { code: 'ru', label: 'Русский' },
 ];
 
+const ROLE_POS_SEGMENTS: Record<StaffRole, 'kitchen' | 'pos' | 'cashier'> = {
+  chef: 'kitchen',
+  waiter: 'pos',
+  cashier: 'cashier',
+};
+
+function isStaffRole(v: unknown): v is StaffRole {
+  return v === 'chef' || v === 'waiter' || v === 'cashier';
+}
+
 const PORTAL_COPY: Record<
   LangCode,
   {
@@ -140,6 +151,7 @@ const PORTAL_COPY: Record<
     username: string;
     password: string;
     signIn: string;
+    pos: string;
     profile: string;
     signOut: string;
     editProfileTitle: string;
@@ -220,6 +232,7 @@ const PORTAL_COPY: Record<
     username: 'اسم المستخدم',
     password: 'كلمة السر',
     signIn: 'تسجيل الدخول',
+    pos: 'POS',
     profile: 'حسابي',
     signOut: 'خروج',
     editProfileTitle: 'تعديل الملف الشخصي',
@@ -299,6 +312,7 @@ const PORTAL_COPY: Record<
     username: 'Username',
     password: 'Password',
     signIn: 'Sign In',
+    pos: 'POS',
     profile: 'Profile',
     signOut: 'Sign out',
     editProfileTitle: 'Edit Profile',
@@ -378,6 +392,7 @@ const PORTAL_COPY: Record<
     username: 'Identifiant',
     password: 'Mot de passe',
     signIn: 'Connexion',
+    pos: 'POS',
     profile: 'Profil',
     signOut: 'Déconnexion',
     editProfileTitle: 'Modifier le profil',
@@ -457,6 +472,7 @@ const PORTAL_COPY: Record<
     username: 'Usuario',
     password: 'Contraseña',
     signIn: 'Entrar',
+    pos: 'POS',
     profile: 'Perfil',
     signOut: 'Salir',
     editProfileTitle: 'Editar perfil',
@@ -536,6 +552,7 @@ const PORTAL_COPY: Record<
     username: 'Логин',
     password: 'Пароль',
     signIn: 'Войти',
+    pos: 'POS',
     profile: 'Профиль',
     signOut: 'Выйти',
     editProfileTitle: 'Редактировать профиль',
@@ -760,7 +777,7 @@ function toIsoDate(d: Date): string {
 function getMondayOfDate(dateStr: string): Date {
   const [y, m, d] = dateStr.split('-').map(Number);
   const dt = new Date(y || 2026, (m || 1) - 1, d || 1);
-  const jsDay = dt.getDay(); // 0=Sun, 1=Mon, ..., 6=Sat
+  const jsDay = dt.getDay();
   const diffFromMonday = jsDay === 0 ? 6 : jsDay - 1;
   const monday = new Date(dt);
   monday.setDate(dt.getDate() - diffFromMonday);
@@ -988,6 +1005,7 @@ const readOnlyCls =
    COMPONENT
    ============================================================ */
 export default function RestaurantStaffPortalPage() {
+  const router = useRouter();
   const params = useParams<{ id: string }>();
   const pathname = usePathname();
 
@@ -1014,7 +1032,6 @@ export default function RestaurantStaffPortalPage() {
   const [restaurantCoords, setRestaurantCoords] = useState<LatLng | null>(null);
   const [resolvingCoords, setResolvingCoords] = useState<boolean>(false);
 
-  // يتحدث تلقائياً مع تغير اليوم (كل إثنين يرجع يعرض الأسبوع الحالي تلقائياً)
   const [todayStr, setTodayStr] = useState<string>(() => getLocalTodayIso());
   useEffect(() => {
     const id = window.setInterval(() => {
@@ -1024,7 +1041,6 @@ export default function RestaurantStaffPortalPage() {
     return () => window.clearInterval(id);
   }, []);
 
-  // 0 = الأسبوع الحالي (Mon -> Sun)، 1 = الأسبوع المقبل (Mon -> Sun)
   const [weekOffset, setWeekOffset] = useState<0 | 1>(0);
   const prevMondayRef = useRef<string>(toIsoDate(getMondayOfDate(todayStr)));
   useEffect(() => {
@@ -1112,6 +1128,8 @@ export default function RestaurantStaffPortalPage() {
     staffMemberRef.current = staffMember;
   }, [staffMember]);
 
+  const [routingPos, setRoutingPos] = useState(false);
+
   const [activeTab, setActiveTab] = useState<
     'vacation' | 'attendance' | 'schedule'
   >('schedule');
@@ -1123,14 +1141,12 @@ export default function RestaurantStaffPortalPage() {
   const [leaveRequests, setLeaveRequests] = useState<StaffLeaveRequest[]>([]);
   const [loadingPortal, setLoadingPortal] = useState(false);
 
-  // Vacation Request Form
   const [leaveType, setLeaveType] = useState<LeaveType>('vacation');
   const [dateFrom, setDateFrom] = useState<string>(() => getLocalTodayIso());
   const [dateTo, setDateTo] = useState<string>(() => getLocalTodayIso());
   const [leaveReason, setLeaveReason] = useState<string>('');
   const [submittingLeave, setSubmittingLeave] = useState<boolean>(false);
 
-  // Anti-double-click + live clock
   const punchLockRef = useRef<boolean>(false);
   const [actionBusy, setActionBusy] = useState<boolean>(false);
   const [activePunchType, setActivePunchType] =
@@ -1140,7 +1156,6 @@ export default function RestaurantStaffPortalPage() {
   const [shiftEndAlertVisible, setShiftEndAlertVisible] = useState(false);
   const lastShiftRingAtRef = useRef<number>(0);
 
-  // Profile modal state
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [profileName, setProfileName] = useState('');
   const [profilePhone, setProfilePhone] = useState('');
@@ -1160,7 +1175,6 @@ export default function RestaurantStaffPortalPage() {
   const profileStreamRef = useRef<MediaStream | null>(null);
   const profileFileInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Face verification modal state
   const [facePhotoUrl, setFacePhotoUrl] = useState<string | null>(null);
   const [faceModalOpen, setFaceModalOpen] = useState(false);
   const [pendingFaceAction, setPendingFaceAction] = useState<
@@ -1402,7 +1416,9 @@ export default function RestaurantStaffPortalPage() {
         const [staffRes, attRes, schedRes, leavesRes] = await Promise.all([
           supabase
             .from('restaurant_staff')
-            .select('preferred_language, full_name, phone, password_plain')
+            .select(
+              'preferred_language, full_name, phone, password_plain, role, is_active'
+            )
             .eq('id', member.id)
             .eq('restaurant_id', targetRestId)
             .maybeSingle(),
@@ -1434,18 +1450,30 @@ export default function RestaurantStaffPortalPage() {
           if (typeof staffRes.data.password_plain === 'string') {
             setStoredPasswordPlain(staffRes.data.password_plain);
           }
-          if (isLangCode(staffRes.data.preferred_language)) {
-            const dbLang = staffRes.data.preferred_language;
-            const updatedMember: StaffSessionMember = {
-              ...member,
-              full_name: staffRes.data.full_name || member.full_name,
-              phone: staffRes.data.phone ?? member.phone,
-              preferred_language: dbLang,
-            };
-            setStaffMember(updatedMember);
-            if (langRef.current !== dbLang) {
-              applyLang(dbLang, updatedMember);
-            }
+          const verifiedRole: StaffRole = isStaffRole(staffRes.data.role)
+            ? staffRes.data.role
+            : member.role;
+          const verifiedActive = staffRes.data.is_active !== false;
+          const dbLang = isLangCode(staffRes.data.preferred_language)
+            ? staffRes.data.preferred_language
+            : member.preferred_language;
+
+          const updatedMember: StaffSessionMember = {
+            ...member,
+            full_name: staffRes.data.full_name || member.full_name,
+            phone: staffRes.data.phone ?? member.phone,
+            role: verifiedRole,
+            is_active: verifiedActive,
+            preferred_language: dbLang,
+          };
+          setStaffMember(updatedMember);
+          try {
+            sessionStorage.setItem(sessionKey, JSON.stringify(updatedMember));
+          } catch {
+            // ignore
+          }
+          if (langRef.current !== dbLang) {
+            applyLang(dbLang, updatedMember);
           }
         }
 
@@ -1469,7 +1497,15 @@ export default function RestaurantStaffPortalPage() {
         setLoadingPortal(false);
       }
     },
-    [resolvedRestaurantId, monthStartIso, monthEndIso, todayStr, applyLang, notify]
+    [
+      resolvedRestaurantId,
+      monthStartIso,
+      monthEndIso,
+      todayStr,
+      sessionKey,
+      applyLang,
+      notify,
+    ]
   );
 
   const restoredSessionScopeRef = useRef<string>('');
@@ -1485,6 +1521,8 @@ export default function RestaurantStaffPortalPage() {
       if (
         parsed?.id &&
         parsed?.username &&
+        parsed?.is_active !== false &&
+        isStaffRole(parsed?.role) &&
         (!resolvedRestaurantId || parsed?.restaurant_id === resolvedRestaurantId)
       ) {
         const memberLang = isLangCode(parsed.preferred_language)
@@ -1519,6 +1557,149 @@ export default function RestaurantStaffPortalPage() {
       void requestGpsLocation();
     }
   }, [activeStaffId, requestGpsLocation]);
+
+  const handleLogout = useCallback(() => {
+    punchLockRef.current = false;
+    restoredSessionScopeRef.current = '';
+    setActivePunchType(null);
+    setActionBusy(false);
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    }
+    if (profileStreamRef.current) {
+      profileStreamRef.current.getTracks().forEach((t) => t.stop());
+      profileStreamRef.current = null;
+    }
+    setFaceModalOpen(false);
+    setProfileModalOpen(false);
+    setShiftEndAlertVisible(false);
+    setStaffMember(null);
+    setAttendanceList([]);
+    setMonthlySchedules([]);
+    setLeaveRequests([]);
+    setStoredPasswordPlain('');
+    setPasswordInput('');
+    try {
+      sessionStorage.removeItem(sessionKey);
+    } catch {
+      // ignore
+    }
+  }, [sessionKey]);
+
+  /* ============================================================
+     STRICT POS ROLE ROUTING
+     chef    -> /staff/[id]/kitchen
+     waiter  -> /staff/[id]/pos
+     cashier -> /staff/[id]/cashier
+     ============================================================ */
+  const canAccessPos = useMemo(() => {
+    if (!staffMember) return false;
+    if (!UUID_REGEX.test(staffMember.id)) return false;
+    if (!UUID_REGEX.test(staffMember.restaurant_id)) return false;
+    if (staffMember.is_active === false) return false;
+    if (
+      resolvedRestaurantId &&
+      staffMember.restaurant_id !== resolvedRestaurantId
+    ) {
+      return false;
+    }
+    return isStaffRole(staffMember.role);
+  }, [staffMember, resolvedRestaurantId]);
+
+  const handleOpenPosPortal = useCallback(async () => {
+    if (!staffMember || routingPos) return;
+
+    if (!canAccessPos) {
+      notify(
+        'error',
+        rtl
+          ? 'غير مصرح لك بالوصول إلى POS.'
+          : 'You are not authorized to access POS.'
+      );
+      return;
+    }
+
+    const supabase = getSupabaseClient();
+    if (!supabase) {
+      notify(
+        'error',
+        rtl ? 'إعدادات Supabase غير مكتملة.' : 'Supabase is not configured.'
+      );
+      return;
+    }
+
+    setRoutingPos(true);
+    try {
+      const targetRestId = resolvedRestaurantId || staffMember.restaurant_id;
+      const { data, error } = await supabase
+        .from('restaurant_staff')
+        .select('id, restaurant_id, role, is_active')
+        .eq('id', staffMember.id)
+        .eq('restaurant_id', targetRestId)
+        .maybeSingle();
+
+      if (error) throw error;
+
+      if (!data || data.is_active === false) {
+        notify(
+          'error',
+          rtl
+            ? 'هذا الحساب غير نشط أو تم إيقافه.'
+            : 'This staff account is inactive.'
+        );
+        handleLogout();
+        return;
+      }
+
+      if (String(data.restaurant_id) !== String(targetRestId)) {
+        notify(
+          'error',
+          rtl
+            ? 'تعذر التحقق من انتماء الموظف للمطعم.'
+            : 'Restaurant mismatch for staff account.'
+        );
+        return;
+      }
+
+      if (!isStaffRole(data.role)) {
+        notify(
+          'error',
+          rtl
+            ? 'دور الموظف غير مدعوم في نظام POS.'
+            : 'Unsupported staff role for POS.'
+        );
+        return;
+      }
+
+      const segment = ROLE_POS_SEGMENTS[data.role];
+      const staffScopeSegment =
+        routeParamId || String(data.restaurant_id);
+      const targetPath = `/staff/${encodeURIComponent(
+        staffScopeSegment
+      )}/${segment}`;
+
+      router.push(targetPath);
+    } catch (err) {
+      notify(
+        'error',
+        (err as { message?: string })?.message ||
+          (rtl ? 'تعذر التحقق من صلاحيات POS.' : 'Failed to verify POS access.')
+      );
+    } finally {
+      setRoutingPos(false);
+    }
+  }, [
+    staffMember,
+    routingPos,
+    canAccessPos,
+    resolvedRestaurantId,
+    routeParamId,
+    router,
+    rtl,
+    notify,
+    handleLogout,
+  ]);
 
   const scheduleByDate = useMemo(() => {
     const map = new Map<string, MonthlyScheduleRow>();
@@ -1969,6 +2150,9 @@ export default function RestaurantStaffPortalPage() {
         return;
       }
 
+      const memberRole: StaffRole = isStaffRole(directRow.role)
+        ? directRow.role
+        : 'waiter';
       const memberLang: LangCode = isLangCode(directRow.preferred_language)
         ? directRow.preferred_language
         : lang;
@@ -1981,7 +2165,7 @@ export default function RestaurantStaffPortalPage() {
         id: String(directRow.id),
         restaurant_id: String(directRow.restaurant_id),
         full_name: String(directRow.full_name),
-        role: (directRow.role as StaffRole) || 'waiter',
+        role: memberRole,
         phone: directRow.phone ?? null,
         username: String(directRow.username),
         is_active: true,
@@ -2011,29 +2195,6 @@ export default function RestaurantStaffPortalPage() {
       );
     } finally {
       setSubmittingLogin(false);
-    }
-  };
-
-  const handleLogout = () => {
-    punchLockRef.current = false;
-    restoredSessionScopeRef.current = '';
-    setActivePunchType(null);
-    setActionBusy(false);
-    stopCameraStream();
-    stopProfileCamera();
-    setFaceModalOpen(false);
-    setProfileModalOpen(false);
-    setShiftEndAlertVisible(false);
-    setStaffMember(null);
-    setAttendanceList([]);
-    setMonthlySchedules([]);
-    setLeaveRequests([]);
-    setStoredPasswordPlain('');
-    setPasswordInput('');
-    try {
-      sessionStorage.removeItem(sessionKey);
-    } catch {
-      // ignore
     }
   };
 
@@ -2395,12 +2556,6 @@ export default function RestaurantStaffPortalPage() {
     }
   };
 
-  /**
-   * Weekly Schedule (Mon -> Sun):
-   * weekOffset === 0: الأسبوع الحالي (الإثنين → الأحد)
-   * weekOffset === 1: الأسبوع المقبل (الإثنين → الأحد)
-   * يتجدد تلقائياً كل يوم إثنين ليعرض الأسبوع الحالي.
-   */
   const displayedWeek = useMemo(() => {
     const baseMonday = getMondayOfDate(todayStr);
     const startMonday = new Date(baseMonday);
@@ -2421,12 +2576,6 @@ export default function RestaurantStaffPortalPage() {
     };
   }, [todayStr, weekOffset, scheduleByDate]);
 
-  /**
-   * إحصائيات الشهر الحالي:
-   * - Late: مجموع ساعات التأخير
-   * - Absent: عدد مرات الغياب
-   * - Overtime: مجموع ساعات العمل الإضافي
-   */
   const delayAbsentOvertimeSummary = useMemo(() => {
     let absentCount = 0;
     let totalLateMinutes = 0;
@@ -2542,6 +2691,27 @@ export default function RestaurantStaffPortalPage() {
 
             {staffMember && (
               <>
+                <button
+                  type="button"
+                  onClick={handleOpenPosPortal}
+                  disabled={!canAccessPos || routingPos}
+                  title={
+                    staffMember.role === 'chef'
+                      ? 'Kitchen POS'
+                      : staffMember.role === 'cashier'
+                      ? 'Cashier POS'
+                      : 'Waiter POS'
+                  }
+                  className="inline-flex items-center gap-1.5 bg-gradient-to-r from-indigo-600/15 to-violet-600/15 border border-indigo-500/35 hover:border-indigo-400 text-indigo-400 hover:text-indigo-300 px-2.5 sm:px-3 py-2 rounded-xl text-xs font-black transition cursor-pointer shrink-0 disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  {routingPos ? (
+                    <Loader2 className="w-4 h-4 animate-spin" aria-hidden />
+                  ) : (
+                    <MonitorSmartphone className="w-4 h-4" aria-hidden />
+                  )}
+                  <span className="hidden sm:inline">{copy.pos}</span>
+                </button>
+
                 <button
                   type="button"
                   onClick={openProfileModal}
@@ -3009,7 +3179,7 @@ export default function RestaurantStaffPortalPage() {
               </button>
             </nav>
 
-            {/* TAB: WEEKLY SCHEDULE (MON -> SUN + NEXT WEEK BUTTON) */}
+            {/* TAB: WEEKLY SCHEDULE */}
             {activeTab === 'schedule' && (
               <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-4">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">

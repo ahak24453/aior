@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import { useParams, usePathname } from 'next/navigation';
+import { useParams, usePathname, useRouter } from 'next/navigation';
 import {
   Search,
   ShoppingBag,
@@ -15,19 +15,27 @@ import {
   CheckCircle2,
   AlertCircle,
   Loader2,
-  Printer,
   WifiOff,
   RefreshCw,
   Moon,
   Sun,
   X,
   UserCheck,
-  Receipt,
+  Users,
+  Tag,
+  ArrowLeft,
+  Sparkles,
+  FolderOpen,
+  Lock,
+  Eye,
+  ArrowUpDown,
+  BellRing,
+  LayoutGrid,
 } from 'lucide-react';
 
 type PreferredLanguage = 'ar' | 'en' | 'fr' | 'es' | 'ru';
 type OrderType = 'dine_in' | 'takeaway' | 'delivery';
-type PaymentMethod = 'cash' | 'card' | 'transfer';
+type OrdersSortMode = 'updated_at' | 'table_number';
 
 interface RestaurantRow {
   id: string;
@@ -36,6 +44,9 @@ interface RestaurantRow {
   currency_code: string;
   preferred_language: PreferredLanguage;
   timezone: string;
+  has_company_delivery: boolean;
+  delivery_platform_name: string | null;
+  accepts_whatsapp_orders: boolean;
 }
 
 interface MenuCategoryRow {
@@ -67,11 +78,64 @@ interface MenuItemRow {
   preparation_time_minutes: number;
 }
 
+interface PromotionRow {
+  id: string;
+  restaurant_id: string;
+  scope: 'full_menu' | 'selected_items';
+  title: string;
+  discount_percent: number;
+  starts_at: string;
+  ends_at: string | null;
+  schedule_mode: 'full_day_full_week' | 'custom';
+  active_days: string[];
+  start_time: string | null;
+  end_time: string | null;
+  is_active: boolean;
+}
+
+interface PromotionItemRow {
+  promotion_id: string;
+  menu_item_id: string;
+}
+
 interface StaffOption {
   id: string;
   full_name: string;
   role: 'chef' | 'waiter' | 'cashier';
+  username: string;
+  password_plain: string;
   preferred_language?: PreferredLanguage;
+}
+
+interface OrderRow {
+  id: string;
+  order_number: number;
+  order_type: OrderType;
+  table_number: string | null;
+  guests_count?: number | null;
+  delivery_platform?: string | null;
+  customer_name: string | null;
+  customer_phone: string | null;
+  status: string;
+  payment_status: string;
+  payment_method: string | null;
+  subtotal: number;
+  discount_amount: number;
+  total_amount: number;
+  notes: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+interface OrderItemRow {
+  id: string;
+  order_id: string;
+  menu_item_id: string | null;
+  item_name: string;
+  unit_price: number;
+  quantity: number;
+  line_total: number;
+  notes: string | null;
 }
 
 interface CartItem {
@@ -79,22 +143,24 @@ interface CartItem {
   name: string;
   quantity: number;
   notes: string;
+  effectiveUnitPrice: number;
+  discountPercent: number;
 }
 
 interface QueuedOrder {
   clientId: string;
+  existingOrderId?: string | null;
   restaurant_id: string;
   staff_id: string | null;
   order_type: OrderType;
   table_number: string | null;
+  guests_count: number | null;
+  delivery_platform: string | null;
   customer_name: string | null;
   customer_phone: string | null;
-  payment_method: PaymentMethod;
-  payment_status: 'paid' | 'unpaid';
   subtotal: number;
   discount_amount: number;
   total_amount: number;
-  notes: string | null;
   items: {
     menu_item_id: string;
     item_name: string;
@@ -106,16 +172,263 @@ interface QueuedOrder {
   createdAt: string;
 }
 
-interface RecentOrderSummary {
-  id: string;
-  order_number: number;
-  order_type: OrderType;
-  table_number: string | null;
-  status: string;
-  payment_status: string;
-  total_amount: number;
-  created_at: string;
-}
+const I18N = {
+  ar: {
+    activeOrders: 'الطلبات النشطة',
+    readyOrders: 'جاهزة',
+    newOrder: 'New Order',
+    noActiveOrders: 'لا توجد طلبات غير مدفوعة حالياً',
+    chooseType: 'اختر نوع الطلب',
+    dineIn: 'داخل المطعم',
+    takeaway: 'سفري',
+    delivery: 'توصيل',
+    tableNumber: 'رقم الطاولة',
+    guestsCount: 'عدد الزبناء',
+    customerName: 'اسم الزبون',
+    customerPhone: 'رقم الهاتف',
+    deliveryPlatform: 'شركة التوصيل',
+    start: 'Start',
+    back: 'Back',
+    categoriesTitle: 'الفئات',
+    searchPlaceholder: 'ابحث عن منتج...',
+    quantity: 'الكمية',
+    itemNotePlaceholder: 'ملاحظة للمطبخ (مثلاً: بدون سكر...)',
+    confirmOrder: 'Confirm Order',
+    currentOrder: 'Current Order',
+    emptyCart: 'لا توجد منتجات جديدة في الطلب الحالي',
+    sendToProcess: 'Send to process the order',
+    addMoreItems: 'Add items',
+    sentItemsLocked: 'منتجات مرسلة للمطبخ',
+    unpaidAddAllowed: 'الطلب غير مدفوع — يمكنك إضافة منتجات جديدة',
+    guests: 'زبناء',
+    table: 'طاولة',
+    sync: 'مزامنة',
+    offline: 'بدون إنترنت',
+    orderSent: 'تم إرسال الطلب بنجاح',
+    queuedOffline: 'تم حفظ الطلب محلياً للمزامنة',
+    staffAuthTitle: 'تأكيد هوية الموظف',
+    staffPasswordPlaceholder: 'أدخل كلمة السر',
+    wrongPassword: 'كلمة السر غير صحيحة',
+    unlockStaff: 'تأكيد الدخول',
+    orderDetails: 'Order Details',
+    sortByUpdated: 'حسب آخر تعديل',
+    sortByTable: 'حسب أرقام الطاولات',
+    tablesModalTitle: 'إدارة الطاولات المسؤولة عنها',
+    rangeFrom: 'من طاولة',
+    rangeTo: 'إلى طاولة',
+    addRange: 'إضافة المجال',
+    singleTable: 'طاولة إضافية (مثلاً 55 أو 68)',
+    addTable: 'إضافة',
+    clearTables: 'مسح الكل',
+    selectedTablesHint: 'إذا لم تحدد طاولات، ستظهر جميع الطاولات غير المدفوعة.',
+    onlyReadyFilter: 'عرض الجاهزة فقط',
+    allUnpaidFilter: 'كل غير المدفوعة',
+  },
+  en: {
+    activeOrders: 'Active Orders',
+    readyOrders: 'Ready',
+    newOrder: 'New Order',
+    noActiveOrders: 'No unpaid orders right now',
+    chooseType: 'Select order type',
+    dineIn: 'Dine-in',
+    takeaway: 'Takeaway',
+    delivery: 'Delivery',
+    tableNumber: 'Table number',
+    guestsCount: 'Guests count',
+    customerName: 'Customer name',
+    customerPhone: 'Phone number',
+    deliveryPlatform: 'Delivery provider',
+    start: 'Start',
+    back: 'Back',
+    categoriesTitle: 'Categories',
+    searchPlaceholder: 'Search items...',
+    quantity: 'Quantity',
+    itemNotePlaceholder: 'Kitchen note (e.g. no sugar...)',
+    confirmOrder: 'Confirm Order',
+    currentOrder: 'Current Order',
+    emptyCart: 'No new items in current order',
+    sendToProcess: 'Send to process the order',
+    addMoreItems: 'Add items',
+    sentItemsLocked: 'Sent to kitchen',
+    unpaidAddAllowed: 'Order is unpaid — You can add new items',
+    guests: 'guests',
+    table: 'Table',
+    sync: 'Sync',
+    offline: 'Offline',
+    orderSent: 'Order sent successfully',
+    queuedOffline: 'Saved offline for sync',
+    staffAuthTitle: 'Staff Password Required',
+    staffPasswordPlaceholder: 'Enter password',
+    wrongPassword: 'Incorrect password',
+    unlockStaff: 'Confirm',
+    orderDetails: 'Order Details',
+    sortByUpdated: 'Last updated',
+    sortByTable: 'Table numbers',
+    tablesModalTitle: 'Assigned Tables',
+    rangeFrom: 'From table',
+    rangeTo: 'To table',
+    addRange: 'Add range',
+    singleTable: 'Extra table (e.g. 55, 68)',
+    addTable: 'Add',
+    clearTables: 'Clear all',
+    selectedTablesHint: 'Leave empty to view all unpaid tables.',
+    onlyReadyFilter: 'Ready only',
+    allUnpaidFilter: 'All unpaid',
+  },
+  fr: {
+    activeOrders: 'Commandes actives',
+    readyOrders: 'Prêtes',
+    newOrder: 'New Order',
+    noActiveOrders: 'Aucune commande non payée',
+    chooseType: 'Choisir le type',
+    dineIn: 'Sur place',
+    takeaway: 'À emporter',
+    delivery: 'Livraison',
+    tableNumber: 'Numéro de table',
+    guestsCount: 'Nombre de clients',
+    customerName: 'Nom du client',
+    customerPhone: 'Téléphone',
+    deliveryPlatform: 'Plateforme de livraison',
+    start: 'Start',
+    back: 'Back',
+    categoriesTitle: 'Catégories',
+    searchPlaceholder: 'Rechercher un produit...',
+    quantity: 'Quantité',
+    itemNotePlaceholder: 'Note cuisine...',
+    confirmOrder: 'Confirm Order',
+    currentOrder: 'Current Order',
+    emptyCart: 'Aucun nouvel article',
+    sendToProcess: 'Send to process the order',
+    addMoreItems: 'Add items',
+    sentItemsLocked: 'Envoyés en cuisine',
+    unpaidAddAllowed: 'Commande non payée — Ajout autorisé',
+    guests: 'pers.',
+    table: 'Table',
+    sync: 'Sync',
+    offline: 'Hors ligne',
+    orderSent: 'Commande envoyée',
+    queuedOffline: 'Enregistré hors ligne',
+    staffAuthTitle: 'Mot de passe employé',
+    staffPasswordPlaceholder: 'Mot de passe',
+    wrongPassword: 'Mot de passe incorrect',
+    unlockStaff: 'Valider',
+    orderDetails: 'Order Details',
+    sortByUpdated: 'Dernière mise à jour',
+    sortByTable: 'Numéros de table',
+    tablesModalTitle: 'Tables assignées',
+    rangeFrom: 'De la table',
+    rangeTo: 'À la table',
+    addRange: 'Ajouter plage',
+    singleTable: 'Table supp. (ex. 55, 68)',
+    addTable: 'Ajouter',
+    clearTables: 'Tout effacer',
+    selectedTablesHint: 'Vide = toutes les tables non payées.',
+    onlyReadyFilter: 'Prêtes uniquement',
+    allUnpaidFilter: 'Toutes non payées',
+  },
+  es: {
+    activeOrders: 'Pedidos activos',
+    readyOrders: 'Listos',
+    newOrder: 'New Order',
+    noActiveOrders: 'Sin pedidos pendientes de pago',
+    chooseType: 'Tipo de pedido',
+    dineIn: 'En local',
+    takeaway: 'Para llevar',
+    delivery: 'Entrega',
+    tableNumber: 'Mesa',
+    guestsCount: 'Comensales',
+    customerName: 'Nombre',
+    customerPhone: 'Teléfono',
+    deliveryPlatform: 'Plataforma de entrega',
+    start: 'Start',
+    back: 'Back',
+    categoriesTitle: 'Categorías',
+    searchPlaceholder: 'Buscar...',
+    quantity: 'Cantidad',
+    itemNotePlaceholder: 'Nota cocina...',
+    confirmOrder: 'Confirm Order',
+    currentOrder: 'Current Order',
+    emptyCart: 'Sin artículos nuevos',
+    sendToProcess: 'Send to process the order',
+    addMoreItems: 'Add items',
+    sentItemsLocked: 'Enviados a cocina',
+    unpaidAddAllowed: 'Pedido sin pagar — Puedes añadir artículos',
+    guests: 'pers.',
+    table: 'Mesa',
+    sync: 'Sync',
+    offline: 'Sin conexión',
+    orderSent: 'Pedido enviado',
+    queuedOffline: 'Guardado sin conexión',
+    staffAuthTitle: 'Contraseña del empleado',
+    staffPasswordPlaceholder: 'Contraseña',
+    wrongPassword: 'Contraseña incorrecta',
+    unlockStaff: 'Confirmar',
+    orderDetails: 'Order Details',
+    sortByUpdated: 'Última actualización',
+    sortByTable: 'Números de mesa',
+    tablesModalTitle: 'Mesas asignadas',
+    rangeFrom: 'Desde mesa',
+    rangeTo: 'Hasta mesa',
+    addRange: 'Añadir rango',
+    singleTable: 'Mesa extra (ej. 55, 68)',
+    addTable: 'Añadir',
+    clearTables: 'Limpiar',
+    selectedTablesHint: 'Vacío = todas las mesas sin pagar.',
+    onlyReadyFilter: 'Solo listos',
+    allUnpaidFilter: 'Todos sin pagar',
+  },
+  ru: {
+    activeOrders: 'Активные заказы',
+    readyOrders: 'Готово',
+    newOrder: 'New Order',
+    noActiveOrders: 'Нет неоплаченных заказов',
+    chooseType: 'Тип заказа',
+    dineIn: 'В зале',
+    takeaway: 'С собой',
+    delivery: 'Доставка',
+    tableNumber: 'Стол',
+    guestsCount: 'Гостей',
+    customerName: 'Имя',
+    customerPhone: 'Телефон',
+    deliveryPlatform: 'Служба доставки',
+    start: 'Start',
+    back: 'Back',
+    categoriesTitle: 'Категории',
+    searchPlaceholder: 'Поиск...',
+    quantity: 'Количество',
+    itemNotePlaceholder: 'Заметка...',
+    confirmOrder: 'Confirm Order',
+    currentOrder: 'Current Order',
+    emptyCart: 'Нет новых блюд',
+    sendToProcess: 'Send to process the order',
+    addMoreItems: 'Add items',
+    sentItemsLocked: 'Отправлено на кухню',
+    unpaidAddAllowed: 'Не оплачен — можно добавлять блюда',
+    guests: 'гост.',
+    table: 'Стол',
+    sync: 'Синхр.',
+    offline: 'Офлайн',
+    orderSent: 'Заказ отправлен',
+    queuedOffline: 'Сохранено офлайн',
+    staffAuthTitle: 'Пароль сотрудника',
+    staffPasswordPlaceholder: 'Введите пароль',
+    wrongPassword: 'Неверный пароль',
+    unlockStaff: 'Подтвердить',
+    orderDetails: 'Order Details',
+    sortByUpdated: 'По обновлению',
+    sortByTable: 'По номерам столов',
+    tablesModalTitle: 'Закреплённые столы',
+    rangeFrom: 'От стола',
+    rangeTo: 'До стола',
+    addRange: 'Добавить диапазон',
+    singleTable: 'Доп. стол (напр. 55, 68)',
+    addTable: 'Добавить',
+    clearTables: 'Очистить',
+    selectedTablesHint: 'Пусто = все неоплаченные столы.',
+    onlyReadyFilter: 'Только готовые',
+    allUnpaidFilter: 'Все неоплаченные',
+  },
+} as const;
 
 type GlobalWithSupabase = typeof globalThis & {
   __allinone_supabase__?: SupabaseClient;
@@ -142,10 +455,7 @@ function normalizeLang(v: unknown): PreferredLanguage {
   return 'ar';
 }
 
-function resolveItemName(
-  item: MenuItemRow,
-  lang: PreferredLanguage
-): string {
+function resolveItemName(item: MenuItemRow, lang: PreferredLanguage): string {
   const tr = item.translations || {};
   return (
     tr[lang]?.name?.trim() ||
@@ -156,22 +466,50 @@ function resolveItemName(
   );
 }
 
-function resolveCategoryTitle(
-  cat: MenuCategoryRow,
-  lang: PreferredLanguage
-): string {
+function resolveCategoryTitle(cat: MenuCategoryRow, lang: PreferredLanguage): string {
   const tMap = cat.title_i18n || {};
-  return (
-    tMap[lang]?.trim() ||
-    tMap.ar?.trim() ||
-    tMap.en?.trim() ||
-    cat.category_key
-  );
+  return tMap[lang]?.trim() || tMap.ar?.trim() || tMap.en?.trim() || cat.category_key;
+}
+
+function isPromotionActiveNow(promo: PromotionRow, now: Date): boolean {
+  if (!promo.is_active) return false;
+  const todayStr = now.toISOString().slice(0, 10);
+  if (promo.starts_at && todayStr < promo.starts_at) return false;
+  if (promo.ends_at && todayStr > promo.ends_at) return false;
+
+  if (promo.schedule_mode === 'custom') {
+    const dayKeys = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+    const dayKey = dayKeys[now.getDay()];
+    if (promo.active_days?.length && !promo.active_days.includes(dayKey)) return false;
+    if (promo.start_time && promo.end_time) {
+      const hh = String(now.getHours()).padStart(2, '0');
+      const mm = String(now.getMinutes()).padStart(2, '0');
+      const curTime = `${hh}:${mm}`;
+      if (curTime < promo.start_time.slice(0, 5) || curTime > promo.end_time.slice(0, 5)) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+function normalizeTableKey(val: string | null | undefined): string {
+  return (val || '').trim().toLowerCase();
+}
+
+function compareTableNumbers(a: string | null, b: string | null): number {
+  const sa = (a || '').trim();
+  const sb = (b || '').trim();
+  if (!sa && !sb) return 0;
+  if (!sa) return 1;
+  if (!sb) return -1;
+  return sa.localeCompare(sb, undefined, { numeric: true, sensitivity: 'base' });
 }
 
 export default function StaffPosPage() {
   const params = useParams<{ ID?: string; id?: string }>();
   const pathname = usePathname();
+  const router = useRouter();
 
   const restaurantId = useMemo(() => {
     const raw = params?.ID ?? params?.id;
@@ -180,51 +518,69 @@ export default function StaffPosPage() {
     return match?.[1] ? decodeURIComponent(match[1]) : '';
   }, [params?.ID, params?.id, pathname]);
 
-  const [theme, setTheme] = useState<'dark' | 'light'>('dark');
+  const [theme, setTheme] = useState<'dark' | 'morning'>('dark');
   const [lang, setLang] = useState<PreferredLanguage>('ar');
+  const t = I18N[lang];
+  const dir = lang === 'ar' ? 'rtl' : 'ltr';
+
+  const [viewMode, setViewMode] = useState<'orders' | 'categories' | 'items'>('orders');
+  const [onlyReadyMode, setOnlyReadyMode] = useState<boolean>(false);
+  const [ordersSortMode, setOrdersSortMode] = useState<OrdersSortMode>('updated_at');
+  const [newOrderModalOpen, setNewOrderModalOpen] = useState(false);
+
+  // Assigned tables state (range + arbitrary extra tables like 55, 68)
+  const [assignedTables, setAssignedTables] = useState<string[]>([]);
+  const [tablesModalOpen, setTablesModalOpen] = useState(false);
+  const [rangeFrom, setRangeFrom] = useState('1');
+  const [rangeTo, setRangeTo] = useState('5');
+  const [extraTableInput, setExtraTableInput] = useState('');
+
   const [restaurant, setRestaurant] = useState<RestaurantRow | null>(null);
   const [staffList, setStaffList] = useState<StaffOption[]>([]);
   const [selectedStaffId, setSelectedStaffId] = useState<string>('');
-  const [categories, setCategories] = useState<MenuCategoryRow[]>([]);
-  const [items, setItems] = useState<MenuItemRow[]>([]);
-  const [recentOrders, setRecentOrders] = useState<RecentOrderSummary[]>([]);
 
-  const [activeCategory, setActiveCategory] = useState<string>('all');
+  const [pendingStaffSwitch, setPendingStaffSwitch] = useState<StaffOption | null>(null);
+  const [staffPasswordInput, setStaffPasswordInput] = useState('');
+  const [staffAuthError, setStaffAuthError] = useState('');
+
+  const [categories, setCategories] = useState<MenuCategoryRow[]>([]);
+  const [selectedCategory, setSelectedCategory] = useState<MenuCategoryRow | null>(null);
+  const [items, setItems] = useState<MenuItemRow[]>([]);
+  const [promotions, setPromotions] = useState<PromotionRow[]>([]);
+  const [promoItems, setPromoItems] = useState<PromotionItemRow[]>([]);
+
+  const [unpaidOrders, setUnpaidOrders] = useState<OrderRow[]>([]);
+  const [editingOrder, setEditingOrder] = useState<OrderRow | null>(null);
+  const [existingOrderItems, setExistingOrderItems] = useState<OrderItemRow[]>([]);
+
+  const [detailOrder, setDetailOrder] = useState<{ order: OrderRow; items: OrderItemRow[] } | null>(null);
+
   const [searchQuery, setSearchQuery] = useState<string>('');
 
   const [orderType, setOrderType] = useState<OrderType>('dine_in');
   const [tableNumber, setTableNumber] = useState<string>('');
+  const [guestsCount, setGuestsCount] = useState<number>(2);
   const [customerName, setCustomerName] = useState<string>('');
   const [customerPhone, setCustomerPhone] = useState<string>('');
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash');
-  const [markAsPaid, setMarkAsPaid] = useState<boolean>(true);
-  const [discountPct, setDiscountPct] = useState<number>(0);
-  const [orderNotes, setOrderNotes] = useState<string>('');
+  const [deliveryPlatform, setDeliveryPlatform] = useState<string>('');
+
+  const [itemModal, setItemModal] = useState<{
+    item: MenuItemRow;
+    quantity: number;
+    note: string;
+  } | null>(null);
+
+  const [currentOrderModalOpen, setCurrentOrderModalOpen] = useState(false);
 
   const [cart, setCart] = useState<CartItem[]>([]);
-  const [mobileCartOpen, setMobileCartOpen] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(true);
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [isOnline, setIsOnline] = useState<boolean>(true);
   const [offlineQueue, setOfflineQueue] = useState<QueuedOrder[]>([]);
-  const [feedback, setFeedback] = useState<{
-    type: 'success' | 'error';
-    text: string;
-  } | null>(null);
-  const [lastReceipt, setLastReceipt] = useState<{
-    orderNumber: number | string;
-    type: OrderType;
-    table: string;
-    items: CartItem[];
-    subtotal: number;
-    discount: number;
-    total: number;
-    paymentMethod: PaymentMethod;
-    createdAt: string;
-  } | null>(null);
+  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
-  const dir = lang === 'ar' ? 'rtl' : 'ltr';
   const queueStorageKey = `pos_offline_queue_${restaurantId}`;
+  const tablesStorageKey = `pos_assigned_tables_${restaurantId}_${selectedStaffId || 'default'}`;
 
   const notify = useCallback((type: 'success' | 'error', text: string) => {
     setFeedback({ type, text });
@@ -232,6 +588,57 @@ export default function StaffPosPage() {
       setFeedback((cur) => (cur?.text === text ? null : cur));
     }, 4500);
   }, []);
+
+  // Load assigned tables from localStorage
+  useEffect(() => {
+    if (!restaurantId || typeof window === 'undefined') return;
+    try {
+      const raw = localStorage.getItem(tablesStorageKey);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          setAssignedTables(parsed.map((x) => String(x).trim()).filter(Boolean));
+          return;
+        }
+      }
+      setAssignedTables([]);
+    } catch {
+      setAssignedTables([]);
+    }
+  }, [restaurantId, tablesStorageKey]);
+
+  const saveAssignedTables = useCallback(
+    (next: string[]) => {
+      const uniqueSorted = Array.from(
+        new Set(next.map((tVal) => tVal.trim()).filter(Boolean))
+      ).sort((a, b) => compareTableNumbers(a, b));
+      setAssignedTables(uniqueSorted);
+      try {
+        localStorage.setItem(tablesStorageKey, JSON.stringify(uniqueSorted));
+      } catch {
+        // ignore
+      }
+    },
+    [tablesStorageKey]
+  );
+
+  const handleAddRangeTables = () => {
+    const startNum = parseInt(rangeFrom.replace(/\D+/g, ''), 10);
+    const endNum = parseInt(rangeTo.replace(/\D+/g, ''), 10);
+    if (!Number.isFinite(startNum) || !Number.isFinite(endNum)) return;
+    const minN = Math.min(startNum, endNum);
+    const maxN = Math.min(500, Math.max(startNum, endNum));
+    const added: string[] = [];
+    for (let n = minN; n <= maxN; n++) added.push(String(n));
+    saveAssignedTables([...assignedTables, ...added]);
+  };
+
+  const handleAddSingleTable = () => {
+    const val = extraTableInput.trim();
+    if (!val) return;
+    saveAssignedTables([...assignedTables, val]);
+    setExtraTableInput('');
+  };
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -271,7 +678,7 @@ export default function StaffPosPage() {
     [queueStorageKey]
   );
 
-  const loadPosData = useCallback(async () => {
+  const loadData = useCallback(async () => {
     if (!restaurantId) return;
     const supabase = getSupabaseClient();
     if (!supabase) {
@@ -281,10 +688,10 @@ export default function StaffPosPage() {
 
     setLoading(true);
     try {
-      const [restRes, catRes, itemRes, staffRes, ordRes] = await Promise.all([
+      const [restRes, catRes, itemRes, staffRes, promoRes, ordersRes] = await Promise.all([
         supabase
           .from('restaurants')
-          .select('id, name, logo_url, currency_code, preferred_language, timezone')
+          .select('id, name, logo_url, currency_code, preferred_language, timezone, has_company_delivery, delivery_platform_name, accepts_whatsapp_orders')
           .eq('id', restaurantId)
           .maybeSingle(),
         supabase
@@ -301,161 +708,363 @@ export default function StaffPosPage() {
           .order('sort_order', { ascending: true }),
         supabase
           .from('restaurant_staff')
-          .select('id, full_name, role, preferred_language')
+          .select('id, full_name, role, username, password_plain, preferred_language')
           .eq('restaurant_id', restaurantId)
           .eq('is_active', true)
           .order('full_name', { ascending: true }),
         supabase
-          .from('orders')
-          .select('id, order_number, order_type, table_number, status, payment_status, total_amount, created_at')
+          .from('restaurant_promotions')
+          .select('*')
           .eq('restaurant_id', restaurantId)
-          .order('created_at', { ascending: false })
-          .limit(8),
+          .eq('is_active', true),
+        supabase
+          .from('orders')
+          .select('*')
+          .eq('restaurant_id', restaurantId)
+          .neq('payment_status', 'paid')
+          .order('updated_at', { ascending: false }),
       ]);
 
       if (restRes.data) {
         const r = restRes.data as RestaurantRow;
         setRestaurant(r);
-        setLang(normalizeLang(r.preferred_language));
+        setDeliveryPlatform(r.delivery_platform_name?.trim() || '');
       }
+
       setCategories((catRes.data ?? []) as MenuCategoryRow[]);
-      setItems((itemRes.data ?? []) as MenuItemRow[]);
+
+      const activeOnlyItems = ((itemRes.data ?? []) as MenuItemRow[]).filter(
+        (it) => it.is_available === true
+      );
+      setItems(activeOnlyItems);
 
       const staffRows = (staffRes.data ?? []) as StaffOption[];
       setStaffList(staffRows);
-      if (staffRows.length > 0 && !selectedStaffId) {
-        setSelectedStaffId(staffRows[0].id);
+
+      const activeStaff =
+        staffRows.find((s) => s.id === selectedStaffId) || staffRows[0];
+      if (activeStaff) {
+        if (!selectedStaffId) setSelectedStaffId(activeStaff.id);
+        setLang(normalizeLang(activeStaff.preferred_language || restRes.data?.preferred_language));
+      } else if (restRes.data?.preferred_language) {
+        setLang(normalizeLang(restRes.data.preferred_language));
       }
 
-      if (!ordRes.error && ordRes.data) {
-        setRecentOrders(ordRes.data as RecentOrderSummary[]);
+      const promoRows = (promoRes.data ?? []) as PromotionRow[];
+      setPromotions(promoRows);
+
+      if (promoRows.length > 0) {
+        const { data: piRows } = await supabase
+          .from('restaurant_promotion_items')
+          .select('promotion_id, menu_item_id')
+          .in('promotion_id', promoRows.map((p) => p.id));
+        setPromoItems((piRows ?? []) as PromotionItemRow[]);
+      } else {
+        setPromoItems([]);
       }
-    } catch (err) {
-      notify(
-        'error',
-        (err as { message?: string })?.message || 'تعذر تحميل بيانات POS'
+
+      // Strictly hide paid orders from POS
+      const unpaidRows = ((ordersRes.data ?? []) as OrderRow[]).filter(
+        (o) => o.payment_status !== 'paid' && o.status !== 'cancelled'
       );
+      setUnpaidOrders(unpaidRows);
+    } catch (err) {
+      notify('error', (err as { message?: string })?.message || 'Error loading POS');
     } finally {
       setLoading(false);
     }
   }, [restaurantId, selectedStaffId, notify]);
 
   useEffect(() => {
-    loadPosData();
-  }, [loadPosData]);
+    loadData();
+  }, [loadData]);
 
-  const filteredItems = useMemo(() => {
+  const handleStaffSelectChange = (nextStaffId: string) => {
+    if (nextStaffId === selectedStaffId) return;
+    const target = staffList.find((s) => s.id === nextStaffId);
+    if (!target) return;
+    setPendingStaffSwitch(target);
+    setStaffPasswordInput('');
+    setStaffAuthError('');
+  };
+
+  const confirmStaffSwitch = () => {
+    if (!pendingStaffSwitch) return;
+    if (staffPasswordInput !== pendingStaffSwitch.password_plain) {
+      setStaffAuthError(t.wrongPassword);
+      return;
+    }
+    setSelectedStaffId(pendingStaffSwitch.id);
+    if (pendingStaffSwitch.preferred_language) {
+      setLang(normalizeLang(pendingStaffSwitch.preferred_language));
+    }
+    setPendingStaffSwitch(null);
+    setStaffPasswordInput('');
+    setStaffAuthError('');
+  };
+
+  const getItemDiscountPercent = useCallback(
+    (menuItemId: string): number => {
+      const now = new Date();
+      const activePromos = promotions.filter((p) => isPromotionActiveNow(p, now));
+      let best = 0;
+      for (const p of activePromos) {
+        if (p.scope === 'full_menu') {
+          best = Math.max(best, Number(p.discount_percent) || 0);
+        } else {
+          const matched = promoItems.some(
+            (pi) => pi.promotion_id === p.id && pi.menu_item_id === menuItemId
+          );
+          if (matched) best = Math.max(best, Number(p.discount_percent) || 0);
+        }
+      }
+      return Math.min(100, Math.max(0, best));
+    },
+    [promotions, promoItems]
+  );
+
+  const deliveryPlatformName = useMemo(
+    () => restaurant?.delivery_platform_name?.trim() || '',
+    [restaurant]
+  );
+
+  const assignedTableSet = useMemo(
+    () => new Set(assignedTables.map((tVal) => normalizeTableKey(tVal))),
+    [assignedTables]
+  );
+
+  // Orders scoped to assigned tables (if any), and strictly unpaid
+  const scopedOrders = useMemo(() => {
+    if (assignedTableSet.size === 0) return unpaidOrders;
+    return unpaidOrders.filter((ord) => {
+      if (ord.order_type !== 'dine_in') return true;
+      return assignedTableSet.has(normalizeTableKey(ord.table_number));
+    });
+  }, [unpaidOrders, assignedTableSet]);
+
+  const readyScopedOrdersCount = useMemo(
+    () => scopedOrders.filter((ord) => ord.status === 'ready').length,
+    [scopedOrders]
+  );
+
+  const displayedOrders = useMemo(() => {
+    const base = onlyReadyMode
+      ? scopedOrders.filter((ord) => ord.status === 'ready')
+      : scopedOrders;
+    const copy = [...base];
+    if (ordersSortMode === 'table_number') {
+      return copy.sort((a, b) => compareTableNumbers(a.table_number, b.table_number));
+    }
+    return copy.sort(
+      (a, b) =>
+        new Date(b.updated_at || b.created_at).getTime() -
+        new Date(a.updated_at || a.created_at).getTime()
+    );
+  }, [scopedOrders, onlyReadyMode, ordersSortMode]);
+
+  const openNewOrderModal = () => {
+    setEditingOrder(null);
+    setExistingOrderItems([]);
+    setOrderType('dine_in');
+    setTableNumber(assignedTables[0] || '');
+    setGuestsCount(2);
+    setCustomerName('');
+    setCustomerPhone('');
+    setDeliveryPlatform(deliveryPlatformName);
+    setCart([]);
+    setSelectedCategory(null);
+    setSearchQuery('');
+    setNewOrderModalOpen(true);
+  };
+
+  const handleStartOrder = () => {
+    if (orderType === 'dine_in' && !tableNumber.trim()) {
+      notify('error', `${t.tableNumber} مطلوب`);
+      return;
+    }
+    if (orderType === 'takeaway' && (!customerName.trim() || !customerPhone.trim())) {
+      notify('error', `${t.customerName} / ${t.customerPhone}`);
+      return;
+    }
+    setNewOrderModalOpen(false);
+    setSelectedCategory(null);
+    setSearchQuery('');
+    setViewMode('categories');
+  };
+
+  const fetchOrderItems = async (orderId: string): Promise<OrderItemRow[]> => {
+    const supabase = getSupabaseClient();
+    if (!supabase) return [];
+    const { data } = await supabase
+      .from('order_items')
+      .select('*')
+      .eq('order_id', orderId)
+      .order('created_at', { ascending: true });
+    return (data ?? []) as OrderItemRow[];
+  };
+
+  const openOrderDetailsModal = async (ord: OrderRow) => {
+    const orderItems = await fetchOrderItems(ord.id);
+    setDetailOrder({ order: ord, items: orderItems });
+  };
+
+  const startAddingItemsToOrder = async (ord: OrderRow) => {
+    if (ord.payment_status === 'paid') return;
+    const orderItems = await fetchOrderItems(ord.id);
+    setDetailOrder(null);
+    setEditingOrder(ord);
+    setExistingOrderItems(orderItems);
+    setCart([]);
+    setOrderType(ord.order_type);
+    setTableNumber(ord.table_number || '');
+    setGuestsCount(ord.guests_count || 2);
+    setCustomerName(ord.customer_name || '');
+    setCustomerPhone(ord.customer_phone || '');
+    setDeliveryPlatform(ord.delivery_platform || deliveryPlatformName);
+    setSelectedCategory(null);
+    setSearchQuery('');
+    setViewMode('categories');
+  };
+
+  const visibleItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return items.filter((item) => {
-      const catMatch =
-        activeCategory === 'all' ||
-        item.category_id === activeCategory ||
-        item.category_key === activeCategory;
-      if (!catMatch) return false;
-      if (!q) return true;
-      const name = resolveItemName(item, lang).toLowerCase();
-      const desc = (item.translations?.[lang]?.description || '').toLowerCase();
-      return name.includes(q) || desc.includes(q);
+      if (!item.is_available) return false;
+      if (q) {
+        const name = resolveItemName(item, lang).toLowerCase();
+        const desc = (item.translations?.[lang]?.description || '').toLowerCase();
+        return name.includes(q) || desc.includes(q);
+      }
+      if (!selectedCategory) return false;
+      return (
+        item.category_id === selectedCategory.id ||
+        item.category_key === selectedCategory.category_key
+      );
     });
-  }, [items, activeCategory, searchQuery, lang]);
+  }, [items, selectedCategory, searchQuery, lang]);
 
-  const addToCart = (menuItem: MenuItemRow) => {
-    const name = resolveItemName(menuItem, lang);
+  const handleOpenItemModal = (menuItem: MenuItemRow) => {
+    if (editingOrder?.payment_status === 'paid') return;
+    setItemModal({ item: menuItem, quantity: 1, note: '' });
+  };
+
+  const handleConfirmItemModal = () => {
+    if (!itemModal) return;
+    const { item, quantity, note } = itemModal;
+    const cleanNote = note.trim();
+    const name = resolveItemName(item, lang);
+    const discountPercent = getItemDiscountPercent(item.id);
+    const basePrice = Number(item.price || 0);
+    const effectiveUnitPrice = Number((basePrice * (1 - discountPercent / 100)).toFixed(2));
+
     setCart((prev) => {
       const idx = prev.findIndex(
-        (c) => c.menuItem.id === menuItem.id && !c.notes
+        (c) => c.menuItem.id === item.id && c.notes.trim() === cleanNote
       );
       if (idx >= 0) {
         const copy = [...prev];
-        copy[idx] = { ...copy[idx], quantity: copy[idx].quantity + 1 };
+        copy[idx] = { ...copy[idx], quantity: copy[idx].quantity + quantity };
         return copy;
       }
-      return [...prev, { menuItem, name, quantity: 1, notes: '' }];
+      return [
+        ...prev,
+        {
+          menuItem: item,
+          name,
+          quantity,
+          notes: cleanNote,
+          effectiveUnitPrice,
+          discountPercent,
+        },
+      ];
     });
+
+    setItemModal(null);
   };
 
-  const updateQty = (index: number, delta: number) => {
+  const updateCartQty = (index: number, delta: number) => {
     setCart((prev) => {
       const next = [...prev];
       const target = next[index];
       if (!target) return prev;
       const q = target.quantity + delta;
-      if (q <= 0) {
-        next.splice(index, 1);
-      } else {
-        next[index] = { ...target, quantity: q };
-      }
+      if (q <= 0) next.splice(index, 1);
+      else next[index] = { ...target, quantity: q };
       return next;
     });
   };
 
-  const subtotal = useMemo(
-    () =>
-      cart.reduce(
-        (sum, c) => sum + Number(c.menuItem.price || 0) * c.quantity,
-        0
-      ),
-    [cart]
-  );
+  const updateCartNote = (index: number, notes: string) => {
+    setCart((prev) => {
+      const next = [...prev];
+      if (!next[index]) return prev;
+      next[index] = { ...next[index], notes };
+      return next;
+    });
+  };
 
-  const discountAmount = useMemo(
-    () => Number(((subtotal * Math.max(0, Math.min(100, discountPct))) / 100).toFixed(2)),
-    [subtotal, discountPct]
-  );
+  const totalCount = useMemo(() => cart.reduce((s, c) => s + c.quantity, 0), [cart]);
 
-  const totalAmount = useMemo(
-    () => Math.max(0, Number((subtotal - discountAmount).toFixed(2))),
-    [subtotal, discountAmount]
-  );
+  const sendQueuedOrder = async (supabase: SupabaseClient, qOrder: QueuedOrder) => {
+    let targetOrderId = qOrder.existingOrderId || null;
 
-  const totalCount = useMemo(
-    () => cart.reduce((sum, c) => sum + c.quantity, 0),
-    [cart]
-  );
+    if (targetOrderId) {
+      const existingSub = existingOrderItems.reduce((s, r) => s + Number(r.line_total || 0), 0);
+      const newSubtotal = Number((existingSub + qOrder.subtotal).toFixed(2));
+      const newDiscount = Number(((editingOrder?.discount_amount || 0) + qOrder.discount_amount).toFixed(2));
+      const newTotal = Math.max(0, Number((newSubtotal - newDiscount).toFixed(2)));
 
-  const sendQueuedOrderToSupabase = async (
-    supabase: SupabaseClient,
-    qOrder: QueuedOrder
-  ) => {
-    const { data: createdOrder, error: orderErr } = await supabase
-      .from('orders')
-      .insert({
-        restaurant_id: qOrder.restaurant_id,
-        staff_id: qOrder.staff_id,
-        order_type: qOrder.order_type,
-        table_number: qOrder.table_number,
-        customer_name: qOrder.customer_name,
-        customer_phone: qOrder.customer_phone,
-        status: 'pending',
-        payment_status: qOrder.payment_status,
-        payment_method: qOrder.payment_method,
-        subtotal: qOrder.subtotal,
-        discount_amount: qOrder.discount_amount,
-        tax_amount: 0,
-        total_amount: qOrder.total_amount,
-        notes: qOrder.notes,
-        source: 'pos',
-      })
-      .select('id, order_number')
-      .single();
+      const { error: updErr } = await supabase
+        .from('orders')
+        .update({
+          subtotal: newSubtotal,
+          discount_amount: newDiscount,
+          total_amount: newTotal,
+        })
+        .eq('id', targetOrderId);
+      if (updErr) throw updErr;
+    } else {
+      const { data: created, error: ordErr } = await supabase
+        .from('orders')
+        .insert({
+          restaurant_id: qOrder.restaurant_id,
+          staff_id: qOrder.staff_id,
+          order_type: qOrder.order_type,
+          table_number: qOrder.table_number,
+          guests_count: qOrder.guests_count,
+          delivery_platform: qOrder.delivery_platform,
+          customer_name: qOrder.customer_name,
+          customer_phone: qOrder.customer_phone,
+          status: 'pending',
+          payment_status: 'unpaid',
+          subtotal: qOrder.subtotal,
+          discount_amount: qOrder.discount_amount,
+          tax_amount: 0,
+          total_amount: qOrder.total_amount,
+          source: 'pos',
+        })
+        .select('id')
+        .single();
 
-    if (orderErr || !createdOrder) throw orderErr || new Error('Order insert failed');
+      if (ordErr || !created) throw ordErr || new Error('Failed creating order');
+      targetOrderId = created.id as string;
+    }
 
-    const lineRows = qOrder.items.map((it) => ({
-      order_id: createdOrder.id,
-      restaurant_id: qOrder.restaurant_id,
-      menu_item_id: it.menu_item_id,
-      item_name: it.item_name,
-      unit_price: it.unit_price,
-      quantity: it.quantity,
-      line_total: it.line_total,
-      notes: it.notes,
-    }));
-
-    const { error: itemsErr } = await supabase.from('order_items').insert(lineRows);
-    if (itemsErr) throw itemsErr;
-
-    return createdOrder.order_number as number;
+    if (qOrder.items.length > 0) {
+      const { error: itemsErr } = await supabase.from('order_items').insert(
+        qOrder.items.map((it) => ({
+          order_id: targetOrderId,
+          restaurant_id: qOrder.restaurant_id,
+          menu_item_id: it.menu_item_id,
+          item_name: it.item_name,
+          unit_price: it.unit_price,
+          quantity: it.quantity,
+          line_total: it.line_total,
+          notes: it.notes,
+        }))
+      );
+      if (itemsErr) throw itemsErr;
+    }
   };
 
   const syncOfflineQueue = useCallback(async () => {
@@ -468,7 +1077,7 @@ export default function StaffPosPage() {
 
     for (const qOrder of offlineQueue) {
       try {
-        await sendQueuedOrderToSupabase(supabase, qOrder);
+        await sendQueuedOrder(supabase, qOrder);
         synced++;
       } catch {
         remaining.push(qOrder);
@@ -477,44 +1086,43 @@ export default function StaffPosPage() {
 
     persistQueue(remaining);
     if (synced > 0) {
-      notify('success', `تمت مزامنة ${synced} طلب من وضع الأوفلاين`);
-      await loadPosData();
+      notify('success', `${t.sync}: ${synced}`);
+      await loadData();
     }
-  }, [offlineQueue, persistQueue, notify, loadPosData]);
+  }, [offlineQueue, persistQueue, notify, loadData, t.sync]);
 
   useEffect(() => {
-    if (isOnline && offlineQueue.length > 0) {
-      syncOfflineQueue();
-    }
+    if (isOnline && offlineQueue.length > 0) syncOfflineQueue();
   }, [isOnline, offlineQueue.length, syncOfflineQueue]);
 
-  const handleSubmitOrder = async () => {
+  const handleSendToProcessOrder = async () => {
     if (cart.length === 0 || !restaurantId) return;
-    if (orderType === 'dine_in' && !tableNumber.trim()) {
-      notify('error', 'دخل رقم الطاولة قبل إرسال الطلب');
-      return;
-    }
+    if (editingOrder?.payment_status === 'paid') return;
+
+    const rawSubtotal = cart.reduce((s, c) => s + Number(c.menuItem.price || 0) * c.quantity, 0);
+    const discountedSubtotal = cart.reduce((s, c) => s + c.effectiveUnitPrice * c.quantity, 0);
+    const promoDiscount = Math.max(0, Number((rawSubtotal - discountedSubtotal).toFixed(2)));
 
     const qOrder: QueuedOrder = {
       clientId: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      existingOrderId: editingOrder?.id || null,
       restaurant_id: restaurantId,
       staff_id: selectedStaffId || null,
       order_type: orderType,
       table_number: orderType === 'dine_in' ? tableNumber.trim() : null,
-      customer_name: customerName.trim() || null,
-      customer_phone: customerPhone.trim() || null,
-      payment_method: paymentMethod,
-      payment_status: markAsPaid ? 'paid' : 'unpaid',
-      subtotal,
-      discount_amount: discountAmount,
-      total_amount: totalAmount,
-      notes: orderNotes.trim() || null,
+      guests_count: orderType === 'dine_in' ? guestsCount : null,
+      delivery_platform: orderType === 'delivery' ? deliveryPlatform || deliveryPlatformName || null : null,
+      customer_name: orderType === 'takeaway' ? customerName.trim() || null : null,
+      customer_phone: orderType === 'takeaway' ? customerPhone.trim() || null : null,
+      subtotal: Number(rawSubtotal.toFixed(2)),
+      discount_amount: promoDiscount,
+      total_amount: Number(discountedSubtotal.toFixed(2)),
       items: cart.map((c) => ({
         menu_item_id: c.menuItem.id,
         item_name: c.name,
-        unit_price: Number(c.menuItem.price || 0),
+        unit_price: c.effectiveUnitPrice,
         quantity: c.quantity,
-        line_total: Number((Number(c.menuItem.price || 0) * c.quantity).toFixed(2)),
+        line_total: Number((c.effectiveUnitPrice * c.quantity).toFixed(2)),
         notes: c.notes.trim() || null,
       })),
       createdAt: new Date().toISOString(),
@@ -526,341 +1134,185 @@ export default function StaffPosPage() {
     try {
       if (!navigator.onLine || !supabase) {
         persistQueue([...offlineQueue, qOrder]);
-        notify('success', 'تم حفظ الطلب محلياً (Offline) وسيُرسل تلقائياً');
+        notify('success', t.queuedOffline);
       } else {
-        const orderNumber = await sendQueuedOrderToSupabase(supabase, qOrder);
-        notify('success', `تم إرسال الطلب #${orderNumber} بنجاح`);
-        setLastReceipt({
-          orderNumber,
-          type: orderType,
-          table: tableNumber,
-          items: cart,
-          subtotal,
-          discount: discountAmount,
-          total: totalAmount,
-          paymentMethod,
-          createdAt: new Date().toLocaleTimeString(),
-        });
-        await loadPosData();
+        await sendQueuedOrder(supabase, qOrder);
+        notify('success', t.orderSent);
+        await loadData();
       }
 
       setCart([]);
-      setTableNumber('');
-      setCustomerName('');
-      setCustomerPhone('');
-      setOrderNotes('');
-      setDiscountPct(0);
-      setMobileCartOpen(false);
+      setEditingOrder(null);
+      setExistingOrderItems([]);
+      setCurrentOrderModalOpen(false);
+      setViewMode('orders');
     } catch {
       persistQueue([...offlineQueue, qOrder]);
-      notify('error', 'تعذر الإرسال المباشر — تم حفظ الطلب في قائمة الانتظار');
+      notify('error', t.queuedOffline);
     } finally {
       setSubmitting(false);
     }
   };
 
+  const itemImageById = useMemo(() => {
+    const map = new Map<string, string | null>();
+    for (const it of items) map.set(it.id, it.image_url);
+    return map;
+  }, [items]);
+
   const currency = restaurant?.currency_code || 'USD';
-
-  const cartPanel = (
-    <div className="flex flex-col h-full bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-3xl overflow-hidden">
-      <div className="p-4 border-b border-[rgb(var(--line)/0.1)] space-y-3">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <ShoppingBag className="w-4 h-4 text-indigo-400" />
-            <h2 className="text-sm font-black">الطلب الحالي ({totalCount})</h2>
-          </div>
-          {cart.length > 0 && (
-            <button
-              type="button"
-              onClick={() => setCart([])}
-              className="text-xs font-bold text-rose-400 hover:underline cursor-pointer"
-            >
-              تفريغ
-            </button>
-          )}
-        </div>
-
-        <div className="grid grid-cols-3 gap-1.5">
-          {(
-            [
-              ['dine_in', 'طاولة', Utensils],
-              ['takeaway', 'سفري', Package],
-              ['delivery', 'توصيل', Truck],
-            ] as const
-          ).map(([type, label, Icon]) => (
-            <button
-              key={type}
-              type="button"
-              onClick={() => setOrderType(type)}
-              className={`flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-black transition cursor-pointer ${
-                orderType === type
-                  ? 'bg-indigo-600 text-white'
-                  : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))]'
-              }`}
-            >
-              <Icon className="w-3.5 h-3.5" />
-              <span>{label}</span>
-            </button>
-          ))}
-        </div>
-
-        {orderType === 'dine_in' && (
-          <input
-            type="text"
-            value={tableNumber}
-            onChange={(e) => setTableNumber(e.target.value)}
-            placeholder="رقم الطاولة (مثال: T-04)"
-            className="w-full bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] rounded-xl px-3 py-2 text-xs font-bold"
-          />
-        )}
-
-        {orderType === 'delivery' && (
-          <div className="grid grid-cols-2 gap-2">
-            <input
-              type="text"
-              value={customerName}
-              onChange={(e) => setCustomerName(e.target.value)}
-              placeholder="اسم الزبون"
-              className="bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] rounded-xl px-3 py-2 text-xs"
-            />
-            <input
-              type="tel"
-              value={customerPhone}
-              onChange={(e) => setCustomerPhone(e.target.value)}
-              placeholder="الهاتف"
-              className="bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] rounded-xl px-3 py-2 text-xs"
-            />
-          </div>
-        )}
-      </div>
-
-      <div className="flex-1 overflow-y-auto p-3 space-y-2 min-h-[180px]">
-        {cart.length === 0 ? (
-          <div className="h-full flex flex-col items-center justify-center text-center text-xs text-[rgb(var(--muted))] py-10">
-            <Receipt className="w-8 h-8 mb-2 opacity-40" />
-            <p>اضغط على أي طبق لإضافته للطلب</p>
-          </div>
-        ) : (
-          cart.map((c, idx) => (
-            <div
-              key={`${c.menuItem.id}-${idx}`}
-              className="rounded-2xl bg-[rgb(var(--panel-2))] p-3 space-y-2"
-            >
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <div className="text-xs font-black">{c.name}</div>
-                  <div className="text-[11px] text-[rgb(var(--muted))] tabular-nums">
-                    {Number(c.menuItem.price).toFixed(2)} {currency}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => updateQty(idx, -c.quantity)}
-                  aria-label="حذف العنصر"
-                  className="p-1 text-rose-400 hover:bg-rose-500/10 rounded-lg cursor-pointer"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-              </div>
-              <div className="flex items-center justify-between gap-2">
-                <div className="inline-flex items-center gap-1.5 bg-[rgb(var(--panel))] rounded-xl p-1">
-                  <button
-                    type="button"
-                    onClick={() => updateQty(idx, -1)}
-                    className="w-7 h-7 rounded-lg bg-[rgb(var(--panel-2))] flex items-center justify-center cursor-pointer"
-                  >
-                    <Minus className="w-3.5 h-3.5" />
-                  </button>
-                  <span className="w-6 text-center text-xs font-black tabular-nums">
-                    {c.quantity}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => updateQty(idx, 1)}
-                    className="w-7 h-7 rounded-lg bg-indigo-600 text-white flex items-center justify-center cursor-pointer"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-                <span className="text-xs font-black tabular-nums">
-                  {(Number(c.menuItem.price) * c.quantity).toFixed(2)} {currency}
-                </span>
-              </div>
-            </div>
-          ))
-        )}
-      </div>
-
-      <div className="p-4 border-t border-[rgb(var(--line)/0.1)] space-y-3 bg-[rgb(var(--panel-2)/0.5)]">
-        <input
-          type="text"
-          value={orderNotes}
-          onChange={(e) => setOrderNotes(e.target.value)}
-          placeholder="ملاحظة للمطبخ (بدون حار، عاجل...)"
-          className="w-full bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] rounded-xl px-3 py-2 text-xs"
-        />
-
-        <div className="grid grid-cols-3 gap-1.5">
-          {(
-            [
-              ['cash', 'نقداً'],
-              ['card', 'بطاقة'],
-              ['transfer', 'تحويل'],
-            ] as const
-          ).map(([m, lbl]) => (
-            <button
-              key={m}
-              type="button"
-              onClick={() => setPaymentMethod(m)}
-              className={`py-1.5 rounded-xl text-xs font-bold cursor-pointer ${
-                paymentMethod === m
-                  ? 'bg-emerald-600 text-white'
-                  : 'bg-[rgb(var(--panel))] text-[rgb(var(--muted))]'
-              }`}
-            >
-              {lbl}
-            </button>
-          ))}
-        </div>
-
-        <div className="flex items-center justify-between text-xs">
-          <label className="inline-flex items-center gap-2 font-bold cursor-pointer">
-            <input
-              type="checkbox"
-              checked={markAsPaid}
-              onChange={(e) => setMarkAsPaid(e.target.checked)}
-            />
-            <span>تم الدفع</span>
-          </label>
-          <div className="flex items-center gap-1.5">
-            <span className="text-[rgb(var(--muted))]">خصم %</span>
-            <input
-              type="number"
-              min={0}
-              max={100}
-              value={discountPct}
-              onChange={(e) => setDiscountPct(Number(e.target.value) || 0)}
-              className="w-16 bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] rounded-lg px-2 py-1 text-center font-bold tabular-nums"
-            />
-          </div>
-        </div>
-
-        <div className="space-y-1 text-xs pt-1 border-t border-[rgb(var(--line)/0.1)]">
-          <div className="flex justify-between text-[rgb(var(--muted))]">
-            <span>المجموع الفرعي</span>
-            <span className="tabular-nums">
-              {subtotal.toFixed(2)} {currency}
-            </span>
-          </div>
-          {discountAmount > 0 && (
-            <div className="flex justify-between text-emerald-400">
-              <span>الخصم</span>
-              <span className="tabular-nums">
-                -{discountAmount.toFixed(2)} {currency}
-              </span>
-            </div>
-          )}
-          <div className="flex justify-between text-base font-black pt-1">
-            <span>الإجمالي</span>
-            <span className="tabular-nums text-indigo-400">
-              {totalAmount.toFixed(2)} {currency}
-            </span>
-          </div>
-        </div>
-
-        <button
-          type="button"
-          disabled={cart.length === 0 || submitting}
-          onClick={handleSubmitOrder}
-          className="w-full py-3.5 rounded-2xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-black flex items-center justify-center gap-2 transition cursor-pointer disabled:opacity-50"
-        >
-          {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
-          <span>إرسال الطلب للمطبخ</span>
-        </button>
-      </div>
-    </div>
-  );
 
   return (
     <div
       dir={dir}
-      className={`${theme === 'dark' ? 'dark' : ''} min-h-dvh bg-[rgb(var(--bg))] text-[rgb(var(--fg))]`}
+      className={`${theme === 'dark' ? 'dark' : 'morning'} min-h-dvh bg-[rgb(var(--bg))] text-[rgb(var(--fg))] transition-colors`}
     >
       <style>{`
-        :root { --bg:247 248 250; --panel:255 255 255; --panel-2:244 245 248; --fg:10 12 20; --muted:92 100 112; --line:0 0 0; }
-        .dark { --bg:5 6 10; --panel:11 13 20; --panel-2:15 17 25; --fg:243 244 246; --muted:156 163 175; --line:255 255 255; }
+        .morning { --bg:248 247 242; --panel:255 255 255; --panel-2:241 239 232; --fg:18 20 26; --muted:95 102 115; --line:18 20 26; }
+        .dark { --bg:6 7 11; --panel:13 15 23; --panel-2:20 23 34; --fg:243 244 246; --muted:156 163 175; --line:255 255 255; }
       `}</style>
 
-      <header className="sticky top-0 z-30 border-b border-[rgb(var(--line)/0.1)] bg-[rgb(var(--bg)/0.95)] backdrop-blur-xl">
-        <div className="max-w-[1440px] mx-auto px-3 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5 min-w-0">
-            {restaurant?.logo_url && (
+      {/* Top Bar */}
+      <header className="sticky top-0 z-30 border-b border-[rgb(var(--line)/0.12)] bg-[rgb(var(--bg)/0.95)] backdrop-blur-xl">
+        <div className="max-w-[1440px] mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <button
+              type="button"
+              onClick={() => router.push(`/staff/${restaurantId}`)}
+              className="inline-flex items-center gap-1 px-2.5 h-9 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-xs font-black cursor-pointer shrink-0"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span className="hidden sm:inline">{t.back}</span>
+            </button>
+
+            {restaurant?.logo_url ? (
               <img
                 src={restaurant.logo_url}
                 alt={restaurant.name}
-                className="w-9 h-9 rounded-xl object-cover border border-[rgb(var(--line)/0.14)]"
+                className="w-9 h-9 rounded-xl object-cover border border-[rgb(var(--line)/0.14)] shrink-0"
               />
+            ) : (
+              <div className="w-9 h-9 rounded-xl bg-indigo-600/15 border border-indigo-500/30 flex items-center justify-center shrink-0">
+                <Utensils className="w-4 h-4 text-indigo-400" />
+              </div>
             )}
+
             <div className="min-w-0">
-              <h1 className="text-sm sm:text-base font-black truncate">
-                POS — {restaurant?.name || restaurantId}
+              <h1 className="text-sm font-black truncate leading-tight">
+                {restaurant?.name || restaurantId}
               </h1>
-              <div className="flex items-center gap-2 text-[11px] text-[rgb(var(--muted))]">
-                <span className="inline-flex items-center gap-1">
-                  <UserCheck className="w-3 h-3 text-indigo-400" />
-                  <select
-                    aria-label="الموظف"
-                    value={selectedStaffId}
-                    onChange={(e) => setSelectedStaffId(e.target.value)}
-                    className="bg-transparent font-bold text-[rgb(var(--fg))] focus:outline-none"
-                  >
-                    {staffList.map((s) => (
-                      <option key={s.id} value={s.id} className="bg-[rgb(var(--panel))]">
-                        {s.full_name} ({s.role})
-                      </option>
-                    ))}
-                  </select>
-                </span>
-                {!isOnline && (
-                  <span className="inline-flex items-center gap-1 text-amber-400 font-bold">
-                    <WifiOff className="w-3 h-3" /> Offline
-                  </span>
-                )}
+              <div className="flex items-center gap-1.5 text-[11px] text-[rgb(var(--muted))]">
+                <UserCheck className="w-3 h-3 text-indigo-400 shrink-0" />
+                <select
+                  value={selectedStaffId}
+                  onChange={(e) => handleStaffSelectChange(e.target.value)}
+                  className="bg-transparent font-bold text-[rgb(var(--fg))] focus:outline-none truncate max-w-[140px] sm:max-w-[200px]"
+                >
+                  {staffList.map((s) => (
+                    <option key={s.id} value={s.id} className="bg-[rgb(var(--panel))]">
+                      {s.full_name} ({s.role})
+                    </option>
+                  ))}
+                </select>
+                {!isOnline && <WifiOff className="w-3 h-3 text-amber-500 shrink-0" />}
               </div>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             {offlineQueue.length > 0 && (
               <button
                 type="button"
                 onClick={syncOfflineQueue}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-500/15 text-amber-400 border border-amber-500/30 text-xs font-black cursor-pointer"
+                className="inline-flex items-center gap-1 px-2.5 h-9 rounded-xl bg-amber-500/15 text-amber-500 border border-amber-500/30 text-xs font-black cursor-pointer"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
-                <span>مزامنة ({offlineQueue.length})</span>
+                <span className="tabular-nums">{offlineQueue.length}</span>
               </button>
             )}
+
+            {/* Assigned Tables Icon */}
             <button
               type="button"
-              onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
-              aria-label="تبديل الوضع"
+              onClick={() => setTablesModalOpen(true)}
+              title={t.tablesModalTitle}
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 h-9 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] hover:border-indigo-500/50 text-xs font-black cursor-pointer"
+            >
+              <LayoutGrid className="w-4 h-4 text-indigo-400" />
+              <span className="hidden md:inline">{t.tableNumber}</span>
+              {assignedTables.length > 0 && (
+                <span className="px-1.5 py-0.5 rounded-md bg-indigo-600 text-white text-[10px] tabular-nums">
+                  {assignedTables.length}
+                </span>
+              )}
+            </button>
+
+            {/* Ready Orders Icon (blinks when > 0) */}
+            <button
+              type="button"
+              onClick={() => {
+                setViewMode('orders');
+                setOnlyReadyMode((prev) => !prev);
+              }}
+              title={t.readyOrders}
+              className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 h-9 rounded-xl border text-xs font-black cursor-pointer transition ${
+                readyScopedOrdersCount > 0
+                  ? 'bg-emerald-600/20 border-emerald-500 text-emerald-300 animate-pulse'
+                  : onlyReadyMode
+                    ? 'bg-emerald-600 border-emerald-500 text-white'
+                    : 'bg-[rgb(var(--panel-2))] border-[rgb(var(--line)/0.14)]'
+              }`}
+            >
+              <BellRing className="w-4 h-4" />
+              <span className="hidden sm:inline">{t.readyOrders}</span>
+              <span className="px-1.5 py-0.5 rounded-md bg-black/25 text-[10px] tabular-nums">
+                {readyScopedOrdersCount}
+              </span>
+            </button>
+
+            {(viewMode === 'categories' || viewMode === 'items') && (
+              <button
+                type="button"
+                onClick={() => setCurrentOrderModalOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3 h-9 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black cursor-pointer"
+              >
+                <ShoppingBag className="w-4 h-4" />
+                <span className="tabular-nums">{totalCount}</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={openNewOrderModal}
+              className="inline-flex items-center gap-1.5 px-3 sm:px-4 h-9 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>{t.newOrder}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setTheme((prev) => (prev === 'dark' ? 'morning' : 'dark'))}
+              aria-label="Toggle theme"
               className="w-9 h-9 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] flex items-center justify-center cursor-pointer"
             >
-              {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+              {theme === 'dark' ? (
+                <Sun className="w-4 h-4 text-amber-400" />
+              ) : (
+                <Moon className="w-4 h-4 text-indigo-500" />
+              )}
             </button>
           </div>
         </div>
       </header>
 
-      <main className="max-w-[1440px] mx-auto px-3 sm:px-6 py-4 pb-24 lg:pb-6 space-y-4">
+      <main className="max-w-[1440px] mx-auto px-3 sm:px-6 py-4 pb-24 space-y-4">
         {feedback && (
           <div
-            role="status"
-            className={`flex items-center gap-2 rounded-2xl px-4 py-3 text-xs font-bold border ${
+            className={`flex items-center gap-2 rounded-2xl px-4 py-2.5 text-xs font-bold border ${
               feedback.type === 'success'
-                ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-400'
-                : 'bg-rose-500/10 border-rose-500/25 text-rose-400'
+                ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-500'
+                : 'bg-rose-500/10 border-rose-500/25 text-rose-500'
             }`}
           >
             {feedback.type === 'success' ? (
@@ -872,237 +1324,873 @@ export default function StaffPosPage() {
           </div>
         )}
 
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-          {/* Menu Area */}
-          <section className="lg:col-span-8 space-y-3">
-            <div className="flex flex-col sm:flex-row gap-2">
+        {editingOrder && (viewMode === 'categories' || viewMode === 'items') && (
+          <div className="rounded-2xl px-4 py-2.5 text-xs font-black bg-indigo-500/10 border border-indigo-500/30 text-indigo-400 flex items-center justify-between flex-wrap gap-2">
+            <span>
+              #{editingOrder.order_number} ({editingOrder.status}) — {t.unpaidAddAllowed}
+            </span>
+            {existingOrderItems.length > 0 && (
+              <span className="inline-flex items-center gap-1 text-[11px] opacity-90">
+                <Lock className="w-3.5 h-3.5" /> {existingOrderItems.length} {t.sentItemsLocked}
+              </span>
+            )}
+          </div>
+        )}
+
+        {loading ? (
+          <div className="bg-[rgb(var(--panel))] rounded-3xl p-14 flex items-center justify-center">
+            <Loader2 className="w-6 h-6 animate-spin text-indigo-500" />
+          </div>
+        ) : viewMode === 'orders' ? (
+          <section className="space-y-3">
+            {/* Compact Toolbar */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h2 className="text-sm sm:text-base font-black flex items-center gap-2">
+                  <Sparkles className="w-4 h-4 text-indigo-500" />
+                  <span>
+                    {onlyReadyMode ? t.readyOrders : t.activeOrders} ({displayedOrders.length})
+                  </span>
+                </h2>
+                {onlyReadyMode && (
+                  <button
+                    type="button"
+                    onClick={() => setOnlyReadyMode(false)}
+                    className="px-2.5 py-1 rounded-lg bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-[11px] font-bold cursor-pointer"
+                  >
+                    {t.allUnpaidFilter}
+                  </button>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2 flex-wrap">
+                {assignedTables.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setTablesModalOpen(true)}
+                    className="px-2.5 py-1.5 rounded-xl bg-indigo-500/10 border border-indigo-500/30 text-[11px] font-black text-indigo-400 cursor-pointer"
+                  >
+                    {t.table}: {assignedTables.join(', ')}
+                  </button>
+                )}
+                <div className="inline-flex items-center gap-1.5 bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-xl px-2.5 py-1.5 text-xs font-bold">
+                  <ArrowUpDown className="w-3.5 h-3.5 text-indigo-400" />
+                  <select
+                    value={ordersSortMode}
+                    onChange={(e) => setOrdersSortMode(e.target.value as OrdersSortMode)}
+                    className="bg-transparent focus:outline-none"
+                  >
+                    <option value="updated_at" className="bg-[rgb(var(--panel))]">{t.sortByUpdated}</option>
+                    <option value="table_number" className="bg-[rgb(var(--panel))]">{t.sortByTable}</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            {displayedOrders.length === 0 ? (
+              <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-2xl p-10 text-center space-y-3">
+                <p className="text-sm text-[rgb(var(--muted))]">{t.noActiveOrders}</p>
+                <button
+                  type="button"
+                  onClick={openNewOrderModal}
+                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-indigo-600 text-white text-xs font-black cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>{t.newOrder}</span>
+                </button>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2.5">
+                {displayedOrders.map((ord) => {
+                  const isReady = ord.status === 'ready';
+                  return (
+                    <div
+                      key={ord.id}
+                      className={`rounded-2xl bg-[rgb(var(--panel))] border p-3.5 flex flex-col justify-between gap-2.5 transition ${
+                        isReady
+                          ? 'border-emerald-500/60 shadow-[0_0_0_1px_rgba(16,185,129,0.2)]'
+                          : 'border-[rgb(var(--line)/0.12)]'
+                      }`}
+                    >
+                      {/* Row 1: Order # + Status + Eye */}
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="text-sm font-black tabular-nums">
+                            #{ord.order_number}
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded-md text-[10px] font-black uppercase ${
+                              isReady
+                                ? 'bg-emerald-500/20 text-emerald-300 animate-pulse'
+                                : 'bg-amber-500/15 text-amber-400'
+                            }`}
+                          >
+                            {ord.status}
+                          </span>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => openOrderDetailsModal(ord)}
+                          aria-label={t.orderDetails}
+                          title={t.orderDetails}
+                          className="w-8 h-8 rounded-lg bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500 flex items-center justify-center cursor-pointer shrink-0"
+                        >
+                          <Eye className="w-4 h-4 text-indigo-400" />
+                        </button>
+                      </div>
+
+                      {/* Row 2: Type / Table / Customer */}
+                      <div className="text-xs font-bold text-[rgb(var(--muted))] flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1 text-[rgb(var(--fg))] truncate">
+                          {ord.order_type === 'dine_in' && (
+                            <>
+                              <Utensils className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+                              {t.table} {ord.table_number}
+                              {ord.guests_count ? ` • ${ord.guests_count}` : ''}
+                            </>
+                          )}
+                          {ord.order_type === 'takeaway' && (
+                            <>
+                              <Package className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                              {ord.customer_name || t.takeaway}
+                            </>
+                          )}
+                          {ord.order_type === 'delivery' && (
+                            <>
+                              <Truck className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                              {ord.delivery_platform || deliveryPlatformName || t.delivery}
+                            </>
+                          )}
+                        </span>
+
+                        <span className="text-xs font-black text-indigo-400 tabular-nums shrink-0">
+                          {Number(ord.total_amount).toFixed(2)} {currency}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        ) : (
+          <section className="space-y-4">
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setCart([]);
+                  setEditingOrder(null);
+                  setExistingOrderItems([]);
+                  setViewMode('orders');
+                }}
+                className="px-3 py-2.5 rounded-2xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] text-xs font-black cursor-pointer shrink-0"
+              >
+                {t.activeOrders}
+              </button>
               <div className="relative flex-1">
                 <Search className="w-4 h-4 text-[rgb(var(--muted))] absolute start-3.5 top-1/2 -translate-y-1/2" />
                 <input
                   type="search"
                   value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="ابحث عن طبق..."
-                  className="w-full bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-2xl ps-10 pe-4 py-2.5 text-sm"
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setSearchQuery(val);
+                    if (val.trim()) setViewMode('items');
+                    else if (!selectedCategory) setViewMode('categories');
+                  }}
+                  placeholder={t.searchPlaceholder}
+                  className="w-full bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] rounded-2xl ps-10 pe-4 py-2.5 text-sm"
                 />
               </div>
             </div>
 
-            <div className="flex items-center gap-2 overflow-x-auto pb-1">
-              <button
-                type="button"
-                onClick={() => setActiveCategory('all')}
-                className={`px-4 py-2 rounded-2xl text-xs font-black whitespace-nowrap cursor-pointer ${
-                  activeCategory === 'all'
-                    ? 'bg-indigo-600 text-white'
-                    : 'bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] text-[rgb(var(--muted))]'
-                }`}
-              >
-                الكل ({items.length})
-              </button>
-              {categories.map((cat) => (
-                <button
-                  key={cat.id}
-                  type="button"
-                  onClick={() => setActiveCategory(cat.id)}
-                  className={`px-4 py-2 rounded-2xl text-xs font-black whitespace-nowrap cursor-pointer ${
-                    activeCategory === cat.id
-                      ? 'bg-indigo-600 text-white'
-                      : 'bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] text-[rgb(var(--muted))]'
-                  }`}
-                >
-                  {resolveCategoryTitle(cat, lang)}
-                </button>
-              ))}
-            </div>
-
-            {loading ? (
-              <div className="bg-[rgb(var(--panel))] rounded-3xl p-12 flex items-center justify-center gap-2 text-xs text-[rgb(var(--muted))]">
-                <Loader2 className="w-4 h-4 animate-spin text-indigo-400" />
-                <span>جاري تحميل القائمة...</span>
+            {viewMode === 'categories' && !searchQuery.trim() ? (
+              <div className="space-y-3">
+                <h2 className="text-base font-black flex items-center gap-2">
+                  <FolderOpen className="w-4 h-4 text-indigo-500" />
+                  <span>{t.categoriesTitle}</span>
+                </h2>
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
+                  {categories.map((cat) => {
+                    const count = items.filter(
+                      (it) =>
+                        it.is_available &&
+                        (it.category_id === cat.id || it.category_key === cat.category_key)
+                    ).length;
+                    return (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedCategory(cat);
+                          setViewMode('items');
+                        }}
+                        className="rounded-2xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500 p-4 text-start flex flex-col justify-between gap-2 transition cursor-pointer"
+                      >
+                        <div className="w-8 h-8 rounded-xl bg-indigo-600/15 text-indigo-500 flex items-center justify-center">
+                          <Utensils className="w-4 h-4" />
+                        </div>
+                        <div>
+                          <div className="text-sm font-black">
+                            {resolveCategoryTitle(cat, lang)}
+                          </div>
+                          <div className="text-[11px] text-[rgb(var(--muted))]">
+                            {count}
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             ) : (
-              <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-3">
-                {filteredItems.map((item) => {
-                  const name = resolveItemName(item, lang);
-                  const inCart = cart.find((c) => c.menuItem.id === item.id);
-                  return (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-base font-black">
+                    {searchQuery.trim()
+                      ? `${t.searchPlaceholder} (${visibleItems.length})`
+                      : selectedCategory
+                        ? resolveCategoryTitle(selectedCategory, lang)
+                        : t.categoriesTitle}
+                  </h2>
+                  {!searchQuery.trim() && (
                     <button
-                      key={item.id}
                       type="button"
-                      onClick={() => addToCart(item)}
-                      className="group text-start rounded-2xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] hover:border-indigo-500/60 overflow-hidden flex flex-col transition cursor-pointer relative"
+                      onClick={() => setViewMode('categories')}
+                      className="text-xs font-black text-indigo-400 hover:underline cursor-pointer"
                     >
-                      {inCart && (
-                        <span className="absolute top-2 end-2 z-10 px-2 py-0.5 rounded-full bg-indigo-600 text-white text-[10px] font-black shadow">
-                          x{inCart.quantity}
-                        </span>
-                      )}
-                      <div className="aspect-[4/3] w-full bg-[rgb(var(--panel-2))] overflow-hidden">
-                        {item.image_url ? (
-                          <img
-                            src={item.image_url}
-                            alt={name}
-                            className="w-full h-full object-cover group-hover:scale-105 transition"
-                          />
-                        ) : (
-                          <div className="w-full h-full flex items-center justify-center text-[rgb(var(--muted))]">
-                            <Utensils className="w-6 h-6 opacity-40" />
-                          </div>
-                        )}
-                      </div>
-                      <div className="p-3 flex-1 flex flex-col justify-between gap-1.5">
-                        <div className="text-xs sm:text-sm font-black line-clamp-2">
-                          {name}
-                        </div>
-                        <div className="flex items-center justify-between text-xs font-black text-indigo-400 tabular-nums">
-                          <span>
-                            {item.price_label ||
-                              `${Number(item.price).toFixed(2)} ${currency}`}
-                          </span>
-                          <span className="text-[10px] text-[rgb(var(--muted))]">
-                            {item.preparation_time_minutes}m
-                          </span>
-                        </div>
-                      </div>
+                      {t.categoriesTitle}
                     </button>
-                  );
-                })}
-              </div>
-            )}
+                  )}
+                </div>
 
-            {/* Recent orders strip */}
-            {recentOrders.length > 0 && (
-              <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 space-y-2.5">
-                <h3 className="text-xs font-black text-[rgb(var(--muted))]">
-                  آخر الطلبات المسجلة
-                </h3>
-                <div className="flex gap-2 overflow-x-auto pb-1">
-                  {recentOrders.map((o) => (
-                    <div
-                      key={o.id}
-                      className="shrink-0 rounded-2xl bg-[rgb(var(--panel-2))] px-3.5 py-2 text-xs space-y-0.5"
-                    >
-                      <div className="font-black tabular-nums">
-                        #{o.order_number}{' '}
-                        {o.table_number ? `• ${o.table_number}` : ''}
-                      </div>
-                      <div className="text-[10px] text-[rgb(var(--muted))] uppercase">
-                        {o.status} • {Number(o.total_amount).toFixed(2)}{' '}
-                        {currency}
-                      </div>
-                    </div>
-                  ))}
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2">
+                  {visibleItems.map((item) => {
+                    const name = resolveItemName(item, lang);
+                    const discountPct = getItemDiscountPercent(item.id);
+                    const finalPrice = Number(
+                      (Number(item.price) * (1 - discountPct / 100)).toFixed(2)
+                    );
+
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => handleOpenItemModal(item)}
+                        className="group text-start rounded-2xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500 p-2 flex items-center gap-2.5 transition cursor-pointer relative"
+                      >
+                        {discountPct > 0 && (
+                          <span className="absolute -top-1.5 start-2 z-10 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-emerald-600 text-white text-[9px] font-black">
+                            <Tag className="w-2 h-2" /> -{discountPct}%
+                          </span>
+                        )}
+                        <div className="w-11 h-11 rounded-xl bg-[rgb(var(--panel-2))] overflow-hidden shrink-0">
+                          {item.image_url ? (
+                            <img
+                              src={item.image_url}
+                              alt={name}
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <div className="w-full h-full flex items-center justify-center text-[rgb(var(--muted))]">
+                              <Utensils className="w-4 h-4 opacity-40" />
+                            </div>
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs font-black truncate">{name}</div>
+                          <div className="text-[11px] font-black text-indigo-500 tabular-nums">
+                            {finalPrice.toFixed(2)} {currency}
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             )}
           </section>
-
-          {/* Cart Sidebar (Desktop/Tablet) */}
-          <aside className="hidden lg:block lg:col-span-4 lg:sticky lg:top-20 h-[calc(100dvh-6.5rem)]">
-            {cartPanel}
-          </aside>
-        </div>
+        )}
       </main>
 
-      {/* Mobile Bottom Checkout Bar */}
-      <div className="lg:hidden fixed bottom-0 inset-x-0 z-30 p-3 bg-[rgb(var(--bg)/0.95)] backdrop-blur-xl border-t border-[rgb(var(--line)/0.12)]">
-        <button
-          type="button"
-          onClick={() => setMobileCartOpen(true)}
-          className="w-full py-3.5 px-4 rounded-2xl bg-indigo-600 text-white font-black text-sm flex items-center justify-between cursor-pointer"
-        >
-          <span>عرض الطلب ({totalCount})</span>
-          <span className="tabular-nums">
-            {totalAmount.toFixed(2)} {currency}
-          </span>
-        </button>
-      </div>
-
-      {/* Mobile Cart Drawer */}
-      {mobileCartOpen && (
-        <div
-          className="lg:hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-end"
-          onClick={() => setMobileCartOpen(false)}
-        >
-          <div
-            className="w-full h-[88dvh] relative"
-            onClick={(e) => e.stopPropagation()}
-          >
+      {/* Floating Current Order Bar */}
+      {(viewMode === 'categories' || viewMode === 'items') && (
+        <div className="fixed bottom-0 inset-x-0 z-30 p-3 bg-[rgb(var(--bg)/0.95)] backdrop-blur-xl border-t border-[rgb(var(--line)/0.12)]">
+          <div className="max-w-[1440px] mx-auto">
             <button
               type="button"
-              onClick={() => setMobileCartOpen(false)}
-              aria-label="إغلاق"
-              className="absolute top-3 end-3 z-10 w-8 h-8 rounded-full bg-[rgb(var(--panel-2))] flex items-center justify-center cursor-pointer"
+              onClick={() => setCurrentOrderModalOpen(true)}
+              className="w-full py-3 px-5 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-sm flex items-center justify-between cursor-pointer"
             >
-              <X className="w-4 h-4" />
+              <span className="inline-flex items-center gap-2">
+                <ShoppingBag className="w-4 h-4" />
+                <span>{t.currentOrder}</span>
+              </span>
+              <span className="tabular-nums">{totalCount}</span>
             </button>
-            {cartPanel}
           </div>
         </div>
       )}
 
-      {/* Quick Receipt Modal */}
-      {lastReceipt && (
+      {/* Assigned Tables Modal */}
+      {tablesModalOpen && (
         <div
-          className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
-          onClick={() => setLastReceipt(null)}
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setTablesModalOpen(false)}
         >
           <div
-            className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] rounded-3xl max-w-sm w-full p-5 space-y-3 text-xs"
+            className="w-full max-w-md rounded-3xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] p-5 space-y-4"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-black">
-                إيصال الطلب #{lastReceipt.orderNumber}
+              <h3 className="text-base font-black flex items-center gap-2">
+                <LayoutGrid className="w-4 h-4 text-indigo-400" />
+                <span>{t.tablesModalTitle}</span>
               </h3>
               <button
                 type="button"
-                onClick={() => setLastReceipt(null)}
-                className="p-1 rounded-lg bg-[rgb(var(--panel-2))] cursor-pointer"
+                onClick={() => setTablesModalOpen(false)}
+                className="p-1.5 rounded-xl bg-[rgb(var(--panel-2))] cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="text-[rgb(var(--muted))]">
-              {lastReceipt.type}{' '}
-              {lastReceipt.table ? `• ${lastReceipt.table}` : ''} •{' '}
-              {lastReceipt.createdAt}
+
+            <p className="text-xs text-[rgb(var(--muted))]">{t.selectedTablesHint}</p>
+
+            {/* Range: from X to Y */}
+            <div className="grid grid-cols-3 gap-2 items-end">
+              <div className="space-y-1">
+                <label className="text-[11px] font-bold text-[rgb(var(--muted))]">{t.rangeFrom}</label>
+                <input
+                  type="number"
+                  min={1}
+                  value={rangeFrom}
+                  onChange={(e) => setRangeFrom(e.target.value)}
+                  className="w-full bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] rounded-xl px-3 py-2 text-xs font-bold tabular-nums"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-[11px] font-bold text-[rgb(var(--muted))]">{t.rangeTo}</label>
+                <input
+                  type="number"
+                  min={1}
+                  value={rangeTo}
+                  onChange={(e) => setRangeTo(e.target.value)}
+                  className="w-full bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] rounded-xl px-3 py-2 text-xs font-bold tabular-nums"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={handleAddRangeTables}
+                className="h-[34px] rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black cursor-pointer"
+              >
+                {t.addRange}
+              </button>
             </div>
-            <div className="divide-y divide-[rgb(var(--line)/0.1)] border-y border-[rgb(var(--line)/0.1)] py-2 space-y-1.5">
-              {lastReceipt.items.map((it, i) => (
-                <div key={i} className="flex justify-between pt-1.5">
-                  <span>
-                    {it.quantity} × {it.name}
+
+            {/* Extra non-sequential table (e.g. 55, 68) */}
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={extraTableInput}
+                onChange={(e) => setExtraTableInput(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && handleAddSingleTable()}
+                placeholder={t.singleTable}
+                className="flex-1 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] rounded-xl px-3 py-2 text-xs font-bold"
+              />
+              <button
+                type="button"
+                onClick={handleAddSingleTable}
+                className="px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black inline-flex items-center gap-1 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" /> {t.addTable}
+              </button>
+            </div>
+
+            {/* Chips */}
+            <div className="flex flex-wrap gap-1.5 min-h-[44px] max-h-40 overflow-y-auto p-2.5 rounded-2xl bg-[rgb(var(--panel-2))]">
+              {assignedTables.length === 0 ? (
+                <span className="text-xs text-[rgb(var(--muted))]">—</span>
+              ) : (
+                assignedTables.map((tbl) => (
+                  <span
+                    key={tbl}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600/20 border border-indigo-500/40 text-xs font-black"
+                  >
+                    {tbl}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        saveAssignedTables(assignedTables.filter((x) => x !== tbl))
+                      }
+                      className="hover:text-rose-400 cursor-pointer"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
                   </span>
-                  <span className="tabular-nums font-bold">
-                    {(Number(it.menuItem.price) * it.quantity).toFixed(2)}{' '}
-                    {currency}
-                  </span>
-                </div>
+                ))
+              )}
+            </div>
+
+            <div className="flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => saveAssignedTables([])}
+                className="px-3 py-2 rounded-xl bg-rose-500/10 text-rose-400 text-xs font-black cursor-pointer"
+              >
+                {t.clearTables}
+              </button>
+              <button
+                type="button"
+                onClick={() => setTablesModalOpen(false)}
+                className="px-5 py-2 rounded-xl bg-indigo-600 text-white text-xs font-black cursor-pointer"
+              >
+                {t.unlockStaff}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Staff Password Modal */}
+      {pendingStaffSwitch && (
+        <div
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setPendingStaffSwitch(null)}
+        >
+          <div
+            className="w-full max-w-sm rounded-3xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] p-5 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-black flex items-center gap-2">
+                <Lock className="w-4 h-4 text-indigo-500" />
+                <span>{t.staffAuthTitle}</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setPendingStaffSwitch(null)}
+                className="p-1.5 rounded-xl bg-[rgb(var(--panel-2))] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-[rgb(var(--muted))]">
+              {pendingStaffSwitch.full_name} ({pendingStaffSwitch.username})
+            </p>
+            <input
+              type="password"
+              value={staffPasswordInput}
+              onChange={(e) => {
+                setStaffPasswordInput(e.target.value);
+                setStaffAuthError('');
+              }}
+              onKeyDown={(e) => e.key === 'Enter' && confirmStaffSwitch()}
+              placeholder={t.staffPasswordPlaceholder}
+              autoFocus
+              className="w-full bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] rounded-xl px-3.5 py-2.5 text-sm"
+            />
+            {staffAuthError && (
+              <p className="text-xs font-bold text-rose-500">{staffAuthError}</p>
+            )}
+            <button
+              type="button"
+              onClick={confirmStaffSwitch}
+              className="w-full py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-black cursor-pointer"
+            >
+              {t.unlockStaff}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* New Order Modal */}
+      {newOrderModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setNewOrderModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-3xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] p-5 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-black">{t.chooseType}</h3>
+              <button
+                type="button"
+                onClick={() => setNewOrderModalOpen(false)}
+                className="p-1.5 rounded-xl bg-[rgb(var(--panel-2))] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2">
+              {(
+                [
+                  ['dine_in', t.dineIn, Utensils],
+                  ['takeaway', t.takeaway, Package],
+                  ['delivery', t.delivery, Truck],
+                ] as const
+              ).map(([type, label, Icon]) => (
+                <button
+                  key={type}
+                  type="button"
+                  onClick={() => setOrderType(type)}
+                  className={`flex flex-col items-center gap-1.5 py-3.5 rounded-2xl text-xs font-black border cursor-pointer ${
+                    orderType === type
+                      ? 'bg-indigo-600 text-white border-indigo-500'
+                      : 'bg-[rgb(var(--panel-2))] border-[rgb(var(--line)/0.12)] text-[rgb(var(--muted))]'
+                  }`}
+                >
+                  <Icon className="w-5 h-5" />
+                  <span>{label}</span>
+                </button>
               ))}
             </div>
-            <div className="flex justify-between text-sm font-black">
-              <span>الإجمالي</span>
-              <span className="tabular-nums">
-                {lastReceipt.total.toFixed(2)} {currency}
+
+            {orderType === 'dine_in' && (
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label className="text-xs font-bold text-[rgb(var(--muted))]">{t.tableNumber}</label>
+                  <input
+                    type="text"
+                    value={tableNumber}
+                    onChange={(e) => setTableNumber(e.target.value)}
+                    placeholder="1"
+                    className="w-full bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] rounded-xl px-3 py-2.5 text-sm font-bold"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-bold text-[rgb(var(--muted))] inline-flex items-center gap-1">
+                    <Users className="w-3.5 h-3.5" /> {t.guestsCount}
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={50}
+                    value={guestsCount}
+                    onChange={(e) => setGuestsCount(Math.max(1, Number(e.target.value) || 1))}
+                    className="w-full bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] rounded-xl px-3 py-2.5 text-sm font-bold tabular-nums"
+                  />
+                </div>
+              </div>
+            )}
+
+            {orderType === 'takeaway' && (
+              <div className="space-y-3">
+                <input
+                  type="text"
+                  value={customerName}
+                  onChange={(e) => setCustomerName(e.target.value)}
+                  placeholder={t.customerName}
+                  className="w-full bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] rounded-xl px-3 py-2.5 text-sm"
+                />
+                <input
+                  type="tel"
+                  value={customerPhone}
+                  onChange={(e) => setCustomerPhone(e.target.value)}
+                  placeholder={t.customerPhone}
+                  className="w-full bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] rounded-xl px-3 py-2.5 text-sm"
+                />
+              </div>
+            )}
+
+            {orderType === 'delivery' && (
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold text-[rgb(var(--muted))]">{t.deliveryPlatform}</label>
+                <div className="rounded-xl bg-[rgb(var(--panel-2))] border border-sky-500/40 px-3.5 py-2.5 text-xs font-black text-sky-400">
+                  {deliveryPlatformName || '-'}
+                </div>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={handleStartOrder}
+              className="w-full py-3.5 rounded-2xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-black cursor-pointer"
+            >
+              {t.start}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Item Quantity + Note Modal */}
+      {itemModal && (
+        <div
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setItemModal(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-3xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] p-5 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-black">{resolveItemName(itemModal.item, lang)}</h3>
+              <button
+                type="button"
+                onClick={() => setItemModal(null)}
+                className="p-1.5 rounded-xl bg-[rgb(var(--panel-2))] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between bg-[rgb(var(--panel-2))] rounded-2xl p-3">
+              <span className="text-xs font-black">{t.quantity}</span>
+              <div className="inline-flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setItemModal((m) => (m ? { ...m, quantity: Math.max(1, m.quantity - 1) } : null))
+                  }
+                  className="w-9 h-9 rounded-xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] flex items-center justify-center cursor-pointer"
+                >
+                  <Minus className="w-4 h-4" />
+                </button>
+                <span className="w-8 text-center text-base font-black tabular-nums">
+                  {itemModal.quantity}
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setItemModal((m) => (m ? { ...m, quantity: m.quantity + 1 } : null))
+                  }
+                  className="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-bold text-[rgb(var(--muted))]">Note</label>
+              <textarea
+                rows={3}
+                value={itemModal.note}
+                onChange={(e) =>
+                  setItemModal((m) => (m ? { ...m, note: e.target.value } : null))
+                }
+                placeholder={t.itemNotePlaceholder}
+                className="w-full bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] rounded-2xl p-3 text-sm"
+              />
+            </div>
+
+            <button
+              type="button"
+              onClick={handleConfirmItemModal}
+              className="w-full py-3.5 rounded-2xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-black cursor-pointer"
+            >
+              {t.confirmOrder}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Current Order Modal */}
+      {currentOrderModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setCurrentOrderModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-lg max-h-[88dvh] rounded-3xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="p-4 border-b border-[rgb(var(--line)/0.12)] flex items-center justify-between">
+              <h3 className="text-base font-black">{t.currentOrder}</h3>
+              <button
+                type="button"
+                onClick={() => setCurrentOrderModalOpen(false)}
+                className="p-1.5 rounded-xl bg-[rgb(var(--panel-2))] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4 space-y-3">
+              {existingOrderItems.length > 0 && (
+                <div className="space-y-1.5">
+                  <div className="text-[11px] font-black text-[rgb(var(--muted))] flex items-center gap-1">
+                    <Lock className="w-3 h-3" /> {t.sentItemsLocked}
+                  </div>
+                  {existingOrderItems.map((oi) => (
+                    <div
+                      key={oi.id}
+                      className="rounded-2xl bg-[rgb(var(--panel-2)/0.6)] border border-[rgb(var(--line)/0.1)] p-3 flex items-center justify-between text-xs"
+                    >
+                      <div>
+                        <span className="font-black">{oi.item_name}</span>
+                        {oi.notes && (
+                          <div className="text-[11px] text-[rgb(var(--muted))]">{oi.notes}</div>
+                        )}
+                      </div>
+                      <span className="font-black tabular-nums">x{oi.quantity}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {cart.length === 0 ? (
+                <div className="py-8 text-center text-sm text-[rgb(var(--muted))]">
+                  {t.emptyCart}
+                </div>
+              ) : (
+                cart.map((c, idx) => (
+                  <div
+                    key={`${c.menuItem.id}-${idx}`}
+                    className="rounded-2xl bg-[rgb(var(--panel-2))] p-3.5 space-y-2"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-black">{c.name}</span>
+                      <div className="flex items-center gap-2">
+                        <div className="inline-flex items-center gap-1.5 bg-[rgb(var(--panel))] rounded-xl p-1">
+                          <button
+                            type="button"
+                            onClick={() => updateCartQty(idx, -1)}
+                            className="w-7 h-7 rounded-lg bg-[rgb(var(--panel-2))] flex items-center justify-center cursor-pointer"
+                          >
+                            <Minus className="w-3.5 h-3.5" />
+                          </button>
+                          <span className="w-6 text-center text-xs font-black tabular-nums">
+                            {c.quantity}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => updateCartQty(idx, 1)}
+                            className="w-7 h-7 rounded-lg bg-indigo-600 text-white flex items-center justify-center cursor-pointer"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => updateCartQty(idx, -c.quantity)}
+                          className="p-1.5 text-rose-500 hover:bg-rose-500/10 rounded-lg cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <input
+                      type="text"
+                      value={c.notes}
+                      onChange={(e) => updateCartNote(idx, e.target.value)}
+                      placeholder={t.itemNotePlaceholder}
+                      className="w-full bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-xl px-3 py-2 text-xs"
+                    />
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div className="p-4 border-t border-[rgb(var(--line)/0.12)]">
+              <button
+                type="button"
+                disabled={cart.length === 0 || submitting || editingOrder?.payment_status === 'paid'}
+                onClick={handleSendToProcessOrder}
+                className="w-full py-3.5 rounded-2xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-black flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+              >
+                {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
+                <span>{t.sendToProcess}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Order Details Modal (with Add Items for any unpaid order) */}
+      {detailOrder && (
+        <div
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setDetailOrder(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-3xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] p-5 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-black">
+                {t.orderDetails} #{detailOrder.order.order_number}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setDetailOrder(null)}
+                className="p-1.5 rounded-xl bg-[rgb(var(--panel-2))] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex items-center gap-2 text-xs font-black">
+              <span
+                className={`px-2.5 py-1 rounded-full uppercase ${
+                  detailOrder.order.status === 'ready'
+                    ? 'bg-emerald-500/20 text-emerald-300 animate-pulse'
+                    : 'bg-indigo-500/15 text-indigo-400'
+                }`}
+              >
+                {detailOrder.order.status}
+              </span>
+              <span className="px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-400 uppercase">
+                {detailOrder.order.payment_status}
               </span>
             </div>
-            <div className="flex gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => window.print()}
-                className="flex-1 py-2.5 rounded-xl bg-[rgb(var(--panel-2))] font-black flex items-center justify-center gap-1.5 cursor-pointer"
-              >
-                <Printer className="w-4 h-4" /> طباعة
-              </button>
-              <button
-                type="button"
-                onClick={() => setLastReceipt(null)}
-                className="flex-1 py-2.5 rounded-xl bg-indigo-600 text-white font-black cursor-pointer"
-              >
-                تم
-              </button>
+
+            <div className="space-y-2 max-h-64 overflow-y-auto">
+              {detailOrder.items.map((oi) => {
+                const imgUrl = oi.menu_item_id ? itemImageById.get(oi.menu_item_id) : null;
+                return (
+                  <div
+                    key={oi.id}
+                    className="rounded-2xl bg-[rgb(var(--panel-2))] p-2.5 flex items-center justify-between gap-2.5 text-xs"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="w-11 h-11 rounded-xl bg-[rgb(var(--panel))] overflow-hidden shrink-0">
+                        {imgUrl ? (
+                          <img
+                            src={imgUrl}
+                            alt={oi.item_name}
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <div className="w-full h-full flex items-center justify-center text-[rgb(var(--muted))]">
+                            <Utensils className="w-4 h-4 opacity-40" />
+                          </div>
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="font-black truncate">{oi.item_name}</div>
+                        {oi.notes && <div className="text-[rgb(var(--muted))] truncate">{oi.notes}</div>}
+                      </div>
+                    </div>
+                    <span className="font-black tabular-nums shrink-0">
+                      x{oi.quantity} — {Number(oi.line_total).toFixed(2)} {currency}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="pt-3 border-t border-[rgb(var(--line)/0.12)] flex items-center justify-between gap-2">
+              <div className="text-sm font-black tabular-nums">
+                Total: {Number(detailOrder.order.total_amount).toFixed(2)} {currency}
+              </div>
+              {detailOrder.order.payment_status !== 'paid' && (
+                <button
+                  type="button"
+                  onClick={() => void startAddingItemsToOrder(detailOrder.order)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>{t.addMoreItems}</span>
+                </button>
+              )}
             </div>
           </div>
         </div>
