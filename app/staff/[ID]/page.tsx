@@ -42,7 +42,6 @@ import {
   ShieldCheck,
   Sparkles,
   RefreshCw,
-  Repeat,
 } from 'lucide-react';
 import {
   extractCoordsFromMapsUrl,
@@ -57,6 +56,7 @@ import {
 type LangCode = 'en' | 'ar' | 'es' | 'fr' | 'ru';
 type StaffRole = 'chef' | 'waiter' | 'cashier';
 type AttendanceStatus = 'present' | 'late' | 'absent' | 'off' | 'overtime';
+type CurrentStatusValue = 'present' | 'absent' | 'off' | 'vacation';
 type DayNoteType = 'none' | 'vacation' | 'holiday' | 'day_off';
 type LeaveType = 'vacation' | 'holiday';
 type ApprovalStatus = 'pending' | 'approved' | 'rejected';
@@ -123,7 +123,7 @@ interface StaffLeaveRequest {
   date_to: string;
   reason: string | null;
   approval_status: ApprovalStatus;
-  reviewed_at: string | null;
+  reviewed_at?: string | null;
   created_at: string;
 }
 
@@ -182,7 +182,6 @@ const PORTAL_COPY: Record<
     locationTitle: string;
     refreshGps: string;
     checkIn: string;
-    checkInNextShift: string;
     outsideShiftWindow: string;
     workingHoursLabel: string;
     breakIn: string;
@@ -190,6 +189,7 @@ const PORTAL_COPY: Record<
     checkOut: string;
     checkedOut: string;
     holidaysRequestCard: string;
+    pendingOnlyLabel: string;
     delayAbsentOvertimeStatus: string;
     myAttendanceTitle: string;
     thisWeekSchedule: string;
@@ -221,6 +221,7 @@ const PORTAL_COPY: Record<
     earlyExit: string;
     dayOff: string;
     absent: string;
+    present: string;
     notSet: string;
     today: string;
     faceSaved: string;
@@ -228,18 +229,12 @@ const PORTAL_COPY: Record<
     shiftEndedDesc: string;
     stopNotification: string;
     timesLabel: string;
-    shiftStartLabel: string;
-    shiftEndLabel: string;
-    workedDurationLabel: string;
     currentStatusLabel: string;
-    onBreakStatus: string;
-    notCheckedInStatus: string;
-    splitShiftReadyStatus: string;
+    workedDurationLabel: string;
     retakePhoto: string;
     verifyAndPunch: string;
     enrollAndPunch: string;
     restaurantClockLabel: string;
-    shiftsCountLabel: string;
   }
 > = {
   en: {
@@ -275,7 +270,6 @@ const PORTAL_COPY: Record<
     locationTitle: 'Location & Attendance',
     refreshGps: 'Refresh GPS',
     checkIn: 'Check In',
-    checkInNextShift: 'Check In (Split Shift)',
     outsideShiftWindow: 'Outside Shift Window',
     workingHoursLabel: 'Working Hours',
     breakIn: 'Break In',
@@ -283,38 +277,40 @@ const PORTAL_COPY: Record<
     checkOut: 'Check Out',
     checkedOut: 'Checked Out',
     holidaysRequestCard: 'Holidays Request',
+    pendingOnlyLabel: 'Pending only',
     delayAbsentOvertimeStatus: 'Delay / Absent / Overtime',
-    myAttendanceTitle: 'Current Month Attendance',
+    myAttendanceTitle: 'My Attendance',
     thisWeekSchedule: 'Weekly Schedule (Mon → Sun)',
     nextWeekBtn: 'Next Week',
     currentWeekBtn: 'Current Week',
     vacationRequestTitle: 'Vacation / Holiday Request',
     vacationRequestDesc:
-      'Submit a request for owner approval. Approved leaves sync automatically.',
+      'Submit a request for owner approval. Synced with staff_leaves_holidays.',
     leaveType: 'Request Type',
-    vacation: 'Vacation',
-    holiday: 'Holiday',
+    vacation: 'vacation',
+    holiday: 'holiday',
     dateFrom: 'From Date',
     dateTo: 'To Date',
     reason: 'Reason',
     reasonPlaceholder: 'Reason (optional)',
     submitRequest: 'Submit Request',
-    myRequests: 'My Requests',
-    noRequests: 'No leave or holiday requests yet.',
-    pending: 'Pending',
+    myRequests: 'Pending Requests',
+    noRequests: 'No pending leave requests.',
+    pending: 'pending',
     dateCol: 'Day / Date',
     scheduledCol: 'Scheduled',
     inCol: 'Check In',
     breakCol: 'Break',
     outCol: 'Check Out',
     punctualityCol: 'Status / Delay / OT',
-    durationCol: 'Hours',
+    durationCol: 'Worked Duration',
     onTime: 'On Time',
     late: 'Late',
     overtime: 'Overtime',
     earlyExit: 'Early Exit',
-    dayOff: 'Day Off',
-    absent: 'Absent',
+    dayOff: 'off',
+    absent: 'absent',
+    present: 'present',
     notSet: 'Not set',
     today: 'Today',
     faceSaved: 'Face ID Enrolled',
@@ -323,18 +319,12 @@ const PORTAL_COPY: Record<
       'Your shift ends in 10 minutes or less. Repeats every 10 minutes until stopped or checked out.',
     stopNotification: 'Stop Notification',
     timesLabel: 'times',
-    shiftStartLabel: 'Shift Start',
-    shiftEndLabel: 'Shift End',
-    workedDurationLabel: 'Worked Duration',
     currentStatusLabel: 'Current Status',
-    onBreakStatus: 'On Break',
-    notCheckedInStatus: 'Not Checked In',
-    splitShiftReadyStatus: 'Shift Closed (Ready for Split)',
+    workedDurationLabel: 'Worked Duration',
     retakePhoto: 'Retake',
     verifyAndPunch: 'Verify & Confirm',
     enrollAndPunch: 'Enroll & Confirm',
     restaurantClockLabel: 'Restaurant Time',
-    shiftsCountLabel: 'Shifts',
   },
   ar: {
     portalSubtitle: 'بوابة فريق العمل',
@@ -362,72 +352,67 @@ const PORTAL_COPY: Record<
     delete: 'حذف',
     captureNow: 'التقاط الصورة',
     saveChanges: 'حفظ التغييرات',
-    vacationTab: 'طلب إجازة',
-    attendanceTab: 'حضوري',
-    scheduleTab: 'جدول الأسبوع',
+    vacationTab: 'Vacation Request',
+    attendanceTab: 'My Attendance',
+    scheduleTab: 'Weekly Schedule',
     locationTitle: 'الموقع والحضور',
     refreshGps: 'تحديث GPS',
-    checkIn: 'دخول العمل',
-    checkInNextShift: 'دخول فترة ثانية (Split)',
+    checkIn: 'Check In',
     outsideShiftWindow: 'خارج نطاق وقت العمل',
     workingHoursLabel: 'ساعات العمل',
     breakIn: 'بدء الاستراحة',
     breakOut: 'إنهاء الاستراحة',
-    checkOut: 'خروج من العمل',
-    checkedOut: 'تم الخروج',
+    checkOut: 'Check Out',
+    checkedOut: 'Checked Out',
     holidaysRequestCard: 'Holidays Request',
+    pendingOnlyLabel: 'pending فقط',
     delayAbsentOvertimeStatus: 'Delay / Absent / Overtime',
-    myAttendanceTitle: 'حضور الشهر الحالي',
+    myAttendanceTitle: 'My Attendance',
     thisWeekSchedule: 'Weekly Schedule (Mon → Sun)',
     nextWeekBtn: 'الأسبوع المقبل',
     currentWeekBtn: 'الأسبوع الحالي',
     vacationRequestTitle: 'طلب إجازة أو عطلة',
     vacationRequestDesc:
-      'أرسل طلبك إلى إدارة المطعم وسيتم تحديث جدولك تلقائياً بعد الموافقة.',
+      'أرسل طلبك إلى إدارة المطعم (مرتبط بجدول staff_leaves_holidays).',
     leaveType: 'نوع الطلب',
-    vacation: 'إجازة',
-    holiday: 'عطلة',
+    vacation: 'vacation',
+    holiday: 'holiday',
     dateFrom: 'من تاريخ',
     dateTo: 'إلى تاريخ',
     reason: 'السبب',
     reasonPlaceholder: 'سبب الإجازة أو العطلة (اختياري)',
     submitRequest: 'إرسال الطلب',
-    myRequests: 'طلباتي السابقة',
-    noRequests: 'لا توجد طلبات إجازة أو عطلة بعد.',
-    pending: 'قيد الانتظار',
+    myRequests: 'الطلبات المعلقة (pending)',
+    noRequests: 'لا توجد طلبات pending.',
+    pending: 'pending',
     dateCol: 'اليوم / التاريخ',
     scheduledCol: 'المجدول',
     inCol: 'الدخول',
-    breakCol: 'الاستراحة',
+    breakCol: 'Break',
     outCol: 'الخروج',
     punctualityCol: 'الحالة / التأخير / الإضافي',
-    durationCol: 'المدة',
+    durationCol: 'Worked Duration',
     onTime: 'في الوقت',
     late: 'تأخير',
-    overtime: 'إضافي',
+    overtime: 'Overtime',
     earlyExit: 'خروج مبكر',
-    dayOff: 'راحة',
-    absent: 'غياب',
+    dayOff: 'off',
+    absent: 'absent',
+    present: 'present',
     notSet: 'غير محدد',
     today: 'اليوم',
-    faceSaved: 'بصمة الوجه محفوظة',
+    faceSaved: 'Face ID Enrolled',
     shiftEndedTitle: 'تنبيه: اقترب انتهاء وقت عملك',
     shiftEndedDesc:
-      'يظهر التنبيه قبل نهاية الدوام بـ 10 دقائق ويتكرر كل 10 دقائق حتى توقفه أو تسجل الخروج (مناسب للوقت الإضافي).',
+      'يظهر التنبيه قبل نهاية الدوام بـ 10 دقائق ويتكرر كل 10 دقائق حتى توقفه أو تسجل الخروج.',
     stopNotification: 'إيقاف التنبيه',
     timesLabel: 'مرات',
-    shiftStartLabel: 'بداية الدوام',
-    shiftEndLabel: 'نهاية الدوام',
-    workedDurationLabel: 'مدة العمل',
-    currentStatusLabel: 'الحالة الحالية',
-    onBreakStatus: 'في استراحة',
-    notCheckedInStatus: 'لم يسجل الدخول',
-    splitShiftReadyStatus: 'منتهي (متاح لدورية Split)',
+    currentStatusLabel: 'Current Status',
+    workedDurationLabel: 'Worked Duration',
     retakePhoto: 'إعادة الالتقاط',
     verifyAndPunch: 'تحقق وتأكيد',
     enrollAndPunch: 'حفظ وتأكيد',
     restaurantClockLabel: 'توقيت المطعم',
-    shiftsCountLabel: 'فترات',
   },
   fr: {
     portalSubtitle: 'Portail équipe',
@@ -461,67 +446,61 @@ const PORTAL_COPY: Record<
     scheduleTab: 'Weekly Schedule',
     locationTitle: 'Localisation & Présence',
     refreshGps: 'Actualiser GPS',
-    checkIn: 'Arrivée',
-    checkInNextShift: 'Arrivée (Split Shift)',
+    checkIn: 'Check In',
     outsideShiftWindow: 'Hors plage horaire',
     workingHoursLabel: 'Heures de travail',
     breakIn: 'Début pause',
     breakOut: 'Fin pause',
-    checkOut: 'Départ',
-    checkedOut: 'Parti',
+    checkOut: 'Check Out',
+    checkedOut: 'Checked Out',
     holidaysRequestCard: 'Holidays Request',
+    pendingOnlyLabel: 'pending only',
     delayAbsentOvertimeStatus: 'Delay / Absent / Overtime',
-    myAttendanceTitle: 'Présence du mois en cours',
+    myAttendanceTitle: 'My Attendance',
     thisWeekSchedule: 'Weekly Schedule (Mon → Sun)',
     nextWeekBtn: 'Semaine prochaine',
     currentWeekBtn: 'Semaine actuelle',
     vacationRequestTitle: 'Demande de congé / jour férié',
-    vacationRequestDesc:
-      'Envoyez votre demande à la direction pour validation.',
+    vacationRequestDesc: 'Envoyez votre demande à la direction.',
     leaveType: 'Type',
-    vacation: 'Congé',
-    holiday: 'Jour férié',
+    vacation: 'vacation',
+    holiday: 'holiday',
     dateFrom: 'Du',
     dateTo: 'Au',
     reason: 'Motif',
     reasonPlaceholder: 'Motif (optionnel)',
     submitRequest: 'Envoyer la demande',
-    myRequests: 'Mes demandes',
-    noRequests: 'Aucune demande enregistrée.',
-    pending: 'En attente',
+    myRequests: 'Demandes pending',
+    noRequests: 'Aucune demande pending.',
+    pending: 'pending',
     dateCol: 'Jour / Date',
     scheduledCol: 'Prévu',
     inCol: 'Arrivée',
-    breakCol: 'Pause',
+    breakCol: 'Break',
     outCol: 'Départ',
     punctualityCol: 'Statut / Retard / Sup.',
-    durationCol: 'Durée',
+    durationCol: 'Worked Duration',
     onTime: 'À l’heure',
     late: 'Retard',
-    overtime: 'Heures sup.',
+    overtime: 'Overtime',
     earlyExit: 'Départ anticipé',
-    dayOff: 'Repos',
-    absent: 'Absent',
+    dayOff: 'off',
+    absent: 'absent',
+    present: 'present',
     notSet: 'Non défini',
     today: 'Aujourd’hui',
-    faceSaved: 'Face ID enregistré',
+    faceSaved: 'Face ID Enrolled',
     shiftEndedTitle: 'Fin de service imminente',
     shiftEndedDesc:
       'Alerte à 10 min de la fin du service, répétée toutes les 10 min jusqu’à arrêt ou départ.',
     stopNotification: 'Stop Notification',
     timesLabel: 'fois',
-    shiftStartLabel: 'Début',
-    shiftEndLabel: 'Fin',
-    workedDurationLabel: 'Durée',
-    currentStatusLabel: 'Statut',
-    onBreakStatus: 'En pause',
-    notCheckedInStatus: 'Non pointé',
-    splitShiftReadyStatus: 'Clôturé (Split dispo)',
+    currentStatusLabel: 'Current Status',
+    workedDurationLabel: 'Worked Duration',
     retakePhoto: 'Reprendre',
     verifyAndPunch: 'Vérifier',
     enrollAndPunch: 'Enregistrer',
     restaurantClockLabel: 'Heure restaurant',
-    shiftsCountLabel: 'Postes',
   },
   es: {
     portalSubtitle: 'Portal del equipo',
@@ -555,67 +534,61 @@ const PORTAL_COPY: Record<
     scheduleTab: 'Weekly Schedule',
     locationTitle: 'Ubicación y Asistencia',
     refreshGps: 'Actualizar GPS',
-    checkIn: 'Entrada',
-    checkInNextShift: 'Entrada (Split Shift)',
+    checkIn: 'Check In',
     outsideShiftWindow: 'Fuera de horario',
     workingHoursLabel: 'Horas trabajadas',
     breakIn: 'Inicio descanso',
     breakOut: 'Fin descanso',
-    checkOut: 'Salida',
-    checkedOut: 'Salida hecha',
+    checkOut: 'Check Out',
+    checkedOut: 'Checked Out',
     holidaysRequestCard: 'Holidays Request',
+    pendingOnlyLabel: 'pending only',
     delayAbsentOvertimeStatus: 'Delay / Absent / Overtime',
-    myAttendanceTitle: 'Asistencia del mes actual',
+    myAttendanceTitle: 'My Attendance',
     thisWeekSchedule: 'Weekly Schedule (Mon → Sun)',
     nextWeekBtn: 'Próxima semana',
     currentWeekBtn: 'Semana actual',
     vacationRequestTitle: 'Solicitud de vacaciones / festivo',
-    vacationRequestDesc:
-      'Envía tu solicitud para aprobación del propietario.',
+    vacationRequestDesc: 'Envía tu solicitud para aprobación.',
     leaveType: 'Tipo',
-    vacation: 'Vacaciones',
-    holiday: 'Festivo',
+    vacation: 'vacation',
+    holiday: 'holiday',
     dateFrom: 'Desde',
     dateTo: 'Hasta',
     reason: 'Motivo',
     reasonPlaceholder: 'Motivo (opcional)',
     submitRequest: 'Enviar solicitud',
-    myRequests: 'Mis solicitudes',
-    noRequests: 'No hay solicitudes aún.',
-    pending: 'Pendiente',
+    myRequests: 'Solicitudes pending',
+    noRequests: 'No hay solicitudes pending.',
+    pending: 'pending',
     dateCol: 'Día / Fecha',
     scheduledCol: 'Programado',
     inCol: 'Entrada',
-    breakCol: 'Descanso',
+    breakCol: 'Break',
     outCol: 'Salida',
     punctualityCol: 'Estado / Retraso / Extra',
-    durationCol: 'Horas',
+    durationCol: 'Worked Duration',
     onTime: 'A tiempo',
     late: 'Tarde',
-    overtime: 'Extra',
+    overtime: 'Overtime',
     earlyExit: 'Salida temprana',
-    dayOff: 'Libre',
-    absent: 'Ausente',
+    dayOff: 'off',
+    absent: 'absent',
+    present: 'present',
     notSet: 'No definido',
     today: 'Hoy',
-    faceSaved: 'Face ID guardado',
+    faceSaved: 'Face ID Enrolled',
     shiftEndedTitle: 'Turno por finalizar',
     shiftEndedDesc:
       'Aviso 10 min antes del fin del turno, repetido cada 10 min hasta detenerlo o salir.',
     stopNotification: 'Stop Notification',
     timesLabel: 'veces',
-    shiftStartLabel: 'Inicio',
-    shiftEndLabel: 'Fin',
-    workedDurationLabel: 'Trabajado',
-    currentStatusLabel: 'Estado',
-    onBreakStatus: 'En descanso',
-    notCheckedInStatus: 'Sin entrada',
-    splitShiftReadyStatus: 'Cerrado (Split listo)',
+    currentStatusLabel: 'Current Status',
+    workedDurationLabel: 'Worked Duration',
     retakePhoto: 'Repetir',
     verifyAndPunch: 'Verificar',
     enrollAndPunch: 'Guardar',
     restaurantClockLabel: 'Hora local',
-    shiftsCountLabel: 'Turnos',
   },
   ru: {
     portalSubtitle: 'Портал команды',
@@ -648,66 +621,61 @@ const PORTAL_COPY: Record<
     scheduleTab: 'Weekly Schedule',
     locationTitle: 'Геолокация и учёт',
     refreshGps: 'Обновить GPS',
-    checkIn: 'Приход',
-    checkInNextShift: 'Приход (Split Shift)',
+    checkIn: 'Check In',
     outsideShiftWindow: 'Вне окна смены',
     workingHoursLabel: 'Рабочие часы',
     breakIn: 'Начало перерыва',
     breakOut: 'Конец перерыва',
-    checkOut: 'Уход',
-    checkedOut: 'Смена закрыта',
+    checkOut: 'Check Out',
+    checkedOut: 'Checked Out',
     holidaysRequestCard: 'Holidays Request',
+    pendingOnlyLabel: 'pending only',
     delayAbsentOvertimeStatus: 'Delay / Absent / Overtime',
-    myAttendanceTitle: 'Посещаемость за текущий месяц',
+    myAttendanceTitle: 'My Attendance',
     thisWeekSchedule: 'Weekly Schedule (Mon → Sun)',
     nextWeekBtn: 'След. неделя',
     currentWeekBtn: 'Тек. неделя',
     vacationRequestTitle: 'Заявка на отпуск / выходной',
-    vacationRequestDesc: 'Отправьте заявку на одобрение владельцу.',
+    vacationRequestDesc: 'Отправьте заявку на одобрение.',
     leaveType: 'Тип',
-    vacation: 'Отпуск',
-    holiday: 'Праздник',
+    vacation: 'vacation',
+    holiday: 'holiday',
     dateFrom: 'С',
     dateTo: 'По',
     reason: 'Причина',
     reasonPlaceholder: 'Причина (необязательно)',
     submitRequest: 'Отправить',
-    myRequests: 'Мои заявки',
-    noRequests: 'Заявок пока нет.',
-    pending: 'Ожидание',
+    myRequests: 'Заявки pending',
+    noRequests: 'Нет заявок pending.',
+    pending: 'pending',
     dateCol: 'День / Дата',
     scheduledCol: 'План',
     inCol: 'Приход',
-    breakCol: 'Перерыв',
+    breakCol: 'Break',
     outCol: 'Уход',
     punctualityCol: 'Статус / Опозд. / Сверхур.',
-    durationCol: 'Часы',
+    durationCol: 'Worked Duration',
     onTime: 'Вовремя',
     late: 'Опоздание',
-    overtime: 'Сверхурочные',
+    overtime: 'Overtime',
     earlyExit: 'Ранний уход',
-    dayOff: 'Выходной',
-    absent: 'Отсутствовал',
+    dayOff: 'off',
+    absent: 'absent',
+    present: 'present',
     notSet: 'Не задано',
     today: 'Сегодня',
-    faceSaved: 'Face ID сохранён',
+    faceSaved: 'Face ID Enrolled',
     shiftEndedTitle: 'Скоро конец смены',
     shiftEndedDesc:
       'Уведомление за 10 мин до конца смены, повтор каждые 10 мин до отключения или ухода.',
     stopNotification: 'Stop Notification',
     timesLabel: 'раз',
-    shiftStartLabel: 'Начало',
-    shiftEndLabel: 'Конец',
-    workedDurationLabel: 'Отработано',
-    currentStatusLabel: 'Статус',
-    onBreakStatus: 'На перерыве',
-    notCheckedInStatus: 'Не отмечен',
-    splitShiftReadyStatus: 'Закрыто (Split)',
+    currentStatusLabel: 'Current Status',
+    workedDurationLabel: 'Worked Duration',
     retakePhoto: 'Переснять',
     verifyAndPunch: 'Проверить',
     enrollAndPunch: 'Сохранить',
     restaurantClockLabel: 'Время ресторана',
-    shiftsCountLabel: 'Смены',
   },
 };
 
@@ -719,7 +687,7 @@ const DEFAULT_TIMEZONE = 'Africa/Casablanca';
 const DEFAULT_RANGE_METERS = 150;
 const SHIFT_END_REMINDER_MS = 10 * 60 * 1000;
 const SHIFT_END_LEAD_MINUTES = 10;
-const EARLY_CHECKIN_GRACE_MINUTES = 45;
+const EARLY_CHECKIN_GRACE_MINUTES = 15;
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -745,7 +713,7 @@ const WEEK_DAYS_MON_TO_SUN: {
 ];
 
 /* ============================================================
-   TIMEZONE-SAFE HELPERS (RESTAURANT CLOCK)
+   TIMEZONE-SAFE & DURATION HELPERS
    ============================================================ */
 function normalizeTimezone(tz: string | null | undefined): string {
   const candidate = (tz || '').trim() || DEFAULT_TIMEZONE;
@@ -909,10 +877,57 @@ function formatDurationHoursMinutes(
   return `${mins}m`;
 }
 
-function formatHoursDecimal(totalMinutes: number, rtl: boolean): string {
-  const safe = Math.max(0, Math.round(totalMinutes));
-  const hours = (safe / 60).toFixed(1);
-  return rtl ? `${hours} س` : `${hours}h`;
+/**
+ * حساب Overtime حصراً بعد نهاية الدوام المجدول في schedule:
+ * نقارن check_out مع end_time؛ إذا كان check_out > end_time نرجع الفرق بالدقائق.
+ */
+function computeOvertimeMinutesFromSchedule(params: {
+  schedule: MonthlyScheduleRow | null | undefined;
+  checkOut: string | null | undefined;
+  fallbackDbOvertime?: number | null;
+}): number {
+  const { schedule, checkOut, fallbackDbOvertime } = params;
+  if (!checkOut) return 0;
+
+  if (schedule && !schedule.is_day_off_or_leave && schedule.end_time) {
+    const schedEndMin = parseHhMmToMinutes(schedule.end_time);
+    const outMin = parseHhMmToMinutes(checkOut);
+    if (schedEndMin !== null && outMin !== null) {
+      const schedStartMin = parseHhMmToMinutes(schedule.start_time);
+      const isOvernight =
+        schedStartMin !== null && schedEndMin <= schedStartMin;
+      if (!isOvernight) {
+        return Math.max(0, outMin - schedEndMin);
+      }
+      if (outMin > schedEndMin && outMin < (schedStartMin ?? 0)) {
+        return outMin - schedEndMin;
+      }
+      return 0;
+    }
+  }
+
+  return Math.max(0, Number(fallbackDbOvertime ?? 0));
+}
+
+function resolveCurrentStatusValue(params: {
+  schedule: MonthlyScheduleRow | null | undefined;
+  attendance: StaffAttendance | null | undefined;
+  dateIso: string;
+  todayIso: string;
+}): CurrentStatusValue {
+  const { schedule, attendance, dateIso, todayIso } = params;
+
+  if (schedule?.day_note_type === 'vacation') return 'vacation';
+  if (schedule?.is_day_off_or_leave || attendance?.status === 'off') {
+    return 'off';
+  }
+  if (attendance?.check_in || attendance?.status === 'present' || attendance?.status === 'late' || attendance?.status === 'overtime') {
+    return 'present';
+  }
+  if (attendance?.status === 'absent' || dateIso <= todayIso) {
+    return 'absent';
+  }
+  return 'present';
 }
 
 function playShiftEndRingtone() {
@@ -1708,6 +1723,7 @@ export default function RestaurantStaffPortalPage() {
             .select('*')
             .eq('restaurant_id', targetRestId)
             .eq('staff_id', member.id)
+            .eq('approval_status', 'pending')
             .order('created_at', { ascending: false }),
         ]);
 
@@ -1748,7 +1764,11 @@ export default function RestaurantStaffPortalPage() {
 
         setAttendanceList((attRes.data ?? []) as StaffAttendance[]);
         setMonthlySchedules((schedRes.data ?? []) as MonthlyScheduleRow[]);
-        setLeaveRequests((leavesRes.data ?? []) as StaffLeaveRequest[]);
+        setLeaveRequests(
+          ((leavesRes.data ?? []) as StaffLeaveRequest[]).filter(
+            (r) => r.approval_status === 'pending'
+          )
+        );
       } catch (err) {
         const msg =
           (err as { message?: string })?.message || 'Failed to load records.';
@@ -1993,37 +2013,78 @@ export default function RestaurantStaffPortalPage() {
     return isWithinShiftWindow;
   }, [isAtRestaurantSite, isPunchBusy, hasOpenShift, isWithinShiftWindow]);
 
+  // مجموع استراحات اليوم فقط (مفتوحة أو مكتملة)
   const todayBreakMinutes = useMemo(() => {
-    if (todayIntervals.breaks.length === 0) return null;
+    if (todayIntervals.breaks.length === 0) return 0;
     return computeTotalRangeMinutes(
       todayIntervals.breaks,
       hasOpenBreak ? restaurantNowHhMm : null
     );
   }, [todayIntervals.breaks, hasOpenBreak, restaurantNowHhMm]);
 
+  // Worked duration: من check_in لليوم إلى check_out أو حتى الساعة الحالية ناقص الاستراحة
   const todayWorkedMinutes = useMemo(() => {
-    if (todayIntervals.shifts.length === 0) return null;
-    const gross = computeTotalRangeMinutes(
-      todayIntervals.shifts,
-      hasOpenShift ? restaurantNowHhMm : null
-    );
-    const breaks = computeTotalRangeMinutes(
-      todayIntervals.breaks,
-      hasOpenBreak ? restaurantNowHhMm : null
-    );
-    return Math.max(0, gross - breaks);
-  }, [todayIntervals, hasOpenShift, hasOpenBreak, restaurantNowHhMm]);
+    const checkInStart = todayAttendance?.check_in
+      ? formatTimeHhMm(todayAttendance.check_in)
+      : todayIntervals.shifts[0]?.start || null;
+    if (!checkInStart) return null;
 
-  const todayScheduledStartTime = useMemo(() => {
-    if (
-      !todaySchedule ||
-      todaySchedule.is_day_off_or_leave ||
-      !todaySchedule.start_time
-    ) {
-      return null;
-    }
-    return formatTimeHhMm(todaySchedule.start_time);
-  }, [todaySchedule]);
+    const endRef = todayAttendance?.check_out
+      ? formatTimeHhMm(todayAttendance.check_out)
+      : hasOpenShift
+      ? restaurantNowHhMm
+      : null;
+
+    if (!endRef) return null;
+    const gross = computeSpanMinutes(checkInStart, endRef) ?? 0;
+    return Math.max(0, gross - todayBreakMinutes);
+  }, [
+    todayAttendance?.check_in,
+    todayAttendance?.check_out,
+    todayIntervals.shifts,
+    hasOpenShift,
+    restaurantNowHhMm,
+    todayBreakMinutes,
+  ]);
+
+  // Current Status لليوم (present | absent | off | vacation)
+  const todayCurrentStatus = useMemo<CurrentStatusValue>(
+    () =>
+      resolveCurrentStatusValue({
+        schedule: todaySchedule,
+        attendance: todayAttendance,
+        dateIso: todayStr,
+        todayIso: todayStr,
+      }),
+    [todaySchedule, todayAttendance, todayStr]
+  );
+
+  // Delay / Absent / Overtime لليوم حصراً
+  const todayMetrics = useMemo(() => {
+    const schedStartMin = todaySchedule?.is_day_off_or_leave
+      ? null
+      : parseHhMmToMinutes(todaySchedule?.start_time);
+    const checkInMin = parseHhMmToMinutes(todayAttendance?.check_in);
+
+    const lateMinutes =
+      todayAttendance?.check_in && schedStartMin !== null && checkInMin !== null
+        ? Math.max(0, checkInMin - schedStartMin)
+        : Number(todayAttendance?.late_minutes ?? 0);
+
+    const overtimeMinutes = computeOvertimeMinutesFromSchedule({
+      schedule: todaySchedule,
+      checkOut: todayAttendance?.check_out,
+      fallbackDbOvertime: todayAttendance?.overtime_minutes,
+    });
+
+    const isAbsent = todayCurrentStatus === 'absent';
+
+    return {
+      lateMinutes,
+      overtimeMinutes,
+      isAbsent,
+    };
+  }, [todaySchedule, todayAttendance, todayCurrentStatus]);
 
   const todayScheduledEndTime = useMemo(() => {
     if (
@@ -2035,57 +2096,6 @@ export default function RestaurantStaffPortalPage() {
     }
     return formatTimeHhMm(todaySchedule.end_time);
   }, [todaySchedule]);
-
-  const currentMemberStatus = useMemo(() => {
-    if (todaySchedule?.is_day_off_or_leave) {
-      return {
-        label: copy.dayOff,
-        cls: 'bg-rose-500/15 text-rose-400 border-rose-500/30',
-      };
-    }
-    if (hasOpenBreak) {
-      return {
-        label: copy.onBreakStatus,
-        cls: 'bg-amber-500/15 text-amber-400 border-amber-500/30',
-      };
-    }
-    if (hasOpenShift) {
-      const schedStartMin = parseHhMmToMinutes(todaySchedule?.start_time);
-      const inMin = parseHhMmToMinutes(todayAttendance?.check_in);
-      const lateMins =
-        schedStartMin !== null && inMin !== null
-          ? Math.max(0, inMin - schedStartMin)
-          : Number(todayAttendance?.late_minutes || 0);
-
-      if (lateMins > 2 || todayAttendance?.status === 'late') {
-        return {
-          label: `${copy.late} (+${lateMins}m)`,
-          cls: 'bg-amber-500/15 text-amber-400 border-amber-500/30',
-        };
-      }
-      return {
-        label: copy.onTime,
-        cls: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
-      };
-    }
-    if (hasCompletedShiftToday) {
-      return {
-        label: copy.splitShiftReadyStatus,
-        cls: 'bg-indigo-500/15 text-indigo-400 border-indigo-500/30',
-      };
-    }
-    return {
-      label: copy.notCheckedInStatus,
-      cls: 'bg-slate-500/15 text-[rgb(var(--muted))] border-[rgb(var(--line)/0.15)]',
-    };
-  }, [
-    todaySchedule,
-    todayAttendance,
-    hasOpenBreak,
-    hasOpenShift,
-    hasCompletedShiftToday,
-    copy,
-  ]);
 
   /* ============================================================
      SMART SHIFT-END ALERT (10 MIN BEFORE END, REPEAT 10 MIN, STOP BTN)
@@ -2133,7 +2143,7 @@ export default function RestaurantStaffPortalPage() {
       return;
     }
 
-    const startMin = parseHhMmToMinutes(todayScheduledStartTime);
+    const startMin = parseHhMmToMinutes(todaySchedule?.start_time);
     const isOvernight = startMin !== null && endMin <= startMin;
 
     let minutesRemaining: number;
@@ -2144,7 +2154,6 @@ export default function RestaurantStaffPortalPage() {
         nowMin <= endMin ? endMin - nowMin : endMin + 24 * 60 - nowMin;
     }
 
-    // يظهر فقط ابتداءً من 10 دقائق قبل نهاية الدوام (أو بعد نهايته إذا لم يخرج بعد)
     const isInReminderWindow = minutesRemaining <= SHIFT_END_LEAD_MINUTES;
     const isDismissed =
       Boolean(currentAlertKey) && shiftAlertDismissedKey === currentAlertKey;
@@ -2176,7 +2185,7 @@ export default function RestaurantStaffPortalPage() {
     }
   }, [
     staffMember,
-    todayScheduledStartTime,
+    todaySchedule?.start_time,
     todayScheduledEndTime,
     hasOpenShift,
     restaurantNowHhMm,
@@ -2735,10 +2744,6 @@ export default function RestaurantStaffPortalPage() {
       const schedStartMin = schedRow?.is_day_off_or_leave
         ? null
         : parseHhMmToMinutes(schedRow?.start_time);
-      const schedEndMin = schedRow?.is_day_off_or_leave
-        ? null
-        : parseHhMmToMinutes(schedRow?.end_time);
-      const nowMin = parseHhMmToMinutes(nowTime);
 
       const firstCheckIn = currentAtt?.check_in || shifts[0]?.start || nowTime;
       const firstInMin = parseHhMmToMinutes(firstCheckIn);
@@ -2750,7 +2755,7 @@ export default function RestaurantStaffPortalPage() {
       let nextCheckIn = firstCheckIn;
       let nextCheckOut: string | null = currentAtt?.check_out || null;
       let workedDurationStr: string | null = null;
-      let overtimeMinutes = Number(currentAtt?.overtime_minutes ?? 0);
+      let overtimeMinutes = 0;
 
       if (actionType === 'check_in') {
         const hasOpen = shifts.some((s) => s.end === null);
@@ -2759,6 +2764,7 @@ export default function RestaurantStaffPortalPage() {
         }
         nextCheckIn = shifts[0]?.start || nowTime;
         nextCheckOut = null;
+        overtimeMinutes = 0;
       } else if (actionType === 'check_out') {
         const openIdx = shifts.findIndex((s) => s.end === null);
         if (openIdx >= 0) {
@@ -2772,16 +2778,18 @@ export default function RestaurantStaffPortalPage() {
         nextCheckOut = nowTime;
         setShiftEndAlertVisible(false);
 
-        const gross = computeTotalRangeMinutes(shifts, null);
+        const gross = computeSpanMinutes(nextCheckIn, nowTime) ?? 0;
         const brk = computeTotalRangeMinutes(breaks, null);
         workedDurationStr = formatDurationHoursMinutes(
           Math.max(0, gross - brk),
           rtl
         );
-        overtimeMinutes =
-          schedEndMin !== null && nowMin !== null
-            ? Math.max(0, nowMin - schedEndMin)
-            : 0;
+
+        overtimeMinutes = computeOvertimeMinutesFromSchedule({
+          schedule: schedRow,
+          checkOut: nowTime,
+          fallbackDbOvertime: 0,
+        });
       } else {
         const openBreakIdx = breaks.findIndex((b) => b.end === null);
         if (openBreakIdx >= 0) {
@@ -2789,6 +2797,11 @@ export default function RestaurantStaffPortalPage() {
         } else {
           breaks.push({ start: nowTime, end: null });
         }
+        overtimeMinutes = computeOvertimeMinutesFromSchedule({
+          schedule: schedRow,
+          checkOut: currentAtt?.check_out,
+          fallbackDbOvertime: currentAtt?.overtime_minutes,
+        });
       }
 
       const gpsLabel = `GPS ${liveDistance}m/${freshRange}m${
@@ -2803,7 +2816,7 @@ export default function RestaurantStaffPortalPage() {
       );
 
       const finalStatus: AttendanceStatus =
-        actionType === 'check_out' && overtimeMinutes > 2
+        actionType === 'check_out' && overtimeMinutes > 0
           ? 'overtime'
           : lateMinutes > 2
           ? 'late'
@@ -2987,55 +3000,18 @@ export default function RestaurantStaffPortalPage() {
     };
   }, [todayStr, weekOffset, scheduleByDate]);
 
-  const delayAbsentOvertimeSummary = useMemo(() => {
-    let absentCount = 0;
-    let totalLateMinutes = 0;
-    let totalOvertimeMinutes = 0;
+  const pendingLeaves = useMemo(
+    () => leaveRequests.filter((lv) => lv.approval_status === 'pending'),
+    [leaveRequests]
+  );
 
-    for (const day of monthDays) {
-      const sched = scheduleByDate.get(day.iso);
-      const att = attendanceByDate.get(day.iso);
-
-      if (sched?.is_day_off_or_leave || att?.status === 'off') {
-        continue;
-      }
-
-      const schedStartMin = parseHhMmToMinutes(sched?.start_time);
-      const schedEndMin = parseHhMmToMinutes(sched?.end_time);
-      const checkInMin = parseHhMmToMinutes(att?.check_in);
-      const checkOutMin = parseHhMmToMinutes(att?.check_out);
-
-      const computedLate =
-        schedStartMin !== null && checkInMin !== null
-          ? Math.max(0, checkInMin - schedStartMin)
-          : Number(att?.late_minutes || 0);
-
-      const computedOvertime =
-        schedEndMin !== null && checkOutMin !== null
-          ? Math.max(0, checkOutMin - schedEndMin)
-          : Number(att?.overtime_minutes || 0);
-
-      if (att?.check_in) {
-        if (computedLate > 0) totalLateMinutes += computedLate;
-        if (computedOvertime > 0) totalOvertimeMinutes += computedOvertime;
-      } else if (att?.status === 'absent' || day.iso < todayStr) {
-        absentCount += 1;
-      }
-    }
-
-    return {
-      absentCount,
-      totalLateMinutes,
-      totalOvertimeMinutes,
-    };
-  }, [monthDays, scheduleByDate, attendanceByDate, todayStr]);
-
-  const latestLeaveSummary = useMemo(() => {
-    if (leaveRequests.length === 0) {
-      return { count: 0, latest: null as StaffLeaveRequest | null };
-    }
-    return { count: leaveRequests.length, latest: leaveRequests[0] };
-  }, [leaveRequests]);
+  const attendanceRowsOnly = useMemo(
+    () =>
+      [...attendanceList].sort((a, b) =>
+        b.work_date.localeCompare(a.work_date)
+      ),
+    [attendanceList]
+  );
 
   const displayStoreName =
     restaurantName ||
@@ -3299,9 +3275,9 @@ export default function RestaurantStaffPortalPage() {
           </div>
         ) : (
           <div className="space-y-4 sm:space-y-5">
-            {/* MEMBER & RESTAURANT LIVE STATUS HEADER */}
+            {/* MEMBER & TODAY SUMMARY */}
             <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-5 space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div className="space-y-1 min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className="px-2.5 py-0.5 rounded-lg bg-indigo-500/15 text-indigo-500 text-[11px] font-black">
@@ -3312,11 +3288,6 @@ export default function RestaurantStaffPortalPage() {
                     <span className="inline-flex items-center gap-1 text-xs font-bold text-[rgb(var(--muted))]">
                       <Store className="w-3.5 h-3.5" aria-hidden />
                       <span>{displayStoreName}</span>
-                    </span>
-                    <span
-                      className={`px-2.5 py-0.5 rounded-lg border text-[11px] font-black ${currentMemberStatus.cls}`}
-                    >
-                      {currentMemberStatus.label}
                     </span>
                     <span className="text-[11px] font-mono text-[rgb(var(--muted))] tabular-nums">
                       {copy.restaurantClockLabel}: {todayStr}{' '}
@@ -3329,59 +3300,60 @@ export default function RestaurantStaffPortalPage() {
                 </div>
 
                 {facePhotoUrl && (
-                  <div className="inline-flex items-center gap-2.5 px-3 py-2 rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] shrink-0 self-start sm:self-auto">
+                  <div className="inline-flex items-center gap-3.5 px-4 py-2.5 rounded-2xl bg-[rgb(var(--panel-2))] border border-emerald-500/30 shrink-0 self-start sm:self-auto">
                     <img
                       src={facePhotoUrl}
                       alt={staffMember.full_name}
-                      className="w-10 h-10 rounded-full object-cover border-2 border-emerald-500/60"
+                      className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl object-cover border-2 border-emerald-500/60 shadow-md"
                     />
-                    <span className="text-xs font-black text-emerald-500">
+                    <span className="text-xs sm:text-sm font-black text-emerald-400">
                       {copy.faceSaved}
                     </span>
                   </div>
                 )}
               </div>
 
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
-                <div className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)] p-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)] p-3.5">
                   <div className="text-[11px] font-bold text-[rgb(var(--muted))]">
                     {copy.currentStatusLabel}
                   </div>
-                  <div className="text-xs sm:text-sm font-black mt-0.5 truncate">
-                    {currentMemberStatus.label}
-                  </div>
-                </div>
-
-                <div className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)] p-3">
-                  <div className="text-[11px] font-bold text-[rgb(var(--muted))]">
-                    {copy.shiftStartLabel} / {copy.shiftEndLabel}
-                  </div>
-                  <div className="text-xs sm:text-sm font-mono font-black tabular-nums mt-0.5">
-                    <span className="text-emerald-400">
-                      {todayScheduledStartTime || copy.notSet}
-                    </span>{' '}
-                    <span className="text-[rgb(var(--muted))]">→</span>{' '}
-                    <span className="text-rose-400">
-                      {todayScheduledEndTime || copy.notSet}
+                  <div className="mt-1">
+                    <span
+                      className={`inline-flex px-2.5 py-1 rounded-lg text-xs font-black ${
+                        todayCurrentStatus === 'present'
+                          ? 'bg-emerald-500/15 text-emerald-400'
+                          : todayCurrentStatus === 'vacation'
+                          ? 'bg-indigo-500/15 text-indigo-400'
+                          : 'bg-rose-500/15 text-rose-400'
+                      }`}
+                    >
+                      {todayCurrentStatus}
                     </span>
                   </div>
                 </div>
 
-                <div className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)] p-3">
+                <div className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)] p-3.5">
                   <div className="text-[11px] font-bold text-[rgb(var(--muted))]">
                     {copy.workedDurationLabel}
+                    {todayAttendance?.check_in
+                      ? ` (${formatTimeHhMm(todayAttendance.check_in)} → ${
+                          todayAttendance.check_out
+                            ? formatTimeHhMm(todayAttendance.check_out)
+                            : restaurantNowHhMm
+                        })`
+                      : ''}
                   </div>
-                  <div className="text-xs sm:text-sm font-mono font-black text-indigo-400 tabular-nums mt-0.5">
+                  <div className="text-sm font-mono font-black text-indigo-400 tabular-nums mt-1">
                     {formatDurationHoursMinutes(todayWorkedMinutes, rtl)}
                   </div>
                 </div>
 
-                <div className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)] p-3">
+                <div className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)] p-3.5">
                   <div className="text-[11px] font-bold text-[rgb(var(--muted))]">
-                    {copy.shiftsCountLabel} / {copy.breakCol}
+                    {copy.breakCol}
                   </div>
-                  <div className="text-xs sm:text-sm font-mono font-black text-amber-400 tabular-nums mt-0.5">
-                    {todayIntervals.shifts.length} {copy.shiftsCountLabel} •{' '}
+                  <div className="text-sm font-mono font-black text-amber-400 tabular-nums mt-1">
                     {formatDurationHoursMinutes(todayBreakMinutes, rtl)}
                   </div>
                 </div>
@@ -3445,8 +3417,6 @@ export default function RestaurantStaffPortalPage() {
                 >
                   {activePunchType === 'check_in' ? (
                     <Loader2 className="w-4 h-4 animate-spin" aria-hidden />
-                  ) : hasCompletedShiftToday ? (
-                    <Repeat className="w-4 h-4" aria-hidden />
                   ) : (
                     <ScanFace className="w-4 h-4" aria-hidden />
                   )}
@@ -3456,10 +3426,8 @@ export default function RestaurantStaffPortalPage() {
                           todayWorkedMinutes,
                           rtl
                         )}`
-                      : !isWithinShiftWindow && !hasCompletedShiftToday
+                      : !isWithinShiftWindow
                       ? copy.outsideShiftWindow
-                      : hasCompletedShiftToday
-                      ? copy.checkInNextShift
                       : copy.checkIn}
                   </span>
                 </button>
@@ -3485,7 +3453,7 @@ export default function RestaurantStaffPortalPage() {
                           todayBreakMinutes,
                           rtl
                         )})`
-                      : todayBreakMinutes !== null
+                      : todayBreakMinutes > 0
                       ? `${copy.breakIn} (${formatDurationHoursMinutes(
                           todayBreakMinutes,
                           rtl
@@ -3519,7 +3487,7 @@ export default function RestaurantStaffPortalPage() {
               </div>
             </section>
 
-            {/* STATS: HOLIDAYS REQUEST & DELAY / ABSENT / OVERTIME */}
+            {/* STATS: PENDING HOLIDAYS REQUEST & TODAY DELAY / ABSENT / OVERTIME */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4">
               <button
                 type="button"
@@ -3527,35 +3495,26 @@ export default function RestaurantStaffPortalPage() {
                 className="text-start bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] hover:border-indigo-500/40 rounded-2xl p-4 transition cursor-pointer flex flex-col justify-between gap-2"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-[rgb(var(--muted))]">
-                    {copy.holidaysRequestCard}
-                  </span>
-                  <span className="text-lg font-black text-indigo-500 tabular-nums">
-                    {latestLeaveSummary.count}
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-bold text-[rgb(var(--muted))]">
+                      {copy.holidaysRequestCard}
+                    </span>
+                    <span className="px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-400 text-[10px] font-black">
+                      {copy.pendingOnlyLabel}
+                    </span>
+                  </div>
+                  <span className="text-lg font-black text-amber-400 tabular-nums">
+                    {pendingLeaves.length}
                   </span>
                 </div>
-                {latestLeaveSummary.latest ? (
+                {pendingLeaves[0] ? (
                   <div className="flex items-center justify-between gap-2 flex-wrap text-xs">
                     <span className="font-mono text-[11px] text-[rgb(var(--muted))]">
-                      {latestLeaveSummary.latest.date_from} →{' '}
-                      {latestLeaveSummary.latest.date_to}
+                      {pendingLeaves[0].leave_type}: {pendingLeaves[0].date_from}{' '}
+                      → {pendingLeaves[0].date_to}
                     </span>
-                    <span
-                      className={`px-2 py-0.5 rounded-lg text-[10px] font-black border ${
-                        latestLeaveSummary.latest.approval_status === 'approved'
-                          ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/25'
-                          : latestLeaveSummary.latest.approval_status ===
-                            'rejected'
-                          ? 'bg-rose-500/15 text-rose-400 border-rose-500/25'
-                          : 'bg-amber-500/15 text-amber-400 border-amber-500/25'
-                      }`}
-                    >
-                      {latestLeaveSummary.latest.approval_status === 'approved'
-                        ? 'Approved'
-                        : latestLeaveSummary.latest.approval_status ===
-                          'rejected'
-                        ? 'Rejected'
-                        : copy.pending}
+                    <span className="px-2 py-0.5 rounded-lg text-[10px] font-black border bg-amber-500/15 text-amber-400 border-amber-500/25">
+                      {copy.pending}
                     </span>
                   </div>
                 ) : (
@@ -3571,7 +3530,7 @@ export default function RestaurantStaffPortalPage() {
                 className="text-start bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] hover:border-indigo-500/40 rounded-2xl p-4 transition cursor-pointer space-y-2.5"
               >
                 <div className="text-xs font-bold text-[rgb(var(--muted))]">
-                  {copy.delayAbsentOvertimeStatus} ({todayStr.slice(0, 7)})
+                  {copy.delayAbsentOvertimeStatus}
                 </div>
 
                 <div className="grid grid-cols-3 gap-2">
@@ -3579,11 +3538,8 @@ export default function RestaurantStaffPortalPage() {
                     <div className="text-[10px] font-bold text-amber-400">
                       {copy.late}
                     </div>
-                    <div className="text-sm sm:text-base font-black text-amber-300 tabular-nums mt-0.5">
-                      {formatHoursDecimal(
-                        delayAbsentOvertimeSummary.totalLateMinutes,
-                        rtl
-                      )}
+                    <div className="text-xs sm:text-sm font-black text-amber-300 tabular-nums mt-0.5">
+                      {formatDurationHoursMinutes(todayMetrics.lateMinutes, rtl)}
                     </div>
                   </div>
 
@@ -3591,11 +3547,8 @@ export default function RestaurantStaffPortalPage() {
                     <div className="text-[10px] font-bold text-rose-400">
                       {copy.absent}
                     </div>
-                    <div className="text-sm sm:text-base font-black text-rose-300 tabular-nums mt-0.5">
-                      {delayAbsentOvertimeSummary.absentCount}{' '}
-                      <span className="text-[10px] font-bold opacity-80">
-                        {copy.timesLabel}
-                      </span>
+                    <div className="text-xs sm:text-sm font-black text-rose-300 tabular-nums mt-0.5">
+                      {todayMetrics.isAbsent ? `1 ${copy.timesLabel}` : `0 ${copy.timesLabel}`}
                     </div>
                   </div>
 
@@ -3603,9 +3556,9 @@ export default function RestaurantStaffPortalPage() {
                     <div className="text-[10px] font-bold text-emerald-400">
                       {copy.overtime}
                     </div>
-                    <div className="text-sm sm:text-base font-black text-emerald-300 tabular-nums mt-0.5">
-                      {formatHoursDecimal(
-                        delayAbsentOvertimeSummary.totalOvertimeMinutes,
+                    <div className="text-xs sm:text-sm font-black text-emerald-300 tabular-nums mt-0.5">
+                      {formatDurationHoursMinutes(
+                        todayMetrics.overtimeMinutes,
                         rtl
                       )}
                     </div>
@@ -3735,11 +3688,9 @@ export default function RestaurantStaffPortalPage() {
                         <div className="py-1 space-y-1.5">
                           {isOff ? (
                             <span className="inline-block px-2 py-0.5 rounded text-[10px] font-bold bg-rose-500/15 text-rose-400">
-                              {row?.day_note_type === 'holiday'
-                                ? copy.holiday
-                                : row?.day_note_type === 'vacation'
-                                ? copy.vacation
-                                : copy.dayOff}
+                              {row?.day_note_type === 'vacation'
+                                ? 'vacation'
+                                : 'off'}
                             </span>
                           ) : hasShift ? (
                             <div className="rounded-xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.08)] p-2 space-y-0.5">
@@ -3774,14 +3725,14 @@ export default function RestaurantStaffPortalPage() {
               </section>
             )}
 
-            {/* TAB: MY ATTENDANCE */}
+            {/* TAB: MY ATTENDANCE (مرتبط بجدول staff_attendance مباشرة) */}
             {activeTab === 'attendance' && (
               <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-4">
                 <h3 className="text-sm sm:text-base font-black flex items-center gap-2 flex-wrap">
                   <Clock className="w-4 h-4 text-indigo-500" aria-hidden />
                   <span>{copy.myAttendanceTitle}</span>
                   <span className="text-[11px] font-mono text-[rgb(var(--muted))]">
-                    ({monthStartIso} → {monthEndIso})
+                    (staff_attendance)
                   </span>
                 </h3>
 
@@ -3813,167 +3764,148 @@ export default function RestaurantStaffPortalPage() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[rgb(var(--line)/0.08)]">
-                      {monthDays.map((day) => {
-                        const sched = scheduleByDate.get(day.iso);
-                        const att = attendanceByDate.get(day.iso);
-                        const isToday = day.iso === todayStr;
+                      {attendanceRowsOnly.length === 0 ? (
+                        <tr>
+                          <td
+                            colSpan={7}
+                            className="px-4 py-8 text-center text-xs text-[rgb(var(--muted))]"
+                          >
+                            {copy.notSet}
+                          </td>
+                        </tr>
+                      ) : (
+                        attendanceRowsOnly.map((att) => {
+                          const sched = scheduleByDate.get(att.work_date);
+                          const isToday = att.work_date === todayStr;
 
-                        const schedLabel = sched?.is_day_off_or_leave
-                          ? copy.dayOff
-                          : sched?.start_time && sched?.end_time
-                          ? `${formatTimeHhMm(sched.start_time)} - ${formatTimeHhMm(
-                              sched.end_time
-                            )}`
-                          : copy.notSet;
+                          const schedLabel = sched?.is_day_off_or_leave
+                            ? 'off'
+                            : sched?.start_time && sched?.end_time
+                            ? `${formatTimeHhMm(
+                                sched.start_time
+                              )} - ${formatTimeHhMm(sched.end_time)}`
+                            : copy.notSet;
 
-                        const intervals = parseAttendanceIntervals(att);
-                        const hasOpenShiftRow = intervals.shifts.some(
-                          (s) => s.end === null
-                        );
-                        const hasOpenBreakRow = intervals.breaks.some(
-                          (b) => b.end === null
-                        );
+                          const intervals = parseAttendanceIntervals(att);
+                          const hasOpenBreakRow = intervals.breaks.some(
+                            (b) => b.end === null
+                          );
+                          const breakMins =
+                            intervals.breaks.length > 0
+                              ? computeTotalRangeMinutes(
+                                  intervals.breaks,
+                                  hasOpenBreakRow && isToday
+                                    ? restaurantNowHhMm
+                                    : null
+                                )
+                              : 0;
 
-                        const breakMins =
-                          intervals.breaks.length > 0
-                            ? computeTotalRangeMinutes(
-                                intervals.breaks,
-                                hasOpenBreakRow ? restaurantNowHhMm : null
-                              )
+                          const checkInStart = att.check_in
+                            ? formatTimeHhMm(att.check_in)
+                            : null;
+                          const endRef = att.check_out
+                            ? formatTimeHhMm(att.check_out)
+                            : isToday &&
+                              intervals.shifts.some((s) => s.end === null)
+                            ? restaurantNowHhMm
                             : null;
 
-                        const grossMins =
-                          intervals.shifts.length > 0
-                            ? computeTotalRangeMinutes(
-                                intervals.shifts,
-                                hasOpenShiftRow ? restaurantNowHhMm : null
-                              )
-                            : null;
+                          const workedMins =
+                            checkInStart && endRef
+                              ? Math.max(
+                                  0,
+                                  (computeSpanMinutes(checkInStart, endRef) ??
+                                    0) - breakMins
+                                )
+                              : null;
 
-                        const workedMins =
-                          grossMins !== null
-                            ? Math.max(0, grossMins - (breakMins ?? 0))
-                            : null;
+                          const overtimeDiff = computeOvertimeMinutesFromSchedule({
+                            schedule: sched,
+                            checkOut: att.check_out,
+                            fallbackDbOvertime: att.overtime_minutes,
+                          });
 
-                        const schedStartMin = sched?.is_day_off_or_leave
-                          ? null
-                          : parseHhMmToMinutes(sched?.start_time);
-                        const schedEndMin = sched?.is_day_off_or_leave
-                          ? null
-                          : parseHhMmToMinutes(sched?.end_time);
-                        const checkInMin = parseHhMmToMinutes(att?.check_in);
-                        const checkOutMin = parseHhMmToMinutes(att?.check_out);
+                          const lateDiff = Number(att.late_minutes ?? 0);
 
-                        const lateDiff =
-                          schedStartMin !== null && checkInMin !== null
-                            ? Math.max(0, checkInMin - schedStartMin)
-                            : Number(att?.late_minutes || 0);
-                        const overtimeDiff =
-                          schedEndMin !== null && checkOutMin !== null
-                            ? Math.max(0, checkOutMin - schedEndMin)
-                            : Number(att?.overtime_minutes || 0);
-                        const earlyDiff =
-                          schedEndMin !== null && checkOutMin !== null
-                            ? Math.max(0, schedEndMin - checkOutMin)
-                            : 0;
+                          let punctLabel: string = att.status;
+                          let punctCls =
+                            'bg-slate-500/15 text-[rgb(var(--muted))]';
 
-                        let punctLabel = copy.notSet;
-                        let punctCls =
-                          'bg-slate-500/15 text-[rgb(var(--muted))]';
-
-                        if (
-                          sched?.is_day_off_or_leave ||
-                          att?.status === 'off'
-                        ) {
-                          punctLabel = copy.dayOff;
-                          punctCls = 'bg-rose-500/15 text-rose-400';
-                        } else if (att?.check_in) {
-                          if (lateDiff > 2 || att.status === 'late') {
-                            punctLabel = `${copy.late} +${lateDiff}m`;
-                            punctCls = 'bg-amber-500/15 text-amber-400';
-                          } else if (
-                            overtimeDiff > 2 ||
-                            att.status === 'overtime'
-                          ) {
-                            punctLabel = `${copy.overtime} +${overtimeDiff}m`;
+                          if (att.status === 'off') {
+                            punctLabel = 'off';
+                            punctCls = 'bg-rose-500/15 text-rose-400';
+                          } else if (overtimeDiff > 0) {
+                            punctLabel = `${copy.overtime} +${formatDurationHoursMinutes(
+                              overtimeDiff,
+                              rtl
+                            )}`;
                             punctCls = 'bg-emerald-500/15 text-emerald-400';
-                          } else if (earlyDiff > 2) {
-                            punctLabel = `${copy.earlyExit} -${earlyDiff}m`;
-                            punctCls = 'bg-orange-500/15 text-orange-400';
+                          } else if (lateDiff > 2 || att.status === 'late') {
+                            punctLabel = `${copy.late} +${formatDurationHoursMinutes(
+                              lateDiff,
+                              rtl
+                            )}`;
+                            punctCls = 'bg-amber-500/15 text-amber-400';
+                          } else if (att.status === 'absent') {
+                            punctLabel = 'absent';
+                            punctCls = 'bg-rose-500/15 text-rose-400';
                           } else {
-                            punctLabel = copy.onTime;
+                            punctLabel = 'present';
                             punctCls = 'bg-emerald-500/15 text-emerald-400';
                           }
-                        } else if (day.iso < todayStr) {
-                          punctLabel = copy.absent;
-                          punctCls = 'bg-rose-500/15 text-rose-400';
-                        }
 
-                        const shiftsSummary =
-                          intervals.shifts.length > 1
-                            ? intervals.shifts
-                                .map((s) => `${s.start}-${s.end || '…'}`)
-                                .join(', ')
-                            : att?.check_in
-                            ? formatTimeHhMm(att.check_in)
-                            : '—';
-
-                        return (
-                          <tr
-                            key={day.iso}
-                            className={
-                              isToday ? 'bg-indigo-500/10 font-bold' : ''
-                            }
-                          >
-                            <td className="px-3 py-2.5 whitespace-nowrap">
-                              <span className="font-black">
-                                {rtl ? day.dayMeta.ar : day.dayMeta.en}
-                              </span>{' '}
-                              <span className="font-mono text-[11px] text-[rgb(var(--muted))]">
-                                {day.iso}
-                              </span>
-                              {isToday && (
-                                <span className="ms-2 px-1.5 py-0.5 rounded bg-indigo-600 text-white text-[10px]">
-                                  {copy.today}
+                          return (
+                            <tr
+                              key={att.id}
+                              className={
+                                isToday ? 'bg-indigo-500/10 font-bold' : ''
+                              }
+                            >
+                              <td className="px-3 py-2.5 whitespace-nowrap font-mono text-[11px]">
+                                {att.work_date}
+                                {isToday && (
+                                  <span className="ms-2 px-1.5 py-0.5 rounded bg-indigo-600 text-white text-[10px] font-sans">
+                                    {copy.today}
+                                  </span>
+                                )}
+                              </td>
+                              <td className="px-3 py-2.5 text-center font-mono tabular-nums whitespace-nowrap">
+                                {schedLabel}
+                              </td>
+                              <td className="px-3 py-2.5 text-center font-mono tabular-nums">
+                                {att.check_in
+                                  ? formatTimeHhMm(att.check_in)
+                                  : '—'}
+                              </td>
+                              <td className="px-3 py-2.5 text-center font-mono tabular-nums text-amber-400">
+                                {formatDurationHoursMinutes(breakMins, rtl)}
+                              </td>
+                              <td className="px-3 py-2.5 text-center font-mono tabular-nums">
+                                {att.check_out
+                                  ? formatTimeHhMm(att.check_out)
+                                  : '—'}
+                              </td>
+                              <td className="px-3 py-2.5 text-center whitespace-nowrap">
+                                <span
+                                  className={`px-2 py-0.5 rounded-lg text-[11px] font-black ${punctCls}`}
+                                >
+                                  {punctLabel}
                                 </span>
-                              )}
-                            </td>
-                            <td className="px-3 py-2.5 text-center font-mono tabular-nums whitespace-nowrap">
-                              {schedLabel}
-                            </td>
-                            <td className="px-3 py-2.5 text-center font-mono tabular-nums">
-                              {shiftsSummary}
-                            </td>
-                            <td className="px-3 py-2.5 text-center font-mono tabular-nums text-amber-400">
-                              {breakMins !== null
-                                ? formatDurationHoursMinutes(breakMins, rtl)
-                                : '—'}
-                            </td>
-                            <td className="px-3 py-2.5 text-center font-mono tabular-nums">
-                              {att?.check_out
-                                ? formatTimeHhMm(att.check_out)
-                                : '—'}
-                            </td>
-                            <td className="px-3 py-2.5 text-center whitespace-nowrap">
-                              <span
-                                className={`px-2 py-0.5 rounded-lg text-[11px] font-black ${punctCls}`}
-                              >
-                                {punctLabel}
-                              </span>
-                            </td>
-                            <td className="px-3 py-2.5 text-center font-mono tabular-nums text-indigo-400 font-bold">
-                              {formatDurationHoursMinutes(workedMins, rtl)}
-                            </td>
-                          </tr>
-                        );
-                      })}
+                              </td>
+                              <td className="px-3 py-2.5 text-center font-mono tabular-nums text-indigo-400 font-bold">
+                                {formatDurationHoursMinutes(workedMins, rtl)}
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
                     </tbody>
                   </table>
                 </div>
               </section>
             )}
 
-            {/* TAB: VACATION REQUEST */}
+            {/* TAB: VACATION REQUEST (مرتبط بجدول staff_leaves_holidays - pending فقط) */}
             {activeTab === 'vacation' && (
               <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-5">
                 <div className="space-y-1">
@@ -4061,60 +3993,38 @@ export default function RestaurantStaffPortalPage() {
 
                 <div className="space-y-2.5">
                   <h4 className="text-xs font-black text-[rgb(var(--muted))]">
-                    {copy.myRequests} ({leaveRequests.length})
+                    {copy.myRequests} ({pendingLeaves.length})
                   </h4>
-                  {leaveRequests.length === 0 ? (
+                  {pendingLeaves.length === 0 ? (
                     <p className="text-xs text-[rgb(var(--muted))] py-6 text-center">
                       {copy.noRequests}
                     </p>
                   ) : (
                     <div className="space-y-2">
-                      {leaveRequests.map((lv) => {
-                        const badgeCls =
-                          lv.approval_status === 'approved'
-                            ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/25'
-                            : lv.approval_status === 'rejected'
-                            ? 'bg-rose-500/15 text-rose-400 border-rose-500/25'
-                            : 'bg-amber-500/15 text-amber-400 border-amber-500/25';
-
-                        const statusLabel =
-                          lv.approval_status === 'approved'
-                            ? 'Approved'
-                            : lv.approval_status === 'rejected'
-                            ? 'Rejected'
-                            : copy.pending;
-
-                        return (
-                          <div
-                            key={lv.id}
-                            className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)] p-3.5 flex flex-wrap items-center justify-between gap-2 text-xs"
-                          >
-                            <div className="space-y-0.5">
-                              <div className="flex items-center gap-2 flex-wrap">
-                                <span className="font-black">
-                                  {lv.leave_type === 'holiday'
-                                    ? copy.holiday
-                                    : copy.vacation}
-                                </span>
-                                <span className="font-mono text-[rgb(var(--muted))]">
-                                  {lv.date_from} → {lv.date_to}
-                                </span>
-                              </div>
-                              {lv.reason && (
-                                <p className="text-[11px] text-[rgb(var(--muted))]">
-                                  {lv.reason}
-                                </p>
-                              )}
+                      {pendingLeaves.map((lv) => (
+                        <div
+                          key={lv.id}
+                          className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)] p-3.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+                        >
+                          <div className="space-y-0.5">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="font-black">{lv.leave_type}</span>
+                              <span className="font-mono text-[rgb(var(--muted))]">
+                                {lv.date_from} → {lv.date_to}
+                              </span>
                             </div>
-
-                            <span
-                              className={`px-2.5 py-1 rounded-lg border text-[11px] font-black ${badgeCls}`}
-                            >
-                              {statusLabel}
-                            </span>
+                            {lv.reason && (
+                              <p className="text-[11px] text-[rgb(var(--muted))]">
+                                {lv.reason}
+                              </p>
+                            )}
                           </div>
-                        );
-                      })}
+
+                          <span className="px-2.5 py-1 rounded-lg border text-[11px] font-black bg-amber-500/15 text-amber-400 border-amber-500/25">
+                            {lv.approval_status}
+                          </span>
+                        </div>
+                      ))}
                     </div>
                   )}
                 </div>
@@ -4165,12 +4075,12 @@ export default function RestaurantStaffPortalPage() {
                     <img
                       src={profileFaceDraft}
                       alt="Face ID"
-                      className="w-16 h-16 rounded-full object-cover border-2 border-indigo-500/60 shrink-0"
+                      className="w-20 h-20 rounded-2xl object-cover border-2 border-indigo-500/60 shrink-0"
                     />
                   ) : (
-                    <div className="w-16 h-16 rounded-full bg-[rgb(var(--panel))] border border-dashed border-[rgb(var(--line)/0.2)] flex items-center justify-center shrink-0">
+                    <div className="w-20 h-20 rounded-2xl bg-[rgb(var(--panel))] border border-dashed border-[rgb(var(--line)/0.2)] flex items-center justify-center shrink-0">
                       <ScanFace
-                        className="w-6 h-6 text-[rgb(var(--muted))]"
+                        className="w-7 h-7 text-[rgb(var(--muted))]"
                         aria-hidden
                       />
                     </div>
@@ -4378,7 +4288,7 @@ export default function RestaurantStaffPortalPage() {
         </div>
       )}
 
-      {/* BIOMETRIC FACE ID MODAL (UN-MIRRORED, CLEAN ORIENTATION) */}
+      {/* BIOMETRIC FACE ID MODAL */}
       {faceModalOpen && (
         <div
           className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-xl flex items-center justify-center p-3 sm:p-4"
