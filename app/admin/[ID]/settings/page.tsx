@@ -39,6 +39,8 @@ import {
   KeyRound,
   Eye,
   EyeOff,
+  Lock,
+  CreditCard,
 } from 'lucide-react';
 import MenuImageUploader from '@/components/MenuImageUploader';
 import type { ParsedCoords } from '@/lib/googleMaps';
@@ -94,6 +96,9 @@ interface RestaurantRow {
   delivery_platform_url: string | null;
   whatsapp_phone: string | null;
   preferred_language: string | null;
+  subscription_status?: string | null;
+  subscription_expires_at?: string | null;
+  grace_period_started_at?: string | null;
   edit_void_password: string;
   updated_at?: string;
 }
@@ -101,6 +106,7 @@ interface RestaurantRow {
 const STORAGE_BUCKET = 'restaurant-media';
 const LOGO_FOLDER = 'logos';
 const DEFAULT_EDIT_VOID_PASSWORD = '1234';
+const GRACE_PERIOD_DAYS = 15;
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -210,6 +216,9 @@ const UI_TEXT: Record<
     enterName: string;
     invalidRange: string;
     rlsError: string;
+    subscriptionLockedTitle: string;
+    subscriptionLockedDesc: string;
+    goToPayment: string;
   }
 > = {
   en: {
@@ -283,6 +292,10 @@ const UI_TEXT: Record<
     invalidRange:
       'Check-in / check-out range must be an integer between 1 and 10000 meters.',
     rlsError: 'No row updated (check RLS policies on public.restaurants).',
+    subscriptionLockedTitle: 'Subscription Inactive or Unpaid',
+    subscriptionLockedDesc:
+      'Restaurant settings are locked until the subscription is paid and active.',
+    goToPayment: 'Go to Payment',
   },
   fr: {
     back: 'Retour',
@@ -359,6 +372,10 @@ const UI_TEXT: Record<
     invalidRange: 'Le rayon doit être un entier entre 1 et 10000 mètres.',
     rlsError:
       'Aucune ligne mise à jour (vérifiez les politiques RLS sur restaurants).',
+    subscriptionLockedTitle: 'Abonnement inactif ou impayé',
+    subscriptionLockedDesc:
+      'Les paramètres sont verrouillés tant que l’abonnement n’est pas réglé.',
+    goToPayment: 'Aller au paiement',
   },
   es: {
     back: 'Volver',
@@ -414,7 +431,7 @@ const UI_TEXT: Record<
     wrongCurrentPassword: 'La contraseña actual es incorrecta.',
     newPasswordEmpty: 'Ingresa una nueva contraseña.',
     passwordSavedSuccess:
-      'Contraseña para editar / anular artículos actualizada.',
+      'Contraseña para editar / anular ítems actualizada.',
     restaurantLocation: 'Ubicación del restaurante',
     locateMyRestaurant: 'Ubicar mi restaurante',
     dragHint: 'Arrastra el mapa o pulsa Ubicar mi restaurante',
@@ -432,6 +449,10 @@ const UI_TEXT: Record<
     invalidRange: 'El rango debe ser un entero entre 1 y 10000 metros.',
     rlsError:
       'No se actualizó ninguna fila (revisa las políticas RLS en restaurants).',
+    subscriptionLockedTitle: 'Suscripción inactiva o pendiente',
+    subscriptionLockedDesc:
+      'Los ajustes están bloqueados hasta que se pague la suscripción.',
+    goToPayment: 'Ir a pago',
   },
   ru: {
     back: 'Назад',
@@ -504,6 +525,10 @@ const UI_TEXT: Record<
     enterName: 'Введите название ресторана.',
     invalidRange: 'Радиус должен быть целым числом от 1 до 10000 м.',
     rlsError: 'Строка не обновлена (проверьте RLS-политики restaurants).',
+    subscriptionLockedTitle: 'Подписка не оплачена или приостановлена',
+    subscriptionLockedDesc:
+      'Настройки заблокированы до оплаты и активации подписки.',
+    goToPayment: 'Перейти к оплате',
   },
   ar: {
     back: 'رجوع',
@@ -577,6 +602,10 @@ const UI_TEXT: Record<
       'نطاق الدخول والخروج يجب أن يكون عدداً صحيحاً بين 1 و 10000 متر.',
     rlsError:
       'لم يتم حفظ التعديلات (تحقق من صلاحيات RLS على جدول restaurants).',
+    subscriptionLockedTitle: 'الاشتراك غير مؤدى أو متوقف',
+    subscriptionLockedDesc:
+      'تم قفل إعدادات المطعم لأن الاشتراك غير مخلص أو غير نشط. يرجى إتمام الدفع للمتابعة.',
+    goToPayment: 'الانتقال إلى الدفع',
   },
   pe: {
     back: 'Volver',
@@ -651,6 +680,10 @@ const UI_TEXT: Record<
     invalidRange: 'El rango debe ser entre 1 y 10000 metros.',
     rlsError:
       'No se guardaron cambios (revisa las políticas RLS en restaurants).',
+    subscriptionLockedTitle: 'Suscripción inactiva o pendiente',
+    subscriptionLockedDesc:
+      'La configuración está bloqueada hasta que se pague la suscripción.',
+    goToPayment: 'Ir a pago',
   },
 };
 
@@ -964,7 +997,7 @@ function parseDeliveryPlatforms(
   return [];
 }
 
-function normalizeLangCode(raw?: string | null): LangCode | null {
+function parseRestaurantPreferredLang(raw?: string | null): LangCode | null {
   if (!raw) return null;
   const normalized = raw.toLowerCase().trim();
   if (normalized === 'pe' || normalized === 'es-pe') return 'pe';
@@ -981,53 +1014,38 @@ function normalizeLangCode(raw?: string | null): LangCode | null {
   return null;
 }
 
-function readStoredLang(): LangCode | null {
-  if (typeof window === 'undefined') return null;
-  try {
-    const saved =
-      localStorage.getItem('preferred_lang') ||
-      localStorage.getItem('lang') ||
-      localStorage.getItem('locale');
-    return normalizeLangCode(saved);
-  } catch {
-    return null;
+function isSubscriptionBlocked(
+  row:
+    | {
+        is_active?: boolean | null;
+        subscription_status?: string | null;
+        subscription_expires_at?: string | null;
+        grace_period_started_at?: string | null;
+      }
+    | null
+    | undefined
+): boolean {
+  if (!row) return false;
+  if (row.is_active === false) return true;
+  if (row.subscription_status === 'suspended') return true;
+  if (row.subscription_status === 'unpaid') {
+    const msPerDay = 24 * 60 * 60 * 1000;
+    if (row.subscription_expires_at) {
+      const exp = Date.parse(row.subscription_expires_at);
+      if (!Number.isNaN(exp) && exp <= Date.now()) return true;
+    } else if (row.grace_period_started_at) {
+      const start = Date.parse(row.grace_period_started_at);
+      if (
+        !Number.isNaN(start) &&
+        start + GRACE_PERIOD_DAYS * msPerDay <= Date.now()
+      ) {
+        return true;
+      }
+    } else {
+      return true;
+    }
   }
-}
-
-function writeStoredLang(nextLang: LangCode) {
-  if (typeof window === 'undefined') return;
-  try {
-    const dbLang = toDbLanguage(nextLang);
-    localStorage.setItem('preferred_lang', dbLang);
-    localStorage.setItem('lang', dbLang);
-    localStorage.setItem('locale', dbLang);
-  } catch {
-    // ignore
-  }
-}
-
-function detectPreferredLang(
-  dbLang?: string | null,
-  countryCode?: string
-): LangCode {
-  const fromStorage = readStoredLang();
-  if (fromStorage) return fromStorage;
-
-  const fromDb = normalizeLangCode(dbLang);
-  if (fromDb) return fromDb;
-
-  if (countryCode === 'PE') return 'pe';
-  if (countryCode === 'ES') return 'es';
-  if (countryCode === 'FR') return 'fr';
-  if (countryCode === 'RU') return 'ru';
-  if (
-    countryCode &&
-    ['MA', 'SA', 'AE', 'EG', 'QA', 'KW', 'JO'].includes(countryCode)
-  ) {
-    return 'ar';
-  }
-
-  return 'en';
+  return false;
 }
 
 function normalizeWorkingHours(raw: unknown): WorkingHoursMap {
@@ -1195,9 +1213,18 @@ export default function RestaurantSettingsPage() {
   const [restaurantUuid, setRestaurantUuid] = useState<string>('');
   const activeRestaurantId = restaurantUuid || routeParamId;
 
+  const paymentHref = useMemo(
+    () =>
+      activeRestaurantId
+        ? `/admin/${encodeURIComponent(activeRestaurantId)}/payment`
+        : '/admin',
+    [activeRestaurantId]
+  );
+
   const [mounted, setMounted] = useState(false);
   const [lang, setLang] = useState<LangCode>('en');
-  const userPickedLangRef = useRef<LangCode | null>(null);
+  const langInitializedFromDbRef = useRef(false);
+  const [subscriptionLocked, setSubscriptionLocked] = useState(false);
   const [theme, setTheme] = useState<'light' | 'dark'>('dark');
 
   const t = UI_TEXT[lang];
@@ -1262,13 +1289,25 @@ export default function RestaurantSettingsPage() {
   const activeMapCenter: ParsedCoords = coords ?? DEFAULT_COORDS;
 
   const handleSubscriptionState = useCallback((state: SubscriptionState) => {
-    if (!userPickedLangRef.current && !readStoredLang()) {
-      setLang(state.language);
+    const gateLang = parseRestaurantPreferredLang(state.language);
+    if (gateLang && !langInitializedFromDbRef.current) {
+      setLang(gateLang);
     }
     if (state.restaurantName) {
       setName((prev) => prev || state.restaurantName);
     }
+    if (
+      state.isLocked ||
+      state.status === 'suspended' ||
+      state.status === 'unpaid'
+    ) {
+      setSubscriptionLocked(true);
+    }
   }, []);
+
+  useEffect(() => {
+    langInitializedFromDbRef.current = false;
+  }, [routeParamId]);
 
   useEffect(() => {
     setMounted(true);
@@ -1277,11 +1316,6 @@ export default function RestaurantSettingsPage() {
         (localStorage.getItem('theme') as 'light' | 'dark' | null) ?? 'dark';
       setTheme(savedTheme);
       document.documentElement.classList.toggle('dark', savedTheme === 'dark');
-      const storedLang = readStoredLang();
-      if (storedLang) {
-        userPickedLangRef.current = storedLang;
-        setLang(storedLang);
-      }
     } catch {
       // ignore
     }
@@ -1302,10 +1336,10 @@ export default function RestaurantSettingsPage() {
 
   const handleSelectLang = useCallback(
     async (nextLang: LangCode) => {
+      if (subscriptionLocked) return;
       const prevLang = lang;
-      userPickedLangRef.current = nextLang;
+      langInitializedFromDbRef.current = true;
       setLang(nextLang);
-      writeStoredLang(nextLang);
 
       const targetId =
         restaurantUuid || (UUID_RE.test(routeParamId) ? routeParamId : '');
@@ -1323,13 +1357,11 @@ export default function RestaurantSettingsPage() {
 
       if (error) {
         console.warn('Failed to persist preferred_language:', error.message);
-        userPickedLangRef.current = prevLang;
         setLang(prevLang);
-        writeStoredLang(prevLang);
         notify('error', error.message || t.rlsError);
       }
     },
-    [lang, restaurantUuid, routeParamId, notify, t.rlsError]
+    [subscriptionLocked, lang, restaurantUuid, routeParamId, notify, t.rlsError]
   );
 
   useEffect(() => {
@@ -1376,6 +1408,7 @@ export default function RestaurantSettingsPage() {
   }, []);
 
   const handleLocateMyRestaurant = useCallback(() => {
+    if (subscriptionLocked) return;
     if (typeof window === 'undefined' || !navigator.geolocation) {
       notify('error', t.gpsUnsupported);
       return;
@@ -1398,9 +1431,10 @@ export default function RestaurantSettingsPage() {
       },
       { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
     );
-  }, [t, notify, applyNewCoords]);
+  }, [subscriptionLocked, t, notify, applyNewCoords]);
 
   const handleMapPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (subscriptionLocked) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     dragRef.current = {
       dragging: true,
@@ -1411,7 +1445,7 @@ export default function RestaurantSettingsPage() {
   };
 
   const handleMapPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (!dragRef.current.dragging) return;
+    if (!dragRef.current.dragging || subscriptionLocked) return;
     const dx = e.clientX - dragRef.current.startX;
     const dy = e.clientY - dragRef.current.startY;
     const tileSize = 256;
@@ -1451,7 +1485,7 @@ export default function RestaurantSettingsPage() {
       let query = supabase
         .from('restaurants')
         .select(
-          'id, owner_id, slug, name, logo_url, currency_code, is_active, working_hours, checkin_checkout_range_meters, country_code, timezone, google_maps_url, latitude, longitude, accepts_whatsapp_orders, has_company_delivery, delivery_platform_name, delivery_platform_url, whatsapp_phone, preferred_language, edit_void_password, updated_at'
+          'id, owner_id, slug, name, logo_url, currency_code, is_active, working_hours, checkin_checkout_range_meters, country_code, timezone, google_maps_url, latitude, longitude, accepts_whatsapp_orders, has_company_delivery, delivery_platform_name, delivery_platform_url, whatsapp_phone, preferred_language, subscription_status, subscription_expires_at, grace_period_started_at, edit_void_password, updated_at'
         );
 
       query = UUID_RE.test(routeParamId)
@@ -1469,6 +1503,13 @@ export default function RestaurantSettingsPage() {
 
       const row = data as RestaurantRow;
       setRestaurantUuid(String(row.id));
+      setSubscriptionLocked(isSubscriptionBlocked(row));
+
+      const dbLang = parseRestaurantPreferredLang(row.preferred_language);
+      if (dbLang) {
+        langInitializedFromDbRef.current = true;
+        setLang(dbLang);
+      }
 
       setName(typeof row.name === 'string' ? row.name : '');
       const currentLogo =
@@ -1494,12 +1535,6 @@ export default function RestaurantSettingsPage() {
           ? row.country_code
           : 'US';
       setCountryCode(nextCountry);
-
-      const resolvedLang =
-        userPickedLangRef.current ??
-        detectPreferredLang(row.preferred_language, nextCountry);
-      setLang(resolvedLang);
-      writeStoredLang(resolvedLang);
 
       const matchedCountry = COUNTRIES.find((c) => c.code === nextCountry);
       setCurrencyCode(
@@ -1597,6 +1632,7 @@ export default function RestaurantSettingsPage() {
   };
 
   const handleSaveEditVoidPassword = async () => {
+    if (subscriptionLocked) return;
     setPasswordFeedback(null);
 
     if (currentPasswordInput !== editVoidPassword) {
@@ -1657,6 +1693,8 @@ export default function RestaurantSettingsPage() {
 
   const handleSave = async (e: FormEvent) => {
     e.preventDefault();
+    if (subscriptionLocked) return;
+
     const supabase = getSupabaseClient();
     if (!supabase) {
       notify('error', 'Supabase client is unavailable.');
@@ -1707,8 +1745,7 @@ export default function RestaurantSettingsPage() {
             )
           : primaryPlatform?.name || null;
 
-      const effectiveLang = userPickedLangRef.current ?? lang;
-      const dbPreferredLanguage = toDbLanguage(effectiveLang);
+      const dbPreferredLanguage = toDbLanguage(lang);
 
       const updatePayload = {
         name: name.trim(),
@@ -1746,7 +1783,6 @@ export default function RestaurantSettingsPage() {
         await deleteStorageLogoIfExists(initialLogoUrl);
       }
       setInitialLogoUrl(nextLogoUrl);
-      writeStoredLang(effectiveLang);
 
       notify('success', t.savingSuccess);
       await loadSettings();
@@ -1805,7 +1841,7 @@ export default function RestaurantSettingsPage() {
     >
       <SubscriptionGate
         restaurantId={activeRestaurantId}
-        paymentHref={`/admin/${encodeURIComponent(activeRestaurantId)}/payment`}
+        paymentHref={paymentHref}
         onStateChange={handleSubscriptionState}
       >
         <header className="sticky top-0 z-30 border-b border-[rgb(var(--line)/0.08)] bg-[rgb(var(--bg)/0.92)] backdrop-blur-xl">
@@ -1857,700 +1893,753 @@ export default function RestaurantSettingsPage() {
           </div>
         </header>
 
-        <main className="max-w-4xl mx-auto px-3 sm:px-6 py-5 sm:py-8 space-y-5 sm:space-y-6">
-          {feedback && (
+        {subscriptionLocked ? (
+          <main className="max-w-xl mx-auto px-4 py-12">
             <div
-              role="status"
-              className={`flex items-center gap-2.5 rounded-2xl px-4 py-3 text-xs font-bold border ${
-                feedback.type === 'success'
-                  ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-500'
-                  : 'bg-rose-500/10 border-rose-500/25 text-rose-500'
-              }`}
+              role="alert"
+              className="rounded-3xl border border-rose-500/35 bg-[rgb(var(--panel))] p-6 sm:p-8 shadow-2xl space-y-5 text-center"
             >
-              {feedback.type === 'success' ? (
-                <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden />
-              ) : (
-                <AlertCircle className="w-4 h-4 shrink-0" aria-hidden />
-              )}
-              <span className="break-words">{feedback.text}</span>
-            </div>
-          )}
-
-          {loading ? (
-            <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-12 flex items-center justify-center gap-3 text-sm font-bold text-[rgb(var(--muted))]">
-              <Loader2
-                className="w-5 h-5 animate-spin text-indigo-500"
-                aria-hidden
-              />
-              <span>{t.loading}</span>
-            </div>
-          ) : (
-            <form onSubmit={handleSave} className="space-y-5 sm:space-y-6">
-              <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-4 min-w-0">
-                <h2 className="text-sm font-black">{t.restaurantIdentity}</h2>
-
-                <div>
-                  <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1.5">
-                    {t.restaurantName}
-                  </label>
-                  <input
-                    required
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    placeholder={t.restaurantNamePlaceholder}
-                    className={inputCls}
-                  />
-                </div>
-
-                <div className="space-y-2">
-                  <label className="block text-xs font-bold text-[rgb(var(--muted))]">
-                    {t.logo}
-                  </label>
-                  <div className="flex items-start gap-2 p-3 rounded-2xl bg-indigo-500/10 border border-indigo-500/25 text-xs font-bold text-indigo-400">
-                    <Info className="w-4 h-4 shrink-0 mt-0.5" aria-hidden />
-                    <span>{t.logoNotice}</span>
-                  </div>
-                  <div className="flex items-center gap-3 flex-wrap">
-                    <MenuImageUploader
-                      restaurantId={activeRestaurantId}
-                      currentImageUrl={logoUrl}
-                      onImageChange={setLogoUrl}
-                      bucket={STORAGE_BUCKET}
-                      folder={LOGO_FOLDER}
-                      rtl={isRtl}
-                    />
-                    {logoUrl && (
-                      <button
-                        type="button"
-                        onClick={() => setLogoUrl(null)}
-                        className="inline-flex items-center gap-1 px-3 py-2 rounded-xl text-xs font-bold text-rose-500 bg-rose-500/10 hover:bg-rose-500/15 transition cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" aria-hidden />
-                        <span>{t.removeLogo}</span>
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </section>
-
-              <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-4 min-w-0">
-                <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <h2 className="text-sm font-black">{t.regionSection}</h2>
-                  <span className="text-xs font-mono font-bold px-3 py-1 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] text-indigo-400 tabular-nums">
-                    {t.localTime} {liveLocalClock}
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-                  <div className="min-w-0">
-                    <label className="flex items-center gap-1.5 text-xs font-bold text-[rgb(var(--muted))] mb-1.5">
-                      <Globe
-                        className="w-3.5 h-3.5 text-indigo-500 shrink-0"
-                        aria-hidden
-                      />
-                      <span>{t.country}</span>
-                    </label>
-                    <select
-                      value={countryCode}
-                      onChange={(e) => handleCountryChange(e.target.value)}
-                      className={inputCls}
-                    >
-                      {COUNTRIES.map((c) => (
-                        <option key={c.code} value={c.code}>
-                          {c.names[lang]}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div className="min-w-0">
-                    <label className="flex items-center gap-1.5 text-xs font-bold text-[rgb(var(--muted))] mb-1.5">
-                      <Coins
-                        className="w-3.5 h-3.5 text-indigo-500 shrink-0"
-                        aria-hidden
-                      />
-                      <span>{t.currency}</span>
-                    </label>
-                    <select
-                      value={currencyCode}
-                      onChange={(e) => setCurrencyCode(e.target.value)}
-                      className={inputCls}
-                    >
-                      {CURRENCIES.map((curr) => (
-                        <option key={curr.code} value={curr.code}>
-                          {curr.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div className="min-w-0">
-                    <label className="flex items-center gap-1.5 text-xs font-bold text-[rgb(var(--muted))] mb-1.5">
-                      <Timer
-                        className="w-3.5 h-3.5 text-indigo-500 shrink-0"
-                        aria-hidden
-                      />
-                      <span>{t.timezone}</span>
-                    </label>
-                    <select
-                      value={timezone}
-                      onChange={(e) => setTimezone(e.target.value)}
-                      className={inputCls}
-                    >
-                      {TIMEZONES.map((tz) => (
-                        <option key={tz.value} value={tz.value}>
-                          {tz.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div className="min-w-0">
-                    <label className="flex items-center gap-1.5 text-xs font-bold text-[rgb(var(--muted))] mb-1.5">
-                      <Radar
-                        className="w-3.5 h-3.5 text-indigo-500 shrink-0"
-                        aria-hidden
-                      />
-                      <span>{t.rangeMeters}</span>
-                    </label>
-                    <input
-                      type="number"
-                      min={1}
-                      max={10000}
-                      required
-                      value={checkinRangeMeters}
-                      onChange={(e) => setCheckinRangeMeters(e.target.value)}
-                      className={inputCls}
-                    />
-                  </div>
-                </div>
-              </section>
-
-              <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-4 min-w-0">
-                <h2 className="text-sm font-black flex items-center gap-2">
-                  <MessageCircle
-                    className="w-4 h-4 text-emerald-500 shrink-0"
+              <div className="w-14 h-14 rounded-2xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center mx-auto">
+                <Lock className="w-7 h-7 text-rose-400" aria-hidden />
+              </div>
+              <div className="space-y-2">
+                <h2 className="text-lg sm:text-xl font-black text-rose-400">
+                  {t.subscriptionLockedTitle}
+                </h2>
+                <p className="text-xs sm:text-sm text-[rgb(var(--muted))] leading-relaxed">
+                  {t.subscriptionLockedDesc}
+                </p>
+              </div>
+              <div className="flex flex-col sm:flex-row gap-2.5 justify-center">
+                <button
+                  type="button"
+                  onClick={() => router.push(`/admin/${routeParamId}`)}
+                  className="inline-flex items-center justify-center gap-2 rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] font-bold py-3 px-4 text-xs cursor-pointer"
+                >
+                  <ArrowLeft
+                    className="w-4 h-4 rtl:rotate-180"
                     aria-hidden
                   />
-                  <span>{t.ordersSection}</span>
-                </h2>
+                  <span>{t.back}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => router.push(paymentHref)}
+                  className="inline-flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white font-black py-3 px-5 text-xs shadow-lg shadow-indigo-600/30 cursor-pointer"
+                >
+                  <CreditCard className="w-4 h-4" aria-hidden />
+                  <span>{t.goToPayment}</span>
+                </button>
+              </div>
+            </div>
+          </main>
+        ) : (
+          <main className="max-w-4xl mx-auto px-3 sm:px-6 py-5 sm:py-8 space-y-5 sm:space-y-6">
+            {feedback && (
+              <div
+                role="status"
+                className={`flex items-center gap-2.5 rounded-2xl px-4 py-3 text-xs font-bold border ${
+                  feedback.type === 'success'
+                    ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-500'
+                    : 'bg-rose-500/10 border-rose-500/25 text-rose-500'
+                }`}
+              >
+                {feedback.type === 'success' ? (
+                  <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden />
+                ) : (
+                  <AlertCircle className="w-4 h-4 shrink-0" aria-hidden />
+                )}
+                <span className="break-words">{feedback.text}</span>
+              </div>
+            )}
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div className="flex items-start justify-between gap-3 p-3.5 rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)]">
-                    <div className="space-y-1 min-w-0">
-                      <div className="text-xs font-black">
-                        {t.acceptsWhatsappOrders}
-                      </div>
-                      <span
-                        className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-black ${
-                          acceptsWhatsappOrders
-                            ? 'bg-emerald-500/15 text-emerald-500'
-                            : 'bg-rose-500/15 text-rose-500'
-                        }`}
-                      >
-                        {acceptsWhatsappOrders
-                          ? t.readyToAcceptOrder
-                          : t.busyStatus}
-                      </span>
-                      <p className="text-[11px] text-[rgb(var(--muted))] leading-snug">
-                        {t.acceptsWhatsappOrdersHint}
-                      </p>
-                    </div>
-                    <SlideToggle
-                      checked={acceptsWhatsappOrders}
-                      onChange={setAcceptsWhatsappOrders}
-                      ariaLabel={t.acceptsWhatsappOrders}
-                      activeColorClass="bg-emerald-500"
-                    />
-                  </div>
+            {loading ? (
+              <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-12 flex items-center justify-center gap-3 text-sm font-bold text-[rgb(var(--muted))]">
+                <Loader2
+                  className="w-5 h-5 animate-spin text-indigo-500"
+                  aria-hidden
+                />
+                <span>{t.loading}</span>
+              </div>
+            ) : (
+              <form onSubmit={handleSave} className="space-y-5 sm:space-y-6">
+                <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-4 min-w-0">
+                  <h2 className="text-sm font-black">{t.restaurantIdentity}</h2>
 
-                  <div className="flex items-start justify-between gap-3 p-3.5 rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)]">
-                    <div className="space-y-1 min-w-0">
-                      <div className="text-xs font-black flex items-center gap-1.5">
-                        <Bike className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
-                        <span>{t.hasCompanyDelivery}</span>
-                      </div>
-                      <span
-                        className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-black ${
-                          hasCompanyDelivery
-                            ? 'bg-emerald-500/15 text-emerald-500'
-                            : 'bg-rose-500/15 text-rose-500'
-                        }`}
-                      >
-                        {hasCompanyDelivery ? t.onLabel : t.offLabel}
-                      </span>
-                      <p className="text-[11px] text-[rgb(var(--muted))] leading-snug">
-                        {t.hasCompanyDeliveryHint}
-                      </p>
-                    </div>
-                    <SlideToggle
-                      checked={hasCompanyDelivery}
-                      onChange={setHasCompanyDelivery}
-                      ariaLabel={t.hasCompanyDelivery}
-                      activeColorClass="bg-emerald-500"
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
-                  <div className="min-w-0">
-                    <label className="flex items-center gap-1.5 text-xs font-bold text-[rgb(var(--muted))] mb-1.5">
-                      <Phone
-                        className="w-3.5 h-3.5 text-emerald-500 shrink-0"
-                        aria-hidden
-                      />
-                      <span>{t.whatsappPhone}</span>
+                  <div>
+                    <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1.5">
+                      {t.restaurantName}
                     </label>
                     <input
-                      type="tel"
-                      value={whatsappPhone}
-                      onChange={(e) => setWhatsappPhone(e.target.value)}
-                      placeholder={t.whatsappPhonePlaceholder}
+                      required
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      placeholder={t.restaurantNamePlaceholder}
                       className={inputCls}
                     />
                   </div>
 
-                  <div className="min-w-0">
-                    <label
-                      htmlFor="restaurant-preferred-language"
-                      className="flex items-center gap-1.5 text-xs font-bold text-[rgb(var(--muted))] mb-1.5"
-                    >
-                      <Languages
-                        className="w-3.5 h-3.5 text-indigo-500 shrink-0"
-                        aria-hidden
-                      />
-                      <span>{t.preferredLanguage}</span>
+                  <div className="space-y-2">
+                    <label className="block text-xs font-bold text-[rgb(var(--muted))]">
+                      {t.logo}
                     </label>
-                    <select
-                      id="restaurant-preferred-language"
-                      value={lang}
-                      onChange={(e) => {
-                        void handleSelectLang(e.target.value as LangCode);
-                      }}
-                      className={`${inputCls} cursor-pointer`}
-                    >
-                      {LANGS.map((l) => (
-                        <option key={l.code} value={l.code}>
-                          {l.label}
-                        </option>
-                      ))}
-                    </select>
+                    <div className="flex items-start gap-2 p-3 rounded-2xl bg-indigo-500/10 border border-indigo-500/25 text-xs font-bold text-indigo-400">
+                      <Info className="w-4 h-4 shrink-0 mt-0.5" aria-hidden />
+                      <span>{t.logoNotice}</span>
+                    </div>
+                    <div className="flex items-center gap-3 flex-wrap">
+                      <MenuImageUploader
+                        restaurantId={activeRestaurantId}
+                        currentImageUrl={logoUrl}
+                        onImageChange={setLogoUrl}
+                        bucket={STORAGE_BUCKET}
+                        folder={LOGO_FOLDER}
+                        rtl={isRtl}
+                      />
+                      {logoUrl && (
+                        <button
+                          type="button"
+                          onClick={() => setLogoUrl(null)}
+                          className="inline-flex items-center gap-1 px-3 py-2 rounded-xl text-xs font-bold text-rose-500 bg-rose-500/10 hover:bg-rose-500/15 transition cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" aria-hidden />
+                          <span>{t.removeLogo}</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
-                </div>
+                </section>
 
-                {!hasCompanyDelivery && (
-                  <div className="space-y-3 pt-1">
-                    <div className="flex items-center justify-between gap-2 flex-wrap">
-                      <h3 className="text-xs font-black text-[rgb(var(--muted))]">
-                        {t.deliveryPlatformsTitle}
-                      </h3>
-                      <button
-                        type="button"
-                        onClick={handleAddDeliveryPlatform}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black transition cursor-pointer"
+                <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-4 min-w-0">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <h2 className="text-sm font-black">{t.regionSection}</h2>
+                    <span className="text-xs font-mono font-bold px-3 py-1 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] text-indigo-400 tabular-nums">
+                      {t.localTime} {liveLocalClock}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+                    <div className="min-w-0">
+                      <label className="flex items-center gap-1.5 text-xs font-bold text-[rgb(var(--muted))] mb-1.5">
+                        <Globe
+                          className="w-3.5 h-3.5 text-indigo-500 shrink-0"
+                          aria-hidden
+                        />
+                        <span>{t.country}</span>
+                      </label>
+                      <select
+                        value={countryCode}
+                        onChange={(e) => handleCountryChange(e.target.value)}
+                        className={inputCls}
                       >
-                        <Plus className="w-3.5 h-3.5" aria-hidden />
-                        <span>{t.addDeliveryPlatform}</span>
-                      </button>
+                        {COUNTRIES.map((c) => (
+                          <option key={c.code} value={c.code}>
+                            {c.names[lang]}
+                          </option>
+                        ))}
+                      </select>
                     </div>
 
-                    {deliveryPlatforms.length === 0 ? (
-                      <div className="rounded-2xl border border-dashed border-[rgb(var(--line)/0.16)] p-4 text-center text-xs text-[rgb(var(--muted))]">
+                    <div className="min-w-0">
+                      <label className="flex items-center gap-1.5 text-xs font-bold text-[rgb(var(--muted))] mb-1.5">
+                        <Coins
+                          className="w-3.5 h-3.5 text-indigo-500 shrink-0"
+                          aria-hidden
+                        />
+                        <span>{t.currency}</span>
+                      </label>
+                      <select
+                        value={currencyCode}
+                        onChange={(e) => setCurrencyCode(e.target.value)}
+                        className={inputCls}
+                      >
+                        {CURRENCIES.map((curr) => (
+                          <option key={curr.code} value={curr.code}>
+                            {curr.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="min-w-0">
+                      <label className="flex items-center gap-1.5 text-xs font-bold text-[rgb(var(--muted))] mb-1.5">
+                        <Timer
+                          className="w-3.5 h-3.5 text-indigo-500 shrink-0"
+                          aria-hidden
+                        />
+                        <span>{t.timezone}</span>
+                      </label>
+                      <select
+                        value={timezone}
+                        onChange={(e) => setTimezone(e.target.value)}
+                        className={inputCls}
+                      >
+                        {TIMEZONES.map((tz) => (
+                          <option key={tz.value} value={tz.value}>
+                            {tz.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="min-w-0">
+                      <label className="flex items-center gap-1.5 text-xs font-bold text-[rgb(var(--muted))] mb-1.5">
+                        <Radar
+                          className="w-3.5 h-3.5 text-indigo-500 shrink-0"
+                          aria-hidden
+                        />
+                        <span>{t.rangeMeters}</span>
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={10000}
+                        required
+                        value={checkinRangeMeters}
+                        onChange={(e) => setCheckinRangeMeters(e.target.value)}
+                        className={inputCls}
+                      />
+                    </div>
+                  </div>
+                </section>
+
+                <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-4 min-w-0">
+                  <h2 className="text-sm font-black flex items-center gap-2">
+                    <MessageCircle
+                      className="w-4 h-4 text-emerald-500 shrink-0"
+                      aria-hidden
+                    />
+                    <span>{t.ordersSection}</span>
+                  </h2>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="flex items-start justify-between gap-3 p-3.5 rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)]">
+                      <div className="space-y-1 min-w-0">
+                        <div className="text-xs font-black">
+                          {t.acceptsWhatsappOrders}
+                        </div>
+                        <span
+                          className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-black ${
+                            acceptsWhatsappOrders
+                              ? 'bg-emerald-500/15 text-emerald-500'
+                              : 'bg-rose-500/15 text-rose-500'
+                          }`}
+                        >
+                          {acceptsWhatsappOrders
+                            ? t.readyToAcceptOrder
+                            : t.busyStatus}
+                        </span>
+                        <p className="text-[11px] text-[rgb(var(--muted))] leading-snug">
+                          {t.acceptsWhatsappOrdersHint}
+                        </p>
+                      </div>
+                      <SlideToggle
+                        checked={acceptsWhatsappOrders}
+                        onChange={setAcceptsWhatsappOrders}
+                        ariaLabel={t.acceptsWhatsappOrders}
+                        activeColorClass="bg-emerald-500"
+                      />
+                    </div>
+
+                    <div className="flex items-start justify-between gap-3 p-3.5 rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)]">
+                      <div className="space-y-1 min-w-0">
+                        <div className="text-xs font-black flex items-center gap-1.5">
+                          <Bike className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+                          <span>{t.hasCompanyDelivery}</span>
+                        </div>
+                        <span
+                          className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-black ${
+                            hasCompanyDelivery
+                              ? 'bg-emerald-500/15 text-emerald-500'
+                              : 'bg-rose-500/15 text-rose-500'
+                          }`}
+                        >
+                          {hasCompanyDelivery ? t.onLabel : t.offLabel}
+                        </span>
+                        <p className="text-[11px] text-[rgb(var(--muted))] leading-snug">
+                          {t.hasCompanyDeliveryHint}
+                        </p>
+                      </div>
+                      <SlideToggle
+                        checked={hasCompanyDelivery}
+                        onChange={setHasCompanyDelivery}
+                        ariaLabel={t.hasCompanyDelivery}
+                        activeColorClass="bg-emerald-500"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
+                    <div className="min-w-0">
+                      <label className="flex items-center gap-1.5 text-xs font-bold text-[rgb(var(--muted))] mb-1.5">
+                        <Phone
+                          className="w-3.5 h-3.5 text-emerald-500 shrink-0"
+                          aria-hidden
+                        />
+                        <span>{t.whatsappPhone}</span>
+                      </label>
+                      <input
+                        type="tel"
+                        value={whatsappPhone}
+                        onChange={(e) => setWhatsappPhone(e.target.value)}
+                        placeholder={t.whatsappPhonePlaceholder}
+                        className={inputCls}
+                      />
+                    </div>
+
+                    <div className="min-w-0">
+                      <label
+                        htmlFor="restaurant-preferred-language"
+                        className="flex items-center gap-1.5 text-xs font-bold text-[rgb(var(--muted))] mb-1.5"
+                      >
+                        <Languages
+                          className="w-3.5 h-3.5 text-indigo-500 shrink-0"
+                          aria-hidden
+                        />
+                        <span>{t.preferredLanguage}</span>
+                      </label>
+                      <select
+                        id="restaurant-preferred-language"
+                        value={lang}
+                        onChange={(e) => {
+                          void handleSelectLang(e.target.value as LangCode);
+                        }}
+                        className={`${inputCls} cursor-pointer`}
+                      >
+                        {LANGS.map((l) => (
+                          <option key={l.code} value={l.code}>
+                            {l.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  {!hasCompanyDelivery && (
+                    <div className="space-y-3 pt-1">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <h3 className="text-xs font-black text-[rgb(var(--muted))]">
+                          {t.deliveryPlatformsTitle}
+                        </h3>
                         <button
                           type="button"
                           onClick={handleAddDeliveryPlatform}
-                          className="inline-flex items-center gap-1.5 text-indigo-400 font-black hover:underline cursor-pointer"
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black transition cursor-pointer"
                         >
                           <Plus className="w-3.5 h-3.5" aria-hidden />
                           <span>{t.addDeliveryPlatform}</span>
                         </button>
                       </div>
-                    ) : (
-                      <div className="space-y-2.5">
-                        {deliveryPlatforms.map((platform) => (
-                          <div
-                            key={platform.id}
-                            className="grid grid-cols-1 sm:grid-cols-[1fr_1.4fr_auto] gap-2.5 p-3 rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)] items-end"
+
+                      {deliveryPlatforms.length === 0 ? (
+                        <div className="rounded-2xl border border-dashed border-[rgb(var(--line)/0.16)] p-4 text-center text-xs text-[rgb(var(--muted))]">
+                          <button
+                            type="button"
+                            onClick={handleAddDeliveryPlatform}
+                            className="inline-flex items-center gap-1.5 text-indigo-400 font-black hover:underline cursor-pointer"
                           >
-                            <div className="min-w-0">
-                              <label className="flex items-center gap-1 text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                                <Bike
-                                  className="w-3 h-3 text-indigo-500 shrink-0"
-                                  aria-hidden
-                                />
-                                <span>{t.deliveryPlatformName}</span>
-                              </label>
-                              <input
-                                type="text"
-                                value={platform.name}
-                                onChange={(e) =>
-                                  handleUpdateDeliveryPlatform(platform.id, {
-                                    name: e.target.value,
-                                  })
-                                }
-                                placeholder={t.deliveryPlatformNamePlaceholder}
-                                className={inputCls}
-                              />
-                            </div>
-
-                            <div className="min-w-0">
-                              <label className="flex items-center gap-1 text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                                <ExternalLink
-                                  className="w-3 h-3 text-indigo-500 shrink-0"
-                                  aria-hidden
-                                />
-                                <span>{t.deliveryPlatformUrl}</span>
-                              </label>
-                              <input
-                                type="url"
-                                value={platform.url}
-                                onChange={(e) =>
-                                  handleUpdateDeliveryPlatform(platform.id, {
-                                    url: e.target.value,
-                                  })
-                                }
-                                placeholder={t.deliveryPlatformUrlPlaceholder}
-                                className={inputCls}
-                              />
-                            </div>
-
-                            <button
-                              type="button"
-                              onClick={() =>
-                                handleRemoveDeliveryPlatform(platform.id)
-                              }
-                              aria-label={t.removePlatform}
-                              className="h-[42px] px-3 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-500 text-xs font-bold inline-flex items-center justify-center gap-1 transition cursor-pointer shrink-0"
+                            <Plus className="w-3.5 h-3.5" aria-hidden />
+                            <span>{t.addDeliveryPlatform}</span>
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="space-y-2.5">
+                          {deliveryPlatforms.map((platform) => (
+                            <div
+                              key={platform.id}
+                              className="grid grid-cols-1 sm:grid-cols-[1fr_1.4fr_auto] gap-2.5 p-3 rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)] items-end"
                             >
-                              <Trash2 className="w-3.5 h-3.5" aria-hidden />
-                              <span className="sm:hidden">
-                                {t.removePlatform}
-                              </span>
-                            </button>
-                          </div>
-                        ))}
+                              <div className="min-w-0">
+                                <label className="flex items-center gap-1 text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                                  <Bike
+                                    className="w-3 h-3 text-indigo-500 shrink-0"
+                                    aria-hidden
+                                  />
+                                  <span>{t.deliveryPlatformName}</span>
+                                </label>
+                                <input
+                                  type="text"
+                                  value={platform.name}
+                                  onChange={(e) =>
+                                    handleUpdateDeliveryPlatform(platform.id, {
+                                      name: e.target.value,
+                                    })
+                                  }
+                                  placeholder={
+                                    t.deliveryPlatformNamePlaceholder
+                                  }
+                                  className={inputCls}
+                                />
+                              </div>
+
+                              <div className="min-w-0">
+                                <label className="flex items-center gap-1 text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                                  <ExternalLink
+                                    className="w-3 h-3 text-indigo-500 shrink-0"
+                                    aria-hidden
+                                  />
+                                  <span>{t.deliveryPlatformUrl}</span>
+                                </label>
+                                <input
+                                  type="url"
+                                  value={platform.url}
+                                  onChange={(e) =>
+                                    handleUpdateDeliveryPlatform(platform.id, {
+                                      url: e.target.value,
+                                    })
+                                  }
+                                  placeholder={
+                                    t.deliveryPlatformUrlPlaceholder
+                                  }
+                                  className={inputCls}
+                                />
+                              </div>
+
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleRemoveDeliveryPlatform(platform.id)
+                                }
+                                aria-label={t.removePlatform}
+                                className="h-[42px] px-3 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-500 text-xs font-bold inline-flex items-center justify-center gap-1 transition cursor-pointer shrink-0"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" aria-hidden />
+                                <span className="sm:hidden">
+                                  {t.removePlatform}
+                                </span>
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </section>
+
+                <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-4 min-w-0">
+                  <div className="flex items-center justify-between gap-3 flex-wrap">
+                    <div className="space-y-1 min-w-0">
+                      <h2 className="text-sm font-black flex items-center gap-2">
+                        <KeyRound
+                          className="w-4 h-4 text-amber-500 shrink-0"
+                          aria-hidden
+                        />
+                        <span>{t.editVoidSection}</span>
+                      </h2>
+                      <p className="text-xs text-[rgb(var(--muted))]">
+                        {t.defaultPasswordNotice}
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPasswordFeedback(null);
+                        setPasswordEditorOpen((prev) => !prev);
+                      }}
+                      className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-400 text-xs font-black transition cursor-pointer"
+                    >
+                      <KeyRound className="w-3.5 h-3.5" aria-hidden />
+                      <span>{t.editVoidPasswordBtn}</span>
+                    </button>
+                  </div>
+
+                  {passwordFeedback && (
+                    <div
+                      role="status"
+                      className={`flex items-center gap-2 rounded-2xl px-3.5 py-2.5 text-xs font-bold border ${
+                        passwordFeedback.type === 'success'
+                          ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-500'
+                          : 'bg-rose-500/10 border-rose-500/25 text-rose-500'
+                      }`}
+                    >
+                      {passwordFeedback.type === 'success' ? (
+                        <CheckCircle2
+                          className="w-4 h-4 shrink-0"
+                          aria-hidden
+                        />
+                      ) : (
+                        <AlertCircle className="w-4 h-4 shrink-0" aria-hidden />
+                      )}
+                      <span>{passwordFeedback.text}</span>
+                    </div>
+                  )}
+
+                  {passwordEditorOpen && (
+                    <div className="rounded-2xl bg-[rgb(var(--panel-2))] border border-amber-500/25 p-4 space-y-3.5">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <div className="flex items-center gap-2 text-xs font-black text-amber-400">
+                          <Info className="w-4 h-4 shrink-0" aria-hidden />
+                          <span>{t.defaultPasswordNotice}</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setShowPasswords((s) => !s)}
+                          className="inline-flex items-center gap-1 text-[11px] font-bold text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] cursor-pointer"
+                        >
+                          {showPasswords ? (
+                            <EyeOff className="w-3.5 h-3.5" aria-hidden />
+                          ) : (
+                            <Eye className="w-3.5 h-3.5" aria-hidden />
+                          )}
+                          <span>
+                            {showPasswords ? t.hidePassword : t.showPassword}
+                          </span>
+                        </button>
                       </div>
-                    )}
-                  </div>
-                )}
-              </section>
 
-              <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-4 min-w-0">
-                <div className="flex items-center justify-between gap-3 flex-wrap">
-                  <div className="space-y-1 min-w-0">
-                    <h2 className="text-sm font-black flex items-center gap-2">
-                      <KeyRound
-                        className="w-4 h-4 text-amber-500 shrink-0"
-                        aria-hidden
-                      />
-                      <span>{t.editVoidSection}</span>
-                    </h2>
-                    <p className="text-xs text-[rgb(var(--muted))]">
-                      {t.defaultPasswordNotice}
-                    </p>
-                  </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div className="min-w-0">
+                          <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                            {t.currentPassword}
+                          </label>
+                          <input
+                            type={showPasswords ? 'text' : 'password'}
+                            value={currentPasswordInput}
+                            onChange={(e) =>
+                              setCurrentPasswordInput(e.target.value)
+                            }
+                            placeholder={DEFAULT_EDIT_VOID_PASSWORD}
+                            className={inputCls}
+                          />
+                        </div>
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPasswordFeedback(null);
-                      setPasswordEditorOpen((prev) => !prev);
-                    }}
-                    className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-400 text-xs font-black transition cursor-pointer"
-                  >
-                    <KeyRound className="w-3.5 h-3.5" aria-hidden />
-                    <span>{t.editVoidPasswordBtn}</span>
-                  </button>
-                </div>
+                        <div className="min-w-0">
+                          <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                            {t.newPassword}
+                          </label>
+                          <input
+                            type={showPasswords ? 'text' : 'password'}
+                            value={newPasswordInput}
+                            onChange={(e) => setNewPasswordInput(e.target.value)}
+                            placeholder="••••"
+                            className={inputCls}
+                          />
+                        </div>
 
-                {passwordFeedback && (
-                  <div
-                    role="status"
-                    className={`flex items-center gap-2 rounded-2xl px-3.5 py-2.5 text-xs font-bold border ${
-                      passwordFeedback.type === 'success'
-                        ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-500'
-                        : 'bg-rose-500/10 border-rose-500/25 text-rose-500'
-                    }`}
-                  >
-                    {passwordFeedback.type === 'success' ? (
-                      <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden />
-                    ) : (
-                      <AlertCircle className="w-4 h-4 shrink-0" aria-hidden />
-                    )}
-                    <span>{passwordFeedback.text}</span>
-                  </div>
-                )}
+                        <div className="min-w-0">
+                          <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                            {t.confirmNewPassword}
+                          </label>
+                          <input
+                            type={showPasswords ? 'text' : 'password'}
+                            value={confirmPasswordInput}
+                            onChange={(e) =>
+                              setConfirmPasswordInput(e.target.value)
+                            }
+                            placeholder="••••"
+                            className={inputCls}
+                          />
+                        </div>
+                      </div>
 
-                {passwordEditorOpen && (
-                  <div className="rounded-2xl bg-[rgb(var(--panel-2))] border border-amber-500/25 p-4 space-y-3.5">
+                      <div className="flex justify-end">
+                        <button
+                          type="button"
+                          disabled={savingPassword}
+                          onClick={() => {
+                            void handleSaveEditVoidPassword();
+                          }}
+                          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black transition cursor-pointer disabled:opacity-60"
+                        >
+                          {savingPassword ? (
+                            <Loader2
+                              className="w-3.5 h-3.5 animate-spin"
+                              aria-hidden
+                            />
+                          ) : (
+                            <Save className="w-3.5 h-3.5" aria-hidden />
+                          )}
+                          <span>{t.savePasswordBtn}</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </section>
+
+                <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-3.5 min-w-0">
+                  <h2 className="text-sm font-black flex items-center gap-2">
+                    <MapPin
+                      className="w-4 h-4 text-indigo-500 shrink-0"
+                      aria-hidden
+                    />
+                    <span>{t.restaurantLocation}</span>
+                  </h2>
+
+                  <div className="space-y-2.5">
                     <div className="flex items-center justify-between gap-2 flex-wrap">
-                      <div className="flex items-center gap-2 text-xs font-black text-amber-400">
-                        <Info className="w-4 h-4 shrink-0" aria-hidden />
-                        <span>{t.defaultPasswordNotice}</span>
-                      </div>
                       <button
                         type="button"
-                        onClick={() => setShowPasswords((s) => !s)}
-                        className="inline-flex items-center gap-1 text-[11px] font-bold text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] cursor-pointer"
+                        onClick={handleLocateMyRestaurant}
+                        disabled={locatingGps}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black transition cursor-pointer disabled:opacity-60"
                       >
-                        {showPasswords ? (
-                          <EyeOff className="w-3.5 h-3.5" aria-hidden />
-                        ) : (
-                          <Eye className="w-3.5 h-3.5" aria-hidden />
-                        )}
-                        <span>
-                          {showPasswords ? t.hidePassword : t.showPassword}
-                        </span>
-                      </button>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                      <div className="min-w-0">
-                        <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                          {t.currentPassword}
-                        </label>
-                        <input
-                          type={showPasswords ? 'text' : 'password'}
-                          value={currentPasswordInput}
-                          onChange={(e) =>
-                            setCurrentPasswordInput(e.target.value)
-                          }
-                          placeholder={DEFAULT_EDIT_VOID_PASSWORD}
-                          className={inputCls}
-                        />
-                      </div>
-
-                      <div className="min-w-0">
-                        <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                          {t.newPassword}
-                        </label>
-                        <input
-                          type={showPasswords ? 'text' : 'password'}
-                          value={newPasswordInput}
-                          onChange={(e) => setNewPasswordInput(e.target.value)}
-                          placeholder="••••"
-                          className={inputCls}
-                        />
-                      </div>
-
-                      <div className="min-w-0">
-                        <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                          {t.confirmNewPassword}
-                        </label>
-                        <input
-                          type={showPasswords ? 'text' : 'password'}
-                          value={confirmPasswordInput}
-                          onChange={(e) =>
-                            setConfirmPasswordInput(e.target.value)
-                          }
-                          placeholder="••••"
-                          className={inputCls}
-                        />
-                      </div>
-                    </div>
-
-                    <div className="flex justify-end">
-                      <button
-                        type="button"
-                        disabled={savingPassword}
-                        onClick={() => {
-                          void handleSaveEditVoidPassword();
-                        }}
-                        className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black transition cursor-pointer disabled:opacity-60"
-                      >
-                        {savingPassword ? (
+                        {locatingGps ? (
                           <Loader2
                             className="w-3.5 h-3.5 animate-spin"
                             aria-hidden
                           />
                         ) : (
-                          <Save className="w-3.5 h-3.5" aria-hidden />
+                          <Crosshair className="w-3.5 h-3.5" aria-hidden />
                         )}
-                        <span>{t.savePasswordBtn}</span>
+                        <span>{t.locateMyRestaurant}</span>
                       </button>
-                    </div>
-                  </div>
-                )}
-              </section>
 
-              <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-3.5 min-w-0">
-                <h2 className="text-sm font-black flex items-center gap-2">
-                  <MapPin
-                    className="w-4 h-4 text-indigo-500 shrink-0"
-                    aria-hidden
-                  />
-                  <span>{t.restaurantLocation}</span>
-                </h2>
-
-                <div className="space-y-2.5">
-                  <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <button
-                      type="button"
-                      onClick={handleLocateMyRestaurant}
-                      disabled={locatingGps}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black transition cursor-pointer disabled:opacity-60"
-                    >
-                      {locatingGps ? (
-                        <Loader2
-                          className="w-3.5 h-3.5 animate-spin"
-                          aria-hidden
-                        />
-                      ) : (
-                        <Crosshair className="w-3.5 h-3.5" aria-hidden />
-                      )}
-                      <span>{t.locateMyRestaurant}</span>
-                    </button>
-
-                    <span className="text-[11px] font-mono text-[rgb(var(--muted))] tabular-nums break-all">
-                      {coords
-                        ? `Lat: ${coords.lat.toFixed(6)} | Lng: ${coords.lng.toFixed(6)}`
-                        : t.dragHint}
-                    </span>
-                  </div>
-
-                  <div
-                    onPointerDown={handleMapPointerDown}
-                    onPointerMove={handleMapPointerMove}
-                    onPointerUp={handleMapPointerUp}
-                    onPointerCancel={handleMapPointerUp}
-                    style={{ touchAction: 'none' }}
-                    className="relative h-60 sm:h-72 w-full rounded-2xl overflow-hidden border border-[rgb(var(--line)/0.14)] bg-[rgb(var(--panel-2))] select-none cursor-grab active:cursor-grabbing"
-                  >
-                    <div className="absolute inset-0">
-                      {mapTiles.map((tile) => (
-                        <img
-                          key={tile.key}
-                          src={tile.src}
-                          alt=""
-                          draggable={false}
-                          style={{
-                            position: 'absolute',
-                            left: `calc(50% + ${tile.offsetX}px)`,
-                            top: `calc(50% + ${tile.offsetY}px)`,
-                            width: '256px',
-                            height: '256px',
-                            maxWidth: 'none',
-                          }}
-                          className="pointer-events-none"
-                        />
-                      ))}
-                    </div>
-
-                    <div className="pointer-events-none absolute inset-0 flex items-center justify-center z-10">
-                      <div className="flex flex-col items-center -translate-y-4">
-                        <span className="px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-[10px] font-black shadow-lg mb-1 max-w-[180px] truncate">
-                          {name.trim() || t.defaultPinLabel}
-                        </span>
-                        <div className="w-5 h-5 rounded-full bg-indigo-600 border-2 border-white shadow-xl flex items-center justify-center">
-                          <div className="w-2 h-2 rounded-full bg-white" />
-                        </div>
-                      </div>
+                      <span className="text-[11px] font-mono text-[rgb(var(--muted))] tabular-nums break-all">
+                        {coords
+                          ? `Lat: ${coords.lat.toFixed(6)} | Lng: ${coords.lng.toFixed(6)}`
+                          : t.dragHint}
+                      </span>
                     </div>
 
                     <div
-                      onPointerDown={(e) => e.stopPropagation()}
-                      className="absolute bottom-3 end-3 z-20 flex flex-col gap-1.5"
+                      onPointerDown={handleMapPointerDown}
+                      onPointerMove={handleMapPointerMove}
+                      onPointerUp={handleMapPointerUp}
+                      onPointerCancel={handleMapPointerUp}
+                      style={{ touchAction: 'none' }}
+                      className="relative h-60 sm:h-72 w-full rounded-2xl overflow-hidden border border-[rgb(var(--line)/0.14)] bg-[rgb(var(--panel-2))] select-none cursor-grab active:cursor-grabbing"
                     >
-                      <button
-                        type="button"
-                        onClick={() => setMapZoom((z) => Math.min(19, z + 1))}
-                        aria-label={t.zoomIn}
-                        className="w-8 h-8 rounded-xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] flex items-center justify-center shadow cursor-pointer"
+                      <div className="absolute inset-0">
+                        {mapTiles.map((tile) => (
+                          <img
+                            key={tile.key}
+                            src={tile.src}
+                            alt=""
+                            draggable={false}
+                            style={{
+                              position: 'absolute',
+                              left: `calc(50% + ${tile.offsetX}px)`,
+                              top: `calc(50% + ${tile.offsetY}px)`,
+                              width: '256px',
+                              height: '256px',
+                              maxWidth: 'none',
+                            }}
+                            className="pointer-events-none"
+                          />
+                        ))}
+                      </div>
+
+                      <div className="pointer-events-none absolute inset-0 flex items-center justify-center z-10">
+                        <div className="flex flex-col items-center -translate-y-4">
+                          <span className="px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-[10px] font-black shadow-lg mb-1 max-w-[180px] truncate">
+                            {name.trim() || t.defaultPinLabel}
+                          </span>
+                          <div className="w-5 h-5 rounded-full bg-indigo-600 border-2 border-white shadow-xl flex items-center justify-center">
+                            <div className="w-2 h-2 rounded-full bg-white" />
+                          </div>
+                        </div>
+                      </div>
+
+                      <div
+                        onPointerDown={(e) => e.stopPropagation()}
+                        className="absolute bottom-3 end-3 z-20 flex flex-col gap-1.5"
                       >
-                        <Plus className="w-4 h-4" aria-hidden />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setMapZoom((z) => Math.max(4, z - 1))}
-                        aria-label={t.zoomOut}
-                        className="w-8 h-8 rounded-xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] flex items-center justify-center shadow cursor-pointer"
-                      >
-                        <Minus className="w-4 h-4" aria-hidden />
-                      </button>
+                        <button
+                          type="button"
+                          onClick={() => setMapZoom((z) => Math.min(19, z + 1))}
+                          aria-label={t.zoomIn}
+                          className="w-8 h-8 rounded-xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] flex items-center justify-center shadow cursor-pointer"
+                        >
+                          <Plus className="w-4 h-4" aria-hidden />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setMapZoom((z) => Math.max(4, z - 1))}
+                          aria-label={t.zoomOut}
+                          className="w-8 h-8 rounded-xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] flex items-center justify-center shadow cursor-pointer"
+                        >
+                          <Minus className="w-4 h-4" aria-hidden />
+                        </button>
+                      </div>
                     </div>
                   </div>
-                </div>
-              </section>
+                </section>
 
-              <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-4 min-w-0">
-                <h2 className="text-sm font-black flex items-center gap-2">
-                  <Clock
-                    className="w-4 h-4 text-indigo-500 shrink-0"
-                    aria-hidden
-                  />
-                  <span>{t.workingHours}</span>
-                </h2>
+                <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-4 min-w-0">
+                  <h2 className="text-sm font-black flex items-center gap-2">
+                    <Clock
+                      className="w-4 h-4 text-indigo-500 shrink-0"
+                      aria-hidden
+                    />
+                    <span>{t.workingHours}</span>
+                  </h2>
 
-                <div className="space-y-2.5">
-                  {ORDERED_DAYS.map((dayKey) => {
-                    const slot = workingHours[dayKey];
-                    return (
-                      <div
-                        key={dayKey}
-                        className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 p-3 rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)]"
-                      >
-                        <label className="flex items-center gap-2.5 text-xs font-black cursor-pointer min-w-[110px]">
-                          <input
-                            type="checkbox"
-                            checked={slot.is_open}
-                            onChange={(e) =>
-                              updateDayHour(dayKey, {
-                                is_open: e.target.checked,
-                              })
-                            }
-                            className="accent-indigo-600"
-                          />
-                          <span>{DAY_LABELS[dayKey][lang]}</span>
-                        </label>
-
-                        {slot.is_open ? (
-                          <div className="flex items-center gap-2 flex-wrap">
+                  <div className="space-y-2.5">
+                    {ORDERED_DAYS.map((dayKey) => {
+                      const slot = workingHours[dayKey];
+                      return (
+                        <div
+                          key={dayKey}
+                          className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 p-3 rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)]"
+                        >
+                          <label className="flex items-center gap-2.5 text-xs font-black cursor-pointer min-w-[110px]">
                             <input
-                              type="time"
-                              value={slot.open}
+                              type="checkbox"
+                              checked={slot.is_open}
                               onChange={(e) =>
-                                updateDayHour(dayKey, { open: e.target.value })
+                                updateDayHour(dayKey, {
+                                  is_open: e.target.checked,
+                                })
                               }
-                              className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-xl px-2.5 sm:px-3 py-1.5 text-xs font-bold"
+                              className="accent-indigo-600"
                             />
-                            <span className="text-xs font-bold text-[rgb(var(--muted))]">
-                              —
+                            <span>{DAY_LABELS[dayKey][lang]}</span>
+                          </label>
+
+                          {slot.is_open ? (
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <input
+                                type="time"
+                                value={slot.open}
+                                onChange={(e) =>
+                                  updateDayHour(dayKey, {
+                                    open: e.target.value,
+                                  })
+                                }
+                                className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-xl px-2.5 sm:px-3 py-1.5 text-xs font-bold"
+                              />
+                              <span className="text-xs font-bold text-[rgb(var(--muted))]">
+                                —
+                              </span>
+                              <input
+                                type="time"
+                                value={slot.close}
+                                onChange={(e) =>
+                                  updateDayHour(dayKey, {
+                                    close: e.target.value,
+                                  })
+                                }
+                                className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-xl px-2.5 sm:px-3 py-1.5 text-xs font-bold"
+                              />
+                            </div>
+                          ) : (
+                            <span className="text-xs font-bold text-rose-500">
+                              {t.closed}
                             </span>
-                            <input
-                              type="time"
-                              value={slot.close}
-                              onChange={(e) =>
-                                updateDayHour(dayKey, { close: e.target.value })
-                              }
-                              className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-xl px-2.5 sm:px-3 py-1.5 text-xs font-bold"
-                            />
-                          </div>
-                        ) : (
-                          <span className="text-xs font-bold text-rose-500">
-                            {t.closed}
-                          </span>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </section>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
 
-              <button
-                type="submit"
-                disabled={saving}
-                className="w-full bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white py-3.5 rounded-2xl text-sm font-black shadow-lg shadow-indigo-600/25 transition cursor-pointer flex items-center justify-center gap-2 disabled:opacity-60"
-              >
-                {saving ? (
-                  <Loader2 className="w-4 h-4 animate-spin" aria-hidden />
-                ) : (
-                  <Save className="w-4 h-4" aria-hidden />
-                )}
-                <span>{t.saveSettings}</span>
-              </button>
-            </form>
-          )}
-        </main>
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="w-full bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white py-3.5 rounded-2xl text-sm font-black shadow-lg shadow-indigo-600/25 transition cursor-pointer flex items-center justify-center gap-2 disabled:opacity-60"
+                >
+                  {saving ? (
+                    <Loader2 className="w-4 h-4 animate-spin" aria-hidden />
+                  ) : (
+                    <Save className="w-4 h-4" aria-hidden />
+                  )}
+                  <span>{t.saveSettings}</span>
+                </button>
+              </form>
+            )}
+          </main>
+        )}
       </SubscriptionGate>
     </div>
   );

@@ -21,7 +21,6 @@ import {
   Lock,
   User,
   Phone,
-  Check,
   Loader2,
   ShoppingBag,
   Warehouse,
@@ -59,6 +58,10 @@ import {
   UtensilsCrossed,
   MessageCircle,
 } from 'lucide-react';
+import { useI18n } from '@/i18n/provider';
+import { SUPPORTED_LANGUAGES } from '@/i18n/dictionaries';
+import type { AppLanguage, LandingDictionary } from '@/i18n/types';
+import { LanguageSwitcher } from '@/components/LanguageSwitcher';
 
 /* ============================================================
    SUPABASE (SAFE LAZY CLIENT)
@@ -136,202 +139,16 @@ interface CountryOption {
 }
 
 const WORLD_COUNTRIES: CountryOption[] = [
-  { code: 'AF', label: 'Afghanistan', currency: 'AFN', timezone: 'Asia/Kabul' },
-  { code: 'AL', label: 'Albania', currency: 'ALL', timezone: 'Europe/Tirane' },
-  { code: 'DZ', label: 'Algeria (الجزائر)', currency: 'DZD', timezone: 'Africa/Algiers' },
-  { code: 'AD', label: 'Andorra', currency: 'EUR', timezone: 'Europe/Andorra' },
-  { code: 'AO', label: 'Angola', currency: 'AOA', timezone: 'Africa/Luanda' },
-  { code: 'AG', label: 'Antigua and Barbuda', currency: 'XCD', timezone: 'America/Antigua' },
-  { code: 'AR', label: 'Argentina', currency: 'ARS', timezone: 'America/Argentina/Buenos_Aires' },
-  { code: 'AM', label: 'Armenia', currency: 'AMD', timezone: 'Asia/Yerevan' },
-  { code: 'AU', label: 'Australia', currency: 'AUD', timezone: 'Australia/Sydney' },
-  { code: 'AT', label: 'Austria', currency: 'EUR', timezone: 'Europe/Vienna' },
-  { code: 'AZ', label: 'Azerbaijan', currency: 'AZN', timezone: 'Asia/Baku' },
-  { code: 'BS', label: 'Bahamas', currency: 'BSD', timezone: 'America/Nassau' },
-  { code: 'BH', label: 'Bahrain (البحرين)', currency: 'BHD', timezone: 'Asia/Bahrain' },
-  { code: 'BD', label: 'Bangladesh', currency: 'BDT', timezone: 'Asia/Dhaka' },
-  { code: 'BB', label: 'Barbados', currency: 'BBD', timezone: 'America/Barbados' },
-  { code: 'BY', label: 'Belarus', currency: 'BYN', timezone: 'Europe/Minsk' },
-  { code: 'BE', label: 'Belgium', currency: 'EUR', timezone: 'Europe/Brussels' },
-  { code: 'BZ', label: 'Belize', currency: 'BZD', timezone: 'America/Belize' },
-  { code: 'BJ', label: 'Benin', currency: 'XOF', timezone: 'Africa/Porto-Novo' },
-  { code: 'BT', label: 'Bhutan', currency: 'BTN', timezone: 'Asia/Thimphu' },
-  { code: 'BO', label: 'Bolivia', currency: 'BOB', timezone: 'America/La_Paz' },
-  { code: 'BA', label: 'Bosnia and Herzegovina', currency: 'BAM', timezone: 'Europe/Sarajevo' },
-  { code: 'BW', label: 'Botswana', currency: 'BWP', timezone: 'Africa/Gaborone' },
-  { code: 'BR', label: 'Brazil', currency: 'BRL', timezone: 'America/Sao_Paulo' },
-  { code: 'BN', label: 'Brunei', currency: 'BND', timezone: 'Asia/Brunei' },
-  { code: 'BG', label: 'Bulgaria', currency: 'BGN', timezone: 'Europe/Sofia' },
-  { code: 'BF', label: 'Burkina Faso', currency: 'XOF', timezone: 'Africa/Ouagadougou' },
-  { code: 'BI', label: 'Burundi', currency: 'BIF', timezone: 'Africa/Bujumbura' },
-  { code: 'CV', label: 'Cabo Verde', currency: 'CVE', timezone: 'Atlantic/Cape_Verde' },
-  { code: 'KH', label: 'Cambodia', currency: 'KHR', timezone: 'Asia/Phnom_Penh' },
-  { code: 'CM', label: 'Cameroon', currency: 'XAF', timezone: 'Africa/Douala' },
-  { code: 'CA', label: 'Canada', currency: 'CAD', timezone: 'America/Toronto' },
-  { code: 'CF', label: 'Central African Republic', currency: 'XAF', timezone: 'Africa/Bangui' },
-  { code: 'TD', label: 'Chad', currency: 'XAF', timezone: 'Africa/Ndjamena' },
-  { code: 'CL', label: 'Chile', currency: 'CLP', timezone: 'America/Santiago' },
-  { code: 'CN', label: 'China', currency: 'CNY', timezone: 'Asia/Shanghai' },
-  { code: 'CO', label: 'Colombia', currency: 'COP', timezone: 'America/Bogota' },
-  { code: 'KM', label: 'Comoros (جزر القمر)', currency: 'KMF', timezone: 'Indian/Comoro' },
-  { code: 'CG', label: 'Congo', currency: 'XAF', timezone: 'Africa/Brazzaville' },
-  { code: 'CD', label: 'Congo (DRC)', currency: 'CDF', timezone: 'Africa/Kinshasa' },
-  { code: 'CR', label: 'Costa Rica', currency: 'CRC', timezone: 'America/Costa_Rica' },
-  { code: 'CI', label: "Côte d'Ivoire", currency: 'XOF', timezone: 'Africa/Abidjan' },
-  { code: 'HR', label: 'Croatia', currency: 'EUR', timezone: 'Europe/Zagreb' },
-  { code: 'CU', label: 'Cuba', currency: 'CUP', timezone: 'America/Havana' },
-  { code: 'CY', label: 'Cyprus', currency: 'EUR', timezone: 'Asia/Nicosia' },
-  { code: 'CZ', label: 'Czechia', currency: 'CZK', timezone: 'Europe/Prague' },
-  { code: 'DK', label: 'Denmark', currency: 'DKK', timezone: 'Europe/Copenhagen' },
-  { code: 'DJ', label: 'Djibouti (جيبوتي)', currency: 'DJF', timezone: 'Africa/Djibouti' },
-  { code: 'DM', label: 'Dominica', currency: 'XCD', timezone: 'America/Dominica' },
-  { code: 'DO', label: 'Dominican Republic', currency: 'DOP', timezone: 'America/Santo_Domingo' },
-  { code: 'EC', label: 'Ecuador', currency: 'USD', timezone: 'America/Guayaquil' },
-  { code: 'EG', label: 'Egypt (مصر)', currency: 'EGP', timezone: 'Africa/Cairo' },
-  { code: 'SV', label: 'El Salvador', currency: 'USD', timezone: 'America/El_Salvador' },
-  { code: 'GQ', label: 'Equatorial Guinea', currency: 'XAF', timezone: 'Africa/Malabo' },
-  { code: 'ER', label: 'Eritrea', currency: 'ERN', timezone: 'Africa/Asmara' },
-  { code: 'EE', label: 'Estonia', currency: 'EUR', timezone: 'Europe/Tallinn' },
-  { code: 'SZ', label: 'Eswatini', currency: 'SZL', timezone: 'Africa/Mbabane' },
-  { code: 'ET', label: 'Ethiopia', currency: 'ETB', timezone: 'Africa/Addis_Ababa' },
-  { code: 'FJ', label: 'Fiji', currency: 'FJD', timezone: 'Pacific/Fiji' },
-  { code: 'FI', label: 'Finland', currency: 'EUR', timezone: 'Europe/Helsinki' },
-  { code: 'FR', label: 'France', currency: 'EUR', timezone: 'Europe/Paris' },
-  { code: 'GA', label: 'Gabon', currency: 'XAF', timezone: 'Africa/Libreville' },
-  { code: 'GM', label: 'Gambia', currency: 'GMD', timezone: 'Africa/Banjul' },
-  { code: 'GE', label: 'Georgia', currency: 'GEL', timezone: 'Asia/Tbilisi' },
-  { code: 'DE', label: 'Germany', currency: 'EUR', timezone: 'Europe/Berlin' },
-  { code: 'GH', label: 'Ghana', currency: 'GHS', timezone: 'Africa/Accra' },
-  { code: 'GR', label: 'Greece', currency: 'EUR', timezone: 'Europe/Athens' },
-  { code: 'GD', label: 'Grenada', currency: 'XCD', timezone: 'America/Grenada' },
-  { code: 'GT', label: 'Guatemala', currency: 'GTQ', timezone: 'America/Guatemala' },
-  { code: 'GN', label: 'Guinea', currency: 'GNF', timezone: 'Africa/Conakry' },
-  { code: 'GW', label: 'Guinea-Bissau', currency: 'XOF', timezone: 'Africa/Bissau' },
-  { code: 'GY', label: 'Guyana', currency: 'GYD', timezone: 'America/Guyana' },
-  { code: 'HT', label: 'Haiti', currency: 'HTG', timezone: 'America/Port-au-Prince' },
-  { code: 'HN', label: 'Honduras', currency: 'HNL', timezone: 'America/Tegucigalpa' },
-  { code: 'HU', label: 'Hungary', currency: 'HUF', timezone: 'Europe/Budapest' },
-  { code: 'IS', label: 'Iceland', currency: 'ISK', timezone: 'Atlantic/Reykjavik' },
-  { code: 'IN', label: 'India', currency: 'INR', timezone: 'Asia/Kolkata' },
-  { code: 'ID', label: 'Indonesia', currency: 'IDR', timezone: 'Asia/Jakarta' },
-  { code: 'IR', label: 'Iran', currency: 'IRR', timezone: 'Asia/Tehran' },
-  { code: 'IQ', label: 'Iraq (العراق)', currency: 'IQD', timezone: 'Asia/Baghdad' },
-  { code: 'IE', label: 'Ireland', currency: 'EUR', timezone: 'Europe/Dublin' },
-  { code: 'IL', label: 'Israel', currency: 'ILS', timezone: 'Asia/Jerusalem' },
-  { code: 'IT', label: 'Italy', currency: 'EUR', timezone: 'Europe/Rome' },
-  { code: 'JM', label: 'Jamaica', currency: 'JMD', timezone: 'America/Jamaica' },
-  { code: 'JP', label: 'Japan', currency: 'JPY', timezone: 'Asia/Tokyo' },
-  { code: 'JO', label: 'Jordan (الأردن)', currency: 'JOD', timezone: 'Asia/Amman' },
-  { code: 'KZ', label: 'Kazakhstan', currency: 'KZT', timezone: 'Asia/Almaty' },
-  { code: 'KE', label: 'Kenya', currency: 'KES', timezone: 'Africa/Nairobi' },
-  { code: 'KI', label: 'Kiribati', currency: 'AUD', timezone: 'Pacific/Tarawa' },
-  { code: 'KP', label: 'North Korea', currency: 'KPW', timezone: 'Asia/Pyongyang' },
-  { code: 'KR', label: 'South Korea', currency: 'KRW', timezone: 'Asia/Seoul' },
-  { code: 'KW', label: 'Kuwait (الكويت)', currency: 'KWD', timezone: 'Asia/Kuwait' },
-  { code: 'KG', label: 'Kyrgyzstan', currency: 'KGS', timezone: 'Asia/Bishkek' },
-  { code: 'LA', label: 'Laos', currency: 'LAK', timezone: 'Asia/Vientiane' },
-  { code: 'LV', label: 'Latvia', currency: 'EUR', timezone: 'Europe/Riga' },
-  { code: 'LB', label: 'Lebanon (لبنان)', currency: 'LBP', timezone: 'Asia/Beirut' },
-  { code: 'LS', label: 'Lesotho', currency: 'LSL', timezone: 'Africa/Maseru' },
-  { code: 'LR', label: 'Liberia', currency: 'LRD', timezone: 'Africa/Monrovia' },
-  { code: 'LY', label: 'Libya (ليبيا)', currency: 'LYD', timezone: 'Africa/Tripoli' },
-  { code: 'LI', label: 'Liechtenstein', currency: 'CHF', timezone: 'Europe/Vaduz' },
-  { code: 'LT', label: 'Lithuania', currency: 'EUR', timezone: 'Europe/Vilnius' },
-  { code: 'LU', label: 'Luxembourg', currency: 'EUR', timezone: 'Europe/Luxembourg' },
-  { code: 'MG', label: 'Madagascar', currency: 'MGA', timezone: 'Indian/Antananarivo' },
-  { code: 'MW', label: 'Malawi', currency: 'MWK', timezone: 'Africa/Blantyre' },
-  { code: 'MY', label: 'Malaysia', currency: 'MYR', timezone: 'Asia/Kuala_Lumpur' },
-  { code: 'MV', label: 'Maldives', currency: 'MVR', timezone: 'Indian/Maldives' },
-  { code: 'ML', label: 'Mali', currency: 'XOF', timezone: 'Africa/Bamako' },
-  { code: 'MT', label: 'Malta', currency: 'EUR', timezone: 'Europe/Malta' },
-  { code: 'MH', label: 'Marshall Islands', currency: 'USD', timezone: 'Pacific/Majuro' },
-  { code: 'MR', label: 'Mauritania (موريتانيا)', currency: 'MRU', timezone: 'Africa/Nouakchott' },
-  { code: 'MU', label: 'Mauritius', currency: 'MUR', timezone: 'Indian/Mauritius' },
-  { code: 'MX', label: 'Mexico', currency: 'MXN', timezone: 'America/Mexico_City' },
-  { code: 'FM', label: 'Micronesia', currency: 'USD', timezone: 'Pacific/Pohnpei' },
-  { code: 'MD', label: 'Moldova', currency: 'MDL', timezone: 'Europe/Chisinau' },
-  { code: 'MC', label: 'Monaco', currency: 'EUR', timezone: 'Europe/Monaco' },
-  { code: 'MN', label: 'Mongolia', currency: 'MNT', timezone: 'Asia/Ulaanbaatar' },
-  { code: 'ME', label: 'Montenegro', currency: 'EUR', timezone: 'Europe/Podgorica' },
   { code: 'MA', label: 'Morocco (المغرب)', currency: 'MAD', timezone: 'Africa/Casablanca' },
-  { code: 'MZ', label: 'Mozambique', currency: 'MZN', timezone: 'Africa/Maputo' },
-  { code: 'MM', label: 'Myanmar', currency: 'MMK', timezone: 'Asia/Yangon' },
-  { code: 'NA', label: 'Namibia', currency: 'NAD', timezone: 'Africa/Windhoek' },
-  { code: 'NR', label: 'Nauru', currency: 'AUD', timezone: 'Pacific/Nauru' },
-  { code: 'NP', label: 'Nepal', currency: 'NPR', timezone: 'Asia/Kathmandu' },
-  { code: 'NL', label: 'Netherlands', currency: 'EUR', timezone: 'Europe/Amsterdam' },
-  { code: 'NZ', label: 'New Zealand', currency: 'NZD', timezone: 'Pacific/Auckland' },
-  { code: 'NI', label: 'Nicaragua', currency: 'NIO', timezone: 'America/Managua' },
-  { code: 'NE', label: 'Niger', currency: 'XOF', timezone: 'Africa/Niamey' },
-  { code: 'NG', label: 'Nigeria', currency: 'NGN', timezone: 'Africa/Lagos' },
-  { code: 'MK', label: 'North Macedonia', currency: 'MKD', timezone: 'Europe/Skopje' },
-  { code: 'NO', label: 'Norway', currency: 'NOK', timezone: 'Europe/Oslo' },
-  { code: 'OM', label: 'Oman (عمان)', currency: 'OMR', timezone: 'Asia/Muscat' },
-  { code: 'PK', label: 'Pakistan', currency: 'PKR', timezone: 'Asia/Karachi' },
-  { code: 'PW', label: 'Palau', currency: 'USD', timezone: 'Pacific/Palau' },
-  { code: 'PS', label: 'Palestine (فلسطين)', currency: 'ILS', timezone: 'Asia/Gaza' },
-  { code: 'PA', label: 'Panama', currency: 'PAB', timezone: 'America/Panama' },
-  { code: 'PG', label: 'Papua New Guinea', currency: 'PGK', timezone: 'Pacific/Port_Moresby' },
-  { code: 'PY', label: 'Paraguay', currency: 'PYG', timezone: 'America/Asuncion' },
-  { code: 'PE', label: 'Peru', currency: 'PEN', timezone: 'America/Lima' },
-  { code: 'PH', label: 'Philippines', currency: 'PHP', timezone: 'Asia/Manila' },
-  { code: 'PL', label: 'Poland', currency: 'PLN', timezone: 'Europe/Warsaw' },
-  { code: 'PT', label: 'Portugal', currency: 'EUR', timezone: 'Europe/Lisbon' },
-  { code: 'QA', label: 'Qatar (قطر)', currency: 'QAR', timezone: 'Asia/Qatar' },
-  { code: 'RO', label: 'Romania', currency: 'RON', timezone: 'Europe/Bucharest' },
-  { code: 'RU', label: 'Russia', currency: 'RUB', timezone: 'Europe/Moscow' },
-  { code: 'RW', label: 'Rwanda', currency: 'RWF', timezone: 'Africa/Kigali' },
-  { code: 'KN', label: 'Saint Kitts and Nevis', currency: 'XCD', timezone: 'America/St_Kitts' },
-  { code: 'LC', label: 'Saint Lucia', currency: 'XCD', timezone: 'America/St_Lucia' },
-  { code: 'VC', label: 'Saint Vincent and the Grenadines', currency: 'XCD', timezone: 'America/St_Vincent' },
-  { code: 'WS', label: 'Samoa', currency: 'WST', timezone: 'Pacific/Apia' },
-  { code: 'SM', label: 'San Marino', currency: 'EUR', timezone: 'Europe/San_Marino' },
-  { code: 'ST', label: 'Sao Tome and Principe', currency: 'STN', timezone: 'Africa/Sao_Tome' },
-  { code: 'SA', label: 'Saudi Arabia (السعودية)', currency: 'SAR', timezone: 'Asia/Riyadh' },
-  { code: 'SN', label: 'Senegal', currency: 'XOF', timezone: 'Africa/Dakar' },
-  { code: 'RS', label: 'Serbia', currency: 'RSD', timezone: 'Europe/Belgrade' },
-  { code: 'SC', label: 'Seychelles', currency: 'SCR', timezone: 'Indian/Mahe' },
-  { code: 'SL', label: 'Sierra Leone', currency: 'SLE', timezone: 'Africa/Freetown' },
-  { code: 'SG', label: 'Singapore', currency: 'SGD', timezone: 'Asia/Singapore' },
-  { code: 'SK', label: 'Slovakia', currency: 'EUR', timezone: 'Europe/Bratislava' },
-  { code: 'SI', label: 'Slovenia', currency: 'EUR', timezone: 'Europe/Ljubljana' },
-  { code: 'SB', label: 'Solomon Islands', currency: 'SBD', timezone: 'Pacific/Guadalcanal' },
-  { code: 'SO', label: 'Somalia (الصومال)', currency: 'SOS', timezone: 'Africa/Mogadishu' },
-  { code: 'ZA', label: 'South Africa', currency: 'ZAR', timezone: 'Africa/Johannesburg' },
-  { code: 'SS', label: 'South Sudan', currency: 'SSP', timezone: 'Africa/Juba' },
-  { code: 'ES', label: 'Spain', currency: 'EUR', timezone: 'Europe/Madrid' },
-  { code: 'LK', label: 'Sri Lanka', currency: 'LKR', timezone: 'Asia/Colombo' },
-  { code: 'SD', label: 'Sudan (السودان)', currency: 'SDG', timezone: 'Africa/Khartoum' },
-  { code: 'SR', label: 'Suriname', currency: 'SRD', timezone: 'America/Paramaribo' },
-  { code: 'SE', label: 'Sweden', currency: 'SEK', timezone: 'Europe/Stockholm' },
-  { code: 'CH', label: 'Switzerland', currency: 'CHF', timezone: 'Europe/Zurich' },
-  { code: 'SY', label: 'Syria (سوريا)', currency: 'SYP', timezone: 'Asia/Damascus' },
-  { code: 'TW', label: 'Taiwan', currency: 'TWD', timezone: 'Asia/Taipei' },
-  { code: 'TJ', label: 'Tajikistan', currency: 'TJS', timezone: 'Asia/Dushanbe' },
-  { code: 'TZ', label: 'Tanzania', currency: 'TZS', timezone: 'Africa/Dar_es_Salaam' },
-  { code: 'TH', label: 'Thailand', currency: 'THB', timezone: 'Asia/Bangkok' },
-  { code: 'TL', label: 'Timor-Leste', currency: 'USD', timezone: 'Asia/Dili' },
-  { code: 'TG', label: 'Togo', currency: 'XOF', timezone: 'Africa/Lome' },
-  { code: 'TO', label: 'Tonga', currency: 'TOP', timezone: 'Pacific/Tongatapu' },
-  { code: 'TT', label: 'Trinidad and Tobago', currency: 'TTD', timezone: 'America/Port_of_Spain' },
-  { code: 'TN', label: 'Tunisia (تونس)', currency: 'TND', timezone: 'Africa/Tunis' },
-  { code: 'TR', label: 'Turkey', currency: 'TRY', timezone: 'Europe/Istanbul' },
-  { code: 'TM', label: 'Turkmenistan', currency: 'TMT', timezone: 'Asia/Ashgabat' },
-  { code: 'TV', label: 'Tuvalu', currency: 'AUD', timezone: 'Pacific/Funafuti' },
-  { code: 'UG', label: 'Uganda', currency: 'UGX', timezone: 'Africa/Kampala' },
-  { code: 'UA', label: 'Ukraine', currency: 'UAH', timezone: 'Europe/Kyiv' },
-  { code: 'AE', label: 'UAE (الإمارات)', currency: 'AED', timezone: 'Asia/Dubai' },
-  { code: 'GB', label: 'United Kingdom', currency: 'GBP', timezone: 'Europe/London' },
   { code: 'US', label: 'United States', currency: 'USD', timezone: 'America/New_York' },
-  { code: 'UY', label: 'Uruguay', currency: 'UYU', timezone: 'America/Montevideo' },
-  { code: 'UZ', label: 'Uzbekistan', currency: 'UZS', timezone: 'Asia/Tashkent' },
-  { code: 'VU', label: 'Vanuatu', currency: 'VUV', timezone: 'Pacific/Efate' },
-  { code: 'VA', label: 'Vatican City', currency: 'EUR', timezone: 'Europe/Vatican' },
-  { code: 'VE', label: 'Venezuela', currency: 'VES', timezone: 'America/Caracas' },
-  { code: 'VN', label: 'Vietnam', currency: 'VND', timezone: 'Asia/Ho_Chi_Minh' },
-  { code: 'YE', label: 'Yemen (اليمن)', currency: 'YER', timezone: 'Asia/Aden' },
-  { code: 'ZM', label: 'Zambia', currency: 'ZMW', timezone: 'Africa/Lusaka' },
-  { code: 'ZW', label: 'Zimbabwe', currency: 'ZWL', timezone: 'Africa/Harare' },
+  { code: 'FR', label: 'France', currency: 'EUR', timezone: 'Europe/Paris' },
+  { code: 'ES', label: 'Spain', currency: 'EUR', timezone: 'Europe/Madrid' },
+  { code: 'RU', label: 'Russia', currency: 'RUB', timezone: 'Europe/Moscow' },
+  { code: 'SA', label: 'Saudi Arabia (السعودية)', currency: 'SAR', timezone: 'Asia/Riyadh' },
+  { code: 'AE', label: 'UAE (الإمارات)', currency: 'AED', timezone: 'Asia/Dubai' },
+  { code: 'EG', label: 'Egypt (مصر)', currency: 'EGP', timezone: 'Africa/Cairo' },
+  { code: 'GB', label: 'United Kingdom', currency: 'GBP', timezone: 'Europe/London' },
+  { code: 'CA', label: 'Canada', currency: 'CAD', timezone: 'America/Toronto' },
 ];
 
 const COUNTRY_NAME_BY_CODE = new Map(
@@ -364,544 +181,19 @@ const WORLD_TIMEZONES: string[] = Array.from(
   new Set([
     ...WORLD_COUNTRIES.map((c) => c.timezone),
     'America/Los_Angeles',
-    'America/Chicago',
-    'America/Denver',
-    'Asia/Hong_Kong',
-    'Asia/Seoul',
-    'Pacific/Honolulu',
     'UTC',
   ])
 ).sort((a, b) => a.localeCompare(b));
 
-/* ============================================================
-   TRANSLATIONS (DEFAULT: ENGLISH)
-   ============================================================ */
-const en = {
-  brand_tag: 'AIOR Operation System',
-  nav_features: 'Modules',
-  nav_platform: 'Platform',
-  nav_pricing: 'Pricing',
-  nav_faq: 'FAQ',
-  login: 'Login',
-  signup: 'Start Free Trial',
-  skip: 'Skip to content',
-
-  hero_title_1: 'Run your entire restaurant',
-  hero_title_2: 'from one powerful platform.',
-  hero_desc:
-    'Command every margin, shift, and guest touchpoint with surgical clarity — uniting high-velocity POS, real-time inventory, live P&L, finance, staff, and suppliers with a bespoke guest experience for menus, reservations, and loyalty.',
-  hero_cta: 'Start 14-day free trial',
-  hero_demo: 'Explore modules',
-  trust_label: 'Active restaurants on AIOR',
-  trust_empty: 'Active restaurants will appear here automatically.',
-
-  stat_1_label: 'Active venues',
-  stat_2_label: 'Lower food costs',
-  stat_3_label: 'Uptime SLA',
-  stat_4_label: 'Human support',
-
-  feat_title: 'All in one platforme',
-  feat_1_title: 'Smart POS & Digital Menus',
-  feat_1_desc:
-    'Lightning-fast point of sale with real-time digital menus, split bills, and instant QR ordering.',
-  feat_2_title: 'Inventory Control',
-  feat_2_desc:
-    'Automated stock depletion, low-stock alerts, waste tracking, and precise recipe costing.',
-  feat_3_title: 'Finance & Live P&L',
-  feat_3_desc:
-    'Real-time profit & loss, cash flow, tax summaries, and expense intelligence at your fingertips.',
-  feat_4_title: 'Staff & Attendance',
-  feat_4_desc:
-    'Shift scheduling, biometric-ready clock-in/out, payroll timesheets, and performance tracking.',
-  feat_5_title: 'Supplier & Kitchen Invoices',
-  feat_5_desc:
-    'Purchase orders, vendor invoice matching, price-drift alerts, and delivery schedules.',
-  feat_6_title: 'Menu Builder & Loyalty',
-  feat_6_desc:
-    'Launch seasonal menus in minutes and turn first-time diners into high-retention VIPs.',
-
-  plat_title: 'Three apps in one system',
-  plat_subtitle:
-    'Dedicated workspaces for your venue operations, your floor and kitchen crew, and your guests.',
-  plat_resto_title: 'For your restaurant',
-  plat_resto_1: 'POS, inventory, live P&L & finance control',
-  plat_resto_2: 'Team management, roles & supplier invoicing',
-  plat_resto_3: 'Menu builder, multi-branch analytics & pricing',
-  plat_team_title: 'For your team',
-  plat_team_1: 'Clock in / clock out with live attendance',
-  plat_team_2: 'Shift scheduling, roles & handoffs',
-  plat_team_3: 'Tasks, checklists & performance',
-  plat_guest_title: 'For your guests',
-  plat_guest_1: 'Digital menu, photos & prices',
-  plat_guest_2: 'Reservations & opening hours',
-  plat_guest_3: 'Discounts, points & loyalty wallet',
-
-  how_title: 'Live in minutes, not months',
-  how_subtitle:
-    'Zero proprietary hardware. Zero IT delays. Launch your entire operation in three steps.',
-  how_1_title: 'Create your account',
-  how_1_desc: 'Sign up free and configure your restaurant profile in under two minutes.',
-  how_2_title: 'Add menu, team & suppliers',
-  how_2_desc:
-    'Import your menu, invite staff with granular roles, and sync inventory and vendors.',
-  how_3_title: 'Go live & grow',
-  how_3_desc:
-    'Process orders, monitor live P&L, and compound guest loyalty automatically.',
-
-  compare_title: 'Why teams switch to us',
-  compare_col_feature: 'Capability',
-  compare_col_us: 'AIOR',
-  compare_col_them: 'Typical stack',
-  compare_1: 'POS, inventory & finance in one place',
-  compare_2: 'Team attendance & clock-in/out',
-  compare_3: 'Guest app: menu, reservations & loyalty',
-  compare_4: 'Live P&L without spreadsheets',
-  compare_5: 'One login for the whole team',
-
-  pricing_title: '14-day free trial, then $99 / month',
-  pricing_subtitle:
-    'Try AIOR free for 14 days — after the trial ends, billing is $99 per month.',
-  popular: '14-Day Trial',
-  plan_name: 'AIOR Pro',
-  price_amount: '$99',
-  per_month: 'per month after 14-day free trial',
-  plan_desc:
-    'Enjoy a 14-day free trial with full access to POS, inventory, live P&L, team management, menu builder, and loyalty — then $99 / month.',
-  feature_check: 'POS, Inventory, Finance & Live P&L',
-  plan_f2: 'Unlimited staff accounts & roles',
-  plan_f3: 'Supplier & purchase management',
-  plan_f4: 'Menu builder & automated loyalty wallet',
-  plan_f5: 'Priority 24/7 human support',
-  select_plan: 'Start 14-day free trial',
-  custom_service_title: 'Need a specific service only?',
-  custom_service_desc:
-    'Restaurants that want to activate only a specific service must message the platform owner on WhatsApp for verification.',
-  custom_service_cta: 'Message on WhatsApp',
-
-  faq_title: 'Frequently asked questions',
-  faq_1_q: 'Do I need special hardware?',
-  faq_1_a: 'No. It runs in any modern browser on phones, tablets, POS terminals, and desktops.',
-  faq_2_q: 'Can each staff member have their own login?',
-  faq_2_a:
-    'Yes. Invite unlimited team members with role permissions, and they clock in and out from their own accounts.',
-  faq_3_q: 'Is there a guest-facing app?',
-  faq_3_a:
-    'Yes — every venue gets a guest experience with live menus, opening hours, reservations, and loyalty rewards.',
-  faq_4_q: 'How long is the free trial and what is the price after?',
-  faq_4_a:
-    'New restaurants get a 14-day free trial, and after that the subscription is $99 per month.',
-  faq_5_q: 'Can I cancel anytime?',
-  faq_5_a: 'Yes. Cancel in one click with zero lock-in contracts.',
-
-  modal_login_title: 'Welcome back',
-  modal_signup_title: 'Create your account',
-  modal_login_sub: 'Enter your credentials to access your dashboard.',
-  modal_signup_sub: 'Fill in your details to start your 14-day free trial.',
-  forgot_title: 'Reset your password',
-  forgot_sub: "We'll email you a secure reset link.",
-  account_type_label: 'Account type',
-  type_restaurant: 'Restaurant owner',
-  type_client: 'Client / customer',
-  email_label: 'Email address',
-  pass_label: 'Password',
-  pass_confirm_label: 'Confirm password',
-  name_label: 'Restaurant name',
-  country_label: 'Country',
-  currency_label: 'Currency',
-  timezone_label: 'Local timezone',
-  custom_option: 'Custom (enter manually)',
-  custom_country_placeholder: 'Country code or name (e.g. MA or Morocco)',
-  custom_currency_placeholder: 'Currency code (e.g. MAD, USD)',
-  custom_timezone_placeholder: 'Timezone (e.g. Africa/Casablanca)',
-  fullname_label: 'Full name',
-  mobile_label: 'Mobile / WhatsApp number',
-  preferred_lang_label: 'Preferred language',
-  submit_login: 'Login to dashboard',
-  submit_signup: 'Complete registration',
-  forgot_link: 'Forgot password?',
-  send_reset: 'Send reset link',
-  back_to_login: 'Back to login',
-  terms_agree: 'I agree to the',
-  terms_link: 'Terms',
-  and_word: 'and',
-  privacy_link: 'Privacy Policy',
-  strength_weak: 'Weak',
-  strength_fair: 'Fair',
-  strength_good: 'Good',
-  strength_strong: 'Strong',
-  check_email: 'Account created! Confirm your email, then login to sync.',
-  redirecting_to_login: 'Opening login window in',
-  seconds_short: 's...',
-  reset_sent: 'Reset link sent — check your inbox.',
-  err_pass_mismatch: 'Passwords do not match.',
-  err_bad_credentials: 'Invalid email or password.',
-  err_email_used: 'This email is already registered.',
-  err_email_invalid: 'Please enter a valid email.',
-  err_email_unconfirmed: 'Please confirm your email first.',
-  err_pass_short: 'Password must be at least 8 characters.',
-  err_too_many: 'Too many attempts. Try again shortly.',
-  err_network: 'Network error. Check your connection.',
-  err_generic: 'Something went wrong. Please try again.',
-  err_terms: 'Please accept the terms to continue.',
-  err_service_unconfigured:
-    'Authentication service is not configured yet. Please set NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY.',
-  success_signup: 'Account created & saved!',
-  success_login: 'Logged in successfully!',
-  no_account_text: "Don't have an account?",
-  create_one_link: 'Create one',
-  have_account_text: 'Already have an account?',
-  login_here_link: 'Login here',
-
-  cookie_text: 'We use cookies to improve your experience.',
-  cookie_accept: 'Accept',
-  cookie_decline: 'Decline',
-  back_to_top: 'Back to top',
-  theme_toggle: 'Toggle theme',
-  close: 'Close',
-  menu: 'Menu',
-
-  mock_dashboard: 'Dashboard',
-  mock_today: "Today's Overview",
-  mock_live: 'Live',
-  mock_updated: 'updated just now',
-  mock_revenue: 'Revenue',
-  mock_orders: 'Orders',
-  mock_foodcost: 'Food cost',
-
-  footer_text: 'AIOR Operation System for modern restaurants and franchises.',
-  footer_rights: 'All rights reserved.',
-  footer_product: 'Product',
-  footer_company: 'Company',
-  footer_legal: 'Legal',
-} as const;
-
-type Shape = Record<keyof typeof en, string>;
-
-const fr: Shape = {
-  ...en,
-  nav_features: 'Modules',
-  nav_platform: 'Plateforme',
-  nav_pricing: 'Tarifs',
-  nav_faq: 'FAQ',
-  login: 'Connexion',
-  signup: 'Essai 14 jours',
-  hero_title_1: 'Gérez tout votre restaurant',
-  hero_title_2: 'depuis une seule plateforme.',
-  hero_desc:
-    'Pilotez vos marges, équipes et parcours clients avec précision : caisse POS, stock temps réel, P&L en direct, finance et fournisseurs, unis à une app dédiée pour menus, réservations et fidélité.',
-  hero_cta: 'Essai gratuit 14 jours',
-  hero_demo: 'Explorer les modules',
-  trust_label: 'Restaurants actifs sur AIOR',
-  feat_title: 'All in one platforme',
-  plat_title: 'Three apps in one system',
-  plat_resto_title: 'Pour votre restaurant',
-  plat_resto_1: 'POS, stock, P&L en direct & finance',
-  plat_resto_2: 'Gestion équipe, rôles & factures fournisseurs',
-  plat_resto_3: 'Créateur de menu, multi-sites & tarifs',
-  pricing_title: 'Essai gratuit 14 jours, puis 99 $ / mois',
-  pricing_subtitle:
-    'Testez AIOR gratuitement pendant 14 jours, puis l’abonnement est de 99 $ par mois.',
-  popular: 'Essai 14 jours',
-  price_amount: '99 $',
-  per_month: 'par mois après l’essai gratuit de 14 jours',
-  custom_service_title: 'Besoin d’un seul service ?',
-  custom_service_desc:
-    'Les restaurants souhaitant activer un service spécifique doivent contacter le propriétaire de la plateforme sur WhatsApp pour vérification.',
-  custom_service_cta: 'Contacter sur WhatsApp',
-  faq_4_q: 'Combien dure l’essai gratuit et quel est le tarif ensuite ?',
-  faq_4_a:
-    'L’essai gratuit dure 14 jours, puis l’abonnement est de 99 $ par mois.',
-  modal_login_title: 'Bon retour',
-  modal_signup_title: 'Créez votre compte',
-  modal_login_sub: 'Saisissez vos identifiants pour accéder au tableau de bord.',
-  modal_signup_sub: 'Remplissez vos informations pour démarrer l’essai de 14 jours.',
-  account_type_label: 'Type de compte',
-  type_restaurant: 'Propriétaire',
-  type_client: 'Client',
-  email_label: 'Email',
-  pass_label: 'Mot de passe',
-  pass_confirm_label: 'Confirmer le mot de passe',
-  name_label: 'Nom du restaurant',
-  country_label: 'Pays',
-  currency_label: 'Devise',
-  timezone_label: 'Fuseau horaire local',
-  fullname_label: 'Nom complet',
-  mobile_label: 'Mobile / WhatsApp',
-  preferred_lang_label: 'Langue préférée',
-  submit_login: 'Se connecter',
-  submit_signup: "Finaliser l'inscription",
-  check_email: 'Compte créé ! Confirmez votre email puis connectez-vous.',
-  success_signup: 'Compte créé et enregistré !',
-  success_login: 'Connexion réussie !',
+const LANG_META: Record<AppLanguage, { label: string; flag: string }> = {
+  en: { label: 'English', flag: '🇺🇸' },
+  ar: { label: 'العربية', flag: '🇸🇦' },
+  fr: { label: 'Français', flag: '🇫🇷' },
+  es: { label: 'Español', flag: '🇪🇸' },
+  ru: { label: 'Русский', flag: '🇷🇺' },
 };
 
-const ru: Shape = {
-  ...en,
-  nav_features: 'Модули',
-  nav_platform: 'Платформа',
-  nav_pricing: 'Цены',
-  nav_faq: 'FAQ',
-  login: 'Войти',
-  signup: '14 дней бесплатно',
-  hero_title_1: 'Управляйте всем рестораном',
-  hero_title_2: 'с одной мощной платформы.',
-  hero_desc:
-    'Контролируйте маржу, смены и путь гостя: POS, склад в реальном времени, live P&L, финансы и поставщики плюс гостевое приложение для меню, бронирования и лояльности.',
-  hero_cta: 'Начать 14-дневный триал',
-  hero_demo: 'Посмотреть модули',
-  trust_label: 'Активные рестораны на AIOR',
-  feat_title: 'All in one platforme',
-  plat_title: 'Три приложения в одной системе',
-  plat_resto_title: 'Для вашего ресторана',
-  plat_resto_1: 'POS, склад, live P&L и финансы',
-  plat_resto_2: 'Управление командой, роли и счета поставщиков',
-  plat_resto_3: 'Конструктор меню, сети и аналитика',
-  pricing_title: '14 дней бесплатно, затем $99 / мес',
-  pricing_subtitle:
-    'Бесплатный пробный период 14 дней, после чего стоимость составляет $99 в месяц.',
-  popular: 'Триал 14 дней',
-  price_amount: '$99',
-  per_month: 'в месяц после 14 дней бесплатно',
-  custom_service_title: 'Нужен только один сервис?',
-  custom_service_desc:
-    'Ресторанам, которым нужен только отдельный сервис, необходимо написать владельцу платформы в WhatsApp для проверки.',
-  custom_service_cta: 'Написать в WhatsApp',
-  faq_4_q: 'Сколько длится триал и какая цена дальше?',
-  faq_4_a:
-    'Пробный период длится 14 дней, затем подписка стоит $99 в месяц.',
-  modal_login_title: 'С возвращением',
-  modal_signup_title: 'Создайте аккаунт',
-  account_type_label: 'Тип аккаунта',
-  type_restaurant: 'Владелец',
-  type_client: 'Клиент',
-  email_label: 'Эл. почта',
-  pass_label: 'Пароль',
-  pass_confirm_label: 'Подтвердите пароль',
-  name_label: 'Название ресторана',
-  country_label: 'Страна',
-  currency_label: 'Валюта',
-  timezone_label: 'Часовой пояс',
-  fullname_label: 'Полное имя',
-  mobile_label: 'Телефон / WhatsApp',
-  preferred_lang_label: 'Язык',
-  submit_login: 'Войти',
-  submit_signup: 'Завершить',
-  check_email: 'Аккаунт создан! Подтвердите почту и войдите.',
-  success_signup: 'Аккаунт создан и сохранён!',
-  success_login: 'Вход выполнен!',
-};
-
-const ar: Shape = {
-  ...en,
-  brand_tag: 'AIOR Operation System',
-  nav_features: 'الوحدات',
-  nav_platform: 'المنصة',
-  nav_pricing: 'الأسعار',
-  nav_faq: 'الأسئلة',
-  login: 'تسجيل الدخول',
-  signup: 'تجربة 14 يوم',
-  skip: 'تخطَّ إلى المحتوى',
-  hero_title_1: 'أدر مطعمك بالكامل',
-  hero_title_2: 'من منصة واحدة قوية.',
-  hero_desc:
-    'تحكّم في الهوامش والورديات وتجربة الضيف بدقة عالية — عبر منظومة تجمع نقاط البيع السريعة، المخزون اللحظي، P&L المباشر، المالية، الموظفين والموردين مع تجربة متكاملة للمنيو والحجوزات والولاء.',
-  hero_cta: 'ابدأ تجربة 14 يوم مجاناً',
-  hero_demo: 'استكشف الوحدات',
-  trust_label: 'المطاعم النشطة على AIOR',
-  trust_empty: 'ستظهر المطاعم المسجلة في قاعدة البيانات هنا تلقائياً.',
-  stat_1_label: 'منشأة نشطة',
-  stat_2_label: 'انخفاض تكاليف الطعام',
-  stat_3_label: 'جهوزية النظام',
-  stat_4_label: 'دعم بشري',
-  feat_title: 'All in one platforme',
-  feat_1_title: 'نقاط بيع ومنيو رقمي',
-  feat_1_desc: 'كاشير فائق السرعة مع منيو رقمي، تقسيم الفواتير، وطلب عبر QR.',
-  feat_2_title: 'إدارة المخزون',
-  feat_2_desc: 'تتبع تلقائي مع تنبيهات النقص، رصد الهدر، وحساب تكلفة الوصفات.',
-  feat_3_title: 'المالية والأرباح اللحظية',
-  feat_3_desc: 'تقارير أرباح وخسائر لحظية، تدفق نقدي، ومصروفات بدقة.',
-  feat_4_title: 'الموظفون والحضور',
-  feat_4_desc: 'ورديات، تسجيل حضور وانصراف، كشوف رواتب، ومتابعة الأداء.',
-  feat_5_title: 'الموردون وفواتير المطبخ',
-  feat_5_desc: 'أوامر شراء، مطابقة فواتير الموردين، وتنبيهات تغيّر الأسعار.',
-  feat_6_title: 'بناء المنيو والولاء',
-  feat_6_desc: 'صمّم منيوك في دقائق وحوّل الزوار إلى عملاء دائمين بمحفظة ولاء.',
-  plat_title: 'ثلاثة تطبيقات في نظام واحد',
-  plat_subtitle: 'مساحات مخصصة لإدارة المطعم، وفريق العمل، والزبائن.',
-  plat_resto_title: 'لمطعمك',
-  plat_resto_1: 'POS، المخزون، P&L المباشر والمالية',
-  plat_resto_2: 'إدارة الفريق، الصلاحيات وفواتير الموردين',
-  plat_resto_3: 'بناء المنيو، تعدد الفروع والتسعير',
-  plat_team_title: 'لفريقك',
-  plat_team_1: 'تسجيل حضور وانصراف فوري',
-  plat_team_2: 'جدولة الورديات والأدوار',
-  plat_team_3: 'المهام وقوائم الإنجاز والأداء',
-  plat_guest_title: 'لزبائنك',
-  plat_guest_1: 'منيو رقمي بالصور والأسعار',
-  plat_guest_2: 'الحجوزات وأوقات العمل',
-  plat_guest_3: 'التخفيضات والنقاط ومحفظة الولاء',
-  how_title: 'انطلق في دقائق',
-  how_subtitle: 'بدون أجهزة خاصة ولا تعقيد. ثلاث خطوات.',
-  how_1_title: 'أنشئ حسابك',
-  how_1_desc: 'سجّل مجاناً وأنشئ ملف مطعمك في دقيقتين.',
-  how_2_title: 'أضف المنيو والفريق',
-  how_2_desc: 'استورد منيوك، ادعُ موظفيك، واربط المخزون والموردين.',
-  how_3_title: 'انطلق وطوّر',
-  how_3_desc: 'ابدأ البيع وتابع أرباحك وحوّل الزوار لعملاء دائمين.',
-  compare_title: 'لماذا يختاروننا',
-  compare_col_feature: 'الميزة',
-  compare_col_us: 'AIOR',
-  compare_col_them: 'الأنظمة التقليدية',
-  compare_1: 'POS والمخزون والمالية معاً',
-  compare_2: 'حضور الفريق وتسجيل الدخول',
-  compare_3: 'تطبيق الزبون: منيو وحجوزات وولاء',
-  compare_4: 'أرباح فورية بلا جداول',
-  compare_5: 'دخول واحد لكل الفريق',
-  pricing_title: 'فترة تجريب 14 يوم، ثم 99$ لكل شهر',
-  pricing_subtitle:
-    'استفد من فترة تجريب مجانية لمدة 14 يوماً، وبعد انتهائها يصبح الاشتراك 99 دولاراً شهرياً.',
-  popular: 'تجريب 14 يوم',
-  plan_name: 'باقة AIOR الاحترافية',
-  price_amount: '99$',
-  per_month: 'لكل شهر بعد فترة التجريب (14 يوم مجاناً)',
-  plan_desc:
-    'فترة تجريب مجانية لمدة 14 يوماً تشمل POS والمخزون و P&L المباشر وإدارة الفريق وبناء المنيو والولاء، ثم 99$ شهرياً.',
-  feature_check: 'نقاط البيع والمخزون والمالية و P&L المباشر',
-  plan_f2: 'حسابات موظفين وصلاحيات غير محدودة',
-  plan_f3: 'إدارة الموردين والمشتريات',
-  plan_f4: 'بناء المنيو ومحفظة ولاء تلقائية',
-  plan_f5: 'دعم بشري 24/7 ذو أولوية',
-  select_plan: 'ابدأ تجربة 14 يوم مجاناً',
-  custom_service_title: 'تريد خدمة معينة فقط؟',
-  custom_service_desc:
-    'المطاعم التي ترغب في الاستفادة من خدمة معينة فقط يجب أن تراسل صاحب المنصة عبر واتساب للتحقق.',
-  custom_service_cta: 'راسلنا على واتساب',
-  faq_title: 'الأسئلة الشائعة',
-  faq_1_q: 'هل أحتاج أجهزة خاصة؟',
-  faq_1_a: 'لا. يعمل في أي متصفح على الهاتف واللوحي والحاسوب.',
-  faq_2_q: 'هل لكل موظف حساب خاص؟',
-  faq_2_a: 'نعم. ادعُ فريقك بصلاحيات، ويسجلون حضورهم من حساباتهم.',
-  faq_3_q: 'هل هناك تطبيق للزبائن؟',
-  faq_3_a: 'نعم — تجربة متكاملة للزبون فيها المنيو والأوقات والحجوزات والولاء.',
-  faq_4_q: 'ما مدة التجريب وكم الثمن بعدها؟',
-  faq_4_a:
-    'فترة التجريب 14 يوماً مجاناً، وبعدها يصبح الاشتراك 99 دولاراً لكل شهر.',
-  faq_5_q: 'هل يمكن الإلغاء؟',
-  faq_5_a: 'نعم، بنقرة واحدة وبدون التزام.',
-  modal_login_title: 'مرحباً بعودتك',
-  modal_signup_title: 'أنشئ حسابك',
-  modal_login_sub: 'أدخل بياناتك للدخول إلى لوحة التحكم.',
-  modal_signup_sub: 'املأ بياناتك لبدء فترة التجريب المجانية لمدة 14 يوماً.',
-  forgot_title: 'إعادة تعيين كلمة المرور',
-  forgot_sub: 'سنرسل لك رابطاً آمناً.',
-  account_type_label: 'نوع الحساب',
-  type_restaurant: 'صاحب مطعم',
-  type_client: 'زبون / عميل',
-  email_label: 'البريد الإلكتروني',
-  pass_label: 'كلمة المرور',
-  pass_confirm_label: 'تأكيد كلمة المرور',
-  name_label: 'اسم المطعم',
-  country_label: 'البلد',
-  currency_label: 'العملة',
-  timezone_label: 'الوقت المحلي',
-  fullname_label: 'الاسم الكامل',
-  mobile_label: 'رقم الهاتف / واتساب',
-  preferred_lang_label: 'اللغة المفضلة',
-  submit_login: 'الدخول للوحة التحكم',
-  submit_signup: 'إتمام التسجيل',
-  check_email: 'تم إنشاء الحساب! أكّد بريدك ثم سجّل الدخول لحفظ البيانات.',
-  success_signup: 'تم إنشاء الحساب وحفظ البيانات!',
-  success_login: 'تم تسجيل الدخول!',
-  cookie_text: 'نستخدم الكوكيز لتحسين تجربتك.',
-  cookie_accept: 'موافق',
-  cookie_decline: 'رفض',
-  back_to_top: 'للأعلى',
-  theme_toggle: 'تبديل المظهر',
-  close: 'إغلاق',
-  menu: 'القائمة',
-  mock_dashboard: 'لوحة التحكم',
-  mock_today: 'نظرة اليوم',
-  mock_live: 'مباشر',
-  mock_updated: 'محدّث الآن',
-  mock_revenue: 'الإيراد',
-  mock_orders: 'الطلبات',
-  mock_foodcost: 'تكلفة الطعام',
-  footer_text: 'نظام AIOR المتكامل للمطاعم والسلاسل العصرية.',
-  footer_rights: 'جميع الحقوق محفوظة.',
-  footer_product: 'المنتج',
-  footer_company: 'الشركة',
-  footer_legal: 'قانوني',
-};
-
-const es: Shape = {
-  ...en,
-  nav_features: 'Módulos',
-  nav_platform: 'Plataforma',
-  nav_pricing: 'Precios',
-  nav_faq: 'FAQ',
-  login: 'Iniciar sesión',
-  signup: 'Prueba 14 días',
-  hero_title_1: 'Administra todo tu restaurante',
-  hero_title_2: 'desde una sola plataforma.',
-  hero_desc:
-    'Controla márgenes, turnos y experiencia del cliente: POS de alta velocidad, inventario en tiempo real, P&L en vivo, finanzas y proveedores junto con una app para menús, reservas y fidelidad.',
-  hero_cta: 'Prueba gratis 14 días',
-  hero_demo: 'Explorar módulos',
-  trust_label: 'Restaurantes activos en AIOR',
-  feat_title: 'All in one platforme',
-  plat_title: 'Tres apps en un sistema',
-  plat_resto_title: 'Para tu restaurante',
-  plat_resto_1: 'POS, inventario, P&L en vivo y finanzas',
-  plat_resto_2: 'Gestión de equipo, roles y facturas de proveedores',
-  plat_resto_3: 'Constructor de menús, multisucursal y precios',
-  pricing_title: '14 días gratis, luego $99 / mes',
-  pricing_subtitle:
-    'Prueba AIOR gratis durante 14 días; después el precio es de $99 al mes.',
-  popular: 'Prueba 14 días',
-  price_amount: '$99',
-  per_month: 'al mes tras 14 días de prueba gratis',
-  custom_service_title: '¿Solo necesitas un servicio?',
-  custom_service_desc:
-    'Los restaurantes que quieran activar solo un servicio específico deben escribir al propietario por WhatsApp para verificar.',
-  custom_service_cta: 'Escribir por WhatsApp',
-  faq_4_q: '¿Cuánto dura la prueba y cuál es el precio después?',
-  faq_4_a:
-    'La prueba gratuita dura 14 días y luego la suscripción cuesta $99 al mes.',
-  modal_login_title: 'Bienvenido',
-  modal_signup_title: 'Crea tu cuenta',
-  account_type_label: 'Tipo de cuenta',
-  type_restaurant: 'Propietario',
-  type_client: 'Cliente',
-  email_label: 'Correo',
-  pass_label: 'Contraseña',
-  pass_confirm_label: 'Confirmar contraseña',
-  name_label: 'Nombre del restaurante',
-  country_label: 'País',
-  currency_label: 'Moneda',
-  timezone_label: 'Zona horaria local',
-  fullname_label: 'Nombre completo',
-  mobile_label: 'Móvil / WhatsApp',
-  preferred_lang_label: 'Idioma',
-  submit_login: 'Entrar',
-  submit_signup: 'Completar registro',
-  check_email: '¡Cuenta creada! Confirma tu correo e inicia sesión.',
-  success_signup: '¡Cuenta creada y guardada!',
-  success_login: '¡Sesión iniciada!',
-};
-
-const locales = { en, fr, ru, ar, es };
-type Language = keyof typeof locales;
-type TranslationKey = keyof typeof en;
-
-const LANGS: { code: Language; label: string; short: string; flag: string }[] = [
-  { code: 'en', label: 'English', short: 'EN', flag: '🇺🇸' },
-  { code: 'ar', label: 'العربية', short: 'AR', flag: '🇸🇦' },
-  { code: 'fr', label: 'Français', short: 'FR', flag: '🇫🇷' },
-  { code: 'es', label: 'Español', short: 'ES', flag: '🇪🇸' },
-  { code: 'ru', label: 'Русский', short: 'RU', flag: '🇷🇺' },
-];
-
-const isRtl = (l: Language) => l === 'ar';
+type TranslationKey = keyof LandingDictionary;
 type T = (k: TranslationKey) => string;
 
 /* ============================================================
@@ -920,7 +212,7 @@ interface PendingSignupDraft {
   countryCode: string;
   currencyCode: string;
   timezone: string;
-  preferredLang: Language;
+  preferredLang: AppLanguage;
   trialEndsAt?: string;
 }
 
@@ -954,6 +246,13 @@ function clearPendingDraft() {
   } catch {
     // ignore
   }
+}
+
+function isSupportedLang(value: unknown): value is AppLanguage {
+  return (
+    typeof value === 'string' &&
+    (SUPPORTED_LANGUAGES as string[]).includes(value)
+  );
 }
 
 /* ============================================================
@@ -1346,78 +645,6 @@ function Counter({
   );
 }
 
-function LangSwitcher({
-  lang,
-  setLang,
-}: {
-  lang: Language;
-  setLang: (l: Language) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const onClick = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node))
-        setOpen(false);
-    };
-    document.addEventListener('mousedown', onClick);
-    return () => document.removeEventListener('mousedown', onClick);
-  }, []);
-
-  return (
-    <div className="relative shrink-0" ref={ref}>
-      <button
-        type="button"
-        onClick={() => setOpen((o) => !o)}
-        aria-expanded={open}
-        aria-haspopup="menu"
-        className="flex items-center gap-1 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-[rgb(var(--fg))] text-[11px] sm:text-xs font-bold rounded-xl px-2 sm:px-2.5 py-2 sm:py-2.5 hover:border-[rgb(var(--line)/0.3)] transition cursor-pointer"
-      >
-        <Globe className="w-3.5 h-3.5 opacity-65 shrink-0" aria-hidden />
-        <span>{LANGS.find((l) => l.code === lang)?.short}</span>
-        <ChevronDown
-          className={`w-3 h-3 opacity-65 transition-transform ${
-            open ? 'rotate-180' : ''
-          }`}
-          aria-hidden
-        />
-      </button>
-      {open && (
-        <div
-          role="menu"
-          className="absolute end-0 mt-2 w-44 bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-2xl p-1.5 shadow-2xl z-50"
-        >
-          {LANGS.map((l) => (
-            <button
-              key={l.code}
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                setLang(l.code);
-                setOpen(false);
-              }}
-              className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
-                lang === l.code
-                  ? 'bg-indigo-500/15 text-indigo-500'
-                  : 'text-[rgb(var(--muted))] hover:bg-[rgb(var(--panel-2))] hover:text-[rgb(var(--fg))]'
-              }`}
-            >
-              <span className="text-sm shrink-0" aria-hidden>
-                {l.flag}
-              </span>
-              <span className="truncate">{l.label}</span>
-              {lang === l.code && (
-                <Check className="w-3.5 h-3.5 ms-auto shrink-0" aria-hidden />
-              )}
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
 function ThemeToggle({
   theme,
   toggle,
@@ -1557,7 +784,7 @@ function Field({
 }
 
 /* ============================================================
-   AUTH MODAL (CONNECTED TO public.profiles, public.restaurants & public.clients)
+   AUTH MODAL (CONNECTED TO CENTRAL i18n + SUPABASE)
    ============================================================ */
 const mapError = (msg: string): TranslationKey => {
   if (/invalid login/i.test(msg)) return 'err_bad_credentials';
@@ -1589,8 +816,8 @@ function AuthModal({
 }: {
   mode: Mode;
   setMode: (m: Mode) => void;
-  lang: Language;
-  setLang: (l: Language) => void;
+  lang: AppLanguage;
+  setLang: (l: AppLanguage | 'device') => void;
   t: T;
   onRestaurantSynced?: () => void;
 }) {
@@ -1615,11 +842,11 @@ function AuthModal({
   const [mobile, setMobile] = useState('');
   const [restaurantName, setRestaurantName] = useState('');
 
-  const [countryCode, setCountryCode] = useState('US');
+  const [countryCode, setCountryCode] = useState('MA');
   const [customCountry, setCustomCountry] = useState('');
-  const [currencyCode, setCurrencyCode] = useState('USD');
+  const [currencyCode, setCurrencyCode] = useState('MAD');
   const [customCurrency, setCustomCurrency] = useState('');
-  const [timezone, setTimezone] = useState('America/New_York');
+  const [timezone, setTimezone] = useState('Africa/Casablanca');
   const [customTimezone, setCustomTimezone] = useState('');
 
   const preserveEmailForNextModeRef = useRef<string | null>(null);
@@ -1640,11 +867,11 @@ function AuthModal({
       setFullName('');
       setMobile('');
       setRestaurantName('');
-      setCountryCode('US');
+      setCountryCode('MA');
       setCustomCountry('');
-      setCurrencyCode('USD');
+      setCurrencyCode('MAD');
       setCustomCurrency('');
-      setTimezone('America/New_York');
+      setTimezone('Africa/Casablanca');
       setCustomTimezone('');
       setAccountType('restaurant');
       setAgree(true);
@@ -1724,7 +951,7 @@ function AuthModal({
       return;
     }
 
-    const validLang: Language = locales[payload.preferredLang]
+    const validLang: AppLanguage = isSupportedLang(payload.preferredLang)
       ? payload.preferredLang
       : 'en';
     const cleanPhone = payload.mobile.trim() || null;
@@ -1924,23 +1151,20 @@ function AuthModal({
                 ? meta.restaurant_name.trim()
                 : 'My Restaurant',
             countryCode:
-              typeof meta.country_code === 'string' ? meta.country_code : 'US',
+              typeof meta.country_code === 'string' ? meta.country_code : 'MA',
             currencyCode:
               typeof meta.currency_code === 'string'
                 ? meta.currency_code
-                : 'USD',
+                : 'MAD',
             timezone:
               typeof meta.timezone === 'string'
                 ? meta.timezone
-                : 'America/New_York',
-            preferredLang:
-              profile?.preferred_language &&
-              locales[profile.preferred_language as Language]
-                ? (profile.preferred_language as Language)
-                : typeof meta.preferred_language === 'string' &&
-                  locales[meta.preferred_language as Language]
-                ? (meta.preferred_language as Language)
-                : lang,
+                : 'Africa/Casablanca',
+            preferredLang: isSupportedLang(profile?.preferred_language)
+              ? profile.preferred_language
+              : isSupportedLang(meta.preferred_language)
+              ? meta.preferred_language
+              : lang,
             trialEndsAt:
               typeof meta.trial_ends_at === 'string'
                 ? meta.trial_ends_at
@@ -2060,12 +1284,12 @@ function AuthModal({
                   <select
                     id="lang"
                     value={lang}
-                    onChange={(e) => setLang(e.target.value as Language)}
+                    onChange={(e) => setLang(e.target.value as AppLanguage)}
                     className={`${inputBase} appearance-none cursor-pointer`}
                   >
-                    {LANGS.map((l) => (
-                      <option key={l.code} value={l.code}>
-                        {l.flag} {l.label}
+                    {SUPPORTED_LANGUAGES.map((code) => (
+                      <option key={code} value={code}>
+                        {LANG_META[code].flag} {LANG_META[code].label}
                       </option>
                     ))}
                   </select>
@@ -2300,7 +1524,7 @@ function AuthModal({
                 required
                 value={mobile}
                 onChange={(e) => setMobile(e.target.value)}
-                placeholder="+1 555 000 0000"
+                placeholder="+212 6 00 00 00 00"
                 className={inputBase}
                 autoComplete="tel"
                 inputMode="tel"
@@ -2504,11 +1728,10 @@ function AuthModal({
    ============================================================ */
 export default function AllInOneRestaurantPlatform() {
   const mounted = useMounted();
-  const [lang, setLang] = useState<Language>('en');
+  const { lang, dir, dict, setLanguage } = useI18n();
   const [mode, setMode] = useState<Mode>('none');
   const [mobileOpen, setMobileOpen] = useState(false);
   const { theme, toggle: toggleTheme } = useTheme();
-  const rtl = isRtl(lang);
 
   const [restaurantsTicker, setRestaurantsTicker] = useState<
     PublicRestaurantTickerItem[]
@@ -2518,9 +1741,10 @@ export default function AllInOneRestaurantPlatform() {
     FALLBACK_OWNER_WHATSAPP
   );
 
-  const t = useMemo<T>(
-    () => (k) => locales[lang]?.[k] ?? locales.en[k] ?? k,
-    [lang]
+  const landing = dict.landing;
+  const t = useCallback<T>(
+    (k) => landing[k] ?? k,
+    [landing]
   );
 
   const progress = useScrollProgress();
@@ -2569,12 +1793,6 @@ export default function AllInOneRestaurantPlatform() {
     fetchRestaurantsTicker();
   }, [fetchRestaurantsTicker]);
 
-  useEffect(() => {
-    if (!mounted) return;
-    document.documentElement.lang = lang;
-    document.documentElement.dir = rtl ? 'rtl' : 'ltr';
-  }, [mounted, lang, rtl]);
-
   const ownerWhatsappDigits = normalizeWhatsappDigits(ownerWhatsapp);
   const ownerWhatsappHref = useMemo(() => {
     const msg = encodeURIComponent(
@@ -2620,7 +1838,7 @@ export default function AllInOneRestaurantPlatform() {
 
   return (
     <div
-      dir={mounted && rtl ? 'rtl' : 'ltr'}
+      dir={dir}
       className={`${
         theme === 'dark' ? 'dark' : ''
       } bg-[rgb(var(--bg))] text-[rgb(var(--fg))] min-h-dvh w-full max-w-full overflow-x-clip selection:bg-indigo-600 selection:text-white`}
@@ -2704,7 +1922,7 @@ export default function AllInOneRestaurantPlatform() {
               toggle={toggleTheme}
               label={t('theme_toggle')}
             />
-            <LangSwitcher lang={lang} setLang={setLang} />
+            <LanguageSwitcher />
             <button
               type="button"
               onClick={() => setMode('login')}
@@ -3355,7 +2573,7 @@ export default function AllInOneRestaurantPlatform() {
         mode={mode}
         setMode={setMode}
         lang={lang}
-        setLang={setLang}
+        setLang={setLanguage}
         t={t}
         onRestaurantSynced={fetchRestaurantsTicker}
       />
