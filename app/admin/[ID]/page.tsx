@@ -12,6 +12,7 @@ import {
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { useParams, useRouter, usePathname } from 'next/navigation';
 import Link from 'next/link';
+import ExcelJS from 'exceljs';
 import {
   Users,
   Wallet,
@@ -56,6 +57,9 @@ import {
   MessageCircle,
   CheckCircle2,
   Calendar,
+  Download,
+  FileSpreadsheet,
+  ShieldAlert,
 } from 'lucide-react';
 
 /* ============================================================
@@ -82,6 +86,317 @@ function getSupabaseClient(): SupabaseClient | null {
   });
 
   return cachedSupabase;
+}
+
+/* ============================================================
+   BACKUP & RETENTION HELPERS (DAYS 1..8 WINDOW, PREVIOUS MONTH)
+   ============================================================ */
+type BackupDatasetKey = 'attendance' | 'schedule' | 'invoices' | 'payments';
+
+interface BackupWindow {
+  dayOfMonth: number;
+  isDownloadWindow: boolean; // Days 1..8 of every month
+  currentMonthStart: string; // YYYY-MM-01 (deletion cutoff: < this)
+  prevMonthStart: string; // YYYY-MM-01 of previous month
+  prevMonthEnd: string; // YYYY-MM-lastDay of previous month
+  prevMonthLabel: string; // YYYY-MM
+}
+
+interface StaffMemberRow {
+  id: string;
+  full_name: string;
+  role: 'chef' | 'waiter' | 'cashier' | string;
+  phone: string | null;
+  is_active: boolean;
+}
+
+interface AttendanceRow {
+  id: string;
+  restaurant_id: string;
+  staff_id: string;
+  work_date: string;
+  status: 'present' | 'late' | 'absent' | 'off' | 'overtime';
+  check_in: string | null;
+  check_out: string | null;
+  notes: string | null;
+  late_minutes: number | null;
+  overtime_minutes: number | null;
+}
+
+interface ScheduleRow {
+  id: string;
+  restaurant_id: string;
+  staff_id: string;
+  work_date: string;
+  day_of_week: string;
+  start_time: string | null;
+  end_time: string | null;
+  is_day_off_or_leave: boolean;
+  day_note_type: 'none' | 'vacation' | 'holiday' | 'day_off';
+  owner_note: string | null;
+}
+
+type WorkingHoursMap = Record<
+  string,
+  { open?: string; close?: string; is_open?: boolean }
+>;
+
+function formatIsoDateUtc(d: Date): string {
+  const y = d.getUTCFullYear();
+  const m = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(d.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function getBackupWindow(now = new Date()): BackupWindow {
+  const year = now.getFullYear();
+  const monthIdx = now.getMonth();
+  const dayOfMonth = now.getDate();
+
+  const currentMonthStartDate = new Date(Date.UTC(year, monthIdx, 1));
+  const prevMonthEndDate = new Date(Date.UTC(year, monthIdx, 0));
+  const prevMonthStartDate = new Date(
+    Date.UTC(prevMonthEndDate.getUTCFullYear(), prevMonthEndDate.getUTCMonth(), 1)
+  );
+
+  const currentMonthStart = formatIsoDateUtc(currentMonthStartDate);
+  const prevMonthStart = formatIsoDateUtc(prevMonthStartDate);
+  const prevMonthEnd = formatIsoDateUtc(prevMonthEndDate);
+
+  return {
+    dayOfMonth,
+    isDownloadWindow: dayOfMonth >= 1 && dayOfMonth <= 22,
+    currentMonthStart,
+    prevMonthStart,
+    prevMonthEnd,
+    prevMonthLabel: prevMonthStart.slice(0, 7),
+  };
+}
+
+function isMissingTableError(err: unknown): boolean {
+  const e = err as { code?: string; message?: string } | null;
+  if (!e) return false;
+  if (e.code === '42P01' || e.code === 'PGRST205') return true;
+  const msg = (e.message || '').toLowerCase();
+  return msg.includes('does not exist') || msg.includes('schema cache');
+}
+
+function parseTimeToMinutes(raw?: string | null): number | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  const match = trimmed.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+  if (!match) return null;
+  const hours = Number(match[1]);
+  const mins = Number(match[2]);
+  if (Number.isNaN(hours) || Number.isNaN(mins) || hours > 23 || mins > 59) {
+    return null;
+  }
+  return hours * 60 + mins;
+}
+
+function formatMinutesHm(totalMinutes: number): string {
+  const safe = Math.max(0, Math.round(totalMinutes));
+  const h = Math.floor(safe / 60);
+  const m = safe % 60;
+  return `${h}h ${String(m).padStart(2, '0')}m`;
+}
+
+function getWeekdayKeyFromIsoDate(isoDate: string): string {
+  const parts = isoDate.split('-').map(Number);
+  if (parts.length !== 3 || parts.some(Number.isNaN)) return 'monday';
+  const d = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2]));
+  const names = [
+    'sunday',
+    'monday',
+    'tuesday',
+    'wednesday',
+    'thursday',
+    'friday',
+    'saturday',
+  ];
+  return names[d.getUTCDay()] || 'monday';
+}
+
+function resolveShiftWindow(
+  row: AttendanceRow,
+  sched: ScheduleRow | undefined,
+  workingHours: WorkingHoursMap | null
+): { startTime: string | null; endTime: string | null; dayName: string } {
+  const dayName =
+    sched?.day_of_week || getWeekdayKeyFromIsoDate(row.work_date);
+  const restDay = workingHours?.[dayName];
+
+  const startTime =
+    sched?.start_time?.slice(0, 5) ||
+    (restDay?.is_open !== false ? restDay?.open?.slice(0, 5) ?? null : null);
+  const endTime =
+    sched?.end_time?.slice(0, 5) ||
+    (restDay?.is_open !== false ? restDay?.close?.slice(0, 5) ?? null : null);
+
+  return { startTime, endTime, dayName };
+}
+
+function computeLateMinutes(
+  row: AttendanceRow,
+  sched: ScheduleRow | undefined,
+  workingHours: WorkingHoursMap | null
+): number {
+  const { startTime } = resolveShiftWindow(row, sched, workingHours);
+  const checkInMin = parseTimeToMinutes(row.check_in);
+  const schedStartMin = parseTimeToMinutes(startTime);
+
+  if (checkInMin !== null && schedStartMin !== null) {
+    return checkInMin > schedStartMin ? checkInMin - schedStartMin : 0;
+  }
+  if (typeof row.late_minutes === 'number' && row.late_minutes > 0) {
+    return row.late_minutes;
+  }
+  return 0;
+}
+
+/**
+ * Overtime starts at employee shift end time (`end_time`) and finishes at `check_out`.
+ * Supports overnight shifts cleanly.
+ */
+function computeOvertimeMinutes(
+  row: AttendanceRow,
+  sched: ScheduleRow | undefined,
+  workingHours: WorkingHoursMap | null
+): number {
+  const { endTime } = resolveShiftWindow(row, sched, workingHours);
+  const endMin = parseTimeToMinutes(endTime);
+  const checkOutMin = parseTimeToMinutes(row.check_out);
+
+  if (endMin !== null && checkOutMin !== null) {
+    const checkInMin = parseTimeToMinutes(row.check_in);
+    const isOvernightShift =
+      checkInMin !== null && checkOutMin < checkInMin;
+
+    if (isOvernightShift) {
+      return checkOutMin > endMin ? checkOutMin - endMin : 0;
+    }
+    if (checkOutMin >= endMin) {
+      return checkOutMin - endMin;
+    }
+    // Overnight checkout past midnight when shift ends late evening (e.g. end 22:00, out 01:30)
+    if (endMin >= 18 * 60 && checkOutMin < 12 * 60) {
+      return 24 * 60 - endMin + checkOutMin;
+    }
+    return 0;
+  }
+
+  if (typeof row.overtime_minutes === 'number' && row.overtime_minutes > 0) {
+    return row.overtime_minutes;
+  }
+
+  return 0;
+}
+
+async function fetchLogoBuffer(
+  logoUrl: string | null
+): Promise<{ buffer: ArrayBuffer; extension: 'png' | 'jpeg' } | null> {
+  if (!logoUrl) return null;
+  try {
+    const res = await fetch(logoUrl, { cache: 'no-store' });
+    if (!res.ok) return null;
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
+    const buffer = await res.arrayBuffer();
+    if (!buffer.byteLength) return null;
+    const isJpeg =
+      contentType.includes('jpeg') ||
+      contentType.includes('jpg') ||
+      logoUrl.toLowerCase().includes('.jpg') ||
+      logoUrl.toLowerCase().includes('.jpeg');
+    return { buffer, extension: isJpeg ? 'jpeg' : 'png' };
+  } catch {
+    return null;
+  }
+}
+
+function applyHeaderBanner(
+  sheet: ExcelJS.Worksheet,
+  workbook: ExcelJS.Workbook,
+  params: {
+    title: string;
+    subtitle: string;
+    restaurantName: string;
+    periodLabel: string;
+    colCount: number;
+    rtl: boolean;
+    logoAsset: { buffer: ArrayBuffer; extension: 'png' | 'jpeg' } | null;
+  }
+) {
+  const { title, subtitle, restaurantName, periodLabel, colCount, rtl, logoAsset } =
+    params;
+  const lastColLetter = sheet.getColumn(colCount).letter || 'A';
+
+  sheet.views = [{ showGridLines: true, rightToLeft: rtl }];
+
+  sheet.mergeCells(`A1:${lastColLetter}1`);
+  sheet.mergeCells(`A2:${lastColLetter}2`);
+  sheet.mergeCells(`A3:${lastColLetter}3`);
+
+  const titleCell = sheet.getCell('A1');
+  titleCell.value = `${restaurantName} — ${title}`;
+  titleCell.font = { name: 'Calibri', size: 16, bold: true, color: { argb: 'FFFFFFFF' } };
+  titleCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E1B4B' } };
+  titleCell.alignment = {
+    vertical: 'middle',
+    horizontal: rtl ? 'right' : 'left',
+    indent: logoAsset ? 9 : 1,
+  };
+  sheet.getRow(1).height = 36;
+
+  const subCell = sheet.getCell('A2');
+  subCell.value = subtitle;
+  subCell.font = { name: 'Calibri', size: 10, italic: true, color: { argb: 'FFE0E7FF' } };
+  subCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF312E81' } };
+  subCell.alignment = {
+    vertical: 'middle',
+    horizontal: rtl ? 'right' : 'left',
+    indent: logoAsset ? 9 : 1,
+  };
+  sheet.getRow(2).height = 20;
+
+  const metaCell = sheet.getCell('A3');
+  metaCell.value = `Period: ${periodLabel}   |   Generated: ${new Date().toISOString().slice(0, 19).replace('T', ' ')} UTC`;
+  metaCell.font = { name: 'Calibri', size: 9, bold: true, color: { argb: 'FF1E1B4B' } };
+  metaCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEEF2FF' } };
+  metaCell.alignment = {
+    vertical: 'middle',
+    horizontal: rtl ? 'right' : 'left',
+    indent: 1,
+  };
+  sheet.getRow(3).height = 22;
+
+  if (logoAsset) {
+    const imgId = workbook.addImage({
+      buffer: logoAsset.buffer,
+      extension: logoAsset.extension,
+    });
+    sheet.addImage(imgId, {
+      tl: { col: rtl ? colCount - 0.85 : 0.15, row: 0.15 },
+      ext: { width: 58, height: 50 },
+    });
+  }
+}
+
+async function triggerWorkbookDownload(
+  workbook: ExcelJS.Workbook,
+  filename: string
+) {
+  const buffer = await workbook.xlsx.writeBuffer();
+  const blob = new Blob([buffer], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
 }
 
 /* ============================================================
@@ -239,7 +554,7 @@ function evaluateSubscription(params: {
 }
 
 /* ============================================================
-   SIDEBAR MODULES (MATCHING app/admin/[ID] FOLDERS)
+   SIDEBAR MODULES
    ============================================================ */
 interface AdminModuleItem {
   slug: string;
@@ -319,8 +634,7 @@ const UI_TEXT: Record<
     saving: string;
     savedOk: string;
     notProvided: string;
-    paidBadge: string;
-    nextBillingLabel: string;
+    nextPaymentLabel: string;
     warningTitle: string;
     warningBody: string;
     lockedTitle: string;
@@ -334,6 +648,23 @@ const UI_TEXT: Record<
     teamEmailLabel: string;
     teamWhatsappLabel: string;
     paymentButton: string;
+    downloadBackup: string;
+    backupLockedTooltip: string;
+    backupWarningText: string;
+    backupReadyText: string;
+    viewBackup: string;
+    attendanceBackup: string;
+    scheduleBackup: string;
+    invoicesBackup: string;
+    paymentBackup: string;
+    doneAllBackup: string;
+    makeSureBackupConfirm: string;
+    confirmDelete: string;
+    cancel: string;
+    purging: string;
+    backupDownloadedOk: string;
+    purgeDoneOk: string;
+    purgeError: string;
   }
 > = {
   en: {
@@ -357,8 +688,7 @@ const UI_TEXT: Record<
     saving: 'Saving...',
     savedOk: 'Profile updated successfully.',
     notProvided: 'Not provided',
-    paidBadge: 'Paid',
-    nextBillingLabel: 'Next:',
+    nextPaymentLabel: 'Next payment:',
     warningTitle: 'Notice: Subscription unpaid!',
     warningBody:
       'You have {days} day(s) left before your platform and customer menu are locked.',
@@ -374,6 +704,25 @@ const UI_TEXT: Record<
     teamEmailLabel: 'Email',
     teamWhatsappLabel: 'WhatsApp',
     paymentButton: 'Go to Payment',
+    downloadBackup: 'Download Backup',
+    backupLockedTooltip: 'Available only from the 1st to the 8th of each month.',
+    backupWarningText:
+      'You must download your backup to your device to avoid losing your files because we regenerate new files monthly and old files will be deleted.',
+    backupReadyText: 'Here is your backup.',
+    viewBackup: 'View Backup',
+    attendanceBackup: 'Attendance Backup',
+    scheduleBackup: 'Schedule Backup',
+    invoicesBackup: 'Invoices Backup',
+    paymentBackup: 'Payment Backup',
+    doneAllBackup: 'Done All Backup',
+    makeSureBackupConfirm:
+      'Make sure that you have all the backup before you confirm all backup. This deletes previous months records only and never touches the current month.',
+    confirmDelete: 'Confirm',
+    cancel: 'Cancel',
+    purging: 'Cleaning...',
+    backupDownloadedOk: 'Backup exported.',
+    purgeDoneOk: 'Previous records cleaned successfully.',
+    purgeError: 'Failed to export/clean records.',
   },
   ar: {
     modules: 'الوحدات',
@@ -396,8 +745,7 @@ const UI_TEXT: Record<
     saving: 'جاري الحفظ...',
     savedOk: 'تم تحديث الملف الشخصي بنجاح.',
     notProvided: 'غير محدد',
-    paidBadge: 'مدفوع',
-    nextBillingLabel: 'الاشتراك القادم:',
+    nextPaymentLabel: 'Next payment:',
     warningTitle: 'تنبيه: الاشتراك غير مؤدى!',
     warningBody:
       'باقي لك {days} يوم قبل إغلاق حسابك وحجب المطعم عن الزبناء.',
@@ -413,6 +761,25 @@ const UI_TEXT: Record<
     teamEmailLabel: 'البريد الإلكتروني',
     teamWhatsappLabel: 'واتساب',
     paymentButton: 'الانتقال إلى الدفع',
+    downloadBackup: 'Download Backup',
+    backupLockedTooltip: 'متاح فقط من 1 إلى 8 من كل شهر.',
+    backupWarningText:
+      'You must download your backup to your device to avoid losing your files because we regenerate new files monthly and old files will be deleted.',
+    backupReadyText: 'Here is your backup.',
+    viewBackup: 'View Backup',
+    attendanceBackup: 'Attendance Backup',
+    scheduleBackup: 'Schedule Backup',
+    invoicesBackup: 'Invoices Backup',
+    paymentBackup: 'Payment Backup',
+    doneAllBackup: 'Done All Backup',
+    makeSureBackupConfirm:
+      'Make sure that you have all the backup before you confirm all backup. سيتم حذف الأشهر السابقة فقط دون لمس الشهر الحالي.',
+    confirmDelete: 'Confirm',
+    cancel: 'إلغاء',
+    purging: 'جاري المسح...',
+    backupDownloadedOk: 'تم تحميل النسخة الاحتياطية.',
+    purgeDoneOk: 'تم مسح السجلات القديمة بنجاح.',
+    purgeError: 'تعذر إتمام العملية.',
   },
   fr: {
     modules: 'Modules',
@@ -435,8 +802,7 @@ const UI_TEXT: Record<
     saving: 'Enregistrement...',
     savedOk: 'Profil mis à jour avec succès.',
     notProvided: 'Non renseigné',
-    paidBadge: 'Payé',
-    nextBillingLabel: 'Prochain :',
+    nextPaymentLabel: 'Next payment:',
     warningTitle: 'Avis : abonnement impayé !',
     warningBody:
       'Il vous reste {days} jour(s) avant le verrouillage de la plateforme et du menu client.',
@@ -452,6 +818,25 @@ const UI_TEXT: Record<
     teamEmailLabel: 'Email',
     teamWhatsappLabel: 'WhatsApp',
     paymentButton: 'Aller au paiement',
+    downloadBackup: 'Download Backup',
+    backupLockedTooltip: 'Disponible uniquement du 1er au 8 de chaque mois.',
+    backupWarningText:
+      'You must download your backup to your device to avoid losing your files because we regenerate new files monthly and old files will be deleted.',
+    backupReadyText: 'Here is your backup.',
+    viewBackup: 'View Backup',
+    attendanceBackup: 'Attendance Backup',
+    scheduleBackup: 'Schedule Backup',
+    invoicesBackup: 'Invoices Backup',
+    paymentBackup: 'Payment Backup',
+    doneAllBackup: 'Done All Backup',
+    makeSureBackupConfirm:
+      'Make sure that you have all the backup before you confirm all backup. Le mois en cours ne sera jamais supprimé.',
+    confirmDelete: 'Confirm',
+    cancel: 'Annuler',
+    purging: 'Nettoyage...',
+    backupDownloadedOk: 'Sauvegarde téléchargée.',
+    purgeDoneOk: 'Anciennes données supprimées.',
+    purgeError: 'Échec de l’opération.',
   },
   es: {
     modules: 'Módulos',
@@ -474,8 +859,7 @@ const UI_TEXT: Record<
     saving: 'Guardando...',
     savedOk: 'Perfil actualizado correctamente.',
     notProvided: 'No especificado',
-    paidBadge: 'Pagado',
-    nextBillingLabel: 'Próximo:',
+    nextPaymentLabel: 'Next payment:',
     warningTitle: 'Aviso: ¡suscripción pendiente!',
     warningBody:
       'Te quedan {days} día(s) antes de bloquear la plataforma y el menú para clientes.',
@@ -491,6 +875,25 @@ const UI_TEXT: Record<
     teamEmailLabel: 'Correo',
     teamWhatsappLabel: 'WhatsApp',
     paymentButton: 'Ir a pago',
+    downloadBackup: 'Download Backup',
+    backupLockedTooltip: 'Disponible solo del día 1 al 8 de cada mes.',
+    backupWarningText:
+      'You must download your backup to your device to avoid losing your files because we regenerate new files monthly and old files will be deleted.',
+    backupReadyText: 'Here is your backup.',
+    viewBackup: 'View Backup',
+    attendanceBackup: 'Attendance Backup',
+    scheduleBackup: 'Schedule Backup',
+    invoicesBackup: 'Invoices Backup',
+    paymentBackup: 'Payment Backup',
+    doneAllBackup: 'Done All Backup',
+    makeSureBackupConfirm:
+      'Make sure that you have all the backup before you confirm all backup. Nunca se borra el mes actual.',
+    confirmDelete: 'Confirm',
+    cancel: 'Cancelar',
+    purging: 'Limpiando...',
+    backupDownloadedOk: 'Respaldo descargado.',
+    purgeDoneOk: 'Registros antiguos limpiados.',
+    purgeError: 'Error en la operación.',
   },
   ru: {
     modules: 'Модули',
@@ -513,8 +916,7 @@ const UI_TEXT: Record<
     saving: 'Сохранение...',
     savedOk: 'Профиль успешно обновлён.',
     notProvided: 'Не указано',
-    paidBadge: 'Оплачено',
-    nextBillingLabel: 'След.:',
+    nextPaymentLabel: 'Next payment:',
     warningTitle: 'Внимание: подписка не оплачена!',
     warningBody:
       'Осталось {days} дн. до блокировки платформы и меню для клиентов.',
@@ -530,6 +932,25 @@ const UI_TEXT: Record<
     teamEmailLabel: 'Email',
     teamWhatsappLabel: 'WhatsApp',
     paymentButton: 'Перейти к оплате',
+    downloadBackup: 'Download Backup',
+    backupLockedTooltip: 'Доступно только с 1 по 8 число каждого месяца.',
+    backupWarningText:
+      'You must download your backup to your device to avoid losing your files because we regenerate new files monthly and old files will be deleted.',
+    backupReadyText: 'Here is your backup.',
+    viewBackup: 'View Backup',
+    attendanceBackup: 'Attendance Backup',
+    scheduleBackup: 'Schedule Backup',
+    invoicesBackup: 'Invoices Backup',
+    paymentBackup: 'Payment Backup',
+    doneAllBackup: 'Done All Backup',
+    makeSureBackupConfirm:
+      'Make sure that you have all the backup before you confirm all backup. Текущий месяц никогда не удаляется.',
+    confirmDelete: 'Confirm',
+    cancel: 'Отмена',
+    purging: 'Очистка...',
+    backupDownloadedOk: 'Бэкап скачан.',
+    purgeDoneOk: 'Старые записи удалены.',
+    purgeError: 'Ошибка операции.',
   },
 };
 
@@ -658,6 +1079,911 @@ function LangSwitcher({
           ))}
         </div>
       )}
+    </div>
+  );
+}
+
+/* ============================================================
+   EXECUTIVE HR EXCEL WORKBOOK BUILDERS (EXCELJS)
+   ============================================================ */
+async function buildAttendanceWorkbook(params: {
+  restaurantName: string;
+  logoUrl: string | null;
+  workingHours: WorkingHoursMap | null;
+  backupWindow: BackupWindow;
+  staffList: StaffMemberRow[];
+  attendanceRows: AttendanceRow[];
+  scheduleRows: ScheduleRow[];
+  rtl: boolean;
+}): Promise<ExcelJS.Workbook> {
+  const {
+    restaurantName,
+    logoUrl,
+    workingHours,
+    backupWindow,
+    staffList,
+    attendanceRows,
+    scheduleRows,
+    rtl,
+  } = params;
+
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'AIOR Operation System';
+  wb.created = new Date();
+
+  const logoAsset = await fetchLogoBuffer(logoUrl);
+  const periodLabel = `${backupWindow.prevMonthStart} to ${backupWindow.prevMonthEnd}`;
+
+  const staffMap = new Map<string, StaffMemberRow>();
+  for (const s of staffList) staffMap.set(s.id, s);
+
+  const schedMap = new Map<string, ScheduleRow>();
+  for (const sc of scheduleRows) {
+    schedMap.set(`${sc.staff_id}_${sc.work_date}`, sc);
+  }
+
+  // Sheet 1: HR Summary per Staff
+  const summarySheet = wb.addWorksheet('HR Summary');
+  applyHeaderBanner(summarySheet, wb, {
+    title: 'STAFF ATTENDANCE & OVERTIME REPORT',
+    subtitle: 'Executive Summary — Present, Late, Absent, Leave & Overtime (Shift End → Check-Out)',
+    restaurantName,
+    periodLabel,
+    colCount: 11,
+    rtl,
+    logoAsset,
+  });
+
+  const sumHeaders = [
+    'Staff Name',
+    'Role',
+    'Phone',
+    'Present Days',
+    'Late Days',
+    'Absent Days',
+    'Off / Leave Days',
+    'Overtime Days',
+    'Total Late (H:M)',
+    'Total Overtime (H:M)',
+    'Punctuality %',
+  ];
+
+  const sumHeaderRow = summarySheet.getRow(5);
+  sumHeaderRow.values = sumHeaders;
+  sumHeaderRow.height = 26;
+  sumHeaderRow.eachCell((cell) => {
+    cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FFFFFFFF' } };
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F172A' } };
+    cell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
+  });
+
+  const perStaff = new Map<
+    string,
+    {
+      present: number;
+      late: number;
+      absent: number;
+      off: number;
+      overtimeDays: number;
+      lateMins: number;
+      otMins: number;
+    }
+  >();
+
+  for (const s of staffList) {
+    perStaff.set(s.id, {
+      present: 0,
+      late: 0,
+      absent: 0,
+      off: 0,
+      overtimeDays: 0,
+      lateMins: 0,
+      otMins: 0,
+    });
+  }
+
+  for (const row of attendanceRows) {
+    if (!perStaff.has(row.staff_id)) {
+      perStaff.set(row.staff_id, {
+        present: 0,
+        late: 0,
+        absent: 0,
+        off: 0,
+        overtimeDays: 0,
+        lateMins: 0,
+        otMins: 0,
+      });
+    }
+    const bucket = perStaff.get(row.staff_id)!;
+    const sched = schedMap.get(`${row.staff_id}_${row.work_date}`);
+    const lateM = computeLateMinutes(row, sched, workingHours);
+    const otM = computeOvertimeMinutes(row, sched, workingHours);
+
+    bucket.lateMins += lateM;
+    bucket.otMins += otM;
+
+    if (row.status === 'present') bucket.present += 1;
+    else if (row.status === 'late') bucket.late += 1;
+    else if (row.status === 'absent') bucket.absent += 1;
+    else if (row.status === 'off') bucket.off += 1;
+    else if (row.status === 'overtime') bucket.overtimeDays += 1;
+
+    if (otM > 0 && row.status !== 'overtime') {
+      bucket.overtimeDays += 1;
+    }
+  }
+
+  let rowIdx = 6;
+  const staffIdsOrdered = Array.from(
+    new Set([...staffList.map((s) => s.id), ...perStaff.keys()])
+  );
+
+  for (const sid of staffIdsOrdered) {
+    const info = staffMap.get(sid);
+    const stats = perStaff.get(sid)!;
+    const workDays = stats.present + stats.late + stats.absent + stats.overtimeDays;
+    const punctuality =
+      workDays > 0
+        ? `${(((stats.present + stats.overtimeDays) / workDays) * 100).toFixed(1)}%`
+        : 'N/A';
+
+    const r = summarySheet.getRow(rowIdx);
+    r.values = [
+      info?.full_name || sid,
+      info?.role || '-',
+      info?.phone || '-',
+      stats.present,
+      stats.late,
+      stats.absent,
+      stats.off,
+      stats.overtimeDays,
+      formatMinutesHm(stats.lateMins),
+      formatMinutesHm(stats.otMins),
+      punctuality,
+    ];
+    r.height = 22;
+
+    const zebra = rowIdx % 2 === 0 ? 'FFF8FAFC' : 'FFFFFFFF';
+    r.eachCell((cell, colNumber) => {
+      cell.font = {
+        name: 'Calibri',
+        size: 10,
+        bold: colNumber === 1,
+        color: { argb: 'FF0F172A' },
+      };
+      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: zebra } };
+      cell.alignment = {
+        vertical: 'middle',
+        horizontal: colNumber === 1 ? (rtl ? 'right' : 'left') : 'center',
+      };
+      cell.border = {
+        bottom: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+        left: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+        right: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+      };
+      if (colNumber === 6 && stats.absent > 0) {
+        cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FFB91C1C' } };
+      }
+      if (colNumber === 10 && stats.otMins > 0) {
+        cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF047857' } };
+      }
+    });
+    rowIdx += 1;
+  }
+
+  summarySheet.columns = [
+    { width: 26 },
+    { width: 13 },
+    { width: 18 },
+    { width: 14 },
+    { width: 12 },
+    { width: 14 },
+    { width: 15 },
+    { width: 15 },
+    { width: 18 },
+    { width: 20 },
+    { width: 15 },
+  ];
+
+  // Sheet 2: Full Daily Attendance Details
+  const detailSheet = wb.addWorksheet('Attendance Details');
+  applyHeaderBanner(detailSheet, wb, {
+    title: 'DETAILED ATTENDANCE & OVERTIME LOG',
+    subtitle: 'Status (present / late / absent / off / overtime), Shift Window & Overtime (Shift End → Check-Out)',
+    restaurantName,
+    periodLabel,
+    colCount: 11,
+    rtl,
+    logoAsset,
+  });
+
+  const detHeaders = [
+    'Date',
+    'Day',
+    'Staff Name',
+    'Role',
+    'Status',
+    'Shift Start',
+    'Shift End',
+    'Check-In',
+    'Check-Out',
+    'Overtime (H:M)',
+    'Notes',
+  ];
+  const detHeaderRow = detailSheet.getRow(5);
+  detHeaderRow.values = detHeaders;
+  detHeaderRow.height = 25;
+  detHeaderRow.eachCell((cell) => {
+    cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FFFFFFFF' } };
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E293B' } };
+    cell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
+  });
+
+  const sortedAtt = [...attendanceRows].sort((a, b) =>
+    a.work_date.localeCompare(b.work_date)
+  );
+
+  let detIdx = 6;
+  for (const row of sortedAtt) {
+    const staff = staffMap.get(row.staff_id);
+    const sched = schedMap.get(`${row.staff_id}_${row.work_date}`);
+    const { startTime, endTime, dayName } = resolveShiftWindow(
+      row,
+      sched,
+      workingHours
+    );
+    const otMins = computeOvertimeMinutes(row, sched, workingHours);
+    const lateMins = computeLateMinutes(row, sched, workingHours);
+
+    const noteParts: string[] = [];
+    if (lateMins > 0) noteParts.push(`Late ${formatMinutesHm(lateMins)}`);
+    if (row.notes) noteParts.push(row.notes);
+    if (sched?.owner_note) noteParts.push(sched.owner_note);
+
+    const r = detailSheet.getRow(detIdx);
+    r.values = [
+      row.work_date,
+      dayName,
+      staff?.full_name || row.staff_id,
+      staff?.role || '-',
+      row.status,
+      startTime || '-',
+      endTime || '-',
+      row.check_in || '-',
+      row.check_out || '-',
+      formatMinutesHm(otMins),
+      noteParts.join(' | ') || '-',
+    ];
+    r.height = 20;
+
+    let badgeArgb: string | null = null;
+    if (row.status === 'present') badgeArgb = 'FFDCFCE7';
+    else if (row.status === 'late') badgeArgb = 'FFFEF3C7';
+    else if (row.status === 'absent') badgeArgb = 'FFFEE2E2';
+    else if (row.status === 'overtime') badgeArgb = 'FFD1FAE5';
+    else if (row.status === 'off') badgeArgb = 'FFE0E7FF';
+
+    r.eachCell((cell, colNumber) => {
+      cell.font = { name: 'Calibri', size: 9.5, color: { argb: 'FF0F172A' } };
+      cell.alignment = {
+        vertical: 'middle',
+        horizontal:
+          colNumber === 3 || colNumber === 11
+            ? rtl
+              ? 'right'
+              : 'left'
+            : 'center',
+      };
+      if (colNumber === 5 && badgeArgb) {
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: badgeArgb } };
+        cell.font = { name: 'Calibri', size: 9.5, bold: true, color: { argb: 'FF0F172A' } };
+      }
+      cell.border = {
+        bottom: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+      };
+    });
+    detIdx += 1;
+  }
+
+  detailSheet.columns = [
+    { width: 14 },
+    { width: 13 },
+    { width: 25 },
+    { width: 12 },
+    { width: 13 },
+    { width: 12 },
+    { width: 12 },
+    { width: 12 },
+    { width: 12 },
+    { width: 16 },
+    { width: 34 },
+  ];
+
+  return wb;
+}
+
+async function buildScheduleWorkbook(params: {
+  restaurantName: string;
+  logoUrl: string | null;
+  backupWindow: BackupWindow;
+  staffList: StaffMemberRow[];
+  scheduleRows: ScheduleRow[];
+  rtl: boolean;
+}): Promise<ExcelJS.Workbook> {
+  const { restaurantName, logoUrl, backupWindow, staffList, scheduleRows, rtl } =
+    params;
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'AIOR Operation System';
+
+  const logoAsset = await fetchLogoBuffer(logoUrl);
+  const periodLabel = `${backupWindow.prevMonthStart} to ${backupWindow.prevMonthEnd}`;
+  const staffMap = new Map<string, StaffMemberRow>();
+  for (const s of staffList) staffMap.set(s.id, s);
+
+  const sheet = wb.addWorksheet('Schedule');
+  applyHeaderBanner(sheet, wb, {
+    title: 'STAFF SCHEDULE ARCHIVE',
+    subtitle: 'Employee Name, Shift Start, Shift End & Leave Notes',
+    restaurantName,
+    periodLabel,
+    colCount: 8,
+    rtl,
+    logoAsset,
+  });
+
+  const headers = [
+    'Staff Name',
+    'Role',
+    'Date',
+    'Day',
+    'Shift Start',
+    'Shift End',
+    'Type',
+    'Note',
+  ];
+  const hRow = sheet.getRow(5);
+  hRow.values = headers;
+  hRow.height = 25;
+  hRow.eachCell((cell) => {
+    cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FFFFFFFF' } };
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F172A' } };
+    cell.alignment = { vertical: 'middle', horizontal: 'center' };
+  });
+
+  const sorted = [...scheduleRows].sort((a, b) =>
+    a.work_date.localeCompare(b.work_date)
+  );
+  let idx = 6;
+  for (const sc of sorted) {
+    const staff = staffMap.get(sc.staff_id);
+    const r = sheet.getRow(idx);
+    r.values = [
+      staff?.full_name || sc.staff_id,
+      staff?.role || '-',
+      sc.work_date,
+      sc.day_of_week,
+      sc.start_time ? sc.start_time.slice(0, 5) : '-',
+      sc.end_time ? sc.end_time.slice(0, 5) : '-',
+      sc.is_day_off_or_leave ? sc.day_note_type : 'shift',
+      sc.owner_note || '-',
+    ];
+    r.height = 20;
+    r.eachCell((cell, colNumber) => {
+      cell.font = {
+        name: 'Calibri',
+        size: 9.5,
+        bold: colNumber === 1,
+        color: { argb: 'FF0F172A' },
+      };
+      cell.alignment = {
+        vertical: 'middle',
+        horizontal:
+          colNumber === 1 || colNumber === 8
+            ? rtl
+              ? 'right'
+              : 'left'
+            : 'center',
+      };
+      cell.border = {
+        bottom: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+      };
+    });
+    idx += 1;
+  }
+
+  sheet.columns = [
+    { width: 26 },
+    { width: 13 },
+    { width: 14 },
+    { width: 14 },
+    { width: 13 },
+    { width: 13 },
+    { width: 16 },
+    { width: 32 },
+  ];
+
+  return wb;
+}
+
+async function buildGenericFinanceWorkbook(params: {
+  dataset: 'invoices' | 'payments';
+  sourceTable: string;
+  tableExists: boolean;
+  rows: Record<string, unknown>[];
+  restaurantName: string;
+  logoUrl: string | null;
+  backupWindow: BackupWindow;
+  rtl: boolean;
+}): Promise<ExcelJS.Workbook> {
+  const {
+    dataset,
+    sourceTable,
+    tableExists,
+    rows,
+    restaurantName,
+    logoUrl,
+    backupWindow,
+    rtl,
+  } = params;
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'AIOR Operation System';
+
+  const logoAsset = await fetchLogoBuffer(logoUrl);
+  const periodLabel = `${backupWindow.prevMonthStart} to ${backupWindow.prevMonthEnd}`;
+  const sheet = wb.addWorksheet(
+    dataset === 'invoices' ? 'Invoices Backup' : 'Payments Backup'
+  );
+
+  applyHeaderBanner(sheet, wb, {
+    title:
+      dataset === 'invoices'
+        ? 'MONTHLY INVOICES ARCHIVE'
+        : 'MONTHLY PAYMENTS ARCHIVE',
+    subtitle: tableExists
+      ? `Source: ${sourceTable} — Records: ${rows.length}`
+      : `Source (${sourceTable}) ready for schema binding`,
+    restaurantName,
+    periodLabel,
+    colCount: 6,
+    rtl,
+    logoAsset,
+  });
+
+  if (!rows.length) {
+    sheet.mergeCells('A5:F5');
+    const c = sheet.getCell('A5');
+    c.value = tableExists
+      ? 'No records found for the previous month period.'
+      : 'Waiting for table schema in Supabase.';
+    c.alignment = { horizontal: 'center', vertical: 'middle' };
+    sheet.getRow(5).height = 28;
+    sheet.columns = Array.from({ length: 6 }, () => ({ width: 22 }));
+    return wb;
+  }
+
+  const keys = Array.from(
+    new Set(rows.flatMap((r) => Object.keys(r)))
+  ).slice(0, 12);
+
+  const hRow = sheet.getRow(5);
+  hRow.values = keys;
+  hRow.height = 24;
+  hRow.eachCell((cell) => {
+    cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FFFFFFFF' } };
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F172A' } };
+    cell.alignment = { vertical: 'middle', horizontal: 'center' };
+  });
+
+  let idx = 6;
+  for (const row of rows) {
+    const r = sheet.getRow(idx);
+    r.values = keys.map((k) => {
+      const val = row[k];
+      if (val === null || val === undefined) return '-';
+      if (typeof val === 'object') return JSON.stringify(val);
+      return String(val);
+    });
+    r.height = 20;
+    idx += 1;
+  }
+
+  sheet.columns = keys.map(() => ({ width: 22 }));
+  return wb;
+}
+
+/* ============================================================
+   MONTHLY BACKUP & CLEANUP MODAL
+   ============================================================ */
+interface BackupModalProps {
+  open: boolean;
+  onClose: () => void;
+  lang: Language;
+  rtl: boolean;
+  restaurantId: string;
+  restaurantName: string;
+  restaurantLogo: string | null;
+  workingHours: WorkingHoursMap | null;
+  backupWindow: BackupWindow;
+}
+
+function BackupModal({
+  open,
+  onClose,
+  lang,
+  rtl,
+  restaurantId,
+  restaurantName,
+  restaurantLogo,
+  workingHours,
+  backupWindow,
+}: BackupModalProps) {
+  const txt = UI_TEXT[lang];
+  const [step, setStep] = useState<'warning' | 'exports' | 'confirm'>('warning');
+  const [busyDataset, setBusyDataset] = useState<BackupDatasetKey | null>(null);
+  const [downloadedSet, setDownloadedSet] = useState<
+    Record<BackupDatasetKey, boolean>
+  >({
+    attendance: false,
+    schedule: false,
+    invoices: false,
+    payments: false,
+  });
+  const [purging, setPurging] = useState(false);
+  const [statusMsg, setStatusMsg] = useState<{
+    type: 'ok' | 'err';
+    text: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (open) {
+      setStep('warning');
+      setStatusMsg(null);
+    }
+  }, [open]);
+
+  if (!open) return null;
+
+  const handleDownloadDataset = async (key: BackupDatasetKey) => {
+    setStatusMsg(null);
+    const supabase = getSupabaseClient();
+    if (!supabase || !restaurantId) return;
+
+    setBusyDataset(key);
+    try {
+      const { prevMonthStart, prevMonthEnd, prevMonthLabel } = backupWindow;
+
+      const staffRes = await supabase
+        .from('restaurant_staff')
+        .select('id, full_name, role, phone, is_active')
+        .eq('restaurant_id', restaurantId);
+      if (staffRes.error && !isMissingTableError(staffRes.error)) {
+        throw staffRes.error;
+      }
+      const staffList = (staffRes.data ?? []) as StaffMemberRow[];
+
+      if (key === 'attendance') {
+        const [attRes, schedRes] = await Promise.all([
+          supabase
+            .from('staff_attendance')
+            .select('*')
+            .eq('restaurant_id', restaurantId)
+            .gte('work_date', prevMonthStart)
+            .lte('work_date', prevMonthEnd)
+            .order('work_date', { ascending: true }),
+          supabase
+            .from('staff_monthly_schedules')
+            .select('*')
+            .eq('restaurant_id', restaurantId)
+            .gte('work_date', prevMonthStart)
+            .lte('work_date', prevMonthEnd),
+        ]);
+        if (attRes.error) throw attRes.error;
+        if (schedRes.error && !isMissingTableError(schedRes.error)) {
+          throw schedRes.error;
+        }
+
+        const wb = await buildAttendanceWorkbook({
+          restaurantName,
+          logoUrl: restaurantLogo,
+          workingHours,
+          backupWindow,
+          staffList,
+          attendanceRows: (attRes.data ?? []) as AttendanceRow[],
+          scheduleRows: (schedRes.data ?? []) as ScheduleRow[],
+          rtl,
+        });
+        await triggerWorkbookDownload(
+          wb,
+          `attendance-backup-${prevMonthLabel}-${restaurantId}.xlsx`
+        );
+      } else if (key === 'schedule') {
+        const schedRes = await supabase
+          .from('staff_monthly_schedules')
+          .select('*')
+          .eq('restaurant_id', restaurantId)
+          .gte('work_date', prevMonthStart)
+          .lte('work_date', prevMonthEnd)
+          .order('work_date', { ascending: true });
+        if (schedRes.error) throw schedRes.error;
+
+        const wb = await buildScheduleWorkbook({
+          restaurantName,
+          logoUrl: restaurantLogo,
+          backupWindow,
+          staffList,
+          scheduleRows: (schedRes.data ?? []) as ScheduleRow[],
+          rtl,
+        });
+        await triggerWorkbookDownload(
+          wb,
+          `schedule-backup-${prevMonthLabel}-${restaurantId}.xlsx`
+        );
+      } else {
+        const candidates =
+          key === 'invoices'
+            ? ['invoices', 'restaurant_invoices']
+            : ['payments', 'restaurant_payments'];
+
+        let rows: Record<string, unknown>[] = [];
+        let sourceTable = candidates[0];
+        let tableExists = false;
+
+        for (const table of candidates) {
+          const res = await supabase
+            .from(table)
+            .select('*')
+            .eq('restaurant_id', restaurantId);
+          if (!res.error) {
+            sourceTable = table;
+            tableExists = true;
+            rows = ((res.data ?? []) as Record<string, unknown>[]).filter(
+              (r) => {
+                const rawDate = String(
+                  r.issue_date ?? r.paid_at ?? r.created_at ?? ''
+                ).slice(0, 10);
+                if (!rawDate) return true;
+                return rawDate >= prevMonthStart && rawDate <= prevMonthEnd;
+              }
+            );
+            break;
+          }
+          if (!isMissingTableError(res.error)) throw res.error;
+        }
+
+        const wb = await buildGenericFinanceWorkbook({
+          dataset: key,
+          sourceTable,
+          tableExists,
+          rows,
+          restaurantName,
+          logoUrl: restaurantLogo,
+          backupWindow,
+          rtl,
+        });
+        await triggerWorkbookDownload(
+          wb,
+          `${key}-backup-${prevMonthLabel}-${restaurantId}.xlsx`
+        );
+      }
+
+      setDownloadedSet((prev) => ({ ...prev, [key]: true }));
+      setStatusMsg({ type: 'ok', text: `${txt.backupDownloadedOk} (${key})` });
+    } catch (err) {
+      setStatusMsg({
+        type: 'err',
+        text: (err as { message?: string })?.message || txt.purgeError,
+      });
+    } finally {
+      setBusyDataset(null);
+    }
+  };
+
+  const handleConfirmPurgeOldMonths = async () => {
+    setStatusMsg(null);
+    const supabase = getSupabaseClient();
+    if (!supabase || !restaurantId) return;
+
+    setPurging(true);
+    try {
+      const cutoff = backupWindow.currentMonthStart;
+
+      const attDel = await supabase
+        .from('staff_attendance')
+        .delete()
+        .eq('restaurant_id', restaurantId)
+        .lt('work_date', cutoff);
+      if (attDel.error) throw attDel.error;
+
+      const schedDel = await supabase
+        .from('staff_monthly_schedules')
+        .delete()
+        .eq('restaurant_id', restaurantId)
+        .lt('work_date', cutoff);
+      if (schedDel.error) throw schedDel.error;
+
+      for (const table of ['invoices', 'restaurant_invoices']) {
+        const res = await supabase
+          .from(table)
+          .delete()
+          .eq('restaurant_id', restaurantId)
+          .lt('created_at', `${cutoff}T00:00:00.000Z`);
+        if (res.error && !isMissingTableError(res.error)) throw res.error;
+      }
+
+      for (const table of ['payments', 'restaurant_payments']) {
+        const res = await supabase
+          .from(table)
+          .delete()
+          .eq('restaurant_id', restaurantId)
+          .lt('created_at', `${cutoff}T00:00:00.000Z`);
+        if (res.error && !isMissingTableError(res.error)) throw res.error;
+      }
+
+      setStatusMsg({ type: 'ok', text: txt.purgeDoneOk });
+      setTimeout(() => {
+        onClose();
+      }, 700);
+    } catch (err) {
+      setStatusMsg({
+        type: 'err',
+        text: (err as { message?: string })?.message || txt.purgeError,
+      });
+    } finally {
+      setPurging(false);
+    }
+  };
+
+  const backupButtons: { key: BackupDatasetKey; label: string }[] = [
+    { key: 'attendance', label: txt.attendanceBackup },
+    { key: 'schedule', label: txt.scheduleBackup },
+    { key: 'invoices', label: txt.invoicesBackup },
+    { key: 'payments', label: txt.paymentBackup },
+  ];
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-center justify-center p-3 sm:p-4"
+      onClick={onClose}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        onClick={(e) => e.stopPropagation()}
+        className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] rounded-3xl max-w-lg w-full p-5 sm:p-6 relative shadow-2xl space-y-4"
+      >
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label={txt.close}
+          className="absolute top-4 end-4 text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] bg-[rgb(var(--panel-2))] w-8 h-8 rounded-full flex items-center justify-center transition cursor-pointer"
+        >
+          <X className="w-4 h-4" aria-hidden />
+        </button>
+
+        {step === 'warning' ? (
+          <div className="rounded-2xl p-4 sm:p-5 border bg-amber-500/15 border-amber-400/50 text-amber-200 text-xs sm:text-sm font-bold leading-relaxed flex items-start gap-3 pe-8">
+            <AlertTriangle
+              className="w-5 h-5 text-amber-400 shrink-0 mt-0.5"
+              aria-hidden
+            />
+            <span>{txt.backupWarningText}</span>
+          </div>
+        ) : (
+          <div className="rounded-2xl p-4 border bg-indigo-500/12 border-indigo-400/35 text-indigo-200 text-xs sm:text-sm font-bold pe-8 flex items-center gap-2.5">
+            <FileSpreadsheet
+              className="w-4 h-4 text-indigo-400 shrink-0"
+              aria-hidden
+            />
+            <span>{txt.backupReadyText}</span>
+          </div>
+        )}
+
+        {step === 'warning' && (
+          <button
+            type="button"
+            onClick={() => setStep('exports')}
+            className="w-full py-3 px-4 rounded-2xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white font-black text-sm transition cursor-pointer flex items-center justify-center gap-2"
+          >
+            <FileSpreadsheet className="w-4 h-4" aria-hidden />
+            <span>{txt.viewBackup}</span>
+          </button>
+        )}
+
+        {(step === 'exports' || step === 'confirm') && (
+          <div className="space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {backupButtons.map((btn) => {
+                const isBusy = busyDataset === btn.key;
+                const isDone = downloadedSet[btn.key];
+                return (
+                  <button
+                    key={btn.key}
+                    type="button"
+                    disabled={isBusy || purging}
+                    onClick={() => handleDownloadDataset(btn.key)}
+                    className={`flex items-center justify-between gap-2 px-3.5 py-3 rounded-2xl border text-xs font-black transition cursor-pointer disabled:opacity-50 ${
+                      isDone
+                        ? 'bg-emerald-500/12 border-emerald-500/35 text-emerald-300'
+                        : 'bg-[rgb(var(--panel-2))] border-[rgb(var(--line)/0.12)] hover:border-indigo-500/45 text-[rgb(var(--fg))]'
+                    }`}
+                  >
+                    <span className="truncate">{btn.label}</span>
+                    {isBusy ? (
+                      <Loader2 className="w-4 h-4 animate-spin shrink-0" aria-hidden />
+                    ) : isDone ? (
+                      <CheckCircle2
+                        className="w-4 h-4 text-emerald-400 shrink-0"
+                        aria-hidden
+                      />
+                    ) : (
+                      <Download
+                        className="w-4 h-4 text-indigo-400 shrink-0"
+                        aria-hidden
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            {step === 'exports' ? (
+              <button
+                type="button"
+                disabled={purging || busyDataset !== null}
+                onClick={() => setStep('confirm')}
+                className="w-full py-3 px-4 rounded-2xl bg-rose-600/15 hover:bg-rose-600/25 border border-rose-500/35 text-rose-300 font-black text-sm transition cursor-pointer flex items-center justify-center gap-2 disabled:opacity-50"
+              >
+                <Trash2 className="w-4 h-4" aria-hidden />
+                <span>{txt.doneAllBackup}</span>
+              </button>
+            ) : (
+              <div className="rounded-2xl bg-rose-500/12 border border-rose-500/35 p-4 space-y-3">
+                <div className="flex items-start gap-2.5 text-xs font-bold text-rose-200">
+                  <ShieldAlert
+                    className="w-4 h-4 text-rose-400 shrink-0 mt-0.5"
+                    aria-hidden
+                  />
+                  <span>{txt.makeSureBackupConfirm}</span>
+                </div>
+                <div className="flex items-center gap-2.5">
+                  <button
+                    type="button"
+                    disabled={purging}
+                    onClick={() => setStep('exports')}
+                    className="flex-1 py-2.5 px-3 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] text-xs font-bold cursor-pointer"
+                  >
+                    {txt.cancel}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={purging}
+                    onClick={handleConfirmPurgeOldMonths}
+                    className="flex-1 py-2.5 px-3 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-black cursor-pointer flex items-center justify-center gap-2 disabled:opacity-60"
+                  >
+                    {purging && (
+                      <Loader2 className="w-4 h-4 animate-spin" aria-hidden />
+                    )}
+                    <span>{purging ? txt.purging : txt.confirmDelete}</span>
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {statusMsg && (
+          <div
+            role="status"
+            className={`text-xs font-bold rounded-xl px-3.5 py-2.5 border ${
+              statusMsg.type === 'ok'
+                ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400'
+                : 'bg-rose-500/10 border-rose-500/30 text-rose-400'
+            }`}
+          >
+            {statusMsg.text}
+          </div>
+        )}
+      </div>
     </div>
   );
 }
@@ -892,6 +2218,9 @@ export default function AdminRestaurantDashboardPage() {
   const rtl = lang === 'ar';
   const txt = UI_TEXT[lang];
 
+  const backupWindow = useMemo(() => getBackupWindow(new Date()), []);
+  const [backupModalOpen, setBackupModalOpen] = useState(false);
+
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [desktopCollapsed, setDesktopCollapsed] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
@@ -901,6 +2230,7 @@ export default function AdminRestaurantDashboardPage() {
   const [userId, setUserId] = useState<string | null>(null);
   const [restaurantName, setRestaurantName] = useState<string>('Restaurant');
   const [restaurantLogo, setRestaurantLogo] = useState<string | null>(null);
+  const [workingHours, setWorkingHours] = useState<WorkingHoursMap | null>(null);
   const [fullName, setFullName] = useState<string>('');
   const [email, setEmail] = useState<string>('');
   const [phone, setPhone] = useState<string>('');
@@ -915,7 +2245,6 @@ export default function AdminRestaurantDashboardPage() {
     nextBillingDate: null,
   });
 
-  // Lock everything except Logout when subscription is unpaid or suspended
   const isBlocked = subscription.isLocked || subscription.status === 'unpaid';
 
   useEffect(() => {
@@ -998,7 +2327,7 @@ export default function AdminRestaurantDashboardPage() {
         const { data: resto } = await supabase
           .from('restaurants')
           .select(
-            'name, logo_url, preferred_language, is_active, subscription_status, grace_period_started_at, subscription_expires_at, last_paid_at'
+            'name, logo_url, working_hours, preferred_language, is_active, subscription_status, grace_period_started_at, subscription_expires_at, last_paid_at'
           )
           .eq('id', restaurantId)
           .maybeSingle();
@@ -1010,6 +2339,9 @@ export default function AdminRestaurantDashboardPage() {
         }
         if (typeof resto?.logo_url === 'string' && resto.logo_url.trim()) {
           setRestaurantLogo(resto.logo_url.trim());
+        }
+        if (resto?.working_hours && typeof resto.working_hours === 'object') {
+          setWorkingHours(resto.working_hours as WorkingHoursMap);
         }
 
         const restoLang = normalizeLanguage(resto?.preferred_language);
@@ -1248,19 +2580,39 @@ export default function AdminRestaurantDashboardPage() {
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {!isBlocked && restaurantId && (
+              <button
+                type="button"
+                disabled={!backupWindow.isDownloadWindow}
+                aria-disabled={!backupWindow.isDownloadWindow}
+                onClick={() => {
+                  if (!backupWindow.isDownloadWindow) return;
+                  setBackupModalOpen(true);
+                }}
+                title={
+                  backupWindow.isDownloadWindow
+                    ? txt.downloadBackup
+                    : txt.backupLockedTooltip
+                }
+                className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl text-xs font-black transition shrink-0 ${
+                  !backupWindow.isDownloadWindow
+                    ? 'bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] text-[rgb(var(--muted))] opacity-45 cursor-not-allowed pointer-events-none'
+                    : 'bg-amber-500/20 border border-amber-400 text-amber-300 ring-2 ring-amber-400/40 animate-pulse cursor-pointer'
+                }`}
+              >
+                <Download className="w-3.5 h-3.5 shrink-0" aria-hidden />
+                <span className="hidden sm:inline">{txt.downloadBackup}</span>
+              </button>
+            )}
+
             {subscription.status === 'paid' && !isBlocked && (
-              <div className="hidden md:flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500/12 border border-emerald-500/30 text-emerald-400 text-xs font-black">
+              <div className="flex items-center gap-1.5 px-2 sm:px-3 py-1.5 rounded-xl bg-emerald-500/12 border border-emerald-500/30 text-emerald-400 text-[11px] sm:text-xs font-black shrink-0">
                 <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden />
-                <span>{txt.paidBadge}</span>
-                {subscription.nextBillingDate && (
-                  <>
-                    <span className="opacity-50">•</span>
-                    <Calendar className="w-3.5 h-3.5 shrink-0" aria-hidden />
-                    <span>
-                      {txt.nextBillingLabel} {subscription.nextBillingDate}
-                    </span>
-                  </>
-                )}
+                <span className="hidden md:inline">{txt.nextPaymentLabel}</span>
+                <span className="md:hidden">Next:</span>
+                <span className="tabular-nums">
+                  {subscription.nextBillingDate || '—'}
+                </span>
               </div>
             )}
 
@@ -1324,15 +2676,6 @@ export default function AdminRestaurantDashboardPage() {
         )}
 
         <main className="flex-1 min-w-0 p-3 sm:p-6 lg:p-8 space-y-4">
-          {subscription.status === 'paid' && !isBlocked && subscription.nextBillingDate && (
-            <div className="md:hidden rounded-2xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 flex items-center gap-2 text-xs font-black text-emerald-400">
-              <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden />
-              <span>
-                {txt.paidBadge} • {txt.nextBillingLabel} {subscription.nextBillingDate}
-              </span>
-            </div>
-          )}
-
           {isBlocked && (
             <div
               role="alert"
@@ -1499,6 +2842,18 @@ export default function AdminRestaurantDashboardPage() {
           </div>
         </div>
       </footer>
+
+      <BackupModal
+        open={!isBlocked && backupWindow.isDownloadWindow && backupModalOpen}
+        onClose={() => setBackupModalOpen(false)}
+        lang={lang}
+        rtl={rtl}
+        restaurantId={restaurantId}
+        restaurantName={restaurantName}
+        restaurantLogo={restaurantLogo}
+        workingHours={workingHours}
+        backupWindow={backupWindow}
+      />
 
       <ProfileModal
         open={!isBlocked && profileOpen}

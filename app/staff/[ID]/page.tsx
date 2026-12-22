@@ -192,6 +192,7 @@ const PORTAL_COPY: Record<
     myAttendanceTitle: string;
     thisWeekSchedule: string;
     nextWeekBtn: string;
+    nextWeekWeekendOnlyMsg: string;
     currentWeekBtn: string;
     vacationRequestTitle: string;
     vacationRequestDesc: string;
@@ -275,6 +276,8 @@ const PORTAL_COPY: Record<
     myAttendanceTitle: 'My Attendance',
     thisWeekSchedule: 'Weekly Schedule (Mon → Sun)',
     nextWeekBtn: 'Next Week',
+    nextWeekWeekendOnlyMsg:
+      'Come back on Saturday or Sunday to view next week’s schedule.',
     currentWeekBtn: 'Current Week',
     vacationRequestTitle: 'Vacation / Holiday Request',
     vacationRequestDesc: 'Submit a request for owner approval',
@@ -356,8 +359,10 @@ const PORTAL_COPY: Record<
     delayAbsentOvertimeStatus: 'Delay / Absent / Overtime',
     myAttendanceTitle: 'My Attendance',
     thisWeekSchedule: 'Weekly Schedule (Mon → Sun)',
-    nextWeekBtn: 'الأسبوع المقبل',
-    currentWeekBtn: 'الأسبوع الحالي',
+    nextWeekBtn: 'Next Week',
+    nextWeekWeekendOnlyMsg:
+      'ارجع يوم السبت أو الأحد باش تشوف أوقات عملك للأسبوع القادم.',
+    currentWeekBtn: 'Current Week',
     vacationRequestTitle: 'طلب إجازة أو عطلة',
     vacationRequestDesc: 'Submit a request for owner approval',
     leaveType: 'نوع الطلب',
@@ -439,8 +444,10 @@ const PORTAL_COPY: Record<
     delayAbsentOvertimeStatus: 'Delay / Absent / Overtime',
     myAttendanceTitle: 'My Attendance',
     thisWeekSchedule: 'Weekly Schedule (Mon → Sun)',
-    nextWeekBtn: 'Semaine prochaine',
-    currentWeekBtn: 'Semaine actuelle',
+    nextWeekBtn: 'Next Week',
+    nextWeekWeekendOnlyMsg:
+      'Revenez samedi ou dimanche pour voir le planning de la semaine prochaine.',
+    currentWeekBtn: 'Current Week',
     vacationRequestTitle: 'Demande de congé / jour férié',
     vacationRequestDesc: 'Submit a request for owner approval',
     leaveType: 'Type',
@@ -522,8 +529,10 @@ const PORTAL_COPY: Record<
     delayAbsentOvertimeStatus: 'Delay / Absent / Overtime',
     myAttendanceTitle: 'My Attendance',
     thisWeekSchedule: 'Weekly Schedule (Mon → Sun)',
-    nextWeekBtn: 'Próxima semana',
-    currentWeekBtn: 'Semana actual',
+    nextWeekBtn: 'Next Week',
+    nextWeekWeekendOnlyMsg:
+      'Vuelve el sábado o domingo para ver el horario de la próxima semana.',
+    currentWeekBtn: 'Current Week',
     vacationRequestTitle: 'Solicitud de vacaciones / festivo',
     vacationRequestDesc: 'Submit a request for owner approval',
     leaveType: 'Tipo',
@@ -604,8 +613,10 @@ const PORTAL_COPY: Record<
     delayAbsentOvertimeStatus: 'Delay / Absent / Overtime',
     myAttendanceTitle: 'My Attendance',
     thisWeekSchedule: 'Weekly Schedule (Mon → Sun)',
-    nextWeekBtn: 'След. неделя',
-    currentWeekBtn: 'Тек. неделя',
+    nextWeekBtn: 'Next Week',
+    nextWeekWeekendOnlyMsg:
+      'Вернитесь в субботу или воскресенье, чтобы увидеть график на следующую неделю.',
+    currentWeekBtn: 'Current Week',
     vacationRequestTitle: 'Заявка на отпуск / выходной',
     vacationRequestDesc: 'Submit a request for owner approval',
     leaveType: 'Тип',
@@ -721,6 +732,19 @@ function getRestaurantDateAndTime(timeZone: string): {
   };
 }
 
+function isSaturdayOrSundayInTimezone(
+  dateIso: string,
+  timeZone: string
+): boolean {
+  const [y, m, d] = dateIso.split('-').map(Number);
+  const dt = new Date(Date.UTC(y || 2026, (m || 1) - 1, d || 1, 12, 0, 0));
+  const weekday = new Intl.DateTimeFormat('en-US', {
+    timeZone: normalizeTimezone(timeZone),
+    weekday: 'short',
+  }).format(dt);
+  return weekday === 'Sat' || weekday === 'Sun';
+}
+
 function isLangCode(v: unknown): v is LangCode {
   return (
     typeof v === 'string' &&
@@ -757,6 +781,34 @@ function computeSpanMinutes(
   let diff = eMin - sMin;
   if (diff < 0) diff += 24 * 60;
   return Math.max(0, diff);
+}
+
+function computeEffectiveWorkedMinutes(params: {
+  checkIn: string | null | undefined;
+  endRef: string | null | undefined;
+  scheduledStart: string | null | undefined;
+  isDayOffOrLeave?: boolean;
+  breakMinutes: number;
+}): number | null {
+  const { checkIn, endRef, scheduledStart, isDayOffOrLeave, breakMinutes } =
+    params;
+  if (!checkIn || !endRef) return null;
+
+  const inMin = parseHhMmToMinutes(checkIn);
+  const outMin = parseHhMmToMinutes(endRef);
+  if (inMin === null || outMin === null) return null;
+
+  let effectiveStartMin = inMin;
+  if (!isDayOffOrLeave && scheduledStart) {
+    const schedMin = parseHhMmToMinutes(scheduledStart);
+    if (schedMin !== null && inMin < schedMin) {
+      effectiveStartMin = schedMin;
+    }
+  }
+
+  let diff = outMin - effectiveStartMin;
+  if (diff < 0) diff += 24 * 60;
+  return Math.max(0, diff - Math.max(0, breakMinutes));
 }
 
 function parseRangeList(raw: string | undefined): TimeRange[] {
@@ -1250,6 +1302,11 @@ export default function RestaurantStaffPortalPage() {
   const todayStr = restaurantClock.dateIso;
   const restaurantNowHhMm = restaurantClock.timeHhMm;
 
+  const isWeekendForNextWeek = useMemo(
+    () => isSaturdayOrSundayInTimezone(todayStr, restaurantTimezone),
+    [todayStr, restaurantTimezone]
+  );
+
   const [weekOffset, setWeekOffset] = useState<0 | 1>(0);
   const prevMondayRef = useRef<string>(toIsoDate(getMondayOfDate(todayStr)));
   useEffect(() => {
@@ -1259,6 +1316,12 @@ export default function RestaurantStaffPortalPage() {
       setWeekOffset(0);
     }
   }, [todayStr]);
+
+  useEffect(() => {
+    if (weekOffset === 1 && !isWeekendForNextWeek) {
+      setWeekOffset(0);
+    }
+  }, [weekOffset, isWeekendForNextWeek]);
 
   const monthDays = useMemo(() => buildCurrentMonthDates(todayStr), [todayStr]);
   const monthStartIso = monthDays[0]?.iso || `${todayStr.slice(0, 7)}-01`;
@@ -2003,15 +2066,21 @@ export default function RestaurantStaffPortalPage() {
       ? restaurantNowHhMm
       : null;
 
-    if (!endRef) return null;
-    const gross = computeSpanMinutes(checkInStart, endRef) ?? 0;
-    return Math.max(0, gross - todayBreakMinutes);
+    return computeEffectiveWorkedMinutes({
+      checkIn: checkInStart,
+      endRef,
+      scheduledStart: todaySchedule?.start_time,
+      isDayOffOrLeave: todaySchedule?.is_day_off_or_leave,
+      breakMinutes: todayBreakMinutes,
+    });
   }, [
     todayAttendance?.check_in,
     todayAttendance?.check_out,
     todayIntervals.shifts,
     hasOpenShift,
     restaurantNowHhMm,
+    todaySchedule?.start_time,
+    todaySchedule?.is_day_off_or_leave,
     todayBreakMinutes,
   ]);
 
@@ -2545,6 +2614,7 @@ export default function RestaurantStaffPortalPage() {
       }
 
       await loadMemberRecords(member, targetRestaurantId);
+      void requestDevicePermissions();
     } catch (err) {
       const msg = (err as { message?: string })?.message || 'Sign in failed.';
       notify(
@@ -2727,12 +2797,15 @@ export default function RestaurantStaffPortalPage() {
         nextCheckOut = nowTime;
         setShiftEndAlertVisible(false);
 
-        const gross = computeSpanMinutes(nextCheckIn, nowTime) ?? 0;
         const brk = computeTotalRangeMinutes(breaks, null);
-        workedDurationStr = formatDurationHoursMinutes(
-          Math.max(0, gross - brk),
-          rtl
-        );
+        const effWorked = computeEffectiveWorkedMinutes({
+          checkIn: nextCheckIn,
+          endRef: nowTime,
+          scheduledStart: schedRow?.start_time,
+          isDayOffOrLeave: schedRow?.is_day_off_or_leave,
+          breakMinutes: brk,
+        });
+        workedDurationStr = formatDurationHoursMinutes(effWorked, rtl);
 
         overtimeMinutes = computeOvertimeMinutesFromSchedule({
           schedule: schedRow,
@@ -2992,13 +3065,7 @@ export default function RestaurantStaffPortalPage() {
                 {displayStoreName}
               </h1>
               <p className="text-[11px] text-[rgb(var(--muted))] font-semibold truncate">
-                {staffMember
-                  ? `${staffMember.full_name} • ${
-                      rtl
-                        ? ROLE_LABELS[staffMember.role].ar
-                        : ROLE_LABELS[staffMember.role].en
-                    }`
-                  : copy.portalSubtitle}
+                {copy.portalSubtitle}
               </p>
             </div>
           </div>
@@ -3561,8 +3628,19 @@ export default function RestaurantStaffPortalPage() {
                     ) : (
                       <button
                         type="button"
-                        onClick={() => setWeekOffset(1)}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black cursor-pointer"
+                        aria-disabled={!isWeekendForNextWeek}
+                        onClick={() => {
+                          if (!isWeekendForNextWeek) {
+                            notify('error', copy.nextWeekWeekendOnlyMsg);
+                            return;
+                          }
+                          setWeekOffset(1);
+                        }}
+                        className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-black transition ${
+                          isWeekendForNextWeek
+                            ? 'bg-indigo-600 hover:bg-indigo-500 text-white cursor-pointer'
+                            : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] border border-[rgb(var(--line)/0.12)] opacity-60 cursor-not-allowed'
+                        }`}
                       >
                         <span>{copy.nextWeekBtn}</span>
                         <ChevronRight
@@ -3726,14 +3804,13 @@ export default function RestaurantStaffPortalPage() {
                             ? restaurantNowHhMm
                             : null;
 
-                          const workedMins =
-                            checkInStart && endRef
-                              ? Math.max(
-                                  0,
-                                  (computeSpanMinutes(checkInStart, endRef) ??
-                                    0) - breakMins
-                                )
-                              : null;
+                          const workedMins = computeEffectiveWorkedMinutes({
+                            checkIn: checkInStart,
+                            endRef,
+                            scheduledStart: sched?.start_time,
+                            isDayOffOrLeave: sched?.is_day_off_or_leave,
+                            breakMinutes: breakMins,
+                          });
 
                           const overtimeDiff = computeOvertimeMinutesFromSchedule({
                             schedule: sched,

@@ -269,6 +269,9 @@ interface UiCopy {
   late: string;
   early: string;
   hours: string;
+  dayOffOrLeaveCol: string;
+  yesLabel: string;
+  noLabel: string;
   leavesTitle: string;
   leavesHint: string;
   all: string;
@@ -438,6 +441,9 @@ const UI_COPY: Record<PreferredLanguage, UiCopy> = {
     late: 'تأخير',
     early: 'مبكر',
     hours: 'الساعات',
+    dayOffOrLeaveCol: 'راحة / إجازة',
+    yesLabel: 'نعم',
+    noLabel: 'لا',
     leavesTitle: 'الإجازات والعطل (قيد الانتظار)',
     leavesHint: 'يتم عرض الطلبات ذات الحالة قيد الانتظار حصراً.',
     all: 'الكل',
@@ -607,6 +613,9 @@ const UI_COPY: Record<PreferredLanguage, UiCopy> = {
     late: 'Late',
     early: 'Early',
     hours: 'Hours',
+    dayOffOrLeaveCol: 'Day Off / Leave',
+    yesLabel: 'Yes',
+    noLabel: 'No',
     leavesTitle: 'Leaves & Holidays (Pending)',
     leavesHint: 'Showing pending requests exclusively.',
     all: 'All',
@@ -776,6 +785,9 @@ const UI_COPY: Record<PreferredLanguage, UiCopy> = {
     late: 'Retard',
     early: 'Départ',
     hours: 'Heures',
+    dayOffOrLeaveCol: 'Repos / Congé',
+    yesLabel: 'Oui',
+    noLabel: 'Non',
     leavesTitle: 'Congés & Jours fériés (En attente)',
     leavesHint: 'Affichage des demandes en attente uniquement.',
     all: 'Tous',
@@ -945,6 +957,9 @@ const UI_COPY: Record<PreferredLanguage, UiCopy> = {
     late: 'Tarde',
     early: 'Salida',
     hours: 'Horas',
+    dayOffOrLeaveCol: 'Libre / Permiso',
+    yesLabel: 'Sí',
+    noLabel: 'No',
     leavesTitle: 'Permisos y festivos (Pendientes)',
     leavesHint: 'Mostrando solicitudes pendientes exclusivamente.',
     all: 'Todos',
@@ -1114,6 +1129,9 @@ const UI_COPY: Record<PreferredLanguage, UiCopy> = {
     late: 'Опозд.',
     early: 'Ранний',
     hours: 'Часы',
+    dayOffOrLeaveCol: 'Выходной / Отпуск',
+    yesLabel: 'Да',
+    noLabel: 'Нет',
     leavesTitle: 'Отпуска и праздники (Ожидание)',
     leavesHint: 'Отображаются только заявки в статусе ожидания.',
     all: 'Все',
@@ -2077,8 +2095,12 @@ function openPrintablePdfReport(options: {
     td.name-col { text-align: start; font-weight: 800; background: #f8fafc; }
     tr.role-row td { background: #eef2ff; color: #1e1b4b; font-weight: 900; text-align: start; }
     .off { background: #be123c; color: #ffffff; font-weight: 800; }
+    .off-yellow { background: #fef08a; color: #713f12; font-weight: 800; }
+    .leave-gray { background: #cbd5e1; color: #1e293b; font-weight: 800; }
     .ok { background: #dcfce7; color: #166534; font-weight: 700; }
     .late { background: #fef3c7; color: #92400e; font-weight: 700; }
+    .overtime { background: #e0e7ff; color: #3730a3; font-weight: 800; }
+    .absent { background: #fee2e2; color: #991b1b; font-weight: 800; }
     .staff-block {
       border: 1px solid #cbd5e1;
       border-radius: 12px;
@@ -3777,20 +3799,88 @@ export default function StaffManagementPage() {
 
   const computeAttendanceAnalytics = useCallback(
     (staffId: string, day: MonthDayMeta, rec?: AttendanceRecord) => {
+      const schedRow = scheduleByStaffDate.get(`${staffId}__${day.isoDate}`);
       const schedCell = currentMonthDrafts[staffId]?.[day.isoDate];
-      const scheduledStartMin = schedCell?.is_day_off_or_leave
+      const lockedLeave = approvedLeaveLocksByStaffDate.get(
+        `${staffId}__${day.isoDate}`
+      );
+
+      const isDayOffOrLeave = Boolean(
+        lockedLeave ||
+          schedRow?.is_day_off_or_leave ||
+          schedCell?.is_day_off_or_leave
+      );
+      const dayNoteType: DayNoteType = lockedLeave
+        ? lockedLeave.noteType
+        : schedRow?.day_note_type && schedRow.day_note_type !== 'none'
+        ? schedRow.day_note_type
+        : schedCell?.day_note_type && schedCell.day_note_type !== 'none'
+        ? schedCell.day_note_type
+        : isDayOffOrLeave
+        ? 'day_off'
+        : 'none';
+
+      const scheduledStartMin = schedRow?.is_day_off_or_leave
         ? null
-        : parseTimeToMinutes(schedCell?.start_time || null);
-      const scheduledEndMin = schedCell?.is_day_off_or_leave
+        : parseTimeToMinutes(
+            schedRow?.start_time ||
+              (schedCell?.is_day_off_or_leave
+                ? null
+                : schedCell?.start_time || null)
+          );
+      const scheduledEndMin = schedRow?.is_day_off_or_leave
         ? null
-        : parseTimeToMinutes(schedCell?.end_time || null);
+        : parseTimeToMinutes(
+            schedRow?.end_time ||
+              (schedCell?.is_day_off_or_leave
+                ? null
+                : schedCell?.end_time || null)
+          );
 
       const meta = parseAttendanceNotes(rec?.notes || null);
       const status: AttendanceStatus =
-        rec?.status || (schedCell?.is_day_off_or_leave ? 'off' : 'absent');
+        rec?.status || (isDayOffOrLeave ? 'off' : 'absent');
 
       const checkInMin = parseTimeToMinutes(rec?.check_in || null);
       const checkOutMin = parseTimeToMinutes(rec?.check_out || null);
+
+      let lateMinutes = 0;
+      if (
+        status !== 'off' &&
+        status !== 'absent' &&
+        checkInMin !== null &&
+        scheduledStartMin !== null
+      ) {
+        const diffIn = checkInMin - scheduledStartMin;
+        if (diffIn > 0) {
+          lateMinutes = diffIn;
+        }
+      } else if (
+        typeof rec?.late_minutes === 'number' &&
+        rec.late_minutes > 0
+      ) {
+        lateMinutes = rec.late_minutes;
+      }
+
+      let overtimeMinutes = 0;
+      if (
+        status !== 'off' &&
+        status !== 'absent' &&
+        checkOutMin !== null &&
+        scheduledEndMin !== null
+      ) {
+        const diffOut = checkOutMin - scheduledEndMin;
+        if (diffOut > 0) {
+          overtimeMinutes = diffOut;
+        }
+      } else if (
+        typeof rec?.overtime_minutes === 'number' &&
+        rec.overtime_minutes > 0
+      ) {
+        overtimeMinutes = rec.overtime_minutes;
+      }
+
+      const isOvertime = overtimeMinutes > 0 || status === 'overtime';
 
       let arrivalLabel = '—';
       let isLate = false;
@@ -3798,17 +3888,12 @@ export default function StaffManagementPage() {
         arrivalLabel = t.statusOff;
       } else if (status === 'absent') {
         arrivalLabel = t.statusAbsent;
-      } else if (checkInMin !== null && scheduledStartMin !== null) {
-        const diffIn = checkInMin - scheduledStartMin;
-        if (diffIn > 2 || status === 'late') {
-          isLate = true;
-          arrivalLabel = `${t.late} +${Math.max(1, diffIn)}m`;
-        } else {
-          arrivalLabel = t.statusPresent;
-        }
-      } else if (status === 'late') {
+      } else if (lateMinutes > 0 || status === 'late') {
         isLate = true;
-        arrivalLabel = t.late;
+        arrivalLabel =
+          lateMinutes > 0
+            ? `${t.late} +${formatMinutesDuration(lateMinutes)}`
+            : t.statusLate;
       } else if (status === 'present' || status === 'overtime') {
         arrivalLabel = t.statusPresent;
       }
@@ -3822,8 +3907,8 @@ export default function StaffManagementPage() {
         if (diffOut > 2) {
           isEarlyExit = true;
           exitLabel = `${t.early} -${diffOut}m`;
-        } else if (diffOut < -2) {
-          exitLabel = `${t.extraTime} +${Math.abs(diffOut)}m`;
+        } else if (overtimeMinutes > 0) {
+          exitLabel = `${t.extraTime} +${formatMinutesDuration(overtimeMinutes)}`;
         } else {
           exitLabel = t.statusPresent;
         }
@@ -3854,6 +3939,11 @@ export default function StaffManagementPage() {
 
       return {
         status,
+        isDayOffOrLeave,
+        dayNoteType,
+        lateMinutes,
+        overtimeMinutes,
+        isOvertime,
         checkIn: rec?.check_in ? formatTimeShort(rec.check_in) : '--:--',
         checkOut: rec?.check_out ? formatTimeShort(rec.check_out) : '--:--',
         breakMinutes: meta.breakMinutes,
@@ -3866,7 +3956,12 @@ export default function StaffManagementPage() {
         isEarlyExit,
       };
     },
-    [currentMonthDrafts, t]
+    [
+      scheduleByStaffDate,
+      currentMonthDrafts,
+      approvedLeaveLocksByStaffDate,
+      t,
+    ]
   );
 
   const overtimeCandidates = useMemo<OvertimeCandidate[]>(() => {
@@ -3898,7 +3993,11 @@ export default function StaffManagementPage() {
       const checkOutMin = parseTimeToMinutes(actualCheckOut);
 
       let computedExtra = 0;
-      if (schedEndMin !== null && checkOutMin !== null && checkOutMin > schedEndMin) {
+      if (
+        schedEndMin !== null &&
+        checkOutMin !== null &&
+        checkOutMin > schedEndMin
+      ) {
         computedExtra = checkOutMin - schedEndMin;
       } else if (
         typeof rec.overtime_minutes === 'number' &&
@@ -4233,33 +4332,62 @@ export default function StaffManagementPage() {
           .map((d) => {
             const rec = attendanceByStaffDate.get(`${member.id}__${d.isoDate}`);
             const s = computeAttendanceAnalytics(member.id, d, rec);
-            const meta = parseAttendanceNotes(rec?.notes || null);
-            const cls =
-              s.status === 'off' || s.status === 'absent'
-                ? 'off'
-                : s.isLate
-                ? 'late'
-                : 'ok';
+
+            const isVacationOrHoliday =
+              s.dayNoteType === 'vacation' || s.dayNoteType === 'holiday';
+            const isOffDay = s.status === 'off' && !isVacationOrHoliday;
+
+            const statusCls = isVacationOrHoliday
+              ? 'leave-gray'
+              : isOffDay
+              ? 'off-yellow'
+              : s.status === 'overtime'
+              ? 'overtime'
+              : s.status === 'late'
+              ? 'late'
+              : s.status === 'absent'
+              ? 'absent'
+              : 'ok';
+
+            const dayOffLeaveText = s.isDayOffOrLeave
+              ? `${t.yesLabel} (${getDayOffLabel(s.dayNoteType, t)})`
+              : t.noLabel;
+
+            const lateText =
+              s.lateMinutes > 0
+                ? formatMinutesDuration(s.lateMinutes)
+                : '—';
+
+            const extraTimeText =
+              s.overtimeMinutes > 0
+                ? `${t.statusOvertime} (${formatMinutesDuration(
+                    s.overtimeMinutes
+                  )})`
+                : '—';
 
             return `<tr>
               <td>${escapeHtml(`${d.shortLabel} ${d.dayOfMonth}`)}</td>
               <td>${escapeHtml(d.isoDate)}</td>
-              <td class="${cls}">${escapeHtml(getStatusLabel(s.status, t))}</td>
+              <td class="${statusCls}">${escapeHtml(getStatusLabel(s.status, t))}</td>
+              <td class="${
+                isVacationOrHoliday
+                  ? 'leave-gray'
+                  : s.isDayOffOrLeave
+                  ? 'off-yellow'
+                  : ''
+              }">${escapeHtml(dayOffLeaveText)}</td>
               <td>${escapeHtml(s.checkIn)}</td>
               <td>${escapeHtml(s.checkOut)}</td>
+              <td class="${s.lateMinutes > 0 ? 'late' : ''}">${escapeHtml(
+              lateText
+            )}</td>
+              <td class="${s.overtimeMinutes > 0 ? 'overtime' : ''}">${escapeHtml(
+              extraTimeText
+            )}</td>
               <td>${escapeHtml(
                 s.breakMinutes > 0 ? `${s.breakMinutes}m` : '—'
               )}</td>
               <td>${escapeHtml(s.workedLabel)}</td>
-              <td>${escapeHtml(
-                [
-                  s.arrivalLabel,
-                  s.isEarlyExit ? s.exitLabel : '',
-                  meta.textNote || '',
-                ]
-                  .filter(Boolean)
-                  .join(' • ')
-              )}</td>
             </tr>`;
           })
           .join('');
@@ -4283,11 +4411,13 @@ export default function StaffManagementPage() {
                 <th>${escapeHtml(t.dayLabel)}</th>
                 <th>${escapeHtml(t.dateLabel)}</th>
                 <th>${escapeHtml(t.status)}</th>
+                <th>${escapeHtml(t.dayOffOrLeaveCol)}</th>
                 <th>${escapeHtml(t.checkIn)}</th>
                 <th>${escapeHtml(t.checkOut)}</th>
+                <th>${escapeHtml(t.late)}</th>
+                <th>${escapeHtml(t.extraTime)}</th>
                 <th>${escapeHtml(t.breakMin)}</th>
                 <th>${escapeHtml(t.hours)}</th>
-                <th>${escapeHtml(t.note)}</th>
               </tr>
             </thead>
             <tbody>${dayRowsHtml}</tbody>
@@ -5016,19 +5146,6 @@ export default function StaffManagementPage() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={staffList.length === 0}
-                    onClick={() => handleExportAttendance('excel')}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.15)] hover:border-emerald-500/50 text-xs font-black transition cursor-pointer disabled:opacity-50"
-                  >
-                    <FileSpreadsheet
-                      className="w-3.5 h-3.5 text-emerald-400"
-                      aria-hidden
-                    />
-                    <span>{t.downloadExcel}</span>
-                  </button>
-
                   <button
                     type="button"
                     disabled={staffList.length === 0}
