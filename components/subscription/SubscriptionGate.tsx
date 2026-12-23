@@ -4,6 +4,7 @@ import {
   useState,
   useEffect,
   useCallback,
+  useRef,
   type ReactNode,
 } from 'react';
 import Link from 'next/link';
@@ -306,6 +307,9 @@ export function SubscriptionGate({
   const [loggingOut, setLoggingOut] = useState(false);
   const [copiedEmail, setCopiedEmail] = useState(false);
   const [teamContact, setTeamContact] = useState<AiorTeamContact>(FALLBACK_AIOR_TEAM);
+  const onStateChangeRef = useRef(onStateChange);
+  onStateChangeRef.current = onStateChange;
+
   const [subState, setSubState] = useState<SubscriptionState>({
     status: 'paid',
     isActive: true,
@@ -356,7 +360,7 @@ export function SubscriptionGate({
       if (restoRes.data) {
         const evaluated = evaluateRestaurantSubscription(restoRes.data);
         setSubState(evaluated);
-        onStateChange?.(evaluated);
+        onStateChangeRef.current?.(evaluated);
 
         if (evaluated.isLocked && restoRes.data.is_active !== false) {
           await supabase
@@ -373,7 +377,7 @@ export function SubscriptionGate({
     return () => {
       active = false;
     };
-  }, [restaurantId, onStateChange]);
+  }, [restaurantId]);
 
   const handleCopyEmail = useCallback(async () => {
     const target = teamContact.email.trim();

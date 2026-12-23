@@ -52,16 +52,19 @@ import {
   SubscriptionGate,
   type SubscriptionState,
 } from '@/components/subscription/SubscriptionGate';
+import { useI18n } from '@/i18n/provider';
+import { normalizeLanguage as normalizeAppLanguage } from '@/i18n/detect';
+import type { AppLanguage } from '@/i18n/types';
 
 type StaffRole = 'chef' | 'waiter' | 'cashier';
 type AttendanceStatus = 'present' | 'late' | 'absent' | 'off' | 'overtime';
 type DayNoteType = 'none' | 'vacation' | 'holiday' | 'day_off';
 type LeaveType = 'holiday' | 'vacation';
 type ApprovalStatus = 'pending' | 'approved' | 'rejected';
-type PreferredLanguage = 'en' | 'fr' | 'es' | 'ru' | 'ar';
+type PreferredLanguage = AppLanguage;
 type ExportRangeMode = 'month' | 'next_week' | 'custom';
 type ExportFormat = 'pdf' | 'excel';
-type TemplateRangeMode = 'month' | 'current_week' | 'next_week';
+type TemplateRangeMode = 'current_month' | 'next_month' | 'current_week' | 'next_week';
 type ScheduleTabKey = 'current_month' | 'next_month';
 type ActiveSection =
   | 'staff'
@@ -181,9 +184,29 @@ interface LockedSkipDetail {
   attemptedValue: string;
 }
 
+interface AppliedImportDetail {
+  staffId: string;
+  staffName: string;
+  isoDate: string;
+  summary: string;
+}
+
+type SkippedReasonKind = 'past_or_today' | 'approved_leave' | 'invalid_shift';
+
+interface SkippedImportDetail {
+  staffId: string;
+  staffName: string;
+  isoDate: string;
+  reasonKind: SkippedReasonKind;
+  attemptedValue: string;
+}
+
 interface UploadSummaryModalState {
   appliedCount: number;
   matchedMembersCount: number;
+  savedToDb: boolean;
+  appliedDetails: AppliedImportDetail[];
+  skippedDetails: SkippedImportDetail[];
   lockedDetails: LockedSkipDetail[];
 }
 
@@ -252,11 +275,14 @@ interface UiCopy {
   scheduleHint: string;
   downloadTemplate: string;
   uploadSchedule: string;
+  uploadingSchedule: string;
   templateModalTitle: string;
   templateCurrentWeek: string;
   templateNextWeek: string;
   downloadSchedule: string;
   saveMonthlySchedule: string;
+  saveScheduleReminder: string;
+  pastOrTodayLockedMsg: string;
   name: string;
   start: string;
   finish: string;
@@ -331,11 +357,14 @@ interface UiCopy {
   reportScheduleTitle: string;
   reportAttendanceTitle: string;
   uploadModalTitle: string;
-  uploadAppliedLabel: string;
-  uploadLockedLabel: string;
+  uploadAppliedCardTitle: string;
+  uploadFailedCardTitle: string;
+  uploadNoApplied: string;
+  uploadReasonPastOrToday: string;
+  uploadReasonApprovedLeave: string;
+  uploadReasonInvalidShift: string;
   uploadLockedListTitle: string;
   uploadNoLocked: string;
-  uploadReviewHint: string;
   close: string;
   excelNoticesTitle: string;
   excelNoticeSubtitle: string;
@@ -375,7 +404,7 @@ const UI_COPY: Record<PreferredLanguage, UiCopy> = {
     back: 'رجوع',
     teamPortalLink: 'نسخ رابط بوابة الفريق',
     teamPortal: 'بوابة الفريق',
-    addTeam: 'إضافة موظف',
+    addTeam: 'إضافة عضو فريق',
     staffTab: 'إدارة الموظفين',
     scheduleSuffix: 'الجدول',
     generateNextMonth: 'إنشاء جدول الشهر القادم',
@@ -424,11 +453,14 @@ const UI_COPY: Record<PreferredLanguage, UiCopy> = {
     scheduleHint: '',
     downloadTemplate: 'تحميل قالب إكسل',
     uploadSchedule: 'رفع الجدول',
+    uploadingSchedule: 'جاري الاستيراد والحفظ...',
     templateModalTitle: 'تحميل قالب إكسل',
     templateCurrentWeek: 'الأسبوع الحالي (الإثنين ← الأحد)',
     templateNextWeek: 'الأسبوع المقبل (الإثنين ← الأحد)',
     downloadSchedule: 'تحميل الجدول',
-    saveMonthlySchedule: 'حفظ الجدول الشهري',
+    saveMonthlySchedule: 'حفظ الجدول',
+    saveScheduleReminder: 'بعد التحديثات، يجب الضغط على زر حفظ الجدول.',
+    pastOrTodayLockedMsg: 'لا يمكن تعديل أيام سابقة أو اليوم؛ التعديلات مسموحة للأيام القادمة فقط.',
     name: 'الاسم',
     start: 'البداية',
     finish: 'النهاية',
@@ -477,7 +509,7 @@ const UI_COPY: Record<PreferredLanguage, UiCopy> = {
     apply: 'تطبيق',
     copied: 'تم نسخ رابط بوابة الفريق.',
     copyFailed: 'تعذر نسخ الرابط.',
-    savedSchedule: 'تم حفظ الجدول الشهري الكامل.',
+    savedSchedule: 'تم حفظ الجدول الكامل.',
     previousMonthPurged: 'تم حذف جدول الشهر السابق تلقائياً (ابتداءً من اليوم 8).',
     leaveApprovedSynced: 'تم قبول الطلب ومزامنته مع الجدول الشهري.',
     leaveRejected: 'تم رفض الطلب.',
@@ -503,12 +535,14 @@ const UI_COPY: Record<PreferredLanguage, UiCopy> = {
     reportScheduleTitle: 'الجدول',
     reportAttendanceTitle: 'تقرير الحضور الشهري',
     uploadModalTitle: 'تقرير استيراد الجدول من إكسل',
-    uploadAppliedLabel: 'خلايا تم تحميلها',
-    uploadLockedLabel: 'أيام مقفولة تم تجاوزها',
-    uploadLockedListTitle: 'الموظفون والأيام المقفولة (إجازات/عطل معتمدة)',
-    uploadNoLocked: 'لا توجد أيام مقفولة تم تجاوزها.',
-    uploadReviewHint:
-      'راجع الجدول ثم اضغط "حفظ الجدول الشهري" لتثبيت التغييرات في قاعدة البيانات.',
+    uploadAppliedCardTitle: 'التحديثات التي تمت',
+    uploadFailedCardTitle: 'التحديثات التي لم تتم',
+    uploadNoApplied: 'لم يتم تطبيق أي تحديثات جديدة.',
+    uploadReasonPastOrToday: 'الأيام الماضية أو اليوم مقفولة للتعديل',
+    uploadReasonApprovedLeave: 'مقفول بسبب إجازة أو عطلة معتمدة',
+    uploadReasonInvalidShift: 'صيغة أوقات المناوبة غير صالحة',
+    uploadLockedListTitle: 'Approved Leaves / Holidays',
+    uploadNoLocked: 'لا توجد إجازات أو عطل معتمدة متعارضة.',
     close: 'إغلاق',
     excelNoticesTitle: 'إشعارات العطل والإجازات المعتمدة',
     excelNoticeSubtitle:
@@ -547,7 +581,7 @@ const UI_COPY: Record<PreferredLanguage, UiCopy> = {
     back: 'Back',
     teamPortalLink: 'Copy Team Portal Link',
     teamPortal: 'Team Portal',
-    addTeam: 'Add Team',
+    addTeam: 'Add Team Member',
     staffTab: 'Staff Management',
     scheduleSuffix: 'Schedule',
     generateNextMonth: 'Generate Next Month Schedule',
@@ -596,11 +630,14 @@ const UI_COPY: Record<PreferredLanguage, UiCopy> = {
     scheduleHint: '',
     downloadTemplate: 'Download Excel Template',
     uploadSchedule: 'Upload Schedule',
+    uploadingSchedule: 'Importing & saving...',
     templateModalTitle: 'Download Excel Template',
     templateCurrentWeek: 'Current Week (Mon → Sun)',
     templateNextWeek: 'Next Week (Mon → Sun)',
     downloadSchedule: 'Download Schedule',
-    saveMonthlySchedule: 'Save Monthly Schedule',
+    saveMonthlySchedule: 'Save Schedule',
+    saveScheduleReminder: 'After updating the schedule, please click Save Schedule.',
+    pastOrTodayLockedMsg: 'Past dates and today cannot be modified; changes are allowed for upcoming days only.',
     name: 'Name',
     start: 'Start',
     finish: 'Finish',
@@ -649,7 +686,7 @@ const UI_COPY: Record<PreferredLanguage, UiCopy> = {
     apply: 'Apply',
     copied: 'Team Portal Link copied.',
     copyFailed: 'Could not copy link.',
-    savedSchedule: 'Full monthly schedule saved.',
+    savedSchedule: 'Full schedule saved.',
     previousMonthPurged: 'Previous month schedule automatically purged (Day 8+).',
     leaveApprovedSynced: 'Leave approved and synced to Monthly Schedule.',
     leaveRejected: 'Leave request rejected.',
@@ -675,12 +712,14 @@ const UI_COPY: Record<PreferredLanguage, UiCopy> = {
     reportScheduleTitle: 'Schedule',
     reportAttendanceTitle: 'Monthly Attendance Report',
     uploadModalTitle: 'Excel Schedule Import Report',
-    uploadAppliedLabel: 'Cells Loaded',
-    uploadLockedLabel: 'Locked Days Skipped',
-    uploadLockedListTitle: 'Locked Staff & Dates (Approved Leaves / Holidays)',
-    uploadNoLocked: 'No locked days were skipped.',
-    uploadReviewHint:
-      'Review the schedule and click "Save Monthly Schedule" to persist changes.',
+    uploadAppliedCardTitle: 'Updates Applied',
+    uploadFailedCardTitle: 'Updates Not Applied',
+    uploadNoApplied: 'No updates were applied.',
+    uploadReasonPastOrToday: 'Past dates and today are locked for editing',
+    uploadReasonApprovedLeave: 'Locked by an approved leave or holiday',
+    uploadReasonInvalidShift: 'Invalid shift time format',
+    uploadLockedListTitle: 'Approved Leaves / Holidays',
+    uploadNoLocked: 'No conflicting approved leaves or holidays.',
     close: 'Close',
     excelNoticesTitle: 'Approved Leaves & Holidays Notices',
     excelNoticeSubtitle:
@@ -719,7 +758,7 @@ const UI_COPY: Record<PreferredLanguage, UiCopy> = {
     back: 'Retour',
     teamPortalLink: 'Copier le lien du portail',
     teamPortal: 'Portail équipe',
-    addTeam: 'Ajouter',
+    addTeam: 'Ajouter un membre',
     staffTab: 'Personnel',
     scheduleSuffix: 'Planning',
     generateNextMonth: 'Générer planning mois prochain',
@@ -768,11 +807,14 @@ const UI_COPY: Record<PreferredLanguage, UiCopy> = {
     scheduleHint: '',
     downloadTemplate: 'Télécharger modèle Excel',
     uploadSchedule: 'Importer planning',
+    uploadingSchedule: 'Import et sauvegarde...',
     templateModalTitle: 'Télécharger modèle Excel',
     templateCurrentWeek: 'Semaine actuelle (Lun → Dim)',
     templateNextWeek: 'Semaine prochaine (Lun → Dim)',
     downloadSchedule: 'Télécharger planning',
     saveMonthlySchedule: 'Enregistrer le planning',
+    saveScheduleReminder: 'Après les mises à jour, veuillez cliquer sur Enregistrer le planning.',
+    pastOrTodayLockedMsg: 'Les jours passés et aujourd’hui ne peuvent pas être modifiés ; seules les dates futures sont autorisées.',
     name: 'Nom',
     start: 'Début',
     finish: 'Fin',
@@ -821,7 +863,7 @@ const UI_COPY: Record<PreferredLanguage, UiCopy> = {
     apply: 'Appliquer',
     copied: 'Lien copié.',
     copyFailed: 'Impossible de copier le lien.',
-    savedSchedule: 'Planning mensuel enregistré.',
+    savedSchedule: 'Planning enregistré.',
     previousMonthPurged: 'Planning du mois précédent supprimé automatiquement (Jour 8+).',
     leaveApprovedSynced: 'Congé approuvé et synchronisé.',
     leaveRejected: 'Demande refusée.',
@@ -847,12 +889,14 @@ const UI_COPY: Record<PreferredLanguage, UiCopy> = {
     reportScheduleTitle: 'Planning',
     reportAttendanceTitle: 'Rapport Présence Mensuelle',
     uploadModalTitle: 'Rapport d’import Excel',
-    uploadAppliedLabel: 'Cellules chargées',
-    uploadLockedLabel: 'Jours verrouillés ignorés',
-    uploadLockedListTitle: 'Employés et dates verrouillés',
-    uploadNoLocked: 'Aucun jour verrouillé ignoré.',
-    uploadReviewHint:
-      'Vérifiez le planning puis cliquez sur "Enregistrer le planning".',
+    uploadAppliedCardTitle: 'Mises à jour appliquées',
+    uploadFailedCardTitle: 'Mises à jour non appliquées',
+    uploadNoApplied: 'Aucune mise à jour appliquée.',
+    uploadReasonPastOrToday: 'Les jours passés et aujourd’hui sont verrouillés',
+    uploadReasonApprovedLeave: 'Verrouillé par un congé ou jour férié approuvé',
+    uploadReasonInvalidShift: 'Format d’horaire invalide',
+    uploadLockedListTitle: 'Approved Leaves / Holidays',
+    uploadNoLocked: 'Aucun congé ou jour férié approuvé en conflit.',
     close: 'Fermer',
     excelNoticesTitle: 'Avis congés & jours fériés approuvés',
     excelNoticeSubtitle:
@@ -891,7 +935,7 @@ const UI_COPY: Record<PreferredLanguage, UiCopy> = {
     back: 'Volver',
     teamPortalLink: 'Copiar enlace del portal',
     teamPortal: 'Portal equipo',
-    addTeam: 'Añadir',
+    addTeam: 'Añadir miembro',
     staffTab: 'Personal',
     scheduleSuffix: 'Horario',
     generateNextMonth: 'Generar horario próximo mes',
@@ -940,11 +984,14 @@ const UI_COPY: Record<PreferredLanguage, UiCopy> = {
     scheduleHint: '',
     downloadTemplate: 'Descargar plantilla Excel',
     uploadSchedule: 'Subir horario',
+    uploadingSchedule: 'Importando y guardando...',
     templateModalTitle: 'Descargar plantilla Excel',
     templateCurrentWeek: 'Semana actual (Lun → Dom)',
     templateNextWeek: 'Próxima semana (Lun → Dom)',
     downloadSchedule: 'Descargar horario',
     saveMonthlySchedule: 'Guardar horario',
+    saveScheduleReminder: 'Después de actualizar el horario, haz clic en Guardar horario.',
+    pastOrTodayLockedMsg: 'No se pueden modificar días pasados ni hoy; solo se permiten días futuros.',
     name: 'Nombre',
     start: 'Inicio',
     finish: 'Fin',
@@ -993,7 +1040,7 @@ const UI_COPY: Record<PreferredLanguage, UiCopy> = {
     apply: 'Aplicar',
     copied: 'Enlace copiado.',
     copyFailed: 'No se pudo copiar.',
-    savedSchedule: 'Horario mensual guardado.',
+    savedSchedule: 'Horario guardado.',
     previousMonthPurged: 'Horario del mes anterior eliminado automáticamente (Día 8+).',
     leaveApprovedSynced: 'Permiso aprobado y sincronizado.',
     leaveRejected: 'Solicitud rechazada.',
@@ -1019,12 +1066,14 @@ const UI_COPY: Record<PreferredLanguage, UiCopy> = {
     reportScheduleTitle: 'Horario',
     reportAttendanceTitle: 'Informe de Asistencia Mensual',
     uploadModalTitle: 'Informe de importación Excel',
-    uploadAppliedLabel: 'Celdas cargadas',
-    uploadLockedLabel: 'Días bloqueados omitidos',
-    uploadLockedListTitle: 'Empleados y fechas bloqueados',
-    uploadNoLocked: 'No se omitieron días bloqueados.',
-    uploadReviewHint:
-      'Revisa el horario y pulsa "Guardar horario" para guardar.',
+    uploadAppliedCardTitle: 'Actualizaciones aplicadas',
+    uploadFailedCardTitle: 'Actualizaciones no aplicadas',
+    uploadNoApplied: 'No se aplicaron actualizaciones.',
+    uploadReasonPastOrToday: 'Los días pasados y hoy están bloqueados',
+    uploadReasonApprovedLeave: 'Bloqueado por permiso o festivo aprobado',
+    uploadReasonInvalidShift: 'Formato de horario no válido',
+    uploadLockedListTitle: 'Approved Leaves / Holidays',
+    uploadNoLocked: 'No hay permisos o festivos aprobados en conflicto.',
     close: 'Cerrar',
     excelNoticesTitle: 'Avisos de permisos y festivos aprobados',
     excelNoticeSubtitle:
@@ -1063,7 +1112,7 @@ const UI_COPY: Record<PreferredLanguage, UiCopy> = {
     back: 'Назад',
     teamPortalLink: 'Копировать ссылку портала',
     teamPortal: 'Портал команды',
-    addTeam: 'Добавить',
+    addTeam: 'Добавить сотрудника',
     staffTab: 'Персонал',
     scheduleSuffix: 'График',
     generateNextMonth: 'Создать график след. месяца',
@@ -1112,11 +1161,14 @@ const UI_COPY: Record<PreferredLanguage, UiCopy> = {
     scheduleHint: '',
     downloadTemplate: 'Скачать шаблон Excel',
     uploadSchedule: 'Загрузить график',
+    uploadingSchedule: 'Импорт и сохранение...',
     templateModalTitle: 'Скачать шаблон Excel',
     templateCurrentWeek: 'Текущая неделя (Пн → Вс)',
     templateNextWeek: 'След. неделя (Пн → Вс)',
     downloadSchedule: 'Скачать график',
     saveMonthlySchedule: 'Сохранить график',
+    saveScheduleReminder: 'После обновления графика нажмите Сохранить график.',
+    pastOrTodayLockedMsg: 'Прошедшие дни и сегодня нельзя изменять; доступны только будущие дни.',
     name: 'Имя',
     start: 'Начало',
     finish: 'Конец',
@@ -1191,12 +1243,14 @@ const UI_COPY: Record<PreferredLanguage, UiCopy> = {
     reportScheduleTitle: 'График',
     reportAttendanceTitle: 'Табель посещаемости',
     uploadModalTitle: 'Отчёт импорта Excel',
-    uploadAppliedLabel: 'Загружено ячеек',
-    uploadLockedLabel: 'Пропущено заблокированных дней',
-    uploadLockedListTitle: 'Заблокированные сотрудники и даты',
-    uploadNoLocked: 'Заблокированных дней не пропущено.',
-    uploadReviewHint:
-      'Проверьте график и нажмите «Сохранить график».',
+    uploadAppliedCardTitle: 'Выполненные обновления',
+    uploadFailedCardTitle: 'Невыполненные обновления',
+    uploadNoApplied: 'Обновления не применены.',
+    uploadReasonPastOrToday: 'Прошедшие дни и сегодня закрыты для изменения',
+    uploadReasonApprovedLeave: 'Заблокировано утверждённым отпуском или праздником',
+    uploadReasonInvalidShift: 'Неверный формат времени смены',
+    uploadLockedListTitle: 'Approved Leaves / Holidays',
+    uploadNoLocked: 'Нет конфликтующих утверждённых отпусков или праздников.',
     close: 'Закрыть',
     excelNoticesTitle: 'Уведомления об отпусках и праздниках',
     excelNoticeSubtitle:
@@ -1267,16 +1321,7 @@ function getSupabaseClient(): SupabaseClient | null {
 }
 
 function normalizeLanguage(lang: unknown): PreferredLanguage {
-  if (
-    lang === 'en' ||
-    lang === 'fr' ||
-    lang === 'es' ||
-    lang === 'ru' ||
-    lang === 'ar'
-  ) {
-    return lang;
-  }
-  return 'ar';
+  return normalizeAppLanguage(lang) ?? 'ar';
 }
 
 function getLocaleForLang(lang: PreferredLanguage): string {
@@ -1333,6 +1378,39 @@ function getMonthNameLocalized(
     }).format(new Date(Date.UTC(year, month - 1, 1)));
   } catch {
     return String(month);
+  }
+}
+
+function formatLongDate(isoDate: string, lang: PreferredLanguage): string {
+  try {
+    const dt = new Date(`${isoDate}T00:00:00Z`);
+    return new Intl.DateTimeFormat(getLocaleForLang(lang), {
+      timeZone: 'UTC',
+      weekday: 'long',
+      month: 'long',
+      day: 'numeric',
+      year: 'numeric',
+    }).format(dt);
+  } catch {
+    return isoDate;
+  }
+}
+
+function formatShortDayHeader(isoDate: string, lang: PreferredLanguage): string {
+  try {
+    const dt = new Date(`${isoDate}T00:00:00Z`);
+    const weekday = new Intl.DateTimeFormat(getLocaleForLang(lang), {
+      timeZone: 'UTC',
+      weekday: 'long',
+    }).format(dt);
+    const day = dt.getUTCDate();
+    const month = new Intl.DateTimeFormat(getLocaleForLang(lang), {
+      timeZone: 'UTC',
+      month: 'short',
+    }).format(dt);
+    return `${weekday} ${day} ${month}`;
+  } catch {
+    return isoDate;
   }
 }
 
@@ -1493,7 +1571,8 @@ function getNextWeekMondayToSundayRange(isoDate: string): {
 }
 
 function normalizeHhMm(raw: string): string | null {
-  const m = raw.trim().match(/^(\d{1,2}):(\d{2})$/);
+  const clean = raw.trim();
+  const m = clean.match(/^(\d{1,2}):(\d{2})(?::\d{2})?$/);
   if (!m) return null;
   const h = Number(m[1]);
   const min = Number(m[2]);
@@ -1511,6 +1590,11 @@ function extractExcelCellText(value: ExcelJS.CellValue): string {
     return String(value);
   }
   if (value instanceof Date) {
+    if (value.getUTCFullYear() <= 1901) {
+      const h = String(value.getUTCHours()).padStart(2, '0');
+      const m = String(value.getUTCMinutes()).padStart(2, '0');
+      return `${h}:${m}`;
+    }
     return value.toISOString().slice(0, 10);
   }
   if (typeof value === 'object') {
@@ -1525,6 +1609,26 @@ function extractExcelCellText(value: ExcelJS.CellValue): string {
     }
   }
   return String(value);
+}
+
+function getShiftColorArgb(startTime: string): string {
+  const mins = parseTimeToMinutes(startTime) ?? 540;
+  if (mins <= 540) return 'FFF4B084';
+  if (mins <= 780) return 'FFFFFFFF';
+  if (mins <= 960) return 'FFA9D08E';
+  return 'FFFFFFFF';
+}
+
+function getDayOffCode(noteType: DayNoteType): string {
+  if (noteType === 'vacation') return 'VACATION';
+  if (noteType === 'holiday') return 'PH';
+  return 'OFF';
+}
+
+function getDayOffLabel(noteType: DayNoteType, t: UiCopy): string {
+  if (noteType === 'vacation') return t.vacationOption;
+  if (noteType === 'holiday') return t.holidayOption;
+  return t.dayOffOption;
 }
 
 function escapeHtml(value: string): string {
@@ -1551,34 +1655,9 @@ function formatPrintTimestamp(
   }
 }
 
-async function fetchLogoBase64ViaProxy(
-  logoUrl: string | null
-): Promise<{ base64: string; extension: 'png' | 'jpeg' } | null> {
-  if (!logoUrl) return null;
-  try {
-    const proxyUrl = `/api/logo-proxy?url=${encodeURIComponent(logoUrl)}`;
-    const res = await fetch(proxyUrl);
-    if (!res.ok) return null;
-    const blob = await res.blob();
-    const ext: 'png' | 'jpeg' = blob.type.includes('png') ? 'png' : 'jpeg';
-    const dataUrl = await new Promise<string>((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result || ''));
-      reader.onerror = reject;
-      reader.readAsDataURL(blob);
-    });
-    const base64 = dataUrl.split(',')[1];
-    return base64 ? { base64, extension: ext } : null;
-  } catch {
-    return null;
-  }
-}
-
 async function downloadHorizontalScheduleXlsx(params: {
   filename: string;
   restaurantName: string;
-  logoUrl: string | null;
-  rangeLabel: string;
   days: MonthDayMeta[];
   staffList: StaffMember[];
   scheduleDrafts: Record<string, Record<string, CellDraft>>;
@@ -1590,8 +1669,6 @@ async function downloadHorizontalScheduleXlsx(params: {
   const {
     filename,
     restaurantName,
-    logoUrl,
-    rangeLabel,
     days,
     staffList,
     scheduleDrafts,
@@ -1604,203 +1681,338 @@ async function downloadHorizontalScheduleXlsx(params: {
   const isRtl = lang === 'ar';
   const workbook = new ExcelJS.Workbook();
   const sheet = workbook.addWorksheet('Schedule', {
-    views: [{ state: 'frozen', xSplit: 3, ySplit: 7, rightToLeft: isRtl }],
+    views: [{ state: 'frozen', xSplit: 3, ySplit: 6, rightToLeft: isRtl }],
   });
 
-  for (let r = 2; r <= 5; r++) {
-    for (let c = 2; c <= 3; c++) {
-      const cell = sheet.getCell(r, c);
-      cell.fill = {
-        type: 'pattern',
-        pattern: 'solid',
-        fgColor: { argb: 'FFF8FAFC' },
-      };
-      cell.border = {
-        top: { style: r === 2 ? 'medium' : 'thin', color: { argb: 'FF4F46E5' } },
-        bottom: { style: r === 5 ? 'medium' : 'thin', color: { argb: 'FF4F46E5' } },
-        left: { style: c === 2 ? 'medium' : 'thin', color: { argb: 'FF4F46E5' } },
-        right: { style: c === 3 ? 'medium' : 'thin', color: { argb: 'FF4F46E5' } },
-      };
-    }
-  }
-
-  const logoData = await fetchLogoBase64ViaProxy(logoUrl);
-  if (logoData) {
-    const imageId = workbook.addImage({
-      base64: logoData.base64,
-      extension: logoData.extension,
-    });
-    sheet.addImage(imageId, {
-      tl: { col: 1.22, row: 1.2 },
-      ext: { width: 78, height: 78 },
-    });
-  } else {
-    sheet.mergeCells('B2:C5');
-    const fallbackLogo = sheet.getCell('B2');
-    fallbackLogo.value = (restaurantName || 'R').slice(0, 2).toUpperCase();
-    fallbackLogo.font = { bold: true, size: 20, color: { argb: 'FF4F46E5' } };
-    fallbackLogo.alignment = { horizontal: 'center', vertical: 'middle' };
-  }
-
-  const headerEndCol = Math.max(8, 3 + days.length);
-  sheet.mergeCells(2, 4, 3, headerEndCol);
-  const nameCell = sheet.getCell(2, 4);
-  nameCell.value = restaurantName;
-  nameCell.font = { bold: true, size: 17, color: { argb: 'FF0F172A' } };
-  nameCell.alignment = {
-    vertical: 'middle',
-    horizontal: isRtl ? 'right' : 'left',
-    indent: 1,
+  const totalCols = 3 + days.length * 2;
+  const thinBorder: Partial<ExcelJS.Borders> = {
+    top: { style: 'thin', color: { argb: 'FF1F2937' } },
+    bottom: { style: 'thin', color: { argb: 'FF1F2937' } },
+    left: { style: 'thin', color: { argb: 'FF1F2937' } },
+    right: { style: 'thin', color: { argb: 'FF1F2937' } },
+  };
+  const mediumBorder: Partial<ExcelJS.Borders> = {
+    top: { style: 'medium', color: { argb: 'FF000000' } },
+    bottom: { style: 'medium', color: { argb: 'FF000000' } },
+    left: { style: 'medium', color: { argb: 'FF000000' } },
+    right: { style: 'medium', color: { argb: 'FF000000' } },
   };
 
-  sheet.mergeCells(4, 4, 5, headerEndCol);
-  const subCell = sheet.getCell(4, 4);
-  subCell.value = `${t.reportScheduleTitle}  •  ${rangeLabel}  •  ${t.excelSyncedBadge}`;
-  subCell.font = { size: 11, bold: true, color: { argb: 'FF312E81' } };
-  subCell.alignment = {
-    vertical: 'middle',
-    horizontal: isRtl ? 'right' : 'left',
-    indent: 1,
-    wrapText: true,
-  };
-
-  for (let r = 2; r <= 5; r++) {
-    for (let c = 4; c <= headerEndCol; c++) {
-      const cell = sheet.getCell(r, c);
-      cell.fill = {
-        type: 'pattern',
-        pattern: 'solid',
-        fgColor: { argb: 'FFEEF2FF' },
-      };
-      cell.border = {
-        top: { style: r === 2 ? 'medium' : 'thin', color: { argb: 'FFC7D2FE' } },
-        bottom: { style: r === 5 ? 'medium' : 'thin', color: { argb: 'FFC7D2FE' } },
-        left: { style: 'thin', color: { argb: 'FFC7D2FE' } },
-        right: { style: c === headerEndCol ? 'medium' : 'thin', color: { argb: 'FFC7D2FE' } },
-      };
-    }
-  }
-
-  for (let r = 1; r <= 5; r++) {
-    sheet.getRow(r).height = r === 1 ? 14 : 24;
-  }
-
-  const headerRowIdx = 7;
-  const headers = [
-    t.name,
-    t.role,
-    t.staffId,
-    ...days.map((d) => `${d.shortLabel} ${d.dayOfMonth} (${d.isoDate})`),
-  ];
-
-  const headerRow = sheet.getRow(headerRowIdx);
-  headers.forEach((h, idx) => {
-    const cell = headerRow.getCell(idx + 1);
-    cell.value = h;
-    cell.font = { bold: true, color: { argb: 'FFFFFFFF' }, size: 10 };
+  const bannerStartCol = Math.min(4, totalCols);
+  const bannerEndCol = Math.max(bannerStartCol, totalCols - 2);
+  sheet.mergeCells(1, bannerStartCol, 1, bannerEndCol);
+  const titleCell = sheet.getCell(1, bannerStartCol);
+  titleCell.value = `${(restaurantName || 'RESTAURANT').toUpperCase()} — ${t.reportScheduleTitle.toUpperCase()}`;
+  titleCell.font = { bold: true, size: 18, color: { argb: 'FF000000' } };
+  titleCell.alignment = { horizontal: 'center', vertical: 'middle' };
+  for (let c = bannerStartCol; c <= bannerEndCol; c++) {
+    const cell = sheet.getCell(1, c);
     cell.fill = {
       type: 'pattern',
       pattern: 'solid',
-      fgColor: { argb: 'FF1E1B4B' },
+      fgColor: { argb: 'FF00B0F0' },
     };
-    cell.alignment = {
-      horizontal: 'center',
-      vertical: 'middle',
-      wrapText: true,
-    };
-    cell.border = {
-      top: { style: 'medium', color: { argb: 'FF312E81' } },
-      bottom: { style: 'medium', color: { argb: 'FF312E81' } },
-      left: { style: 'thin', color: { argb: 'FF4338CA' } },
-      right: { style: 'thin', color: { argb: 'FF4338CA' } },
-    };
-  });
-  headerRow.height = 30;
+    cell.border = thinBorder;
+  }
+  sheet.getRow(1).height = 34;
+  sheet.getRow(2).height = 10;
 
-  staffList.forEach((member, rIdx) => {
-    const row = sheet.getRow(headerRowIdx + 1 + rIdx);
-    const zebraBg = rIdx % 2 === 0 ? 'FFFFFFFF' : 'FFF8FAFC';
+  const fromIso = days[0]?.isoDate || '';
+  const toIso = days[days.length - 1]?.isoDate || '';
 
-    row.getCell(1).value = member.full_name;
-    row.getCell(2).value = getRoleLabel(member.role, t);
-    row.getCell(3).value = member.id;
+  const fromLabelCol = 4;
+  const fromValStart = 5;
+  const fromValEnd = Math.min(totalCols, 8);
+  const toLabelCol = Math.max(fromValEnd + 1, totalCols - 4);
+  const toValStart = Math.min(totalCols, toLabelCol + 1);
+  const toValEnd = totalCols;
 
-    [1, 2, 3].forEach((cIdx) => {
-      const c = row.getCell(cIdx);
-      c.font = {
-        bold: cIdx === 1,
-        size: cIdx === 3 ? 9 : 10,
-        color: { argb: cIdx === 3 ? 'FF475569' : 'FF0F172A' },
+  const fromLabelCell = sheet.getCell(3, fromLabelCol);
+  fromLabelCell.value = t.exportFrom.toUpperCase();
+  fromLabelCell.font = { bold: true, size: 10, color: { argb: 'FF000000' } };
+  fromLabelCell.alignment = { horizontal: 'center', vertical: 'middle' };
+  fromLabelCell.fill = {
+    type: 'pattern',
+    pattern: 'solid',
+    fgColor: { argb: 'FFFFC000' },
+  };
+  fromLabelCell.border = mediumBorder;
+
+  if (fromValEnd >= fromValStart) {
+    sheet.mergeCells(3, fromValStart, 3, fromValEnd);
+    const fromValCell = sheet.getCell(3, fromValStart);
+    fromValCell.value = formatLongDate(fromIso, lang);
+    fromValCell.font = { bold: true, size: 10, color: { argb: 'FF000000' } };
+    fromValCell.alignment = { horizontal: 'center', vertical: 'middle' };
+    for (let c = fromValStart; c <= fromValEnd; c++) {
+      sheet.getCell(3, c).border = mediumBorder;
+      sheet.getCell(3, c).fill = {
+        type: 'pattern',
+        pattern: 'solid',
+        fgColor: { argb: 'FFFFFFFF' },
       };
+    }
+  }
+
+  if (toLabelCol < totalCols && toLabelCol > fromValEnd) {
+    const toLabelCell = sheet.getCell(3, toLabelCol);
+    toLabelCell.value = t.exportTo.toUpperCase();
+    toLabelCell.font = { bold: true, size: 10, color: { argb: 'FF000000' } };
+    toLabelCell.alignment = { horizontal: 'center', vertical: 'middle' };
+    toLabelCell.fill = {
+      type: 'pattern',
+      pattern: 'solid',
+      fgColor: { argb: 'FFFFC000' },
+    };
+    toLabelCell.border = mediumBorder;
+
+    if (toValEnd >= toValStart) {
+      sheet.mergeCells(3, toValStart, 3, toValEnd);
+      const toValCell = sheet.getCell(3, toValStart);
+      toValCell.value = formatLongDate(toIso, lang);
+      toValCell.font = { bold: true, size: 10, color: { argb: 'FF000000' } };
+      toValCell.alignment = { horizontal: 'center', vertical: 'middle' };
+      for (let c = toValStart; c <= toValEnd; c++) {
+        sheet.getCell(3, c).border = mediumBorder;
+        sheet.getCell(3, c).fill = {
+          type: 'pattern',
+          pattern: 'solid',
+          fgColor: { argb: 'FFFFFFFF' },
+        };
+      }
+    }
+  }
+  sheet.getRow(3).height = 24;
+
+  const metaRow = sheet.getRow(4);
+  metaRow.getCell(1).value = '__META__';
+  metaRow.getCell(2).value = 'ROLE';
+  metaRow.getCell(3).value = 'STAFF_ID';
+  days.forEach((day, idx) => {
+    const startCol = 4 + idx * 2;
+    metaRow.getCell(startCol).value = day.isoDate;
+    metaRow.getCell(startCol + 1).value = day.isoDate;
+  });
+  metaRow.hidden = true;
+
+  sheet.mergeCells(5, 1, 6, 1);
+  sheet.mergeCells(5, 2, 6, 2);
+  sheet.mergeCells(5, 3, 6, 3);
+
+  const nameHeader = sheet.getCell(5, 1);
+  nameHeader.value = t.name.toUpperCase();
+  const roleHeader = sheet.getCell(5, 2);
+  roleHeader.value = t.role;
+  const idHeader = sheet.getCell(5, 3);
+  idHeader.value = t.staffId;
+
+  [1, 2, 3].forEach((cIdx) => {
+    [5, 6].forEach((rIdx) => {
+      const c = sheet.getCell(rIdx, cIdx);
+      c.font = { bold: true, size: 11, color: { argb: 'FF000000' } };
       c.fill = {
         type: 'pattern',
         pattern: 'solid',
-        fgColor: { argb: zebraBg },
+        fgColor: { argb: 'FF00B0F0' },
       };
-      c.alignment = {
-        horizontal: cIdx === 1 ? (isRtl ? 'right' : 'left') : 'center',
-        vertical: 'middle',
-      };
-      c.border = {
-        top: { style: 'thin', color: { argb: 'FFCBD5E1' } },
-        bottom: { style: 'thin', color: { argb: 'FFCBD5E1' } },
-        left: { style: 'thin', color: { argb: 'FFCBD5E1' } },
-        right: { style: 'thin', color: { argb: 'FFCBD5E1' } },
-      };
+      c.alignment = { horizontal: 'center', vertical: 'middle' };
+      c.border = thinBorder;
     });
+  });
 
-    days.forEach((day, dIdx) => {
-      const colIdx = 4 + dIdx;
-      const cell = row.getCell(colIdx);
-      const locked = approvedLeaveLocksByStaffDate.get(
-        `${member.id}__${day.isoDate}`
-      );
-      const draft = scheduleDrafts[member.id]?.[day.isoDate];
+  days.forEach((day, idx) => {
+    const startCol = 4 + idx * 2;
+    const endCol = startCol + 1;
 
-      let val = '09:00-17:00';
-      let isLocked = false;
-      let isOff = false;
+    sheet.mergeCells(5, startCol, 5, endCol);
+    const dayCell = sheet.getCell(5, startCol);
+    dayCell.value = formatShortDayHeader(day.isoDate, lang);
+    dayCell.font = { bold: true, size: 10, color: { argb: 'FF000000' } };
+    dayCell.alignment = { horizontal: 'center', vertical: 'middle' };
+    dayCell.fill = {
+      type: 'pattern',
+      pattern: 'solid',
+      fgColor: { argb: 'FFDDEBF7' },
+    };
+    sheet.getCell(5, startCol).border = thinBorder;
+    sheet.getCell(5, endCol).border = thinBorder;
 
-      if (locked) {
-        val = getDayOffCode(locked.noteType);
-        isLocked = true;
-        isOff = true;
-      } else if (draft?.is_day_off_or_leave) {
-        val = getDayOffCode(draft.day_note_type || 'day_off');
-        isOff = true;
-      } else if (draft) {
-        val = `${draft.start_time || '09:00'}-${draft.end_time || '17:00'}`;
-      }
-
-      cell.value = val;
-      cell.alignment = { horizontal: 'center', vertical: 'middle' };
-      cell.font = {
-        bold: isOff || isLocked,
-        size: 10,
-        color: { argb: isOff || isLocked ? 'FFFFFFFF' : 'FF0F172A' },
+    const sCell = sheet.getCell(6, startCol);
+    sCell.value = t.start;
+    const fCell = sheet.getCell(6, endCol);
+    fCell.value = t.finish;
+    [sCell, fCell].forEach((c) => {
+      c.font = { bold: true, size: 9.5, color: { argb: 'FF000000' } };
+      c.alignment = { horizontal: 'center', vertical: 'middle' };
+      c.fill = {
+        type: 'pattern',
+        pattern: 'solid',
+        fgColor: { argb: 'FFDDEBF7' },
       };
+      c.border = thinBorder;
+    });
+  });
+
+  sheet.getRow(5).height = 22;
+  sheet.getRow(6).height = 20;
+
+  let currentRow = 7;
+
+  for (const roleKey of ROLE_ORDER) {
+    const roleMembers = staffList.filter((m) => m.role === roleKey);
+    const roleBannerLabel = getRoleLabel(roleKey, t).toUpperCase();
+
+    sheet.mergeCells(currentRow, 1, currentRow, 2);
+    const leftBanner = sheet.getCell(currentRow, 1);
+    leftBanner.value = roleBannerLabel;
+    leftBanner.font = { bold: true, size: 10, color: { argb: 'FF000000' } };
+    leftBanner.alignment = { horizontal: 'center', vertical: 'middle' };
+
+    sheet.mergeCells(currentRow, 4, currentRow, totalCols);
+    const rightBanner = sheet.getCell(currentRow, 4);
+    rightBanner.value = roleBannerLabel;
+    rightBanner.font = { bold: true, size: 10, color: { argb: 'FF000000' } };
+    rightBanner.alignment = { horizontal: 'center', vertical: 'middle' };
+
+    for (let c = 1; c <= totalCols; c++) {
+      const cell = sheet.getCell(currentRow, c);
       cell.fill = {
         type: 'pattern',
         pattern: 'solid',
-        fgColor: {
-          argb: isLocked ? 'FF9F1239' : isOff ? 'FFE11D48' : zebraBg,
-        },
+        fgColor: { argb: 'FF9BC2E6' },
       };
-      cell.border = {
-        top: { style: 'thin', color: { argb: 'FFCBD5E1' } },
-        bottom: { style: 'thin', color: { argb: 'FFCBD5E1' } },
-        left: { style: 'thin', color: { argb: 'FFCBD5E1' } },
-        right: { style: 'thin', color: { argb: 'FFCBD5E1' } },
-      };
-    });
+      cell.border = thinBorder;
+    }
+    sheet.getRow(currentRow).height = 20;
+    currentRow++;
 
-    row.height = 25;
-  });
+    for (const member of roleMembers) {
+      const row = sheet.getRow(currentRow);
+      row.getCell(1).value = member.full_name.toUpperCase();
+      row.getCell(2).value = getRoleLabel(member.role, t);
+      row.getCell(3).value = member.id;
+
+      [1, 2, 3].forEach((cIdx) => {
+        const c = row.getCell(cIdx);
+        c.font = {
+          bold: cIdx === 1,
+          size: 10,
+          color: { argb: 'FF000000' },
+        };
+        c.fill = {
+          type: 'pattern',
+          pattern: 'solid',
+          fgColor: { argb: 'FFFFFFFF' },
+        };
+        c.alignment = {
+          horizontal: 'center',
+          vertical: 'middle',
+        };
+        c.border = thinBorder;
+      });
+
+      const firstLock = approvedLeaveLocksByStaffDate.get(
+        `${member.id}__${days[0]?.isoDate}`
+      );
+      const isWholeRangeSameLeave =
+        days.length > 0 &&
+        Boolean(firstLock) &&
+        days.every((d) => {
+          const lk = approvedLeaveLocksByStaffDate.get(
+            `${member.id}__${d.isoDate}`
+          );
+          return lk && lk.noteType === firstLock?.noteType;
+        });
+
+      if (isWholeRangeSameLeave && firstLock) {
+        const startCol = 4;
+        const endCol = totalCols;
+        sheet.mergeCells(currentRow, startCol, currentRow, endCol);
+        const lvCell = sheet.getCell(currentRow, startCol);
+        lvCell.value = getDayOffCode(firstLock.noteType);
+        lvCell.font = { bold: true, size: 10, color: { argb: 'FF000000' } };
+        lvCell.alignment = { horizontal: 'center', vertical: 'middle' };
+        for (let c = startCol; c <= endCol; c++) {
+          const cell = sheet.getCell(currentRow, c);
+          cell.fill = {
+            type: 'pattern',
+            pattern: 'solid',
+            fgColor: { argb: 'FFE7E6E6' },
+          };
+          cell.border = thinBorder;
+        }
+      } else {
+        days.forEach((day, dIdx) => {
+          const startCol = 4 + dIdx * 2;
+          const endCol = startCol + 1;
+
+          const locked = approvedLeaveLocksByStaffDate.get(
+            `${member.id}__${day.isoDate}`
+          );
+          const draft = scheduleDrafts[member.id]?.[day.isoDate];
+
+          if (locked) {
+            sheet.mergeCells(currentRow, startCol, currentRow, endCol);
+            const cell = sheet.getCell(currentRow, startCol);
+            cell.value = getDayOffCode(locked.noteType);
+            cell.font = { bold: true, size: 9.5, color: { argb: 'FF000000' } };
+            cell.alignment = { horizontal: 'center', vertical: 'middle' };
+            const bg = locked.noteType === 'holiday' ? 'FFD9E1F2' : 'FFE7E6E6';
+            [startCol, endCol].forEach((cIdx) => {
+              const cc = sheet.getCell(currentRow, cIdx);
+              cc.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: bg } };
+              cc.border = thinBorder;
+            });
+          } else if (draft?.is_day_off_or_leave) {
+            sheet.mergeCells(currentRow, startCol, currentRow, endCol);
+            const cell = sheet.getCell(currentRow, startCol);
+            const code = getDayOffCode(draft.day_note_type || 'day_off');
+            cell.value = code;
+            cell.font = { bold: true, size: 9.5, color: { argb: 'FF000000' } };
+            cell.alignment = { horizontal: 'center', vertical: 'middle' };
+            const bg =
+              draft.day_note_type === 'holiday'
+                ? 'FFD9E1F2'
+                : draft.day_note_type === 'vacation'
+                ? 'FFE7E6E6'
+                : 'FFFFFF00';
+            [startCol, endCol].forEach((cIdx) => {
+              const cc = sheet.getCell(currentRow, cIdx);
+              cc.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: bg } };
+              cc.border = thinBorder;
+            });
+          } else {
+            const st = draft?.start_time || '09:00';
+            const en = draft?.end_time || '17:00';
+            const shiftBg = getShiftColorArgb(st);
+
+            const sCell = sheet.getCell(currentRow, startCol);
+            const eCell = sheet.getCell(currentRow, endCol);
+            sCell.value = st;
+            eCell.value = en;
+
+            [sCell, eCell].forEach((cc) => {
+              cc.font = { bold: true, size: 9.5, color: { argb: 'FF000000' } };
+              cc.alignment = { horizontal: 'center', vertical: 'middle' };
+              cc.fill = {
+                type: 'pattern',
+                pattern: 'solid',
+                fgColor: { argb: shiftBg },
+              };
+              cc.border = thinBorder;
+            });
+          }
+        });
+      }
+
+      row.height = 20;
+      currentRow++;
+    }
+  }
 
   const rangeStart = days[0]?.isoDate ?? '';
   const rangeEnd = days[days.length - 1]?.isoDate ?? '';
   const staffMap = new Map(staffList.map((s) => [s.id, s]));
-
   const relevantLeaves = leavesList.filter(
     (lv) =>
       lv.approval_status === 'approved' &&
@@ -1809,108 +2021,54 @@ async function downloadHorizontalScheduleXlsx(params: {
       (!rangeEnd || lv.date_from <= rangeEnd)
   );
 
-  const noticesStartRow = headerRowIdx + staffList.length + 3;
-  const noticeMergeEndCol = Math.min(8, Math.max(5, 3 + days.length));
-  sheet.mergeCells(noticesStartRow, 1, noticesStartRow, noticeMergeEndCol);
-  const noticeHeading = sheet.getCell(noticesStartRow, 1);
-  noticeHeading.value = t.excelNoticesTitle;
-  noticeHeading.font = { bold: true, size: 12, color: { argb: 'FF9F1239' } };
-  noticeHeading.alignment = {
-    horizontal: isRtl ? 'right' : 'left',
-    vertical: 'middle',
-  };
-
-  sheet.mergeCells(
-    noticesStartRow + 1,
-    1,
-    noticesStartRow + 1,
-    noticeMergeEndCol
-  );
-  const noticeSub = sheet.getCell(noticesStartRow + 1, 1);
-  noticeSub.value = t.excelNoticeSubtitle;
-  noticeSub.font = { size: 10, color: { argb: 'FF475569' } };
-  noticeSub.alignment = {
-    horizontal: isRtl ? 'right' : 'left',
-    vertical: 'middle',
-  };
-
-  const noticeHeadersRow = sheet.getRow(noticesStartRow + 2);
-  const noticeHeaders = [
-    t.name,
-    t.leaveType,
-    t.exportFrom,
-    t.exportTo,
-    t.note,
-  ];
-
-  noticeHeaders.forEach((h, i) => {
-    const c = noticeHeadersRow.getCell(i + 1);
-    c.value = h;
-    c.font = { bold: true, size: 10, color: { argb: 'FFFFFFFF' } };
-    c.fill = {
-      type: 'pattern',
-      pattern: 'solid',
-      fgColor: { argb: 'FF881337' },
+  if (relevantLeaves.length > 0) {
+    currentRow += 2;
+    const noticeEndCol = Math.min(totalCols, 8);
+    sheet.mergeCells(currentRow, 1, currentRow, noticeEndCol);
+    const nTitle = sheet.getCell(currentRow, 1);
+    nTitle.value = t.excelNoticesTitle;
+    nTitle.font = { bold: true, size: 11, color: { argb: 'FF9F1239' } };
+    nTitle.alignment = {
+      horizontal: isRtl ? 'right' : 'left',
+      vertical: 'middle',
     };
-    c.alignment = { horizontal: 'center', vertical: 'middle' };
-  });
-  noticeHeadersRow.height = 24;
+    currentRow++;
 
-  if (relevantLeaves.length === 0) {
-    const emptyRow = sheet.getRow(noticesStartRow + 3);
-    emptyRow.getCell(1).value = t.excelNoLeavesInRange;
-    emptyRow.getCell(1).font = {
-      italic: true,
-      size: 10,
-      color: { argb: 'FF64748B' },
-    };
-  } else {
-    relevantLeaves.forEach((lv, idx) => {
-      const r = sheet.getRow(noticesStartRow + 3 + idx);
+    relevantLeaves.forEach((lv) => {
+      const r = sheet.getRow(currentRow);
       const member = staffMap.get(lv.staff_id);
       const typeLabel = lv.leave_type === 'holiday' ? t.holiday : t.vacation;
       const reasonPart = lv.reason?.trim()
         ? ` — ${t.excelReasonPrefix}: ${lv.reason.trim()}`
         : '';
-      const noticeText = `${t.excelStaffHasLeave} ${typeLabel}${reasonPart}`;
 
-      const vals = [
-        member?.full_name || lv.staff_id,
-        typeLabel,
-        lv.date_from,
-        lv.date_to,
-        noticeText,
-      ];
-      vals.forEach((val, i) => {
-        const c = r.getCell(i + 1);
-        c.value = val;
-        c.font = { size: 10, bold: i === 0, color: { argb: 'FF0F172A' } };
-        c.fill = {
-          type: 'pattern',
-          pattern: 'solid',
-          fgColor: { argb: 'FFFFF1F2' },
-        };
-        c.alignment = {
-          horizontal: i === 0 || i === 4 ? (isRtl ? 'right' : 'left') : 'center',
-          vertical: 'middle',
-          wrapText: true,
-        };
-        c.border = {
-          top: { style: 'thin', color: { argb: 'FFFECDD3' } },
-          bottom: { style: 'thin', color: { argb: 'FFFECDD3' } },
-          left: { style: 'thin', color: { argb: 'FFFECDD3' } },
-          right: { style: 'thin', color: { argb: 'FFFECDD3' } },
-        };
-      });
-      r.height = 24;
+      sheet.mergeCells(currentRow, 1, currentRow, noticeEndCol);
+      const c = r.getCell(1);
+      c.value = `${member?.full_name || lv.staff_id}: ${typeLabel} (${lv.date_from} → ${lv.date_to})${reasonPart}`;
+      c.font = { size: 9.5, color: { argb: 'FF881337' } };
+      c.fill = {
+        type: 'pattern',
+        pattern: 'solid',
+        fgColor: { argb: 'FFFFF1F2' },
+      };
+      c.alignment = {
+        horizontal: isRtl ? 'right' : 'left',
+        vertical: 'middle',
+      };
+      for (let col = 1; col <= noticeEndCol; col++) {
+        sheet.getCell(currentRow, col).border = thinBorder;
+      }
+      r.height = 19;
+      currentRow++;
     });
   }
 
-  sheet.getColumn(1).width = 25;
+  sheet.getColumn(1).width = 24;
   sheet.getColumn(2).width = 16;
-  sheet.getColumn(3).width = 38;
-  for (let c = 4; c <= 3 + days.length; c++) {
-    sheet.getColumn(c).width = 19;
+  sheet.getColumn(3).width = 36;
+  sheet.getColumn(3).hidden = true;
+  for (let c = 4; c <= totalCols; c++) {
+    sheet.getColumn(c).width = 10.5;
   }
 
   const buffer = await workbook.xlsx.writeBuffer();
@@ -2263,18 +2421,6 @@ function toTimeWithSeconds(hhmm: string): string {
   return `${clean}:00`;
 }
 
-function getDayOffCode(noteType: DayNoteType): string {
-  if (noteType === 'vacation') return 'VAC';
-  if (noteType === 'holiday') return 'HOL';
-  return 'OFF';
-}
-
-function getDayOffLabel(noteType: DayNoteType, t: UiCopy): string {
-  if (noteType === 'vacation') return t.vacationOption;
-  if (noteType === 'holiday') return t.holidayOption;
-  return t.dayOffOption;
-}
-
 function buildDraftsForMonth(params: {
   staffList: StaffMember[];
   days: MonthDayMeta[];
@@ -2355,6 +2501,8 @@ export default function StaffManagementPage() {
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
   const loadRequestRef = useRef<number>(0);
 
+  const { lang, dir, dict, syncRestaurantLanguage } = useI18n();
+
   const restaurantId = useMemo(() => {
     const rawParam = params?.ID ?? params?.id;
     if (typeof rawParam === 'string' && rawParam.trim()) {
@@ -2378,7 +2526,7 @@ export default function StaffManagementPage() {
     name: '',
     logo_url: null,
     timezone: 'Africa/Casablanca',
-    preferred_language: 'ar',
+    preferred_language: lang,
     working_hours: null,
   });
   const [activeSection, setActiveSection] = useState<ActiveSection>('staff');
@@ -2405,6 +2553,9 @@ export default function StaffManagementPage() {
   const [nextMonthDrafts, setNextMonthDrafts] = useState<
     Record<string, Record<string, CellDraft>>
   >({});
+  const [hasUnsavedScheduleChanges, setHasUnsavedScheduleChanges] =
+    useState<boolean>(false);
+
   const [editingCell, setEditingCell] = useState<{
     monthTab: ScheduleTabKey;
     staffId: string;
@@ -2420,9 +2571,11 @@ export default function StaffManagementPage() {
   });
   const [savingSchedule, setSavingSchedule] = useState<boolean>(false);
   const [generatingNextMonth, setGeneratingNextMonth] = useState<boolean>(false);
+  const [uploadingSchedule, setUploadingSchedule] = useState<boolean>(false);
 
   const [templateModalOpen, setTemplateModalOpen] = useState<boolean>(false);
-  const [templateMode, setTemplateMode] = useState<TemplateRangeMode>('month');
+  const [templateMode, setTemplateMode] =
+    useState<TemplateRangeMode>('current_month');
   const [downloadingTemplate, setDownloadingTemplate] = useState<boolean>(false);
 
   const [uploadModalState, setUploadModalState] =
@@ -2483,32 +2636,72 @@ export default function StaffManagementPage() {
   const [updatingLeaveId, setUpdatingLeaveId] = useState<string | null>(null);
 
   const [feedback, setFeedback] = useState<{
-    type: 'success' | 'error';
+    type: 'success' | 'error' | 'warning';
     text: string;
   } | null>(null);
 
-  const lang = restaurantMeta.preferred_language;
-  const dir: 'ltr' | 'rtl' = lang === 'ar' ? 'rtl' : 'ltr';
-  const t = UI_COPY[lang];
+  const t = useMemo<UiCopy>(() => {
+    const base = UI_COPY[lang] ?? UI_COPY.ar;
+    return {
+      ...base,
+      pageTitle: dict.staff.pageTitle || base.pageTitle,
+      back: dict.common.back || base.back,
+      teamPortalLink: dict.staff.teamPortalLink || base.teamPortalLink,
+      teamPortal: dict.staff.teamPortal || base.teamPortal,
+      addTeam: base.addTeam,
+      staffTab: dict.staff.staffTab || base.staffTab,
+      attendanceTab: dict.staff.attendanceTab || base.attendanceTab,
+      leavesTab: dict.staff.leavesTab || base.leavesTab,
+      overtimeTab: dict.staff.overtimeTab || base.overtimeTab,
+      downloadPdf: dict.staff.downloadPdf || base.downloadPdf,
+      downloadExcel: dict.staff.downloadExcel || base.downloadExcel,
+      noStaff: dict.staff.noStaff || base.noStaff,
+      active: dict.staff.active || base.active,
+      inactive: dict.staff.inactive || base.inactive,
+      loading: dict.common.loading || base.loading,
+      role: dict.common.role || base.role,
+      name: dict.common.name || base.name,
+      status: dict.common.status || base.status,
+      edit: dict.common.edit || base.edit,
+      remove: dict.common.delete || base.remove,
+      cancel: dict.common.cancel || base.cancel,
+      close: dict.common.close || base.close,
+    };
+  }, [lang, dict]);
 
-  const handleSubscriptionState = useCallback((state: SubscriptionState) => {
-    setRestaurantMeta((prev) => ({
-      name: state.restaurantName || prev.name || '',
-      logo_url: prev.logo_url,
-      timezone: prev.timezone,
-      preferred_language: state.language
-        ? normalizeLanguage(state.language)
-        : prev.preferred_language,
-      working_hours: prev.working_hours,
-    }));
-  }, []);
+  const handleSubscriptionState = useCallback(
+    (state: SubscriptionState) => {
+      const normalized = normalizeLanguage(state.language);
+      setRestaurantMeta((prev) => ({
+        name: state.restaurantName || prev.name || '',
+        logo_url: prev.logo_url,
+        timezone: prev.timezone,
+        preferred_language: state.language
+          ? normalized
+          : prev.preferred_language,
+        working_hours: prev.working_hours,
+      }));
+      if (state.language) {
+        syncRestaurantLanguage(normalized, false);
+      }
+    },
+    [syncRestaurantLanguage]
+  );
 
-  const notify = useCallback((type: 'success' | 'error', text: string) => {
-    setFeedback({ type, text });
-    window.setTimeout(() => {
-      setFeedback((cur) => (cur?.text === text ? null : cur));
-    }, 5000);
-  }, []);
+  const notify = useCallback(
+    (type: 'success' | 'error' | 'warning', text: string) => {
+      setFeedback({ type, text });
+      window.setTimeout(() => {
+        setFeedback((cur) => (cur?.text === text ? null : cur));
+      }, type === 'warning' ? 9000 : 5000);
+    },
+    []
+  );
+
+  const triggerSaveScheduleReminder = useCallback(() => {
+    setHasUnsavedScheduleChanges(true);
+    notify('warning', t.saveScheduleReminder);
+  }, [notify, t.saveScheduleReminder]);
 
   useEffect(() => {
     if (typeof window !== 'undefined' && window.location?.origin) {
@@ -2573,6 +2766,11 @@ export default function StaffManagementPage() {
   const zonedNow = useMemo(
     () => getZonedDateParts(restaurantMeta.timezone),
     [restaurantMeta.timezone]
+  );
+
+  const isFutureScheduleDate = useCallback(
+    (isoDate: string) => isoDate > zonedNow.isoDate,
+    [zonedNow.isoDate]
   );
 
   const nextMonthYm = useMemo(
@@ -2714,9 +2912,8 @@ export default function StaffManagementPage() {
 
       if (reqId !== loadRequestRef.current) return;
 
-      let resolvedLang: PreferredLanguage = 'ar';
       if (restRes.data) {
-        resolvedLang = normalizeLanguage(restRes.data.preferred_language);
+        const resolvedLang = normalizeLanguage(restRes.data.preferred_language);
         setRestaurantMeta({
           name: String(restRes.data.name || ''),
           logo_url: restRes.data.logo_url
@@ -2729,6 +2926,7 @@ export default function StaffManagementPage() {
               Record<WeekDayKey, WorkingDayConfig>
             > | null) ?? null,
         });
+        syncRestaurantLanguage(resolvedLang, false);
       }
 
       if (staffRes.error) throw staffRes.error;
@@ -2749,8 +2947,7 @@ export default function StaffManagementPage() {
     } catch (err) {
       if (reqId !== loadRequestRef.current) return;
       const msg =
-        (err as { message?: string })?.message ||
-        UI_COPY[restaurantMeta.preferred_language].loadFailedError;
+        (err as { message?: string })?.message || UI_COPY[lang].loadFailedError;
       notify('error', msg);
     } finally {
       if (reqId === loadRequestRef.current) {
@@ -2764,7 +2961,8 @@ export default function StaffManagementPage() {
     nextMonthStartIso,
     nextMonthEndIso,
     notify,
-    restaurantMeta.preferred_language,
+    lang,
+    syncRestaurantLanguage,
   ]);
 
   useEffect(() => {
@@ -2789,6 +2987,9 @@ export default function StaffManagementPage() {
         (payload) => {
           const row = payload.new as Partial<RestaurantMeta> | undefined;
           if (!row) return;
+          if (row.preferred_language) {
+            syncRestaurantLanguage(normalizeLanguage(row.preferred_language), false);
+          }
           setRestaurantMeta((prev) => ({
             name: typeof row.name === 'string' ? row.name : prev.name,
             logo_url:
@@ -2810,7 +3011,7 @@ export default function StaffManagementPage() {
     return () => {
       supabase.removeChannel(channel);
     };
-  }, [restaurantId]);
+  }, [restaurantId, syncRestaurantLanguage]);
 
   const filteredStaffList = useMemo(() => {
     const q = staffSearch.trim().toLowerCase();
@@ -2926,6 +3127,8 @@ export default function StaffManagementPage() {
       const payload: Omit<MonthlyScheduleRow, 'id'>[] = [];
       for (const member of staffList) {
         for (const day of nextMonthDays) {
+          if (!isFutureScheduleDate(day.isoDate)) continue;
+
           const lockedLeave = approvedLeaveLocksByStaffDate.get(
             `${member.id}__${day.isoDate}`
           );
@@ -2984,6 +3187,7 @@ export default function StaffManagementPage() {
         if (error) throw error;
       }
 
+      setHasUnsavedScheduleChanges(false);
       notify('success', `${t.nextMonthGenerated} (${nextMonthTitle})`);
       await loadAllData();
     } catch (err) {
@@ -2997,32 +3201,33 @@ export default function StaffManagementPage() {
   };
 
   const handleDownloadScheduleTemplate = async () => {
-    let days: MonthDayMeta[] = activeDays;
-    let rangeLabel = `${activeRangeStart} - ${activeRangeEnd}`;
-    let suffix = `${activeDays[0]?.isoDate.slice(0, 7) || 'month'}`;
+    let days: MonthDayMeta[] = monthDays;
+    let suffix = `${zonedNow.year}-${String(zonedNow.month).padStart(2, '0')}_schedule`;
 
-    if (templateMode === 'current_week') {
+    if (templateMode === 'next_month') {
+      days = nextMonthDays;
+      suffix = `${nextMonthYm.year}-${String(nextMonthYm.month).padStart(2, '0')}_schedule`;
+    } else if (templateMode === 'current_week') {
       const r = getCurrentWeekMondayToSundayRange(zonedNow.isoDate);
       days = enumerateDaysBetween(r.from, r.to, lang);
-      rangeLabel = `${r.from} - ${r.to}`;
       suffix = `week_${r.from}_to_${r.to}`;
     } else if (templateMode === 'next_week') {
       const r = getNextWeekMondayToSundayRange(zonedNow.isoDate);
       days = enumerateDaysBetween(r.from, r.to, lang);
-      rangeLabel = `${r.from} - ${r.to}`;
       suffix = `next_week_${r.from}_to_${r.to}`;
     }
+
+    const draftsSource =
+      templateMode === 'next_month' ? nextMonthDrafts : currentMonthDrafts;
 
     setDownloadingTemplate(true);
     try {
       await downloadHorizontalScheduleXlsx({
         filename: `schedule_template_${suffix}.xlsx`,
         restaurantName: restaurantMeta.name || restaurantId || 'Restaurant',
-        logoUrl: restaurantMeta.logo_url,
-        rangeLabel,
         days,
         staffList,
-        scheduleDrafts: activeDrafts,
+        scheduleDrafts: draftsSource,
         approvedLeaveLocksByStaffDate,
         leavesList,
         lang,
@@ -3042,8 +3247,15 @@ export default function StaffManagementPage() {
   ) => {
     const file = e.target.files?.[0];
     e.target.value = '';
-    if (!file) return;
+    if (!file || !restaurantId) return;
 
+    const supabase = getSupabaseClient();
+    if (!supabase) {
+      notify('error', t.missingSupabaseError);
+      return;
+    }
+
+    setUploadingSchedule(true);
     try {
       const buffer = await file.arrayBuffer();
       const workbook = new ExcelJS.Workbook();
@@ -3055,42 +3267,36 @@ export default function StaffManagementPage() {
         return;
       }
 
-      let headerRowNum = -1;
-      const dateColMap = new Map<number, string>();
+      let metaRowNum = -1;
+      const dayGroups: { isoDate: string; startCol: number; finishCol: number }[] = [];
 
       sheet.eachRow((row, rowNumber) => {
-        if (headerRowNum !== -1) return;
-        const col3 = extractExcelCellText(row.getCell(3).value)
-          .trim()
-          .toLowerCase();
-        if (
-          col3.includes('staff id') ||
-          col3 === 'staff_id' ||
-          col3.includes('id') ||
-          col3.includes('معرف')
-        ) {
-          headerRowNum = rowNumber;
+        if (metaRowNum !== -1) return;
+        const c1 = extractExcelCellText(row.getCell(1).value).trim();
+        if (c1 === '__META__') {
+          metaRowNum = rowNumber;
+          const seenDates = new Map<string, number[]>();
           row.eachCell((cell, colNumber) => {
             if (colNumber < 4) return;
-            const txt = extractExcelCellText(cell.value);
-            const fullIso = txt.match(/\((\d{4}-\d{2}-\d{2})\)/)?.[1];
-            if (fullIso) {
-              dateColMap.set(colNumber, fullIso);
-              return;
+            const val = extractExcelCellText(cell.value).trim();
+            if (/^\d{4}-\d{2}-\d{2}$/.test(val)) {
+              const arr = seenDates.get(val) ?? [];
+              arr.push(colNumber);
+              seenDates.set(val, arr);
             }
-            const mmdd = txt.match(/\((\d{2}-\d{2})\)/)?.[1];
-            if (mmdd) {
-              const mm = Number(mmdd.slice(0, 2));
-              let year = zonedNow.year;
-              if (zonedNow.month === 12 && mm === 1) year += 1;
-              if (zonedNow.month === 1 && mm === 12) year -= 1;
-              dateColMap.set(colNumber, `${year}-${mmdd}`);
-            }
+          });
+          seenDates.forEach((cols, isoDate) => {
+            const sorted = cols.sort((a, b) => a - b);
+            dayGroups.push({
+              isoDate,
+              startCol: sorted[0],
+              finishCol: sorted[1] ?? sorted[0],
+            });
           });
         }
       });
 
-      if (headerRowNum === -1 || dateColMap.size === 0) {
+      if (metaRowNum === -1 || dayGroups.length === 0) {
         notify('error', t.excelHeaderError);
         return;
       }
@@ -3102,19 +3308,14 @@ export default function StaffManagementPage() {
 
       let appliedCount = 0;
       const matchedMembers = new Set<string>();
+      const appliedDetails: AppliedImportDetail[] = [];
+      const skippedDetails: SkippedImportDetail[] = [];
       const lockedDetails: LockedSkipDetail[] = [];
       const seenLockedKeys = new Set<string>();
+      const seenSkippedKeys = new Set<string>();
+      const upsertPayload: Omit<MonthlyScheduleRow, 'id'>[] = [];
 
-      const sourceDrafts =
-        activeScheduleTab === 'next_month'
-          ? nextMonthDrafts
-          : currentMonthDrafts;
-      const nextDrafts: Record<string, Record<string, CellDraft>> = {};
-      for (const [staffId, memberMap] of Object.entries(sourceDrafts)) {
-        nextDrafts[staffId] = { ...memberMap };
-      }
-
-      for (let r = headerRowNum + 1; r <= sheet.rowCount; r++) {
+      for (let r = metaRowNum + 3; r <= sheet.rowCount; r++) {
         const row = sheet.getRow(r);
         const rawNameText = extractExcelCellText(row.getCell(1).value).trim();
         const rawIdText = extractExcelCellText(row.getCell(3).value).trim();
@@ -3133,92 +3334,174 @@ export default function StaffManagementPage() {
         if (!member) continue;
 
         matchedMembers.add(member.id);
-        const memberDrafts: Record<string, CellDraft> = {
-          ...(nextDrafts[member.id] || {}),
-        };
 
-        dateColMap.forEach((isoDate, colIdx) => {
-          const rawVal = extractExcelCellText(row.getCell(colIdx).value).trim();
-          if (!rawVal) return;
+        for (const group of dayGroups) {
+          const startRaw = extractExcelCellText(row.getCell(group.startCol).value).trim();
+          const finishRaw = extractExcelCellText(row.getCell(group.finishCol).value).trim();
+          if (!startRaw && !finishRaw) continue;
+
+          const attemptedLabel =
+            startRaw === finishRaw || !finishRaw
+              ? startRaw
+              : `${startRaw} → ${finishRaw}`;
 
           const lockedLeave = approvedLeaveLocksByStaffDate.get(
-            `${member.id}__${isoDate}`
+            `${member.id}__${group.isoDate}`
           );
+
+          if (!isFutureScheduleDate(group.isoDate)) {
+            const skipKey = `${member.id}__${group.isoDate}__past`;
+            if (!seenSkippedKeys.has(skipKey)) {
+              seenSkippedKeys.add(skipKey);
+              skippedDetails.push({
+                staffId: member.id,
+                staffName: member.full_name,
+                isoDate: group.isoDate,
+                reasonKind: 'past_or_today',
+                attemptedValue: attemptedLabel,
+              });
+            }
+            continue;
+          }
+
+          const dt = new Date(`${group.isoDate}T00:00:00Z`);
+          const jsDay = dt.getUTCDay();
+          const dayKey = WEEK_DAYS[jsDay === 0 ? 6 : jsDay - 1].key;
+
+          const combinedUpper = (startRaw || finishRaw).toUpperCase();
+
           if (lockedLeave) {
-            const lockKey = `${member.id}__${isoDate}`;
+            const lockKey = `${member.id}__${group.isoDate}`;
             if (!seenLockedKeys.has(lockKey)) {
               seenLockedKeys.add(lockKey);
               lockedDetails.push({
                 staffId: member.id,
                 staffName: member.full_name,
-                isoDate,
+                isoDate: group.isoDate,
                 noteType: lockedLeave.noteType,
                 reason: lockedLeave.reason,
-                attemptedValue: rawVal,
+                attemptedValue: attemptedLabel,
               });
             }
-            return;
+            const skipKey = `${member.id}__${group.isoDate}__leave`;
+            if (!seenSkippedKeys.has(skipKey)) {
+              seenSkippedKeys.add(skipKey);
+              skippedDetails.push({
+                staffId: member.id,
+                staffName: member.full_name,
+                isoDate: group.isoDate,
+                reasonKind: 'approved_leave',
+                attemptedValue: attemptedLabel,
+              });
+            }
+            continue;
           }
 
-          const upper = rawVal.toUpperCase();
-          const existing: CellDraft = memberDrafts[isoDate] ?? {
-            start_time: '09:00',
-            end_time: '17:00',
-            is_day_off_or_leave: false,
-            day_note_type: 'none',
-            owner_note: '',
-          };
+          if (
+            combinedUpper === 'OFF' ||
+            combinedUpper === 'VAC' ||
+            combinedUpper === 'VACATION' ||
+            combinedUpper === 'PH' ||
+            combinedUpper === 'HOL' ||
+            combinedUpper === 'HOLIDAY'
+          ) {
+            const noteType: DayNoteType =
+              combinedUpper === 'VAC' || combinedUpper === 'VACATION'
+                ? 'vacation'
+                : combinedUpper === 'PH' ||
+                  combinedUpper === 'HOL' ||
+                  combinedUpper === 'HOLIDAY'
+                ? 'holiday'
+                : 'day_off';
 
-          if (upper === 'OFF' || upper === 'VAC' || upper === 'HOL') {
-            memberDrafts[isoDate] = {
-              ...existing,
+            upsertPayload.push({
+              restaurant_id: restaurantId,
+              staff_id: member.id,
+              work_date: group.isoDate,
+              day_of_week: dayKey,
+              start_time: null,
+              end_time: null,
               is_day_off_or_leave: true,
-              day_note_type:
-                upper === 'VAC'
-                  ? 'vacation'
-                  : upper === 'HOL'
-                  ? 'holiday'
-                  : 'day_off',
-            };
+              day_note_type: noteType,
+              owner_note: null,
+            });
+            appliedDetails.push({
+              staffId: member.id,
+              staffName: member.full_name,
+              isoDate: group.isoDate,
+              summary: getDayOffLabel(noteType, t),
+            });
             appliedCount++;
-            return;
+            continue;
           }
 
-          const m = rawVal.match(
-            /^(\d{1,2}:\d{2})\s*[-–]\s*(\d{1,2}:\d{2})$/
-          );
-          if (m) {
-            const start = normalizeHhMm(m[1]);
-            const end = normalizeHhMm(m[2]);
-            if (start && end && end > start) {
-              memberDrafts[isoDate] = {
-                ...existing,
-                start_time: start,
-                end_time: end,
-                is_day_off_or_leave: false,
-                day_note_type: 'none',
-              };
-              appliedCount++;
+          const startNorm = normalizeHhMm(startRaw);
+          const finishNorm = normalizeHhMm(finishRaw);
+          if (startNorm && finishNorm && finishNorm > startNorm) {
+            upsertPayload.push({
+              restaurant_id: restaurantId,
+              staff_id: member.id,
+              work_date: group.isoDate,
+              day_of_week: dayKey,
+              start_time: toTimeWithSeconds(startNorm),
+              end_time: toTimeWithSeconds(finishNorm),
+              is_day_off_or_leave: false,
+              day_note_type: 'none',
+              owner_note: null,
+            });
+            appliedDetails.push({
+              staffId: member.id,
+              staffName: member.full_name,
+              isoDate: group.isoDate,
+              summary: `${startNorm} - ${finishNorm}`,
+            });
+            appliedCount++;
+          } else {
+            const skipKey = `${member.id}__${group.isoDate}__invalid`;
+            if (!seenSkippedKeys.has(skipKey)) {
+              seenSkippedKeys.add(skipKey);
+              skippedDetails.push({
+                staffId: member.id,
+                staffName: member.full_name,
+                isoDate: group.isoDate,
+                reasonKind: 'invalid_shift',
+                attemptedValue: attemptedLabel,
+              });
             }
           }
-        });
-
-        nextDrafts[member.id] = memberDrafts;
+        }
       }
 
-      if (activeScheduleTab === 'next_month') {
-        setNextMonthDrafts(nextDrafts);
-      } else {
-        setCurrentMonthDrafts(nextDrafts);
+      if (upsertPayload.length > 0) {
+        const { error } = await supabase
+          .from('staff_monthly_schedules')
+          .upsert(upsertPayload, { onConflict: 'staff_id,work_date' });
+        if (error) throw error;
       }
+
+      await loadAllData();
 
       setUploadModalState({
         appliedCount,
         matchedMembersCount: matchedMembers.size,
+        savedToDb: upsertPayload.length > 0,
+        appliedDetails,
+        skippedDetails,
         lockedDetails,
       });
-    } catch {
-      notify('error', t.excelFileReadError);
+
+      if (appliedCount > 0 || upsertPayload.length > 0) {
+        triggerSaveScheduleReminder();
+      } else if (skippedDetails.some((d) => d.reasonKind === 'past_or_today')) {
+        notify('warning', t.pastOrTodayLockedMsg);
+      }
+    } catch (err) {
+      notify(
+        'error',
+        (err as { message?: string })?.message || t.excelFileReadError
+      );
+    } finally {
+      setUploadingSchedule(false);
     }
   };
 
@@ -3383,6 +3666,10 @@ export default function StaffManagementPage() {
     staffId: string,
     day: MonthDayMeta
   ) => {
+    if (!isFutureScheduleDate(day.isoDate)) {
+      notify('warning', t.pastOrTodayLockedMsg);
+      return;
+    }
     if (approvedLeaveLocksByStaffDate.has(`${staffId}__${day.isoDate}`)) {
       return;
     }
@@ -3406,6 +3693,11 @@ export default function StaffManagementPage() {
 
   const handleApplyCellEdit = () => {
     if (!editingCell) return;
+    if (!isFutureScheduleDate(editingCell.isoDate)) {
+      setEditingCell(null);
+      notify('warning', t.pastOrTodayLockedMsg);
+      return;
+    }
     if (!editDraft.is_day_off_or_leave) {
       if (!editDraft.start_time || !editDraft.end_time) {
         notify('error', t.endAfterStartError);
@@ -3444,6 +3736,7 @@ export default function StaffManagementPage() {
       setCurrentMonthDrafts(nextDrafts);
     }
     setEditingCell(null);
+    triggerSaveScheduleReminder();
   };
 
   const handleSaveMonthlySchedule = async () => {
@@ -3458,6 +3751,8 @@ export default function StaffManagementPage() {
       for (const member of staffList) {
         const memberDrafts = activeDrafts[member.id] || {};
         for (const day of activeDays) {
+          if (!isFutureScheduleDate(day.isoDate)) continue;
+
           const cell = memberDrafts[day.isoDate];
           if (!cell) continue;
 
@@ -3501,6 +3796,7 @@ export default function StaffManagementPage() {
 
       const purged = await purgePreviousMonthFromDay8(supabase);
 
+      setHasUnsavedScheduleChanges(false);
       notify(
         'success',
         purged
@@ -3531,7 +3827,9 @@ export default function StaffManagementPage() {
         | 'reason'
       >
     ) => {
-      const dates = enumerateIsoDatesInRange(leave.date_from, leave.date_to);
+      const dates = enumerateIsoDatesInRange(leave.date_from, leave.date_to).filter(
+        (d) => isFutureScheduleDate(d.isoDate)
+      );
       if (dates.length === 0) return;
 
       const noteType: DayNoteType =
@@ -3557,7 +3855,7 @@ export default function StaffManagementPage() {
         .upsert(payload, { onConflict: 'staff_id,work_date' });
       if (error) throw error;
     },
-    [t.holiday, t.vacation]
+    [t.holiday, t.vacation, isFutureScheduleDate]
   );
 
   const handleLeaveStatusChange = async (
@@ -4467,6 +4765,15 @@ export default function StaffManagementPage() {
     return map;
   }, [staffList]);
 
+  const getSkippedReasonLabel = useCallback(
+    (reasonKind: SkippedReasonKind): string => {
+      if (reasonKind === 'past_or_today') return t.uploadReasonPastOrToday;
+      if (reasonKind === 'approved_leave') return t.uploadReasonApprovedLeave;
+      return t.uploadReasonInvalidShift;
+    },
+    [t]
+  );
+
   const BackIcon = dir === 'rtl' ? ArrowRight : ArrowLeft;
   const isScheduleSection =
     activeSection === 'current_month' || activeSection === 'next_month';
@@ -4481,6 +4788,38 @@ export default function StaffManagementPage() {
       <style>{`
         :root { --bg:247 248 250; --panel:255 255 255; --panel-2:244 245 248; --fg:10 12 20; --muted:92 100 112; --line:0 0 0; }
         .dark { --bg:5 6 10; --panel:11 13 20; --panel-2:15 17 25; --fg:243 244 246; --muted:156 163 175; --line:255 255 255; }
+        @keyframes saveScheduleBlueYellowBlink {
+          0%, 100% {
+            background-color: #2563eb;
+            color: #ffffff;
+            border-color: #60a5fa;
+            box-shadow: 0 0 0 0 rgba(37, 99, 235, 0.7), 0 0 18px rgba(37, 99, 235, 0.65);
+          }
+          50% {
+            background-color: #eab308;
+            color: #0f172a;
+            border-color: #fde047;
+            box-shadow: 0 0 0 4px rgba(234, 179, 8, 0.35), 0 0 22px rgba(234, 179, 8, 0.8);
+          }
+        }
+        .save-schedule-blink {
+          animation: saveScheduleBlueYellowBlink 0.95s ease-in-out infinite;
+        }
+        @keyframes importFailedBlink {
+          0%, 100% {
+            background-color: rgba(244, 63, 94, 0.14);
+            border-color: rgba(244, 63, 94, 0.55);
+            box-shadow: 0 0 0 0 rgba(244, 63, 94, 0.35);
+          }
+          50% {
+            background-color: rgba(245, 158, 11, 0.24);
+            border-color: rgba(251, 191, 36, 0.9);
+            box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.22);
+          }
+        }
+        .import-failed-blink {
+          animation: importFailedBlink 1s ease-in-out infinite;
+        }
       `}</style>
 
       <input
@@ -4588,6 +4927,8 @@ export default function StaffManagementPage() {
               className={`flex items-center gap-2.5 rounded-2xl px-4 py-3 text-xs font-bold border ${
                 feedback.type === 'success'
                   ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-400'
+                  : feedback.type === 'warning'
+                  ? 'bg-amber-500/15 border-amber-400/45 text-amber-300'
                   : 'bg-rose-500/10 border-rose-500/25 text-rose-400'
               }`}
             >
@@ -4871,10 +5212,16 @@ export default function StaffManagementPage() {
                       : currentMonthTabLabel}{' '}
                     — {activeMonthTitle}
                   </h2>
-                  {t.scheduleHint && (
-                    <p className="text-xs text-[rgb(var(--muted))]">
-                      {t.scheduleHint}
+                  {hasUnsavedScheduleChanges ? (
+                    <p className="text-xs font-bold text-amber-300">
+                      {t.saveScheduleReminder}
                     </p>
+                  ) : (
+                    t.scheduleHint && (
+                      <p className="text-xs text-[rgb(var(--muted))]">
+                        {t.scheduleHint}
+                      </p>
+                    )
                   )}
                 </div>
 
@@ -4905,7 +5252,14 @@ export default function StaffManagementPage() {
                   <button
                     type="button"
                     disabled={staffList.length === 0}
-                    onClick={() => setTemplateModalOpen(true)}
+                    onClick={() => {
+                      setTemplateMode(
+                        activeScheduleTab === 'next_month'
+                          ? 'next_month'
+                          : 'current_month'
+                      );
+                      setTemplateModalOpen(true);
+                    }}
                     className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.16)] hover:border-emerald-500/50 text-xs font-black transition cursor-pointer disabled:opacity-50"
                   >
                     <FileSpreadsheet
@@ -4917,15 +5271,26 @@ export default function StaffManagementPage() {
 
                   <button
                     type="button"
-                    disabled={staffList.length === 0}
+                    disabled={uploadingSchedule || staffList.length === 0}
                     onClick={() => uploadInputRef.current?.click()}
                     className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.16)] hover:border-amber-500/50 text-xs font-black transition cursor-pointer disabled:opacity-50"
                   >
-                    <Upload
-                      className="w-3.5 h-3.5 text-amber-400"
-                      aria-hidden
-                    />
-                    <span>{t.uploadSchedule}</span>
+                    {uploadingSchedule ? (
+                      <Loader2
+                        className="w-3.5 h-3.5 animate-spin text-amber-400"
+                        aria-hidden
+                      />
+                    ) : (
+                      <Upload
+                        className="w-3.5 h-3.5 text-amber-400"
+                        aria-hidden
+                      />
+                    )}
+                    <span>
+                      {uploadingSchedule
+                        ? t.uploadingSchedule
+                        : t.uploadSchedule}
+                    </span>
                   </button>
 
                   <button
@@ -4952,7 +5317,11 @@ export default function StaffManagementPage() {
                     type="button"
                     disabled={savingSchedule || staffList.length === 0}
                     onClick={handleSaveMonthlySchedule}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black transition cursor-pointer disabled:opacity-60"
+                    className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-black border transition cursor-pointer disabled:opacity-60 ${
+                      hasUnsavedScheduleChanges
+                        ? 'save-schedule-blink'
+                        : 'bg-indigo-600 hover:bg-indigo-500 text-white border-indigo-500/60'
+                    }`}
                   >
                     {savingSchedule ? (
                       <Loader2
@@ -5035,6 +5404,9 @@ export default function StaffManagementPage() {
                           </td>
 
                           {activeDays.map((day) => {
+                            const isEditableDate = isFutureScheduleDate(
+                              day.isoDate
+                            );
                             const lockedLeave =
                               approvedLeaveLocksByStaffDate.get(
                                 `${member.id}__${day.isoDate}`
@@ -5064,6 +5436,43 @@ export default function StaffManagementPage() {
                                       {getDayOffLabel(lockedLeave.noteType, t)}
                                     </span>
                                   </div>
+                                </td>
+                              );
+                            }
+
+                            if (!isEditableDate) {
+                              return (
+                                <td
+                                  key={day.isoDate}
+                                  colSpan={2}
+                                  className="border-e border-b border-[rgb(var(--line)/0.12)] p-1"
+                                >
+                                  <button
+                                    type="button"
+                                    disabled
+                                    aria-disabled="true"
+                                    title={t.pastOrTodayLockedMsg}
+                                    className={`w-full h-10 rounded-lg font-bold text-[11px] flex items-center justify-center gap-1 cursor-not-allowed opacity-65 select-none whitespace-nowrap px-2 ${
+                                      isOff
+                                        ? 'bg-rose-600/80 text-white'
+                                        : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] border border-[rgb(var(--line)/0.12)]'
+                                    }`}
+                                  >
+                                    <Lock
+                                      className="w-3 h-3 shrink-0"
+                                      aria-hidden
+                                    />
+                                    <span>
+                                      {isOff
+                                        ? getDayOffLabel(
+                                            cell?.day_note_type || 'day_off',
+                                            t
+                                          )
+                                        : `${cell?.start_time || '09:00'}-${
+                                            cell?.end_time || '17:00'
+                                          }`}
+                                    </span>
+                                  </button>
                                 </td>
                               );
                             }
@@ -5593,810 +6002,7 @@ export default function StaffManagementPage() {
           )}
         </main>
 
-        {/* Upload Schedule Report Modal */}
-        {uploadModalState && (
-          <div
-            className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
-            onClick={() => setUploadModalState(null)}
-          >
-            <div
-              role="dialog"
-              aria-modal="true"
-              onClick={(e) => e.stopPropagation()}
-              className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] rounded-3xl max-w-lg w-full p-5 sm:p-6 relative shadow-2xl space-y-4"
-            >
-              <button
-                type="button"
-                onClick={() => setUploadModalState(null)}
-                aria-label={t.close}
-                className="absolute top-4 end-4 w-8 h-8 rounded-full bg-[rgb(var(--panel-2))] flex items-center justify-center cursor-pointer"
-              >
-                <X className="w-4 h-4" aria-hidden />
-              </button>
-
-              <div className="flex items-center gap-2.5">
-                {uploadModalState.appliedCount > 0 ? (
-                  <CheckCircle2
-                    className="w-5 h-5 text-emerald-400 shrink-0"
-                    aria-hidden
-                  />
-                ) : (
-                  <AlertCircle
-                    className="w-5 h-5 text-amber-400 shrink-0"
-                    aria-hidden
-                  />
-                )}
-                <h3 className="text-base font-black">{t.uploadModalTitle}</h3>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2.5 text-xs">
-                <div className="rounded-2xl bg-emerald-500/10 border border-emerald-500/25 p-3">
-                  <div className="text-[rgb(var(--muted))] font-bold">
-                    {t.uploadAppliedLabel}
-                  </div>
-                  <div className="text-lg font-black text-emerald-400 tabular-nums">
-                    {uploadModalState.appliedCount}
-                  </div>
-                </div>
-                <div className="rounded-2xl bg-rose-500/10 border border-rose-500/25 p-3">
-                  <div className="text-[rgb(var(--muted))] font-bold">
-                    {t.uploadLockedLabel}
-                  </div>
-                  <div className="text-lg font-black text-rose-400 tabular-nums">
-                    {uploadModalState.lockedDetails.length}
-                  </div>
-                </div>
-              </div>
-
-              <div className="space-y-2">
-                <div className="text-xs font-black text-[rgb(var(--fg))]">
-                  {t.uploadLockedListTitle}
-                </div>
-                {uploadModalState.lockedDetails.length === 0 ? (
-                  <p className="text-xs text-[rgb(var(--muted))] bg-[rgb(var(--panel-2))] rounded-2xl p-3">
-                    {t.uploadNoLocked}
-                  </p>
-                ) : (
-                  <div className="max-h-56 overflow-y-auto space-y-1.5 pe-1">
-                    {uploadModalState.lockedDetails.map((item) => (
-                      <div
-                        key={`${item.staffId}__${item.isoDate}`}
-                        className="rounded-xl bg-rose-500/10 border border-rose-500/25 px-3 py-2 text-xs flex flex-wrap items-center justify-between gap-2"
-                      >
-                        <div className="space-y-0.5">
-                          <div className="font-black text-[rgb(var(--fg))]">
-                            {item.staffName}
-                          </div>
-                          <div className="text-[11px] text-[rgb(var(--muted))]">
-                            {item.noteType === 'holiday'
-                              ? t.holiday
-                              : t.vacation}{' '}
-                            • {item.reason}
-                          </div>
-                        </div>
-                        <div className="text-end font-mono text-[11px]">
-                          <div className="font-bold text-rose-400">
-                            {item.isoDate}
-                          </div>
-                          <div className="text-[10px] text-[rgb(var(--muted))]">
-                            {item.attemptedValue}
-                          </div>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              <p className="text-xs text-[rgb(var(--muted))]">
-                {t.uploadReviewHint}
-              </p>
-
-              <div className="flex justify-end gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={() => setUploadModalState(null)}
-                  className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black cursor-pointer"
-                >
-                  {t.close}
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Template Download Modal (.xlsx) */}
-        {templateModalOpen && (
-          <div
-            className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
-            onClick={() => setTemplateModalOpen(false)}
-          >
-            <div
-              role="dialog"
-              aria-modal="true"
-              onClick={(e) => e.stopPropagation()}
-              className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] rounded-3xl max-w-md w-full p-5 relative shadow-2xl space-y-4"
-            >
-              <button
-                type="button"
-                onClick={() => setTemplateModalOpen(false)}
-                aria-label={t.cancel}
-                className="absolute top-4 end-4 w-8 h-8 rounded-full bg-[rgb(var(--panel-2))] flex items-center justify-center cursor-pointer"
-              >
-                <X className="w-4 h-4" aria-hidden />
-              </button>
-
-              <h3 className="text-base font-black">{t.templateModalTitle}</h3>
-
-              <div className="space-y-3 text-xs">
-                <div>
-                  <label className="block font-bold text-[rgb(var(--muted))] mb-1">
-                    {t.exportRange}
-                  </label>
-                  <select
-                    value={templateMode}
-                    onChange={(e) =>
-                      setTemplateMode(e.target.value as TemplateRangeMode)
-                    }
-                    className={inputCls}
-                  >
-                    <option value="month">{t.exportFullMonth}</option>
-                    <option value="current_week">{t.templateCurrentWeek}</option>
-                    <option value="next_week">{t.templateNextWeek}</option>
-                  </select>
-                </div>
-
-                <div className="flex justify-end gap-2 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => setTemplateModalOpen(false)}
-                    className="px-4 py-2 rounded-xl bg-[rgb(var(--panel-2))] font-bold cursor-pointer"
-                  >
-                    {t.cancel}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={downloadingTemplate}
-                    onClick={handleDownloadScheduleTemplate}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black cursor-pointer disabled:opacity-60"
-                  >
-                    {downloadingTemplate ? (
-                      <Loader2 className="w-4 h-4 animate-spin" aria-hidden />
-                    ) : (
-                      <Download className="w-4 h-4" aria-hidden />
-                    )}
-                    <span>{t.downloadTemplate}</span>
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Download Schedule Modal (PDF only + Roles selector) */}
-        {downloadModalOpen && (
-          <div
-            className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
-            onClick={() => setDownloadModalOpen(false)}
-          >
-            <div
-              role="dialog"
-              aria-modal="true"
-              onClick={(e) => e.stopPropagation()}
-              className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] rounded-3xl max-w-md w-full p-5 relative shadow-2xl space-y-4"
-            >
-              <button
-                type="button"
-                onClick={() => setDownloadModalOpen(false)}
-                aria-label={t.cancel}
-                className="absolute top-4 end-4 w-8 h-8 rounded-full bg-[rgb(var(--panel-2))] flex items-center justify-center cursor-pointer"
-              >
-                <X className="w-4 h-4" aria-hidden />
-              </button>
-
-              <h3 className="text-base font-black">{t.exportTitle}</h3>
-
-              <div className="space-y-3 text-xs">
-                <div>
-                  <label className="block font-bold text-[rgb(var(--muted))] mb-1">
-                    {t.exportRange}
-                  </label>
-                  <select
-                    value={exportRangeMode}
-                    onChange={(e) => {
-                      const mode = e.target.value as ExportRangeMode;
-                      setExportRangeMode(mode);
-                      if (mode === 'next_week') {
-                        const nextWeek = getNextWeekMondayToSundayRange(
-                          zonedNow.isoDate
-                        );
-                        setExportFrom(nextWeek.from);
-                        setExportTo(nextWeek.to);
-                      }
-                    }}
-                    className={inputCls}
-                  >
-                    <option value="month">{t.exportFullMonth}</option>
-                    <option value="next_week">{t.exportNextWeek}</option>
-                    <option value="custom">{t.exportCustom}</option>
-                  </select>
-                </div>
-
-                {exportRangeMode === 'custom' && (
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <div>
-                      <label className="block font-bold text-[rgb(var(--muted))] mb-1">
-                        {t.exportFrom}
-                      </label>
-                      <input
-                        type="date"
-                        value={exportFrom}
-                        onChange={(e) => setExportFrom(e.target.value)}
-                        className={inputCls}
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-bold text-[rgb(var(--muted))] mb-1">
-                        {t.exportTo}
-                      </label>
-                      <input
-                        type="date"
-                        value={exportTo}
-                        onChange={(e) => setExportTo(e.target.value)}
-                        className={inputCls}
-                      />
-                    </div>
-                  </div>
-                )}
-
-                <div>
-                  <div className="flex items-center justify-between mb-1.5">
-                    <label className="block font-bold text-[rgb(var(--muted))]">
-                      {t.exportRoles}
-                    </label>
-                    <button
-                      type="button"
-                      onClick={() => setExportRoles([...ROLE_ORDER])}
-                      className="text-[11px] font-bold text-indigo-400 hover:underline cursor-pointer"
-                    >
-                      {t.exportAllRoles}
-                    </button>
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    {ROLE_ORDER.map((r) => {
-                      const checked = exportRoles.includes(r);
-                      return (
-                        <label
-                          key={r}
-                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border font-bold cursor-pointer transition ${
-                            checked
-                              ? 'bg-indigo-600 text-white border-indigo-600'
-                              : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] border-[rgb(var(--line)/0.14)]'
-                          }`}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={() => toggleExportRole(r)}
-                            className="sr-only"
-                          />
-                          <span>{getRoleLabel(r, t)}</span>
-                        </label>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div className="flex justify-end gap-2 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => setDownloadModalOpen(false)}
-                    className="px-4 py-2 rounded-xl bg-[rgb(var(--panel-2))] font-bold cursor-pointer"
-                  >
-                    {t.cancel}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleExportSchedulePdf}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-black cursor-pointer"
-                  >
-                    <Printer className="w-4 h-4" aria-hidden />
-                    <span>{t.exportAction}</span>
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Edit Team Member Modal */}
-        {editingMember && (
-          <div
-            className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
-            onClick={() => setEditingMember(null)}
-          >
-            <div
-              role="dialog"
-              aria-modal="true"
-              onClick={(e) => e.stopPropagation()}
-              className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] rounded-3xl max-w-md w-full p-5 sm:p-6 relative shadow-2xl space-y-4"
-            >
-              <button
-                type="button"
-                onClick={() => setEditingMember(null)}
-                aria-label={t.cancel}
-                className="absolute top-4 end-4 w-8 h-8 rounded-full bg-[rgb(var(--panel-2))] flex items-center justify-center cursor-pointer"
-              >
-                <X className="w-4 h-4" aria-hidden />
-              </button>
-
-              <h3 className="text-base font-black">{t.editMember}</h3>
-
-              <form onSubmit={handleUpdateMember} className="space-y-3">
-                <div>
-                  <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1">
-                    {t.fullName}
-                  </label>
-                  <input
-                    required
-                    value={editingMember.full_name}
-                    onChange={(e) =>
-                      setEditingMember((prev) =>
-                        prev ? { ...prev, full_name: e.target.value } : prev
-                      )
-                    }
-                    className={inputCls}
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1">
-                    {t.role}
-                  </label>
-                  <select
-                    value={editingMember.role}
-                    onChange={(e) =>
-                      setEditingMember((prev) =>
-                        prev
-                          ? { ...prev, role: e.target.value as StaffRole }
-                          : prev
-                      )
-                    }
-                    className={inputCls}
-                  >
-                    <option value="waiter">{t.roleWaiter}</option>
-                    <option value="chef">{t.roleChef}</option>
-                    <option value="cashier">{t.roleCashier}</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1">
-                    {t.phoneNumber}
-                  </label>
-                  <input
-                    type="tel"
-                    value={editingMember.phone || ''}
-                    onChange={(e) =>
-                      setEditingMember((prev) =>
-                        prev ? { ...prev, phone: e.target.value } : prev
-                      )
-                    }
-                    className={inputCls}
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1">
-                    {t.username}
-                  </label>
-                  <input
-                    required
-                    value={editingMember.username}
-                    onChange={(e) =>
-                      setEditingMember((prev) =>
-                        prev ? { ...prev, username: e.target.value } : prev
-                      )
-                    }
-                    className={inputCls}
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1">
-                    {t.password}
-                  </label>
-                  <div className="relative">
-                    <input
-                      required
-                      type={showEditPassword ? 'text' : 'password'}
-                      value={editingMember.password_plain}
-                      onChange={(e) =>
-                        setEditingMember((prev) =>
-                          prev
-                            ? { ...prev, password_plain: e.target.value }
-                            : prev
-                        )
-                      }
-                      className={`${inputCls} pe-10`}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowEditPassword((v) => !v)}
-                      aria-label={
-                        showEditPassword ? t.hidePassword : t.showPassword
-                      }
-                      className="absolute end-2.5 top-1/2 -translate-y-1/2 p-1 text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] cursor-pointer"
-                    >
-                      {showEditPassword ? (
-                        <EyeOff className="w-4 h-4" aria-hidden />
-                      ) : (
-                        <Eye className="w-4 h-4" aria-hidden />
-                      )}
-                    </button>
-                  </div>
-                </div>
-
-                <label className="flex items-center gap-2 text-xs font-bold cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={editingMember.is_active}
-                    onChange={(e) =>
-                      setEditingMember((prev) =>
-                        prev ? { ...prev, is_active: e.target.checked } : prev
-                      )
-                    }
-                  />
-                  <span>{t.activeAccount}</span>
-                </label>
-
-                <div className="flex items-center justify-end gap-2 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => setEditingMember(null)}
-                    className="px-4 py-2.5 rounded-xl bg-[rgb(var(--panel-2))] text-xs font-bold cursor-pointer"
-                  >
-                    {t.cancel}
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={updatingMember}
-                    className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black cursor-pointer disabled:opacity-60"
-                  >
-                    {updatingMember && (
-                      <Loader2
-                        className="w-3.5 h-3.5 animate-spin"
-                        aria-hidden
-                      />
-                    )}
-                    <span>{t.updateMember}</span>
-                  </button>
-                </div>
-              </form>
-            </div>
-          </div>
-        )}
-
-        {/* Attendance Editor Modal */}
-        {editingAttendance && (
-          <div
-            className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
-            onClick={() => setEditingAttendance(null)}
-          >
-            <div
-              role="dialog"
-              aria-modal="true"
-              onClick={(e) => e.stopPropagation()}
-              className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] rounded-3xl max-w-md w-full p-5 relative shadow-2xl space-y-4"
-            >
-              <button
-                type="button"
-                onClick={() => setEditingAttendance(null)}
-                aria-label={t.cancel}
-                className="absolute top-4 end-4 w-8 h-8 rounded-full bg-[rgb(var(--panel-2))] flex items-center justify-center cursor-pointer"
-              >
-                <X className="w-4 h-4" aria-hidden />
-              </button>
-
-              <div>
-                <h3 className="text-sm font-black">
-                  {staffNameById.get(editingAttendance.staffId) ||
-                    t.attendanceTab}
-                </h3>
-                <p className="text-xs text-[rgb(var(--muted))]">
-                  {editingAttendance.workDate}
-                </p>
-              </div>
-
-              <form onSubmit={handleSaveAttendanceRecord} className="space-y-3">
-                <div>
-                  <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1">
-                    {t.status}
-                  </label>
-                  <select
-                    value={editingAttendance.status}
-                    onChange={(e) =>
-                      setEditingAttendance((prev) =>
-                        prev
-                          ? {
-                              ...prev,
-                              status: e.target.value as AttendanceStatus,
-                            }
-                          : prev
-                      )
-                    }
-                    className={inputCls}
-                  >
-                    <option value="present">{t.statusPresent}</option>
-                    <option value="late">{t.statusLate}</option>
-                    <option value="absent">{t.statusAbsent}</option>
-                    <option value="off">{t.statusOff}</option>
-                    <option value="overtime">{t.statusOvertime}</option>
-                  </select>
-                </div>
-
-                {(editingAttendance.status === 'present' ||
-                  editingAttendance.status === 'late' ||
-                  editingAttendance.status === 'overtime') && (
-                  <>
-                    <div className="grid grid-cols-2 gap-2.5">
-                      <div>
-                        <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1">
-                          {t.checkIn}
-                        </label>
-                        <input
-                          type="time"
-                          value={editingAttendance.checkIn}
-                          onChange={(e) =>
-                            setEditingAttendance((prev) =>
-                              prev ? { ...prev, checkIn: e.target.value } : prev
-                            )
-                          }
-                          className={inputCls}
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1">
-                          {t.checkOut}
-                        </label>
-                        <input
-                          type="time"
-                          value={editingAttendance.checkOut}
-                          onChange={(e) =>
-                            setEditingAttendance((prev) =>
-                              prev ? { ...prev, checkOut: e.target.value } : prev
-                            )
-                          }
-                          className={inputCls}
-                        />
-                      </div>
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1">
-                        {t.breakMin}
-                      </label>
-                      <input
-                        type="number"
-                        min={0}
-                        max={360}
-                        value={editingAttendance.breakMinutes}
-                        onChange={(e) =>
-                          setEditingAttendance((prev) =>
-                            prev
-                              ? {
-                                  ...prev,
-                                  breakMinutes: Math.max(
-                                    0,
-                                    Number(e.target.value) || 0
-                                  ),
-                                }
-                              : prev
-                          )
-                        }
-                        className={inputCls}
-                      />
-                    </div>
-                  </>
-                )}
-
-                <div>
-                  <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1">
-                    {t.note}
-                  </label>
-                  <input
-                    type="text"
-                    value={editingAttendance.note}
-                    onChange={(e) =>
-                      setEditingAttendance((prev) =>
-                        prev ? { ...prev, note: e.target.value } : prev
-                      )
-                    }
-                    className={inputCls}
-                  />
-                </div>
-
-                <div className="flex justify-end gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => setEditingAttendance(null)}
-                    className="px-4 py-2 rounded-xl bg-[rgb(var(--panel-2))] text-xs font-bold cursor-pointer"
-                  >
-                    {t.cancel}
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={savingAttendance}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black cursor-pointer disabled:opacity-60"
-                  >
-                    {savingAttendance && (
-                      <Loader2
-                        className="w-3.5 h-3.5 animate-spin"
-                        aria-hidden
-                      />
-                    )}
-                    <span>{t.saveAttendance}</span>
-                  </button>
-                </div>
-              </form>
-            </div>
-          </div>
-        )}
-
-        {/* Schedule Cell Editor Modal */}
-        {editingCell && (
-          <div
-            className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
-            onClick={() => setEditingCell(null)}
-          >
-            <div
-              role="dialog"
-              aria-modal="true"
-              onClick={(e) => e.stopPropagation()}
-              className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] rounded-3xl max-w-sm w-full p-5 relative shadow-2xl space-y-4"
-            >
-              <button
-                type="button"
-                onClick={() => setEditingCell(null)}
-                aria-label={t.cancel}
-                className="absolute top-4 end-4 w-8 h-8 rounded-full bg-[rgb(var(--panel-2))] flex items-center justify-center cursor-pointer"
-              >
-                <X className="w-4 h-4" aria-hidden />
-              </button>
-
-              <div>
-                <h3 className="text-sm font-black">
-                  {staffNameById.get(editingCell.staffId) ||
-                    currentMonthTabLabel}
-                </h3>
-                <p className="text-xs text-[rgb(var(--muted))]">
-                  {editingCell.isoDate} •{' '}
-                  {WEEK_DAYS.find((w) => w.key === editingCell.dayKey)?.short[
-                    lang
-                  ] || editingCell.dayKey}
-                </p>
-              </div>
-
-              <div className="space-y-3">
-                <label className="flex items-center gap-2 text-xs font-bold cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={editDraft.is_day_off_or_leave}
-                    onChange={(e) =>
-                      setEditDraft((prev) => ({
-                        ...prev,
-                        is_day_off_or_leave: e.target.checked,
-                        day_note_type: e.target.checked
-                          ? prev.day_note_type === 'none'
-                            ? 'day_off'
-                            : prev.day_note_type
-                          : 'none',
-                      }))
-                    }
-                  />
-                  <span>{t.dayOffRed}</span>
-                </label>
-
-                {!editDraft.is_day_off_or_leave ? (
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <div>
-                      <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                        {t.start}
-                      </label>
-                      <input
-                        type="time"
-                        value={editDraft.start_time}
-                        onChange={(e) =>
-                          setEditDraft((prev) => ({
-                            ...prev,
-                            start_time: e.target.value,
-                          }))
-                        }
-                        className={inputCls}
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                        {t.finish}
-                      </label>
-                      <input
-                        type="time"
-                        value={editDraft.end_time}
-                        onChange={(e) =>
-                          setEditDraft((prev) => ({
-                            ...prev,
-                            end_time: e.target.value,
-                          }))
-                        }
-                        className={inputCls}
-                      />
-                    </div>
-                  </div>
-                ) : (
-                  <div>
-                    <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                      {t.leaveType}
-                    </label>
-                    <select
-                      value={
-                        editDraft.day_note_type === 'none'
-                          ? 'day_off'
-                          : editDraft.day_note_type
-                      }
-                      onChange={(e) =>
-                        setEditDraft((prev) => ({
-                          ...prev,
-                          day_note_type: e.target.value as DayNoteType,
-                        }))
-                      }
-                      className={inputCls}
-                    >
-                      <option value="day_off">{t.dayOffOption}</option>
-                      <option value="vacation">{t.vacationOption}</option>
-                      <option value="holiday">{t.holidayOption}</option>
-                    </select>
-                  </div>
-                )}
-
-                <div>
-                  <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                    {t.note}
-                  </label>
-                  <input
-                    type="text"
-                    value={editDraft.owner_note}
-                    onChange={(e) =>
-                      setEditDraft((prev) => ({
-                        ...prev,
-                        owner_note: e.target.value,
-                      }))
-                    }
-                    className={inputCls}
-                  />
-                </div>
-
-                <div className="flex justify-end gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => setEditingCell(null)}
-                    className="px-4 py-2 rounded-xl bg-[rgb(var(--panel-2))] text-xs font-bold cursor-pointer"
-                  >
-                    {t.cancel}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleApplyCellEdit}
-                    className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black cursor-pointer"
-                  >
-                    {t.apply}
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Add Team Modal */}
+        {/* Add Team Member Modal */}
         {addTeamModalOpen && (
           <div
             className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
@@ -6523,6 +6129,867 @@ export default function StaffManagementPage() {
                   </button>
                 </div>
               </form>
+            </div>
+          </div>
+        )}
+
+        {/* Upload Schedule Report Modal */}
+        {uploadModalState && (
+          <div
+            className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
+            onClick={() => setUploadModalState(null)}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              onClick={(e) => e.stopPropagation()}
+              className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] rounded-3xl max-w-2xl w-full p-5 sm:p-6 relative shadow-2xl space-y-4 max-h-[90dvh] overflow-y-auto"
+            >
+              <button
+                type="button"
+                onClick={() => setUploadModalState(null)}
+                aria-label={t.close}
+                className="absolute top-4 end-4 w-8 h-8 rounded-full bg-[rgb(var(--panel-2))] flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" aria-hidden />
+              </button>
+
+              <div className="flex items-center gap-2.5">
+                {uploadModalState.appliedCount > 0 ? (
+                  <CheckCircle2
+                    className="w-5 h-5 text-emerald-400 shrink-0"
+                    aria-hidden
+                  />
+                ) : (
+                  <AlertCircle
+                    className="w-5 h-5 text-amber-400 shrink-0"
+                    aria-hidden
+                  />
+                )}
+                <h3 className="text-base font-black">{t.uploadModalTitle}</h3>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                {/* Card 1: التحديثات التي تمت */}
+                <div className="rounded-2xl bg-emerald-500/10 border border-emerald-500/30 p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-black text-emerald-300">
+                      {t.uploadAppliedCardTitle}
+                    </span>
+                    <span className="px-2 py-0.5 rounded-lg bg-emerald-500/20 text-emerald-300 font-black tabular-nums">
+                      {uploadModalState.appliedCount}
+                    </span>
+                  </div>
+
+                  {uploadModalState.appliedDetails.length === 0 ? (
+                    <p className="text-[11px] text-[rgb(var(--muted))]">
+                      {t.uploadNoApplied}
+                    </p>
+                  ) : (
+                    <div className="max-h-40 overflow-y-auto space-y-1.5 pe-1">
+                      {uploadModalState.appliedDetails.map((item, idx) => (
+                        <div
+                          key={`${item.staffId}__${item.isoDate}__${idx}`}
+                          className="rounded-xl bg-[rgb(var(--panel)/0.7)] border border-emerald-500/20 px-2.5 py-1.5 flex items-center justify-between gap-2 text-[11px]"
+                        >
+                          <div className="min-w-0">
+                            <div className="font-bold text-[rgb(var(--fg))] truncate">
+                              {item.staffName}
+                            </div>
+                            <div className="font-mono text-[10px] text-[rgb(var(--muted))]">
+                              {item.isoDate}
+                            </div>
+                          </div>
+                          <span className="font-mono font-bold text-emerald-300 shrink-0">
+                            {item.summary}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Card 2: التحديثات التي لم تتم (مع وميض) */}
+                <div className="import-failed-blink rounded-2xl border p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-black text-rose-300 inline-flex items-center gap-1.5">
+                      <AlertCircle className="w-4 h-4 shrink-0" aria-hidden />
+                      <span>{t.uploadFailedCardTitle}</span>
+                    </span>
+                    <span className="px-2 py-0.5 rounded-lg bg-rose-500/25 text-rose-200 font-black tabular-nums">
+                      {uploadModalState.skippedDetails.length}
+                    </span>
+                  </div>
+
+                  {uploadModalState.skippedDetails.length === 0 ? (
+                    <p className="text-[11px] text-[rgb(var(--muted))]">
+                      {t.uploadNoLocked}
+                    </p>
+                  ) : (
+                    <div className="max-h-40 overflow-y-auto space-y-1.5 pe-1">
+                      {uploadModalState.skippedDetails.map((item) => (
+                        <div
+                          key={`${item.staffId}__${item.isoDate}__${item.reasonKind}`}
+                          className="rounded-xl bg-[rgb(var(--panel)/0.85)] border border-rose-500/35 px-2.5 py-1.5 space-y-0.5 text-[11px]"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-black text-[rgb(var(--fg))] truncate">
+                              {item.staffName}
+                            </span>
+                            <span className="font-mono text-[10px] text-rose-300 shrink-0">
+                              {item.isoDate}
+                            </span>
+                          </div>
+                          <div className="text-[10px] font-bold text-amber-200">
+                            {getSkippedReasonLabel(item.reasonKind)}
+                          </div>
+                          {item.attemptedValue && (
+                            <div className="font-mono text-[10px] text-[rgb(var(--muted))]">
+                              {item.attemptedValue}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <div className="text-xs font-black text-[rgb(var(--fg))]">
+                  {t.uploadLockedListTitle}
+                </div>
+                {uploadModalState.lockedDetails.length === 0 ? (
+                  <p className="text-xs text-[rgb(var(--muted))] bg-[rgb(var(--panel-2))] rounded-2xl p-3">
+                    {t.uploadNoLocked}
+                  </p>
+                ) : (
+                  <div className="max-h-48 overflow-y-auto space-y-1.5 pe-1">
+                    {uploadModalState.lockedDetails.map((item) => (
+                      <div
+                        key={`${item.staffId}__${item.isoDate}`}
+                        className="rounded-xl bg-rose-500/10 border border-rose-500/25 px-3 py-2 text-xs flex flex-wrap items-center justify-between gap-2"
+                      >
+                        <div className="space-y-0.5">
+                          <div className="font-black text-[rgb(var(--fg))]">
+                            {item.staffName}
+                          </div>
+                          <div className="text-[11px] text-[rgb(var(--muted))]">
+                            {item.noteType === 'holiday'
+                              ? t.holiday
+                              : t.vacation}{' '}
+                            • {item.reason}
+                          </div>
+                        </div>
+                        <div className="text-end font-mono text-[11px]">
+                          <div className="font-bold text-rose-400">
+                            {item.isoDate}
+                          </div>
+                          <div className="text-[10px] text-[rgb(var(--muted))]">
+                            {item.attemptedValue}
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setUploadModalState(null)}
+                  className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black cursor-pointer"
+                >
+                  {t.close}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Template Download Modal (.xlsx) */}
+        {templateModalOpen && (
+          <div
+            className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
+            onClick={() => setTemplateModalOpen(false)}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              onClick={(e) => e.stopPropagation()}
+              className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] rounded-3xl max-w-md w-full p-5 relative shadow-2xl space-y-4"
+            >
+              <button
+                type="button"
+                onClick={() => setTemplateModalOpen(false)}
+                aria-label={t.cancel}
+                className="absolute top-4 end-4 w-8 h-8 rounded-full bg-[rgb(var(--panel-2))] flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" aria-hidden />
+              </button>
+
+              <h3 className="text-base font-black">{t.templateModalTitle}</h3>
+
+              <div className="space-y-3 text-xs">
+                <div>
+                  <label className="block font-bold text-[rgb(var(--muted))] mb-1">
+                    {t.exportRange}
+                  </label>
+                  <select
+                    value={templateMode}
+                    onChange={(e) =>
+                      setTemplateMode(e.target.value as TemplateRangeMode)
+                    }
+                    className={inputCls}
+                  >
+                    <option value="current_month">
+                      {currentMonthTabLabel}
+                    </option>
+                    <option value="next_month">{nextMonthTabLabel}</option>
+                    <option value="current_week">{t.templateCurrentWeek}</option>
+                    <option value="next_week">{t.templateNextWeek}</option>
+                  </select>
+                </div>
+
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setTemplateModalOpen(false)}
+                    className="px-4 py-2 rounded-xl bg-[rgb(var(--panel-2))] font-bold cursor-pointer"
+                  >
+                    {t.cancel}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={downloadingTemplate}
+                    onClick={handleDownloadScheduleTemplate}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black cursor-pointer disabled:opacity-60"
+                  >
+                    {downloadingTemplate ? (
+                      <Loader2
+                        className="w-3.5 h-3.5 animate-spin"
+                        aria-hidden
+                      />
+                    ) : (
+                      <Download className="w-3.5 h-3.5" aria-hidden />
+                    )}
+                    <span>{t.downloadTemplate}</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Export Schedule Modal (PDF) */}
+        {downloadModalOpen && (
+          <div
+            className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
+            onClick={() => setDownloadModalOpen(false)}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              onClick={(e) => e.stopPropagation()}
+              className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] rounded-3xl max-w-md w-full p-5 relative shadow-2xl space-y-4"
+            >
+              <button
+                type="button"
+                onClick={() => setDownloadModalOpen(false)}
+                aria-label={t.cancel}
+                className="absolute top-4 end-4 w-8 h-8 rounded-full bg-[rgb(var(--panel-2))] flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" aria-hidden />
+              </button>
+
+              <h3 className="text-base font-black">{t.exportTitle}</h3>
+
+              <div className="space-y-3 text-xs">
+                <div>
+                  <label className="block font-bold text-[rgb(var(--muted))] mb-1">
+                    {t.exportRange}
+                  </label>
+                  <select
+                    value={exportRangeMode}
+                    onChange={(e) =>
+                      setExportRangeMode(e.target.value as ExportRangeMode)
+                    }
+                    className={inputCls}
+                  >
+                    <option value="month">
+                      {t.exportFullMonth} ({activeMonthTitle})
+                    </option>
+                    <option value="next_week">{t.exportNextWeek}</option>
+                    <option value="custom">{t.exportCustom}</option>
+                  </select>
+                </div>
+
+                <div>
+                  <span className="block font-bold text-[rgb(var(--muted))] mb-1.5">
+                    {t.exportRoles}
+                  </span>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setExportRoles([...ROLE_ORDER])}
+                      className={`px-3 py-1.5 rounded-xl border font-bold cursor-pointer transition ${
+                        exportRoles.length === ROLE_ORDER.length
+                          ? 'bg-indigo-600 text-white border-indigo-500'
+                          : 'bg-[rgb(var(--panel-2))] border-[rgb(var(--line)/0.14)] text-[rgb(var(--muted))]'
+                      }`}
+                    >
+                      {t.exportAllRoles}
+                    </button>
+                    {ROLE_ORDER.map((r) => {
+                      const active = exportRoles.includes(r);
+                      return (
+                        <button
+                          key={r}
+                          type="button"
+                          onClick={() => toggleExportRole(r)}
+                          className={`px-3 py-1.5 rounded-xl border font-bold cursor-pointer transition ${
+                            active
+                              ? 'bg-indigo-600/20 text-indigo-300 border-indigo-500/50'
+                              : 'bg-[rgb(var(--panel-2))] border-[rgb(var(--line)/0.14)] text-[rgb(var(--muted))]'
+                          }`}
+                        >
+                          {getRoleLabel(r, t)}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {exportRangeMode === 'custom' && (
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block font-bold text-[rgb(var(--muted))] mb-1">
+                        {t.exportFrom}
+                      </label>
+                      <input
+                        type="date"
+                        value={exportFrom}
+                        onChange={(e) => setExportFrom(e.target.value)}
+                        className={inputCls}
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-[rgb(var(--muted))] mb-1">
+                        {t.exportTo}
+                      </label>
+                      <input
+                        type="date"
+                        value={exportTo}
+                        onChange={(e) => setExportTo(e.target.value)}
+                        className={inputCls}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <div>
+                  <label className="block font-bold text-[rgb(var(--muted))] mb-1">
+                    {t.exportFormat}
+                  </label>
+                  <div className="px-3.5 py-2.5 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] font-bold">
+                    PDF
+                  </div>
+                </div>
+
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setDownloadModalOpen(false)}
+                    className="px-4 py-2 rounded-xl bg-[rgb(var(--panel-2))] font-bold cursor-pointer"
+                  >
+                    {t.cancel}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleExportSchedulePdf}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-black cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" aria-hidden />
+                    <span>{t.exportAction}</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Edit Member Modal */}
+        {editingMember && (
+          <div
+            className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
+            onClick={() => setEditingMember(null)}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              onClick={(e) => e.stopPropagation()}
+              className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] rounded-3xl max-w-md w-full p-5 sm:p-6 relative shadow-2xl space-y-4"
+            >
+              <button
+                type="button"
+                onClick={() => setEditingMember(null)}
+                aria-label={t.cancel}
+                className="absolute top-4 end-4 w-8 h-8 rounded-full bg-[rgb(var(--panel-2))] flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" aria-hidden />
+              </button>
+
+              <h3 className="text-base font-black">{t.editMember}</h3>
+
+              <form onSubmit={handleUpdateMember} className="space-y-3">
+                <div>
+                  <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1">
+                    {t.fullName}
+                  </label>
+                  <input
+                    required
+                    value={editingMember.full_name}
+                    onChange={(e) =>
+                      setEditingMember({
+                        ...editingMember,
+                        full_name: e.target.value,
+                      })
+                    }
+                    className={inputCls}
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1">
+                    {t.role}
+                  </label>
+                  <select
+                    value={editingMember.role}
+                    onChange={(e) =>
+                      setEditingMember({
+                        ...editingMember,
+                        role: e.target.value as StaffRole,
+                      })
+                    }
+                    className={inputCls}
+                  >
+                    <option value="waiter">{t.roleWaiter}</option>
+                    <option value="chef">{t.roleChef}</option>
+                    <option value="cashier">{t.roleCashier}</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1">
+                    {t.phoneNumber}
+                  </label>
+                  <input
+                    type="tel"
+                    value={editingMember.phone || ''}
+                    onChange={(e) =>
+                      setEditingMember({
+                        ...editingMember,
+                        phone: e.target.value,
+                      })
+                    }
+                    className={inputCls}
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1">
+                    {t.username}
+                  </label>
+                  <input
+                    required
+                    value={editingMember.username}
+                    onChange={(e) =>
+                      setEditingMember({
+                        ...editingMember,
+                        username: e.target.value,
+                      })
+                    }
+                    className={inputCls}
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1">
+                    {t.password}
+                  </label>
+                  <div className="relative">
+                    <input
+                      required
+                      type={showEditPassword ? 'text' : 'password'}
+                      value={editingMember.password_plain}
+                      onChange={(e) =>
+                        setEditingMember({
+                          ...editingMember,
+                          password_plain: e.target.value,
+                        })
+                      }
+                      className={`${inputCls} pe-10`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowEditPassword((v) => !v)}
+                      aria-label={
+                        showEditPassword ? t.hidePassword : t.showPassword
+                      }
+                      className="absolute end-2.5 top-1/2 -translate-y-1/2 p-1 text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] cursor-pointer"
+                    >
+                      {showEditPassword ? (
+                        <EyeOff className="w-4 h-4" aria-hidden />
+                      ) : (
+                        <Eye className="w-4 h-4" aria-hidden />
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                <label className="flex items-center gap-2 text-xs font-bold cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={editingMember.is_active}
+                    onChange={(e) =>
+                      setEditingMember({
+                        ...editingMember,
+                        is_active: e.target.checked,
+                      })
+                    }
+                  />
+                  <span>{t.activeAccount}</span>
+                </label>
+
+                <div className="flex items-center justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditingMember(null)}
+                    className="px-4 py-2.5 rounded-xl bg-[rgb(var(--panel-2))] text-xs font-bold cursor-pointer"
+                  >
+                    {t.cancel}
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={updatingMember}
+                    className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black cursor-pointer disabled:opacity-60"
+                  >
+                    {updatingMember && (
+                      <Loader2
+                        className="w-3.5 h-3.5 animate-spin"
+                        aria-hidden
+                      />
+                    )}
+                    <span>{t.updateMember}</span>
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {/* Edit Attendance Modal */}
+        {editingAttendance && (
+          <div
+            className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
+            onClick={() => setEditingAttendance(null)}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              onClick={(e) => e.stopPropagation()}
+              className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] rounded-3xl max-w-md w-full p-5 relative shadow-2xl space-y-4"
+            >
+              <button
+                type="button"
+                onClick={() => setEditingAttendance(null)}
+                aria-label={t.cancel}
+                className="absolute top-4 end-4 w-8 h-8 rounded-full bg-[rgb(var(--panel-2))] flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" aria-hidden />
+              </button>
+
+              <div>
+                <h3 className="text-base font-black">{t.attendanceTab}</h3>
+                <p className="text-xs text-[rgb(var(--muted))]">
+                  {staffNameById.get(editingAttendance.staffId)} •{' '}
+                  {editingAttendance.workDate}
+                </p>
+              </div>
+
+              <form
+                onSubmit={handleSaveAttendanceRecord}
+                className="space-y-3 text-xs"
+              >
+                <div>
+                  <label className="block font-bold text-[rgb(var(--muted))] mb-1">
+                    {t.status}
+                  </label>
+                  <select
+                    value={editingAttendance.status}
+                    onChange={(e) =>
+                      setEditingAttendance({
+                        ...editingAttendance,
+                        status: e.target.value as AttendanceStatus,
+                      })
+                    }
+                    className={inputCls}
+                  >
+                    <option value="present">{t.statusPresent}</option>
+                    <option value="late">{t.statusLate}</option>
+                    <option value="overtime">{t.statusOvertime}</option>
+                    <option value="absent">{t.statusAbsent}</option>
+                    <option value="off">{t.statusOff}</option>
+                  </select>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block font-bold text-[rgb(var(--muted))] mb-1">
+                      {t.checkIn}
+                    </label>
+                    <input
+                      type="time"
+                      value={editingAttendance.checkIn}
+                      onChange={(e) =>
+                        setEditingAttendance({
+                          ...editingAttendance,
+                          checkIn: e.target.value,
+                        })
+                      }
+                      className={inputCls}
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold text-[rgb(var(--muted))] mb-1">
+                      {t.checkOut}
+                    </label>
+                    <input
+                      type="time"
+                      value={editingAttendance.checkOut}
+                      onChange={(e) =>
+                        setEditingAttendance({
+                          ...editingAttendance,
+                          checkOut: e.target.value,
+                        })
+                      }
+                      className={inputCls}
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block font-bold text-[rgb(var(--muted))] mb-1">
+                    {t.breakMin}
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={480}
+                    value={editingAttendance.breakMinutes}
+                    onChange={(e) =>
+                      setEditingAttendance({
+                        ...editingAttendance,
+                        breakMinutes: Math.max(0, Number(e.target.value) || 0),
+                      })
+                    }
+                    className={inputCls}
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-bold text-[rgb(var(--muted))] mb-1">
+                    {t.note}
+                  </label>
+                  <input
+                    type="text"
+                    value={editingAttendance.note}
+                    onChange={(e) =>
+                      setEditingAttendance({
+                        ...editingAttendance,
+                        note: e.target.value,
+                      })
+                    }
+                    className={inputCls}
+                  />
+                </div>
+
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditingAttendance(null)}
+                    className="px-4 py-2 rounded-xl bg-[rgb(var(--panel-2))] font-bold cursor-pointer"
+                  >
+                    {t.cancel}
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingAttendance}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-black cursor-pointer disabled:opacity-60"
+                  >
+                    {savingAttendance && (
+                      <Loader2
+                        className="w-3.5 h-3.5 animate-spin"
+                        aria-hidden
+                      />
+                    )}
+                    <span>{t.saveAttendance}</span>
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {/* Edit Monthly Schedule Cell Modal */}
+        {editingCell && (
+          <div
+            className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
+            onClick={() => setEditingCell(null)}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              onClick={(e) => e.stopPropagation()}
+              className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] rounded-3xl max-w-md w-full p-5 relative shadow-2xl space-y-4"
+            >
+              <button
+                type="button"
+                onClick={() => setEditingCell(null)}
+                aria-label={t.cancel}
+                className="absolute top-4 end-4 w-8 h-8 rounded-full bg-[rgb(var(--panel-2))] flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" aria-hidden />
+              </button>
+
+              <div>
+                <h3 className="text-base font-black">
+                  {editingCell.monthTab === 'next_month'
+                    ? nextMonthTabLabel
+                    : currentMonthTabLabel}
+                </h3>
+                <p className="text-xs text-[rgb(var(--muted))]">
+                  {staffNameById.get(editingCell.staffId)} •{' '}
+                  {editingCell.isoDate}
+                </p>
+              </div>
+
+              <div className="space-y-3 text-xs">
+                <label className="flex items-center gap-2 font-bold cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={editDraft.is_day_off_or_leave}
+                    onChange={(e) =>
+                      setEditDraft((prev) => ({
+                        ...prev,
+                        is_day_off_or_leave: e.target.checked,
+                        day_note_type: e.target.checked
+                          ? prev.day_note_type === 'none'
+                            ? 'day_off'
+                            : prev.day_note_type
+                          : 'none',
+                      }))
+                    }
+                  />
+                  <span>{t.dayOffRed}</span>
+                </label>
+
+                {editDraft.is_day_off_or_leave ? (
+                  <div>
+                    <label className="block font-bold text-[rgb(var(--muted))] mb-1">
+                      {t.leaveType}
+                    </label>
+                    <select
+                      value={
+                        editDraft.day_note_type === 'none'
+                          ? 'day_off'
+                          : editDraft.day_note_type
+                      }
+                      onChange={(e) =>
+                        setEditDraft((prev) => ({
+                          ...prev,
+                          day_note_type: e.target.value as DayNoteType,
+                        }))
+                      }
+                      className={inputCls}
+                    >
+                      <option value="day_off">{t.dayOffOption}</option>
+                      <option value="vacation">{t.vacationOption}</option>
+                      <option value="holiday">{t.holidayOption}</option>
+                    </select>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block font-bold text-[rgb(var(--muted))] mb-1">
+                        {t.start}
+                      </label>
+                      <input
+                        type="time"
+                        value={editDraft.start_time}
+                        onChange={(e) =>
+                          setEditDraft((prev) => ({
+                            ...prev,
+                            start_time: e.target.value,
+                          }))
+                        }
+                        className={inputCls}
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-[rgb(var(--muted))] mb-1">
+                        {t.finish}
+                      </label>
+                      <input
+                        type="time"
+                        value={editDraft.end_time}
+                        onChange={(e) =>
+                          setEditDraft((prev) => ({
+                            ...prev,
+                            end_time: e.target.value,
+                          }))
+                        }
+                        className={inputCls}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <div>
+                  <label className="block font-bold text-[rgb(var(--muted))] mb-1">
+                    {t.note}
+                  </label>
+                  <input
+                    type="text"
+                    value={editDraft.owner_note}
+                    onChange={(e) =>
+                      setEditDraft((prev) => ({
+                        ...prev,
+                        owner_note: e.target.value,
+                      }))
+                    }
+                    className={inputCls}
+                  />
+                </div>
+
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditingCell(null)}
+                    className="px-4 py-2 rounded-xl bg-[rgb(var(--panel-2))] font-bold cursor-pointer"
+                  >
+                    {t.cancel}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleApplyCellEdit}
+                    className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-black cursor-pointer"
+                  >
+                    {t.apply}
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
         )}

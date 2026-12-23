@@ -35,7 +35,6 @@ import {
   Bike,
   ExternalLink,
   Phone,
-  Languages,
   KeyRound,
   Eye,
   EyeOff,
@@ -48,9 +47,13 @@ import {
   SubscriptionGate,
   type SubscriptionState,
 } from '@/components/subscription/SubscriptionGate';
+import { useI18n } from '@/i18n/provider';
+import { normalizeLanguage } from '@/i18n/detect';
+import type { AppLanguage } from '@/i18n/types';
+import { LanguageSwitcher } from '@/components/LanguageSwitcher';
 
-type DbLangCode = 'en' | 'fr' | 'es' | 'ru' | 'ar';
-type LangCode = DbLangCode | 'pe';
+type DbLangCode = AppLanguage;
+type RestaurantLangCode = DbLangCode | 'pe';
 
 type WeekDayKey =
   | 'monday'
@@ -133,31 +136,19 @@ const ORDERED_DAYS: WeekDayKey[] = [
   'sunday',
 ];
 
-const LANGS: { code: LangCode; label: string; dir: 'rtl' | 'ltr' }[] = [
-  { code: 'en', label: 'English', dir: 'ltr' },
-  { code: 'fr', label: 'Français', dir: 'ltr' },
-  { code: 'es', label: 'Español', dir: 'ltr' },
-  { code: 'ru', label: 'Русский', dir: 'ltr' },
-  { code: 'ar', label: 'العربية', dir: 'rtl' },
-  { code: 'pe', label: 'Perú (ES)', dir: 'ltr' },
-];
-
-function toDbLanguage(lang: LangCode): DbLangCode {
+function toDbLanguage(lang: RestaurantLangCode): DbLangCode {
   if (lang === 'pe') return 'es';
   return lang;
 }
 
-const UI_TEXT: Record<
-  LangCode,
+const SETTINGS_EXTRA_TEXT: Record<
+  AppLanguage,
   {
-    back: string;
     pageTitle: string;
-    toggleTheme: string;
     zoomIn: string;
     zoomOut: string;
     showPassword: string;
     hidePassword: string;
-    loading: string;
     restaurantIdentity: string;
     restaurantName: string;
     restaurantNamePlaceholder: string;
@@ -177,7 +168,6 @@ const UI_TEXT: Record<
     acceptsWhatsappOrdersHint: string;
     whatsappPhone: string;
     whatsappPhonePlaceholder: string;
-    preferredLanguage: string;
     hasCompanyDelivery: string;
     onLabel: string;
     offLabel: string;
@@ -222,14 +212,11 @@ const UI_TEXT: Record<
   }
 > = {
   en: {
-    back: 'Back',
     pageTitle: 'Restaurant Settings',
-    toggleTheme: 'Toggle theme',
     zoomIn: 'Zoom in',
     zoomOut: 'Zoom out',
     showPassword: 'Show',
     hidePassword: 'Hide',
-    loading: 'Loading settings...',
     restaurantIdentity: 'Restaurant Identity',
     restaurantName: 'Restaurant Name',
     restaurantNamePlaceholder: 'Enter restaurant name',
@@ -251,7 +238,6 @@ const UI_TEXT: Record<
       'When set to Busy, WhatsApp order buttons are disabled for customers.',
     whatsappPhone: 'Restaurant WhatsApp Number',
     whatsappPhonePlaceholder: '+1 555 000 0000',
-    preferredLanguage: 'Preferred Language',
     hasCompanyDelivery: 'Company-managed delivery',
     onLabel: 'ON',
     offLabel: 'OFF',
@@ -298,14 +284,11 @@ const UI_TEXT: Record<
     goToPayment: 'Go to Payment',
   },
   fr: {
-    back: 'Retour',
     pageTitle: 'Paramètres du restaurant',
-    toggleTheme: 'Changer le thème',
     zoomIn: 'Zoom avant',
     zoomOut: 'Zoom arrière',
     showPassword: 'Afficher',
     hidePassword: 'Masquer',
-    loading: 'Chargement des paramètres...',
     restaurantIdentity: 'Identité du restaurant',
     restaurantName: 'Nom du restaurant',
     restaurantNamePlaceholder: 'Entrez le nom du restaurant',
@@ -327,7 +310,6 @@ const UI_TEXT: Record<
       'En mode Occupé, les boutons WhatsApp sont désactivés pour les clients.',
     whatsappPhone: 'Numéro WhatsApp du restaurant',
     whatsappPhonePlaceholder: '+33 6 00 00 00 00',
-    preferredLanguage: 'Langue préférée',
     hasCompanyDelivery: 'Livraison gérée par l’établissement',
     onLabel: 'ACTIVÉ',
     offLabel: 'DÉSACTIVÉ',
@@ -378,14 +360,11 @@ const UI_TEXT: Record<
     goToPayment: 'Aller au paiement',
   },
   es: {
-    back: 'Volver',
     pageTitle: 'Ajustes del restaurante',
-    toggleTheme: 'Cambiar tema',
     zoomIn: 'Acercar',
     zoomOut: 'Alejar',
     showPassword: 'Mostrar',
     hidePassword: 'Ocultar',
-    loading: 'Cargando ajustes...',
     restaurantIdentity: 'Identidad del restaurante',
     restaurantName: 'Nombre del restaurante',
     restaurantNamePlaceholder: 'Introduce el nombre del restaurante',
@@ -407,7 +386,6 @@ const UI_TEXT: Record<
       'En Ocupado, los botones de WhatsApp quedan desactivados para los clientes.',
     whatsappPhone: 'Teléfono WhatsApp del local',
     whatsappPhonePlaceholder: '+34 600 000 000',
-    preferredLanguage: 'Idioma preferido',
     hasCompanyDelivery: 'Reparto gestionado por el local',
     onLabel: 'ACTIVO',
     offLabel: 'INACTIVO',
@@ -455,14 +433,11 @@ const UI_TEXT: Record<
     goToPayment: 'Ir a pago',
   },
   ru: {
-    back: 'Назад',
     pageTitle: 'Настройки ресторана',
-    toggleTheme: 'Переключить тему',
     zoomIn: 'Приблизить',
     zoomOut: 'Отдалить',
     showPassword: 'Показать',
     hidePassword: 'Скрыть',
-    loading: 'Загрузка настроек...',
     restaurantIdentity: 'Данные ресторана',
     restaurantName: 'Название ресторана',
     restaurantNamePlaceholder: 'Введите название ресторана',
@@ -484,7 +459,6 @@ const UI_TEXT: Record<
       'В режиме «Занято» кнопки заказа через WhatsApp для гостей отключены.',
     whatsappPhone: 'WhatsApp ресторана',
     whatsappPhonePlaceholder: '+7 900 000 00 00',
-    preferredLanguage: 'Предпочитаемый язык',
     hasCompanyDelivery: 'Собственная доставка',
     onLabel: 'ВКЛ',
     offLabel: 'ВЫКЛ',
@@ -531,14 +505,11 @@ const UI_TEXT: Record<
     goToPayment: 'Перейти к оплате',
   },
   ar: {
-    back: 'رجوع',
     pageTitle: 'إعدادات المطعم',
-    toggleTheme: 'تبديل المظهر',
     zoomIn: 'تكبير',
     zoomOut: 'تصغير',
     showPassword: 'إظهار',
     hidePassword: 'إخفاء',
-    loading: 'جاري تحميل الإعدادات...',
     restaurantIdentity: 'هوية المطعم',
     restaurantName: 'اسم المطعم',
     restaurantNamePlaceholder: 'أدخل اسم المطعم',
@@ -560,7 +531,6 @@ const UI_TEXT: Record<
       'عند التحويل إلى مشغول يتم تعطيل أزرار طلب الواتساب للزبناء.',
     whatsappPhone: 'رقم واتساب المطعم',
     whatsappPhonePlaceholder: '+212 6XX XX XX XX',
-    preferredLanguage: 'لغة المطعم المفضلة',
     hasCompanyDelivery: 'توصيل بإدارة المطعم',
     onLabel: 'مفعّل',
     offLabel: 'متوقف',
@@ -607,94 +577,15 @@ const UI_TEXT: Record<
       'تم قفل إعدادات المطعم لأن الاشتراك غير مخلص أو غير نشط. يرجى إتمام الدفع للمتابعة.',
     goToPayment: 'الانتقال إلى الدفع',
   },
-  pe: {
-    back: 'Volver',
-    pageTitle: 'Configuración del restaurante',
-    toggleTheme: 'Cambiar tema',
-    zoomIn: 'Acercar',
-    zoomOut: 'Alejar',
-    showPassword: 'Mostrar',
-    hidePassword: 'Ocultar',
-    loading: 'Cargando configuración...',
-    restaurantIdentity: 'Identidad del restaurante',
-    restaurantName: 'Nombre del restaurante',
-    restaurantNamePlaceholder: 'Escribe el nombre del restaurante',
-    logo: 'Logo',
-    removeLogo: 'Quitar logo',
-    logoNotice:
-      'Nota: el logo debe ser cuadrado en JPG o circular en PNG.',
-    regionSection: 'País, Moneda, Hora local y Rango',
-    localTime: 'Hora local:',
-    country: 'País',
-    currency: 'Moneda',
-    timezone: 'Zona horaria',
-    rangeMeters: 'Rango check-in / check-out (m)',
-    ordersSection: 'Pedidos WhatsApp y Delivery',
-    acceptsWhatsappOrders: 'Pedidos WhatsApp',
-    readyToAcceptOrder: 'Listo para recibir pedidos',
-    busyStatus: 'Ocupado',
-    acceptsWhatsappOrdersHint:
-      'En Ocupado, los botones de WhatsApp se desactivan para los clientes.',
-    whatsappPhone: 'WhatsApp del local',
-    whatsappPhonePlaceholder: '+51 900 000 000',
-    preferredLanguage: 'Idioma preferido',
-    hasCompanyDelivery: 'Reparto gestionado por el local',
-    onLabel: 'ACTIVO',
-    offLabel: 'INACTIVO',
-    hasCompanyDeliveryHint:
-      'Activo: reparto propio; Inactivo: se muestran plataformas externas como Rappi o Uber Eats.',
-    deliveryPlatformsTitle: 'Plataformas de delivery',
-    addDeliveryPlatform: 'Agregar plataforma',
-    removePlatform: 'Quitar',
-    deliveryPlatformName: 'Nombre de plataforma',
-    deliveryPlatformNamePlaceholder: 'Ej. Uber Eats, Glovo, Rappi',
-    deliveryPlatformUrl: 'Enlace de plataforma',
-    deliveryPlatformUrlPlaceholder: 'https://www.ubereats.com/...',
-    editVoidSection: 'Contraseña para editar / anular ítems',
-    editVoidPasswordBtn: 'Edit / Void Items Password',
-    defaultPasswordNotice: 'La contraseña predeterminada es 1234',
-    currentPassword: 'Contraseña actual',
-    newPassword: 'Nueva contraseña',
-    confirmNewPassword: 'Confirmar nueva contraseña',
-    savePasswordBtn: 'Guardar contraseña',
-    passwordMismatch: 'La nueva contraseña y su confirmación no coinciden.',
-    wrongCurrentPassword: 'La contraseña actual es incorrecta.',
-    newPasswordEmpty: 'Ingresa una nueva contraseña.',
-    passwordSavedSuccess:
-      'Contraseña para editar / anular ítems actualizada.',
-    restaurantLocation: 'Ubicación del restaurante',
-    locateMyRestaurant: 'Ubicar mi restaurante',
-    dragHint: 'Mueve el mapa o toca Ubicar mi restaurante',
-    defaultPinLabel: 'Restaurante',
-    workingHours: 'Horario de atención',
-    closed: 'Cerrado',
-    saveSettings: 'Guardar configuración',
-    savingSuccess:
-      'Configuración y coordenadas guardadas correctamente.',
-    gpsUnsupported: 'Tu navegador no soporta ubicación GPS.',
-    gpsLocated: 'Ubicación del restaurante obtenida.',
-    gpsDenied: 'Activa el permiso de ubicación.',
-    restaurantNotFound: 'No se encontró el restaurante.',
-    invalidId: 'ID de restaurante inválido.',
-    enterName: 'Ingresa el nombre del restaurante.',
-    invalidRange: 'El rango debe ser entre 1 y 10000 metros.',
-    rlsError:
-      'No se guardaron cambios (revisa las políticas RLS en restaurants).',
-    subscriptionLockedTitle: 'Suscripción inactiva o pendiente',
-    subscriptionLockedDesc:
-      'La configuración está bloqueada hasta que se pague la suscripción.',
-    goToPayment: 'Ir a pago',
-  },
 };
 
-const DAY_LABELS: Record<WeekDayKey, Record<LangCode, string>> = {
+const DAY_LABELS: Record<WeekDayKey, Record<AppLanguage, string>> = {
   monday: {
     en: 'Monday',
     fr: 'Lundi',
     es: 'Lunes',
     ru: 'Понедельник',
     ar: 'الإثنين',
-    pe: 'Lunes',
   },
   tuesday: {
     en: 'Tuesday',
@@ -702,7 +593,6 @@ const DAY_LABELS: Record<WeekDayKey, Record<LangCode, string>> = {
     es: 'Martes',
     ru: 'Вторник',
     ar: 'الثلاثاء',
-    pe: 'Martes',
   },
   wednesday: {
     en: 'Wednesday',
@@ -710,7 +600,6 @@ const DAY_LABELS: Record<WeekDayKey, Record<LangCode, string>> = {
     es: 'Miércoles',
     ru: 'Среда',
     ar: 'الأربعاء',
-    pe: 'Miércoles',
   },
   thursday: {
     en: 'Thursday',
@@ -718,7 +607,6 @@ const DAY_LABELS: Record<WeekDayKey, Record<LangCode, string>> = {
     es: 'Jueves',
     ru: 'Четверг',
     ar: 'الخميس',
-    pe: 'Jueves',
   },
   friday: {
     en: 'Friday',
@@ -726,7 +614,6 @@ const DAY_LABELS: Record<WeekDayKey, Record<LangCode, string>> = {
     es: 'Viernes',
     ru: 'Пятница',
     ar: 'الجمعة',
-    pe: 'Viernes',
   },
   saturday: {
     en: 'Saturday',
@@ -734,7 +621,6 @@ const DAY_LABELS: Record<WeekDayKey, Record<LangCode, string>> = {
     es: 'Sábado',
     ru: 'Суббота',
     ar: 'السبت',
-    pe: 'Sábado',
   },
   sunday: {
     en: 'Sunday',
@@ -742,13 +628,12 @@ const DAY_LABELS: Record<WeekDayKey, Record<LangCode, string>> = {
     es: 'Domingo',
     ru: 'Воскресенье',
     ar: 'الأحد',
-    pe: 'Domingo',
   },
 };
 
 const COUNTRIES: {
   code: string;
-  names: Record<LangCode, string>;
+  names: Record<AppLanguage, string>;
   defaultCurrency: string;
   defaultTimezone: string;
 }[] = [
@@ -760,7 +645,6 @@ const COUNTRIES: {
       es: 'Estados Unidos',
       ru: 'США',
       ar: 'الولايات المتحدة',
-      pe: 'Estados Unidos',
     },
     defaultCurrency: 'USD',
     defaultTimezone: 'America/New_York',
@@ -773,7 +657,6 @@ const COUNTRIES: {
       es: 'Reino Unido',
       ru: 'Великобритания',
       ar: 'المملكة المتحدة',
-      pe: 'Reino Unido',
     },
     defaultCurrency: 'GBP',
     defaultTimezone: 'Europe/London',
@@ -786,7 +669,6 @@ const COUNTRIES: {
       es: 'Francia',
       ru: 'Франция',
       ar: 'فرنسا',
-      pe: 'Francia',
     },
     defaultCurrency: 'EUR',
     defaultTimezone: 'Europe/Paris',
@@ -799,7 +681,6 @@ const COUNTRIES: {
       es: 'España',
       ru: 'Испания',
       ar: 'إسبانيا',
-      pe: 'España',
     },
     defaultCurrency: 'EUR',
     defaultTimezone: 'Europe/Madrid',
@@ -812,7 +693,6 @@ const COUNTRIES: {
       es: 'Rusia',
       ru: 'Россия',
       ar: 'روسيا',
-      pe: 'Rusia',
     },
     defaultCurrency: 'RUB',
     defaultTimezone: 'Europe/Moscow',
@@ -825,7 +705,6 @@ const COUNTRIES: {
       es: 'Perú',
       ru: 'Перу',
       ar: 'البيرو',
-      pe: 'Perú',
     },
     defaultCurrency: 'PEN',
     defaultTimezone: 'America/Lima',
@@ -838,7 +717,6 @@ const COUNTRIES: {
       es: 'Marruecos',
       ru: 'Марокко',
       ar: 'المغرب',
-      pe: 'Marruecos',
     },
     defaultCurrency: 'MAD',
     defaultTimezone: 'Africa/Casablanca',
@@ -851,7 +729,6 @@ const COUNTRIES: {
       es: 'Arabia Saudita',
       ru: 'Саудовская Аравия',
       ar: 'السعودية',
-      pe: 'Arabia Saudita',
     },
     defaultCurrency: 'SAR',
     defaultTimezone: 'Asia/Riyadh',
@@ -864,7 +741,6 @@ const COUNTRIES: {
       es: 'EAU',
       ru: 'ОАЭ',
       ar: 'الإمارات',
-      pe: 'EAU',
     },
     defaultCurrency: 'AED',
     defaultTimezone: 'Asia/Dubai',
@@ -877,7 +753,6 @@ const COUNTRIES: {
       es: 'Egipto',
       ru: 'Египет',
       ar: 'مصر',
-      pe: 'Egipto',
     },
     defaultCurrency: 'EGP',
     defaultTimezone: 'Africa/Cairo',
@@ -890,7 +765,6 @@ const COUNTRIES: {
       es: 'Catar',
       ru: 'Катар',
       ar: 'قطر',
-      pe: 'Catar',
     },
     defaultCurrency: 'QAR',
     defaultTimezone: 'Asia/Qatar',
@@ -903,7 +777,6 @@ const COUNTRIES: {
       es: 'Kuwait',
       ru: 'Кувейт',
       ar: 'الكويت',
-      pe: 'Kuwait',
     },
     defaultCurrency: 'KWD',
     defaultTimezone: 'Asia/Kuwait',
@@ -916,7 +789,6 @@ const COUNTRIES: {
       es: 'Jordania',
       ru: 'Иордания',
       ar: 'الأردن',
-      pe: 'Jordania',
     },
     defaultCurrency: 'JOD',
     defaultTimezone: 'Asia/Amman',
@@ -997,21 +869,13 @@ function parseDeliveryPlatforms(
   return [];
 }
 
-function parseRestaurantPreferredLang(raw?: string | null): LangCode | null {
+function parseRestaurantPreferredLang(
+  raw?: string | null
+): RestaurantLangCode | null {
   if (!raw) return null;
   const normalized = raw.toLowerCase().trim();
   if (normalized === 'pe' || normalized === 'es-pe') return 'pe';
-  const base = normalized.slice(0, 2);
-  if (
-    base === 'en' ||
-    base === 'fr' ||
-    base === 'es' ||
-    base === 'ru' ||
-    base === 'ar'
-  ) {
-    return base;
-  }
-  return null;
+  return normalizeLanguage(normalized);
 }
 
 function isSubscriptionBlocked(
@@ -1201,6 +1065,10 @@ export default function RestaurantSettingsPage() {
   const pathname = usePathname();
   const router = useRouter();
 
+  const { lang: uiLang, dir, dict, syncRestaurantLanguage } = useI18n();
+  const isRtl = dir === 'rtl';
+  const t = SETTINGS_EXTRA_TEXT[uiLang] ?? SETTINGS_EXTRA_TEXT.ar;
+
   const routeParamId = useMemo(() => {
     const paramId = params?.id ?? params?.ID;
     if (typeof paramId === 'string' && paramId.trim()) {
@@ -1222,13 +1090,11 @@ export default function RestaurantSettingsPage() {
   );
 
   const [mounted, setMounted] = useState(false);
-  const [lang, setLang] = useState<LangCode>('en');
+  const [restaurantLang, setRestaurantLang] =
+    useState<RestaurantLangCode>('ar');
   const langInitializedFromDbRef = useRef(false);
   const [subscriptionLocked, setSubscriptionLocked] = useState(false);
   const [theme, setTheme] = useState<'light' | 'dark'>('dark');
-
-  const t = UI_TEXT[lang];
-  const isRtl = lang === 'ar';
 
   const [name, setName] = useState('');
   const [logoUrl, setLogoUrl] = useState<string | null>(null);
@@ -1288,22 +1154,25 @@ export default function RestaurantSettingsPage() {
 
   const activeMapCenter: ParsedCoords = coords ?? DEFAULT_COORDS;
 
-  const handleSubscriptionState = useCallback((state: SubscriptionState) => {
-    const gateLang = parseRestaurantPreferredLang(state.language);
-    if (gateLang && !langInitializedFromDbRef.current) {
-      setLang(gateLang);
-    }
-    if (state.restaurantName) {
-      setName((prev) => prev || state.restaurantName);
-    }
-    if (
-      state.isLocked ||
-      state.status === 'suspended' ||
-      state.status === 'unpaid'
-    ) {
-      setSubscriptionLocked(true);
-    }
-  }, []);
+  const handleSubscriptionState = useCallback(
+    (state: SubscriptionState) => {
+      if (!langInitializedFromDbRef.current && state.language) {
+        setRestaurantLang(state.language);
+        syncRestaurantLanguage(state.language, false);
+      }
+      if (state.restaurantName) {
+        setName((prev) => prev || state.restaurantName);
+      }
+      if (
+        state.isLocked ||
+        state.status === 'suspended' ||
+        state.status === 'unpaid'
+      ) {
+        setSubscriptionLocked(true);
+      }
+    },
+    [syncRestaurantLanguage]
+  );
 
   useEffect(() => {
     langInitializedFromDbRef.current = false;
@@ -1321,48 +1190,12 @@ export default function RestaurantSettingsPage() {
     }
   }, []);
 
-  useEffect(() => {
-    if (!mounted) return;
-    document.documentElement.lang = toDbLanguage(lang);
-    document.documentElement.dir = isRtl ? 'rtl' : 'ltr';
-  }, [mounted, lang, isRtl]);
-
   const notify = useCallback((type: 'success' | 'error', text: string) => {
     setFeedback({ type, text });
     window.setTimeout(() => {
       setFeedback((cur) => (cur?.text === text ? null : cur));
     }, 5000);
   }, []);
-
-  const handleSelectLang = useCallback(
-    async (nextLang: LangCode) => {
-      if (subscriptionLocked) return;
-      const prevLang = lang;
-      langInitializedFromDbRef.current = true;
-      setLang(nextLang);
-
-      const targetId =
-        restaurantUuid || (UUID_RE.test(routeParamId) ? routeParamId : '');
-      const supabase = getSupabaseClient();
-      if (!targetId || !supabase) return;
-
-      const dbLang = toDbLanguage(nextLang);
-      const { error } = await supabase
-        .from('restaurants')
-        .update({
-          preferred_language: dbLang,
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', targetId);
-
-      if (error) {
-        console.warn('Failed to persist preferred_language:', error.message);
-        setLang(prevLang);
-        notify('error', error.message || t.rlsError);
-      }
-    },
-    [subscriptionLocked, lang, restaurantUuid, routeParamId, notify, t.rlsError]
-  );
 
   useEffect(() => {
     const updateClock = () => setLiveLocalClock(formatLocalTimeInZone(timezone));
@@ -1508,7 +1341,8 @@ export default function RestaurantSettingsPage() {
       const dbLang = parseRestaurantPreferredLang(row.preferred_language);
       if (dbLang) {
         langInitializedFromDbRef.current = true;
-        setLang(dbLang);
+        setRestaurantLang(dbLang);
+        syncRestaurantLanguage(toDbLanguage(dbLang), false);
       }
 
       setName(typeof row.name === 'string' ? row.name : '');
@@ -1583,7 +1417,7 @@ export default function RestaurantSettingsPage() {
     } finally {
       setLoading(false);
     }
-  }, [routeParamId, t.restaurantNotFound, notify]);
+  }, [routeParamId, t.restaurantNotFound, notify, syncRestaurantLanguage]);
 
   useEffect(() => {
     loadSettings();
@@ -1745,7 +1579,7 @@ export default function RestaurantSettingsPage() {
             )
           : primaryPlatform?.name || null;
 
-      const dbPreferredLanguage = toDbLanguage(lang);
+      const dbPreferredLanguage = toDbLanguage(restaurantLang);
 
       const updatePayload = {
         name: name.trim(),
@@ -1833,7 +1667,7 @@ export default function RestaurantSettingsPage() {
 
   return (
     <div
-      dir={mounted && isRtl ? 'rtl' : 'ltr'}
+      dir={mounted ? dir : 'rtl'}
       suppressHydrationWarning
       className={`${
         theme === 'dark' ? 'dark' : ''
@@ -1856,7 +1690,7 @@ export default function RestaurantSettingsPage() {
                   className="w-4 h-4 rtl:rotate-180 shrink-0"
                   aria-hidden
                 />
-                <span className="hidden sm:inline">{t.back}</span>
+                <span className="hidden sm:inline">{dict.common.back}</span>
               </button>
 
               {logoUrl ? (
@@ -1877,10 +1711,11 @@ export default function RestaurantSettingsPage() {
             </div>
 
             <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              <LanguageSwitcher />
               <button
                 type="button"
                 onClick={toggleTheme}
-                aria-label={t.toggleTheme}
+                aria-label={dict.landing.theme_toggle}
                 className="w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] transition cursor-pointer shrink-0"
               >
                 {theme === 'dark' ? (
@@ -1920,7 +1755,7 @@ export default function RestaurantSettingsPage() {
                     className="w-4 h-4 rtl:rotate-180"
                     aria-hidden
                   />
-                  <span>{t.back}</span>
+                  <span>{dict.common.back}</span>
                 </button>
                 <button
                   type="button"
@@ -1959,7 +1794,7 @@ export default function RestaurantSettingsPage() {
                   className="w-5 h-5 animate-spin text-indigo-500"
                   aria-hidden
                 />
-                <span>{t.loading}</span>
+                <span>{dict.common.loading}</span>
               </div>
             ) : (
               <form onSubmit={handleSave} className="space-y-5 sm:space-y-6">
@@ -2034,7 +1869,7 @@ export default function RestaurantSettingsPage() {
                       >
                         {COUNTRIES.map((c) => (
                           <option key={c.code} value={c.code}>
-                            {c.names[lang]}
+                            {c.names[uiLang]}
                           </option>
                         ))}
                       </select>
@@ -2169,7 +2004,7 @@ export default function RestaurantSettingsPage() {
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
+                  <div className="grid grid-cols-1 gap-3 sm:gap-4">
                     <div className="min-w-0">
                       <label className="flex items-center gap-1.5 text-xs font-bold text-[rgb(var(--muted))] mb-1.5">
                         <Phone
@@ -2185,33 +2020,6 @@ export default function RestaurantSettingsPage() {
                         placeholder={t.whatsappPhonePlaceholder}
                         className={inputCls}
                       />
-                    </div>
-
-                    <div className="min-w-0">
-                      <label
-                        htmlFor="restaurant-preferred-language"
-                        className="flex items-center gap-1.5 text-xs font-bold text-[rgb(var(--muted))] mb-1.5"
-                      >
-                        <Languages
-                          className="w-3.5 h-3.5 text-indigo-500 shrink-0"
-                          aria-hidden
-                        />
-                        <span>{t.preferredLanguage}</span>
-                      </label>
-                      <select
-                        id="restaurant-preferred-language"
-                        value={lang}
-                        onChange={(e) => {
-                          void handleSelectLang(e.target.value as LangCode);
-                        }}
-                        className={`${inputCls} cursor-pointer`}
-                      >
-                        {LANGS.map((l) => (
-                          <option key={l.code} value={l.code}>
-                            {l.label}
-                          </option>
-                        ))}
-                      </select>
                     </div>
                   </div>
 
@@ -2584,7 +2392,7 @@ export default function RestaurantSettingsPage() {
                               }
                               className="accent-indigo-600"
                             />
-                            <span>{DAY_LABELS[dayKey][lang]}</span>
+                            <span>{DAY_LABELS[dayKey][uiLang]}</span>
                           </label>
 
                           {slot.is_open ? (

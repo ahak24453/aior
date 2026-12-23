@@ -2,6 +2,78 @@ export type AppLanguage = 'ar' | 'en' | 'fr' | 'es' | 'ru';
 
 export type LanguageSource = 'manual' | 'device' | 'restaurant';
 
+export interface SettingsDictionary {
+  back: string;
+  pageTitle: string;
+  toggleTheme: string;
+  zoomIn: string;
+  zoomOut: string;
+  showPassword: string;
+  hidePassword: string;
+  loading: string;
+  restaurantIdentity: string;
+  restaurantName: string;
+  restaurantNamePlaceholder: string;
+  logo: string;
+  removeLogo: string;
+  logoNotice: string;
+  regionSection: string;
+  localTime: string;
+  country: string;
+  currency: string;
+  timezone: string;
+  rangeMeters: string;
+  ordersSection: string;
+  acceptsWhatsappOrders: string;
+  readyToAcceptOrder: string;
+  busyStatus: string;
+  acceptsWhatsappOrdersHint: string;
+  whatsappPhone: string;
+  whatsappPhonePlaceholder: string;
+  preferredLanguage: string;
+  hasCompanyDelivery: string;
+  onLabel: string;
+  offLabel: string;
+  hasCompanyDeliveryHint: string;
+  deliveryPlatformsTitle: string;
+  addDeliveryPlatform: string;
+  removePlatform: string;
+  deliveryPlatformName: string;
+  deliveryPlatformNamePlaceholder: string;
+  deliveryPlatformUrl: string;
+  deliveryPlatformUrlPlaceholder: string;
+  editVoidSection: string;
+  editVoidPasswordBtn: string;
+  defaultPasswordNotice: string;
+  currentPassword: string;
+  newPassword: string;
+  confirmNewPassword: string;
+  savePasswordBtn: string;
+  passwordMismatch: string;
+  wrongCurrentPassword: string;
+  newPasswordEmpty: string;
+  passwordSavedSuccess: string;
+  restaurantLocation: string;
+  locateMyRestaurant: string;
+  dragHint: string;
+  defaultPinLabel: string;
+  workingHours: string;
+  closed: string;
+  saveSettings: string;
+  savingSuccess: string;
+  gpsUnsupported: string;
+  gpsLocated: string;
+  gpsDenied: string;
+  restaurantNotFound: string;
+  invalidId: string;
+  enterName: string;
+  invalidRange: string;
+  rlsError: string;
+  subscriptionLockedTitle: string;
+  subscriptionLockedDesc: string;
+  goToPayment: string;
+}
+
 export interface LandingDictionary {
   brand_tag: string;
   nav_features: string;
@@ -210,5 +282,6 @@ export interface Dictionary {
     active: string;
     inactive: string;
   };
+  settings: SettingsDictionary;
   landing: LandingDictionary;
 }
