@@ -40,20 +40,21 @@ import {
   X,
   Moon,
   Sun,
-  Copy,
   PanelLeftClose,
   PanelLeftOpen,
   Loader2,
   Mail,
   Phone,
   Building2,
-  AlertTriangle,
-  Lock,
-  MessageCircle,
   CheckCircle2,
-  Calendar,
-  Check,
 } from 'lucide-react';
+import {
+  SubscriptionGate,
+  evaluateRestaurantSubscription,
+  normalizeLanguage,
+  type SupportedLanguage,
+  type SubscriptionState,
+} from '@/components/SubscriptionGate';
 
 /* ============================================================
    SUPABASE (SAFE LAZY CLIENT)
@@ -79,160 +80,6 @@ function getSupabaseClient(): SupabaseClient | null {
   });
 
   return cachedSupabase;
-}
-
-/* ============================================================
-   AIOR TEAM CONTACT & SUBSCRIPTION HELPERS
-   ============================================================ */
-const AIOR_TEAM_PROFILE_ID = '2d23d212-3f06-4a6a-828e-dcd7a1f56948';
-
-interface AiorTeamContact {
-  id: string;
-  full_name: string;
-  email: string;
-  whatsapp: string;
-}
-
-const FALLBACK_AIOR_TEAM: AiorTeamContact = {
-  id: AIOR_TEAM_PROFILE_ID,
-  full_name: 'AIOR Team',
-  email: process.env.NEXT_PUBLIC_OWNER_EMAIL?.trim() || 'owner@aior-system.com',
-  whatsapp: process.env.NEXT_PUBLIC_OWNER_WHATSAPP?.trim() || '212600000000',
-};
-
-function normalizeWhatsappDigits(raw: string): string {
-  return raw.replace(/\D/g, '');
-}
-
-const GRACE_PERIOD_DAYS = 15;
-type SubscriptionStatus = 'paid' | 'unpaid' | 'suspended';
-
-interface SubscriptionState {
-  status: SubscriptionStatus;
-  isActive: boolean;
-  daysRemaining: number | null;
-  isLocked: boolean;
-  nextBillingDate: string | null;
-}
-
-function formatNextBillingDate(
-  expiresAt?: string | null,
-  lastPaidAt?: string | null,
-  locale = 'en'
-): string | null {
-  let targetMs: number | null = null;
-
-  if (expiresAt) {
-    const parsed = Date.parse(expiresAt);
-    if (!Number.isNaN(parsed)) targetMs = parsed;
-  } else if (lastPaidAt) {
-    const parsed = Date.parse(lastPaidAt);
-    if (!Number.isNaN(parsed)) {
-      targetMs = parsed + 30 * 24 * 60 * 60 * 1000;
-    }
-  }
-
-  if (!targetMs) return null;
-
-  try {
-    return new Intl.DateTimeFormat(locale, {
-      year: 'numeric',
-      month: 'short',
-      day: 'numeric',
-    }).format(new Date(targetMs));
-  } catch {
-    return new Date(targetMs).toISOString().slice(0, 10);
-  }
-}
-
-function evaluateSubscription(params: {
-  subscriptionStatus?: string | null;
-  gracePeriodStartedAt?: string | null;
-  subscriptionExpiresAt?: string | null;
-  lastPaidAt?: string | null;
-  isActive?: boolean | null;
-  locale?: string;
-}): SubscriptionState {
-  const status: SubscriptionStatus =
-    params.subscriptionStatus === 'unpaid' ||
-    params.subscriptionStatus === 'suspended'
-      ? params.subscriptionStatus
-      : 'paid';
-
-  const isActive = params.isActive !== false;
-  const nextBillingDate = formatNextBillingDate(
-    params.subscriptionExpiresAt,
-    params.lastPaidAt,
-    params.locale
-  );
-
-  const msPerDay = 24 * 60 * 60 * 1000;
-  const expiresMs = params.subscriptionExpiresAt
-    ? Date.parse(params.subscriptionExpiresAt)
-    : NaN;
-  const hasValidExpiry = !Number.isNaN(expiresMs);
-
-  const expiryDaysRemaining = hasValidExpiry
-    ? Math.max(0, Math.ceil((expiresMs - Date.now()) / msPerDay))
-    : null;
-
-  if (status === 'suspended' || !isActive) {
-    return {
-      status,
-      isActive,
-      daysRemaining: expiryDaysRemaining ?? 0,
-      isLocked: true,
-      nextBillingDate,
-    };
-  }
-
-  if (status === 'unpaid') {
-    if (hasValidExpiry) {
-      const remaining = expiryDaysRemaining ?? 0;
-      return {
-        status,
-        isActive,
-        daysRemaining: remaining,
-        isLocked: remaining <= 0,
-        nextBillingDate,
-      };
-    }
-
-    const startMs = params.gracePeriodStartedAt
-      ? Date.parse(params.gracePeriodStartedAt)
-      : NaN;
-    if (Number.isNaN(startMs)) {
-      return {
-        status,
-        isActive,
-        daysRemaining: 0,
-        isLocked: true,
-        nextBillingDate,
-      };
-    }
-
-    const deadlineMs = startMs + GRACE_PERIOD_DAYS * msPerDay;
-    const daysRemaining = Math.max(
-      0,
-      Math.ceil((deadlineMs - Date.now()) / msPerDay)
-    );
-
-    return {
-      status,
-      isActive,
-      daysRemaining,
-      isLocked: daysRemaining <= 0,
-      nextBillingDate,
-    };
-  }
-
-  return {
-    status: 'paid',
-    isActive,
-    daysRemaining: expiryDaysRemaining,
-    isLocked: false,
-    nextBillingDate,
-  };
 }
 
 /* ============================================================
@@ -273,22 +120,10 @@ const ADMIN_MODULES: AdminModuleItem[] = [
 ];
 
 /* ============================================================
-   LANGUAGES & UI TEXTS (FROM restaurants.preferred_language)
+   UI TEXTS (FROM restaurants.preferred_language)
    ============================================================ */
-type Language = 'en' | 'fr' | 'ru' | 'ar' | 'es';
-
-const SUPPORTED_LANGS = new Set<Language>(['en', 'fr', 'ru', 'ar', 'es']);
-
-function parseRestaurantPreferredLanguage(
-  raw: string | null | undefined
-): Language | null {
-  if (!raw) return null;
-  const cleaned = raw.trim().toLowerCase().slice(0, 2) as Language;
-  return SUPPORTED_LANGS.has(cleaned) ? cleaned : null;
-}
-
 const UI_TEXT: Record<
-  Language,
+  SupportedLanguage,
   {
     modules: string;
     restaurantDefault: string;
@@ -311,19 +146,6 @@ const UI_TEXT: Record<
     savedOk: string;
     notProvided: string;
     nextPaymentLabel: string;
-    warningTitle: string;
-    warningBody: string;
-    lockedTitle: string;
-    lockedBody: string;
-    remainingLabel: string;
-    daysUnit: string;
-    copyEmail: string;
-    copiedEmail: string;
-    teamContactTitle: string;
-    teamDefaultName: string;
-    teamEmailLabel: string;
-    teamWhatsappLabel: string;
-    paymentButton: string;
   }
 > = {
   en: {
@@ -348,21 +170,6 @@ const UI_TEXT: Record<
     savedOk: 'Profile updated successfully.',
     notProvided: 'Not provided',
     nextPaymentLabel: 'Next payment:',
-    warningTitle: 'Notice: Subscription unpaid!',
-    warningBody:
-      'You have {days} day(s) left before your platform and customer menu are locked.',
-    lockedTitle: 'Notice: Subscription unpaid!',
-    lockedBody:
-      'Your subscription is unpaid and modules access is disabled. Contact AIOR Team or proceed to payment.',
-    remainingLabel: 'Time remaining',
-    daysUnit: 'day(s)',
-    copyEmail: 'Copy email',
-    copiedEmail: 'Copied',
-    teamContactTitle: 'AIOR Team Contact',
-    teamDefaultName: 'AIOR Team',
-    teamEmailLabel: 'Email',
-    teamWhatsappLabel: 'WhatsApp',
-    paymentButton: 'Go to Payment',
   },
   ar: {
     modules: 'الوحدات',
@@ -386,21 +193,6 @@ const UI_TEXT: Record<
     savedOk: 'تم تحديث الملف الشخصي بنجاح.',
     notProvided: 'غير محدد',
     nextPaymentLabel: 'الدفع القادم:',
-    warningTitle: 'تنبيه: الاشتراك غير مؤدى!',
-    warningBody:
-      'باقي لك {days} يوم قبل إغلاق حسابك وحجب المطعم عن الزبناء.',
-    lockedTitle: 'تنبيه: الاشتراك غير مؤدى!',
-    lockedBody:
-      'تم إخفاء الوحدات ومنع الدخول إلى أي قسم باستثناء تسجيل الخروج. تواصل مع فريق AIOR أو انتقل لصفحة الدفع.',
-    remainingLabel: 'الوقت المتبقي',
-    daysUnit: 'يوم',
-    copyEmail: 'نسخ البريد',
-    copiedEmail: 'تم النسخ',
-    teamContactTitle: 'التواصل مع فريق AIOR',
-    teamDefaultName: 'فريق AIOR',
-    teamEmailLabel: 'البريد الإلكتروني',
-    teamWhatsappLabel: 'واتساب',
-    paymentButton: 'الانتقال إلى الدفع',
   },
   fr: {
     modules: 'Modules',
@@ -424,21 +216,6 @@ const UI_TEXT: Record<
     savedOk: 'Profil mis à jour avec succès.',
     notProvided: 'Non renseigné',
     nextPaymentLabel: 'Prochain paiement :',
-    warningTitle: 'Avis : abonnement impayé !',
-    warningBody:
-      'Il vous reste {days} jour(s) avant le verrouillage de la plateforme et du menu client.',
-    lockedTitle: 'Avis : abonnement impayé !',
-    lockedBody:
-      'Les modules sont masqués et tout accès est bloqué sauf la déconnexion. Contactez l’équipe AIOR ou réglez le paiement.',
-    remainingLabel: 'Temps restant',
-    daysUnit: 'jour(s)',
-    copyEmail: 'Copier',
-    copiedEmail: 'Copié',
-    teamContactTitle: 'Contact équipe AIOR',
-    teamDefaultName: 'Équipe AIOR',
-    teamEmailLabel: 'Email',
-    teamWhatsappLabel: 'WhatsApp',
-    paymentButton: 'Aller au paiement',
   },
   es: {
     modules: 'Módulos',
@@ -462,21 +239,6 @@ const UI_TEXT: Record<
     savedOk: 'Perfil actualizado correctamente.',
     notProvided: 'No especificado',
     nextPaymentLabel: 'Próximo pago:',
-    warningTitle: 'Aviso: ¡suscripción pendiente!',
-    warningBody:
-      'Te quedan {days} día(s) antes de bloquear la plataforma y el menú para clientes.',
-    lockedTitle: 'Aviso: ¡suscripción pendiente!',
-    lockedBody:
-      'Los módulos están ocultos y el acceso está bloqueado salvo cerrar sesión. Contacta al equipo AIOR o ve a pago.',
-    remainingLabel: 'Tiempo restante',
-    daysUnit: 'día(s)',
-    copyEmail: 'Copiar',
-    copiedEmail: 'Copiado',
-    teamContactTitle: 'Contacto equipo AIOR',
-    teamDefaultName: 'Equipo AIOR',
-    teamEmailLabel: 'Correo',
-    teamWhatsappLabel: 'WhatsApp',
-    paymentButton: 'Ir a pago',
   },
   ru: {
     modules: 'Модули',
@@ -500,25 +262,13 @@ const UI_TEXT: Record<
     savedOk: 'Профиль успешно обновлён.',
     notProvided: 'Не указано',
     nextPaymentLabel: 'Следующий платёж:',
-    warningTitle: 'Внимание: подписка не оплачена!',
-    warningBody:
-      'Осталось {days} дн. до блокировки платформы и меню для клиентов.',
-    lockedTitle: 'Внимание: подписка не оплачена!',
-    lockedBody:
-      'Модули скрыты, доступ заблокирован (кроме выхода). Свяжитесь с командой AIOR или перейдите к оплате.',
-    remainingLabel: 'Осталось времени',
-    daysUnit: 'дн.',
-    copyEmail: 'Копировать',
-    copiedEmail: 'Скопировано',
-    teamContactTitle: 'Контакт команды AIOR',
-    teamDefaultName: 'Команда AIOR',
-    teamEmailLabel: 'Email',
-    teamWhatsappLabel: 'WhatsApp',
-    paymentButton: 'Перейти к оплате',
   },
 };
 
-function getModuleLabel(item: AdminModuleItem, lang: Language): string {
+function getModuleLabel(
+  item: AdminModuleItem,
+  lang: SupportedLanguage
+): string {
   switch (lang) {
     case 'ar':
       return item.labelAr;
@@ -572,7 +322,7 @@ function useTheme() {
 interface ProfileModalProps {
   open: boolean;
   onClose: () => void;
-  lang: Language;
+  lang: SupportedLanguage;
   restaurantId: string;
   restaurantName: string;
   setRestaurantName: (v: string) => void;
@@ -788,7 +538,7 @@ export default function AdminRestaurantDashboardPage() {
   const paymentHref = restaurantId ? `/admin/${restaurantId}/payment` : '/admin';
 
   const [mounted, setMounted] = useState(false);
-  const [lang, setLang] = useState<Language>('en');
+  const [lang, setLang] = useState<SupportedLanguage>('ar');
   const { theme, toggle: toggleTheme } = useTheme();
   const rtl = lang === 'ar';
   const txt = UI_TEXT[lang];
@@ -797,7 +547,6 @@ export default function AdminRestaurantDashboardPage() {
   const [desktopCollapsed, setDesktopCollapsed] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
-  const [copiedEmail, setCopiedEmail] = useState(false);
 
   const [userId, setUserId] = useState<string | null>(null);
   const [restaurantName, setRestaurantName] = useState<string>('Restaurant');
@@ -805,18 +554,22 @@ export default function AdminRestaurantDashboardPage() {
   const [fullName, setFullName] = useState<string>('');
   const [email, setEmail] = useState<string>('');
   const [phone, setPhone] = useState<string>('');
-  const [aiorTeamContact, setAiorTeamContact] =
-    useState<AiorTeamContact>(FALLBACK_AIOR_TEAM);
 
   const [subscription, setSubscription] = useState<SubscriptionState>({
     status: 'paid',
     isActive: true,
     daysRemaining: null,
     isLocked: false,
+    isBlocked: false,
+    showDueModal: false,
+    dueDateLabel: null,
+    graceDateLabel: null,
     nextBillingDate: null,
+    language: 'ar',
+    restaurantName: 'Restaurant',
   });
 
-  const isBlocked = subscription.isLocked || subscription.status === 'unpaid';
+  const isBlocked = subscription.isBlocked;
 
   useEffect(() => {
     setMounted(true);
@@ -870,25 +623,6 @@ export default function AdminRestaurantDashboardPage() {
             : '')
       );
 
-      const { data: teamProfile, error: teamError } = await supabase
-        .from('profiles')
-        .select('id, full_name, email, mobile_number')
-        .eq('id', AIOR_TEAM_PROFILE_ID)
-        .maybeSingle();
-
-      if (active && !teamError && teamProfile) {
-        setAiorTeamContact({
-          id: String(teamProfile.id),
-          full_name: String(teamProfile.full_name || '').trim() || 'AIOR Team',
-          email:
-            String(teamProfile.email || '').trim() ||
-            FALLBACK_AIOR_TEAM.email,
-          whatsapp:
-            String(teamProfile.mobile_number || '').trim() ||
-            FALLBACK_AIOR_TEAM.whatsapp,
-        });
-      }
-
       if (restaurantId) {
         const { data: resto } = await supabase
           .from('restaurants')
@@ -900,12 +634,8 @@ export default function AdminRestaurantDashboardPage() {
 
         if (!active) return;
 
-        const restoLang = parseRestaurantPreferredLanguage(
-          resto?.preferred_language
-        );
-        if (restoLang) {
-          setLang(restoLang);
-        }
+        const restoLang = normalizeLanguage(resto?.preferred_language);
+        setLang(restoLang);
 
         if (resto?.name) {
           setRestaurantName(resto.name);
@@ -914,22 +644,8 @@ export default function AdminRestaurantDashboardPage() {
           setRestaurantLogo(resto.logo_url.trim());
         }
 
-        const evalSub = evaluateSubscription({
-          subscriptionStatus: resto?.subscription_status,
-          gracePeriodStartedAt: resto?.grace_period_started_at,
-          subscriptionExpiresAt: resto?.subscription_expires_at,
-          lastPaidAt: resto?.last_paid_at,
-          isActive: resto?.is_active,
-          locale: restoLang ?? 'en',
-        });
+        const evalSub = evaluateRestaurantSubscription(resto ?? {});
         setSubscription(evalSub);
-
-        if (evalSub.isLocked && resto?.is_active !== false) {
-          await supabase
-            .from('restaurants')
-            .update({ is_active: false })
-            .eq('id', restaurantId);
-        }
       }
     }
 
@@ -938,32 +654,6 @@ export default function AdminRestaurantDashboardPage() {
       active = false;
     };
   }, [restaurantId, router]);
-
-  const handleCopyEmail = useCallback(async () => {
-    const target = aiorTeamContact.email.trim();
-    if (!target) return;
-
-    try {
-      await navigator.clipboard.writeText(target);
-      setCopiedEmail(true);
-      setTimeout(() => setCopiedEmail(false), 1800);
-    } catch {
-      const el = document.createElement('textarea');
-      el.value = target;
-      el.setAttribute('readonly', '');
-      el.style.position = 'fixed';
-      el.style.opacity = '0';
-      document.body.appendChild(el);
-      el.select();
-      try {
-        document.execCommand('copy');
-        setCopiedEmail(true);
-        setTimeout(() => setCopiedEmail(false), 1800);
-      } finally {
-        document.body.removeChild(el);
-      }
-    }
-  }, [aiorTeamContact.email]);
 
   const handleModuleNavigate = useCallback(
     (slug: string) => {
@@ -975,7 +665,7 @@ export default function AdminRestaurantDashboardPage() {
     [restaurantId, router, isBlocked]
   );
 
-  const handleLogout = async () => {
+  const handleLogout = useCallback(async () => {
     setLoggingOut(true);
     try {
       const supabase = getSupabaseClient();
@@ -986,7 +676,18 @@ export default function AdminRestaurantDashboardPage() {
     } finally {
       setLoggingOut(false);
     }
-  };
+  }, [router]);
+
+  const handleSubscriptionStateChange = useCallback(
+    (nextState: SubscriptionState) => {
+      setSubscription(nextState);
+      setLang(nextState.language);
+      if (nextState.restaurantName) {
+        setRestaurantName(nextState.restaurantName);
+      }
+    },
+    []
+  );
 
   const moduleLinks = useMemo(
     () =>
@@ -1035,11 +736,6 @@ export default function AdminRestaurantDashboardPage() {
       })}
     </nav>
   );
-
-  const teamWhatsappDigits = normalizeWhatsappDigits(aiorTeamContact.whatsapp);
-  const teamWhatsappHref = teamWhatsappDigits
-    ? `https://wa.me/${teamWhatsappDigits}`
-    : null;
 
   return (
     <div
@@ -1184,124 +880,17 @@ export default function AdminRestaurantDashboardPage() {
         )}
 
         <main className="flex-1 min-w-0 p-3 sm:p-6 lg:p-8 space-y-4">
-          {isBlocked && (
-            <div
-              role="alert"
-              className="max-w-xl mx-auto mt-6 sm:mt-10 rounded-3xl border border-rose-500/35 bg-[rgb(var(--panel))] p-6 sm:p-8 shadow-2xl space-y-5"
-            >
-              <div className="flex items-start gap-3.5">
-                <div className="w-12 h-12 rounded-2xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center shrink-0">
-                  {subscription.isLocked ? (
-                    <Lock className="w-6 h-6 text-rose-400" aria-hidden />
-                  ) : (
-                    <AlertTriangle
-                      className="w-6 h-6 text-amber-400"
-                      aria-hidden
-                    />
-                  )}
-                </div>
-                <div className="space-y-1.5">
-                  <h1 className="text-lg sm:text-xl font-black text-rose-400">
-                    {subscription.isLocked ? txt.lockedTitle : txt.warningTitle}
-                  </h1>
-                  <p className="text-xs sm:text-sm text-[rgb(var(--muted))] leading-relaxed">
-                    {subscription.isLocked
-                      ? txt.lockedBody
-                      : txt.warningBody.replace(
-                          '{days}',
-                          String(subscription.daysRemaining ?? 0)
-                        )}
-                  </p>
-                  {subscription.daysRemaining !== null && (
-                    <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-500/12 border border-amber-500/30 text-amber-300 text-xs font-bold tabular-nums">
-                      <Calendar className="w-3.5 h-3.5 shrink-0" aria-hidden />
-                      <span>
-                        {txt.remainingLabel}: {subscription.daysRemaining}{' '}
-                        {txt.daysUnit}
-                      </span>
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              <div className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] p-4 space-y-3">
-                <div className="text-xs font-black text-[rgb(var(--fg))]">
-                  {txt.teamContactTitle}
-                </div>
-
-                <div className="rounded-xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] p-3 space-y-2.5">
-                  <div className="text-xs font-black text-[rgb(var(--fg))]">
-                    {aiorTeamContact.full_name || txt.teamDefaultName}
-                  </div>
-
-                  <div className="flex flex-col sm:flex-row sm:items-center gap-2 text-xs">
-                    {aiorTeamContact.email && (
-                      <div className="flex-1 flex items-center gap-1.5 min-w-0">
-                        <a
-                          href={`mailto:${aiorTeamContact.email}`}
-                          className="flex-1 flex items-center gap-2 px-3 py-2 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] hover:border-indigo-500/40 transition font-bold min-w-0"
-                        >
-                          <Mail
-                            className="w-4 h-4 text-indigo-400 shrink-0"
-                            aria-hidden
-                          />
-                          <span className="truncate">
-                            {aiorTeamContact.email}
-                          </span>
-                        </a>
-                        <button
-                          type="button"
-                          onClick={handleCopyEmail}
-                          aria-label={
-                            copiedEmail ? txt.copiedEmail : txt.copyEmail
-                          }
-                          title={copiedEmail ? txt.copiedEmail : txt.copyEmail}
-                          className="px-2.5 py-2 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] hover:border-indigo-500/40 text-[rgb(var(--fg))] transition cursor-pointer shrink-0 flex items-center gap-1"
-                        >
-                          {copiedEmail ? (
-                            <Check
-                              className="w-4 h-4 text-emerald-400"
-                              aria-hidden
-                            />
-                          ) : (
-                            <Copy
-                              className="w-4 h-4 text-indigo-400"
-                              aria-hidden
-                            />
-                          )}
-                        </button>
-                      </div>
-                    )}
-
-                    {teamWhatsappHref && (
-                      <a
-                        href={teamWhatsappHref}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="flex-1 flex items-center justify-center sm:justify-start gap-2 px-3 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/20 transition font-bold min-w-0"
-                      >
-                        <MessageCircle
-                          className="w-4 h-4 shrink-0"
-                          aria-hidden
-                        />
-                        <span className="truncate">
-                          {txt.teamWhatsappLabel}: +{teamWhatsappDigits}
-                        </span>
-                      </a>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              <Link
-                href={paymentHref}
-                className="w-full inline-flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white font-black py-3.5 px-5 text-sm shadow-lg shadow-indigo-600/30 transition"
-              >
-                <CreditCard className="w-4 h-4 shrink-0" aria-hidden />
-                <span>{txt.paymentButton}</span>
-              </Link>
+          <SubscriptionGate
+            restaurantId={restaurantId}
+            paymentHref={paymentHref}
+            onStateChange={handleSubscriptionStateChange}
+          >
+            <div className="rounded-3xl border border-[rgb(var(--line)/0.1)] bg-[rgb(var(--panel))] p-5 sm:p-6">
+              <h1 className="text-lg sm:text-xl font-black">
+                {restaurantName || txt.restaurantDefault}
+              </h1>
             </div>
-          )}
+          </SubscriptionGate>
         </main>
       </div>
 

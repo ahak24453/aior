@@ -18,6 +18,7 @@ import {
   Sun,
   Clock,
   CalendarDays,
+  CalendarCheck,
   CheckCircle2,
   AlertCircle,
   Loader2,
@@ -39,8 +40,14 @@ import {
   ChevronLeft,
   ChevronRight,
   MonitorSmartphone,
+  LayoutDashboard,
   ShieldCheck,
   ShieldAlert,
+  Search,
+  Phone,
+  Users,
+  Utensils,
+  Check,
 } from 'lucide-react';
 import {
   extractCoordsFromMapsUrl,
@@ -48,17 +55,31 @@ import {
   haversineDistanceMeters,
   type LatLng,
 } from '@/lib/googleMaps';
+import type { AppLanguage } from '@/i18n/types';
+import { SUPPORTED_LANGUAGES as I18N_SUPPORTED_LANGUAGES } from '@/i18n/dictionaries';
+import { normalizeLanguage as normalizeI18nLanguage } from '@/i18n/detect';
+import { useI18n } from '@/i18n/provider';
 
 /* ============================================================
    TYPES & CONSTANTS
    ============================================================ */
-type LangCode = 'en' | 'ar' | 'es' | 'fr' | 'ru';
-type StaffRole = 'chef' | 'waiter' | 'cashier';
+type LangCode = AppLanguage;
+type StaffRole =
+  | 'chef'
+  | 'waiter'
+  | 'cashier'
+  | 'bar'
+  | 'hostess'
+  | 'manager'
+  | 'delivery_driver'
+  | 'cleaner';
+type PosRole = 'chef' | 'waiter' | 'cashier';
 type AttendanceStatus = 'present' | 'late' | 'absent' | 'off' | 'overtime';
 type CurrentStatusValue = 'present' | 'absent' | 'off' | 'vacation';
 type DayNoteType = 'none' | 'vacation' | 'holiday' | 'day_off';
 type LeaveType = 'vacation' | 'holiday';
 type ApprovalStatus = 'pending' | 'approved' | 'rejected';
+type ReservationStatus = 'pending' | 'confirmed' | 'cancelled' | 'completed';
 type WeekDayKey =
   | 'monday'
   | 'tuesday'
@@ -126,539 +147,55 @@ interface StaffLeaveRequest {
   created_at: string;
 }
 
+interface ReservationRow {
+  id: string;
+  restaurant_id: string;
+  client_id: string | null;
+  guest_name: string;
+  guest_phone: string | null;
+  party_size: number;
+  reserved_at: string;
+  status: ReservationStatus;
+  notes: string | null;
+  created_at: string;
+}
+
 interface GeoCoords extends LatLng {
   accuracy?: number;
 }
 
-const SUPPORTED_LANGS: { code: LangCode; label: string }[] = [
-  { code: 'en', label: 'English' },
-  { code: 'ar', label: 'العربية' },
-  { code: 'es', label: 'Español' },
-  { code: 'fr', label: 'Français' },
-  { code: 'ru', label: 'Русский' },
-];
+const LANG_LABELS: Record<LangCode, string> = {
+  en: 'English',
+  ar: 'العربية',
+  es: 'Español',
+  fr: 'Français',
+  ru: 'Русский',
+};
 
-const ROLE_POS_SEGMENTS: Record<StaffRole, 'kitchen' | 'pos' | 'cashier'> = {
+const ROLE_POS_SEGMENTS: Record<PosRole, 'kitchen' | 'pos' | 'cashier'> = {
   chef: 'kitchen',
   waiter: 'pos',
   cashier: 'cashier',
 };
 
 function isStaffRole(v: unknown): v is StaffRole {
+  return (
+    v === 'chef' ||
+    v === 'waiter' ||
+    v === 'cashier' ||
+    v === 'bar' ||
+    v === 'hostess' ||
+    v === 'manager' ||
+    v === 'delivery_driver' ||
+    v === 'cleaner'
+  );
+}
+
+function isPosRole(v: StaffRole): v is PosRole {
   return v === 'chef' || v === 'waiter' || v === 'cashier';
 }
 
-const PORTAL_COPY: Record<
-  LangCode,
-  {
-    portalSubtitle: string;
-    signInBadge: string;
-    welcomeTitle: string;
-    welcomeDesc: string;
-    restaurantName: string;
-    username: string;
-    password: string;
-    signIn: string;
-    pos: string;
-    profile: string;
-    signOut: string;
-    editProfileTitle: string;
-    editProfileDesc: string;
-    fullName: string;
-    phone: string;
-    currentPassword: string;
-    newPassword: string;
-    repeatPassword: string;
-    faceIdPhoto: string;
-    camera: string;
-    upload: string;
-    delete: string;
-    captureNow: string;
-    saveChanges: string;
-    vacationTab: string;
-    attendanceTab: string;
-    scheduleTab: string;
-    locationTitle: string;
-    refreshGps: string;
-    checkIn: string;
-    outsideShiftWindow: string;
-    workingHoursLabel: string;
-    breakIn: string;
-    breakOut: string;
-    checkOut: string;
-    checkedOut: string;
-    holidaysRequestCard: string;
-    delayAbsentOvertimeStatus: string;
-    myAttendanceTitle: string;
-    thisWeekSchedule: string;
-    nextWeekBtn: string;
-    nextWeekWeekendOnlyMsg: string;
-    currentWeekBtn: string;
-    vacationRequestTitle: string;
-    vacationRequestDesc: string;
-    leaveType: string;
-    vacation: string;
-    holiday: string;
-    dateFrom: string;
-    dateTo: string;
-    reason: string;
-    reasonPlaceholder: string;
-    submitRequest: string;
-    myRequests: string;
-    noRequests: string;
-    pending: string;
-    dateCol: string;
-    scheduledCol: string;
-    inCol: string;
-    breakCol: string;
-    outCol: string;
-    punctualityCol: string;
-    durationCol: string;
-    late: string;
-    overtime: string;
-    absent: string;
-    notSet: string;
-    today: string;
-    faceSaved: string;
-    shiftEndedTitle: string;
-    shiftEndedDesc: string;
-    stopNotification: string;
-    currentStatusLabel: string;
-    workedDurationLabel: string;
-    verifyAndPunch: string;
-    enrollAndPunch: string;
-    faceConfirmed: string;
-    faceNotConfirmed: string;
-    faceFirstEnroll: string;
-  }
-> = {
-  en: {
-    portalSubtitle: 'Staff Portal',
-    signInBadge: 'Staff Sign In',
-    welcomeTitle: 'Welcome to Your Staff Space',
-    welcomeDesc:
-      'Sign in with your credentials to view attendance, weekly schedule, and leave requests.',
-    restaurantName: 'Restaurant Name',
-    username: 'Username',
-    password: 'Password',
-    signIn: 'Sign In',
-    pos: 'POS',
-    profile: 'Profile',
-    signOut: 'Sign out',
-    editProfileTitle: 'Edit Profile',
-    editProfileDesc:
-      'Update your name, phone, language, password, or Face ID photo.',
-    fullName: 'Full Name',
-    phone: 'Phone Number',
-    currentPassword: 'Current Password',
-    newPassword: 'New Password',
-    repeatPassword: 'Repeat New Password',
-    faceIdPhoto: 'Face ID Photo',
-    camera: 'Camera',
-    upload: 'Upload',
-    delete: 'Delete',
-    captureNow: 'Capture Photo',
-    saveChanges: 'Save Changes',
-    vacationTab: 'Vacation Request',
-    attendanceTab: 'My Attendance',
-    scheduleTab: 'Weekly Schedule',
-    locationTitle: 'Location & Attendance',
-    refreshGps: 'Refresh GPS',
-    checkIn: 'Check In',
-    outsideShiftWindow: 'Outside Shift Window',
-    workingHoursLabel: 'Working Hours',
-    breakIn: 'Break In',
-    breakOut: 'Break Out',
-    checkOut: 'Check Out',
-    checkedOut: 'Checked Out',
-    holidaysRequestCard: 'Holidays Request',
-    delayAbsentOvertimeStatus: 'Delay / Absent / Overtime',
-    myAttendanceTitle: 'My Attendance',
-    thisWeekSchedule: 'Weekly Schedule (Mon → Sun)',
-    nextWeekBtn: 'Next Week',
-    nextWeekWeekendOnlyMsg:
-      'Come back on Saturday or Sunday to view next week’s schedule.',
-    currentWeekBtn: 'Current Week',
-    vacationRequestTitle: 'Vacation / Holiday Request',
-    vacationRequestDesc: 'Submit a request for owner approval',
-    leaveType: 'Request Type',
-    vacation: 'vacation',
-    holiday: 'holiday',
-    dateFrom: 'From Date',
-    dateTo: 'To Date',
-    reason: 'Reason',
-    reasonPlaceholder: 'Reason (optional)',
-    submitRequest: 'Submit Request',
-    myRequests: 'Pending Requests',
-    noRequests: 'No pending leave requests.',
-    pending: 'pending',
-    dateCol: 'Day / Date',
-    scheduledCol: 'Scheduled',
-    inCol: 'Check In',
-    breakCol: 'Break',
-    outCol: 'Check Out',
-    punctualityCol: 'Status / Delay / OT',
-    durationCol: 'Worked Duration',
-    late: 'Late',
-    overtime: 'Overtime',
-    absent: 'absent',
-    notSet: 'Not set',
-    today: 'Today',
-    faceSaved: 'Face ID Enrolled',
-    shiftEndedTitle: 'Shift ending soon',
-    shiftEndedDesc:
-      'Your shift ends in 10 minutes or less. Repeats every 10 minutes until stopped or checked out.',
-    stopNotification: 'Stop Notification',
-    currentStatusLabel: 'Current Status',
-    workedDurationLabel: 'Today working hours',
-    verifyAndPunch: 'Verify & Confirm',
-    enrollAndPunch: 'Verify & Confirm',
-    faceConfirmed: 'Confirmed',
-    faceNotConfirmed: 'Not confirmed',
-    faceFirstEnroll: 'First-time Face ID enrollment',
-  },
-  ar: {
-    portalSubtitle: 'بوابة فريق العمل',
-    signInBadge: 'دخول الموظف',
-    welcomeTitle: 'مرحباً بك في مساحة الفريق',
-    welcomeDesc:
-      'أدخل اسم المستخدم وكلمة السر للاطلاع على حضورك وجدول عملك وطلبات الإجازة.',
-    restaurantName: 'اسم المطعم',
-    username: 'اسم المستخدم',
-    password: 'كلمة السر',
-    signIn: 'تسجيل الدخول',
-    pos: 'POS',
-    profile: 'حسابي',
-    signOut: 'خروج',
-    editProfileTitle: 'تعديل الملف الشخصي',
-    editProfileDesc: 'حدّث الاسم، الهاتف، اللغة، كلمة السر، أو صورة Face ID.',
-    fullName: 'الاسم الكامل',
-    phone: 'رقم الهاتف',
-    currentPassword: 'كلمة المرور القديمة',
-    newPassword: 'كلمة المرور الجديدة',
-    repeatPassword: 'إعادة كلمة المرور الجديدة',
-    faceIdPhoto: 'صورة Face ID',
-    camera: 'كاميرا',
-    upload: 'ملف',
-    delete: 'حذف',
-    captureNow: 'التقاط الصورة',
-    saveChanges: 'حفظ التغييرات',
-    vacationTab: 'Vacation Request',
-    attendanceTab: 'My Attendance',
-    scheduleTab: 'Weekly Schedule',
-    locationTitle: 'الموقع والحضور',
-    refreshGps: 'تحديث GPS',
-    checkIn: 'Check In',
-    outsideShiftWindow: 'خارج نطاق وقت العمل',
-    workingHoursLabel: 'ساعات العمل',
-    breakIn: 'بدء الاستراحة',
-    breakOut: 'إنهاء الاستراحة',
-    checkOut: 'Check Out',
-    checkedOut: 'Checked Out',
-    holidaysRequestCard: 'Holidays Request',
-    delayAbsentOvertimeStatus: 'Delay / Absent / Overtime',
-    myAttendanceTitle: 'My Attendance',
-    thisWeekSchedule: 'Weekly Schedule (Mon → Sun)',
-    nextWeekBtn: 'Next Week',
-    nextWeekWeekendOnlyMsg:
-      'ارجع يوم السبت أو الأحد باش تشوف أوقات عملك للأسبوع القادم.',
-    currentWeekBtn: 'Current Week',
-    vacationRequestTitle: 'طلب إجازة أو عطلة',
-    vacationRequestDesc: 'Submit a request for owner approval',
-    leaveType: 'نوع الطلب',
-    vacation: 'vacation',
-    holiday: 'holiday',
-    dateFrom: 'من تاريخ',
-    dateTo: 'إلى تاريخ',
-    reason: 'السبب',
-    reasonPlaceholder: 'سبب الإجازة أو العطلة (اختياري)',
-    submitRequest: 'إرسال الطلب',
-    myRequests: 'الطلبات المعلقة',
-    noRequests: 'لا توجد طلبات معلقة.',
-    pending: 'pending',
-    dateCol: 'اليوم / التاريخ',
-    scheduledCol: 'المجدول',
-    inCol: 'الدخول',
-    breakCol: 'Break',
-    outCol: 'الخروج',
-    punctualityCol: 'الحالة / التأخير / الإضافي',
-    durationCol: 'Worked Duration',
-    late: 'تأخير',
-    overtime: 'Overtime',
-    absent: 'absent',
-    notSet: 'غير محدد',
-    today: 'اليوم',
-    faceSaved: 'Face ID Enrolled',
-    shiftEndedTitle: 'تنبيه: اقترب انتهاء وقت عملك',
-    shiftEndedDesc:
-      'يظهر التنبيه قبل نهاية الدوام بـ 10 دقائق ويتكرر كل 10 دقائق حتى توقفه أو تسجل الخروج.',
-    stopNotification: 'إيقاف التنبيه',
-    currentStatusLabel: 'Current Status',
-    workedDurationLabel: 'Today working hours',
-    verifyAndPunch: 'Verify & Confirm',
-    enrollAndPunch: 'Verify & Confirm',
-    faceConfirmed: 'Confirmed',
-    faceNotConfirmed: 'Not confirmed',
-    faceFirstEnroll: 'تسجيل Face ID لأول مرة',
-  },
-  fr: {
-    portalSubtitle: 'Portail équipe',
-    signInBadge: 'Connexion employé',
-    welcomeTitle: 'Bienvenue dans votre espace',
-    welcomeDesc:
-      'Connectez-vous pour consulter votre présence, votre planning et vos congés.',
-    restaurantName: 'Nom du restaurant',
-    username: 'Identifiant',
-    password: 'Mot de passe',
-    signIn: 'Connexion',
-    pos: 'POS',
-    profile: 'Profil',
-    signOut: 'Déconnexion',
-    editProfileTitle: 'Modifier le profil',
-    editProfileDesc:
-      'Modifiez votre nom, téléphone, langue, mot de passe ou photo Face ID.',
-    fullName: 'Nom complet',
-    phone: 'Téléphone',
-    currentPassword: 'Mot de passe actuel',
-    newPassword: 'Nouveau mot de passe',
-    repeatPassword: 'Confirmer le nouveau mot de passe',
-    faceIdPhoto: 'Photo Face ID',
-    camera: 'Caméra',
-    upload: 'Fichier',
-    delete: 'Supprimer',
-    captureNow: 'Capturer',
-    saveChanges: 'Enregistrer',
-    vacationTab: 'Vacation Request',
-    attendanceTab: 'My Attendance',
-    scheduleTab: 'Weekly Schedule',
-    locationTitle: 'Localisation & Présence',
-    refreshGps: 'Actualiser GPS',
-    checkIn: 'Check In',
-    outsideShiftWindow: 'Hors plage horaire',
-    workingHoursLabel: 'Heures de travail',
-    breakIn: 'Début pause',
-    breakOut: 'Fin pause',
-    checkOut: 'Check Out',
-    checkedOut: 'Checked Out',
-    holidaysRequestCard: 'Holidays Request',
-    delayAbsentOvertimeStatus: 'Delay / Absent / Overtime',
-    myAttendanceTitle: 'My Attendance',
-    thisWeekSchedule: 'Weekly Schedule (Mon → Sun)',
-    nextWeekBtn: 'Next Week',
-    nextWeekWeekendOnlyMsg:
-      'Revenez samedi ou dimanche pour voir le planning de la semaine prochaine.',
-    currentWeekBtn: 'Current Week',
-    vacationRequestTitle: 'Demande de congé / jour férié',
-    vacationRequestDesc: 'Submit a request for owner approval',
-    leaveType: 'Type',
-    vacation: 'vacation',
-    holiday: 'holiday',
-    dateFrom: 'Du',
-    dateTo: 'Au',
-    reason: 'Motif',
-    reasonPlaceholder: 'Motif (optionnel)',
-    submitRequest: 'Envoyer la demande',
-    myRequests: 'Demandes pending',
-    noRequests: 'Aucune demande pending.',
-    pending: 'pending',
-    dateCol: 'Jour / Date',
-    scheduledCol: 'Prévu',
-    inCol: 'Arrivée',
-    breakCol: 'Break',
-    outCol: 'Départ',
-    punctualityCol: 'Statut / Retard / Sup.',
-    durationCol: 'Worked Duration',
-    late: 'Retard',
-    overtime: 'Overtime',
-    absent: 'absent',
-    notSet: 'Non défini',
-    today: 'Aujourd’hui',
-    faceSaved: 'Face ID Enrolled',
-    shiftEndedTitle: 'Fin de service imminente',
-    shiftEndedDesc:
-      'Alerte à 10 min de la fin du service, répétée toutes les 10 min jusqu’à arrêt ou départ.',
-    stopNotification: 'Stop Notification',
-    currentStatusLabel: 'Current Status',
-    workedDurationLabel: 'Today working hours',
-    verifyAndPunch: 'Verify & Confirm',
-    enrollAndPunch: 'Verify & Confirm',
-    faceConfirmed: 'Confirmed',
-    faceNotConfirmed: 'Not confirmed',
-    faceFirstEnroll: 'Première inscription Face ID',
-  },
-  es: {
-    portalSubtitle: 'Portal del equipo',
-    signInBadge: 'Acceso empleado',
-    welcomeTitle: 'Bienvenido a tu espacio',
-    welcomeDesc:
-      'Inicia sesión para ver tu asistencia, horario semanal y vacaciones.',
-    restaurantName: 'Restaurante',
-    username: 'Usuario',
-    password: 'Contraseña',
-    signIn: 'Entrar',
-    pos: 'POS',
-    profile: 'Perfil',
-    signOut: 'Salir',
-    editProfileTitle: 'Editar perfil',
-    editProfileDesc:
-      'Actualiza tu nombre, teléfono, idioma, contraseña o Face ID.',
-    fullName: 'Nombre completo',
-    phone: 'Teléfono',
-    currentPassword: 'Contraseña actual',
-    newPassword: 'Nueva contraseña',
-    repeatPassword: 'Repetir nueva contraseña',
-    faceIdPhoto: 'Foto Face ID',
-    camera: 'Cámara',
-    upload: 'Subir',
-    delete: 'Borrar',
-    captureNow: 'Capturar',
-    saveChanges: 'Guardar',
-    vacationTab: 'Vacation Request',
-    attendanceTab: 'My Attendance',
-    scheduleTab: 'Weekly Schedule',
-    locationTitle: 'Ubicación y Asistencia',
-    refreshGps: 'Actualizar GPS',
-    checkIn: 'Check In',
-    outsideShiftWindow: 'Fuera de horario',
-    workingHoursLabel: 'Horas trabajadas',
-    breakIn: 'Inicio descanso',
-    breakOut: 'Fin descanso',
-    checkOut: 'Check Out',
-    checkedOut: 'Checked Out',
-    holidaysRequestCard: 'Holidays Request',
-    delayAbsentOvertimeStatus: 'Delay / Absent / Overtime',
-    myAttendanceTitle: 'My Attendance',
-    thisWeekSchedule: 'Weekly Schedule (Mon → Sun)',
-    nextWeekBtn: 'Next Week',
-    nextWeekWeekendOnlyMsg:
-      'Vuelve el sábado o domingo para ver el horario de la próxima semana.',
-    currentWeekBtn: 'Current Week',
-    vacationRequestTitle: 'Solicitud de vacaciones / festivo',
-    vacationRequestDesc: 'Submit a request for owner approval',
-    leaveType: 'Tipo',
-    vacation: 'vacation',
-    holiday: 'holiday',
-    dateFrom: 'Desde',
-    dateTo: 'Hasta',
-    reason: 'Motivo',
-    reasonPlaceholder: 'Motivo (opcional)',
-    submitRequest: 'Enviar solicitud',
-    myRequests: 'Solicitudes pending',
-    noRequests: 'No hay solicitudes pending.',
-    pending: 'pending',
-    dateCol: 'Día / Fecha',
-    scheduledCol: 'Programado',
-    inCol: 'Entrada',
-    breakCol: 'Break',
-    outCol: 'Salida',
-    punctualityCol: 'Estado / Retraso / Extra',
-    durationCol: 'Worked Duration',
-    late: 'Tarde',
-    overtime: 'Overtime',
-    absent: 'absent',
-    notSet: 'No definido',
-    today: 'Hoy',
-    faceSaved: 'Face ID Enrolled',
-    shiftEndedTitle: 'Turno por finalizar',
-    shiftEndedDesc:
-      'Aviso 10 min antes del fin del turno, repetido cada 10 min hasta detenerlo o salir.',
-    stopNotification: 'Stop Notification',
-    currentStatusLabel: 'Current Status',
-    workedDurationLabel: 'Today working hours',
-    verifyAndPunch: 'Verify & Confirm',
-    enrollAndPunch: 'Verify & Confirm',
-    faceConfirmed: 'Confirmed',
-    faceNotConfirmed: 'Not confirmed',
-    faceFirstEnroll: 'Registro inicial de Face ID',
-  },
-  ru: {
-    portalSubtitle: 'Портал команды',
-    signInBadge: 'Вход сотрудника',
-    welcomeTitle: 'Добро пожаловать',
-    welcomeDesc:
-      'Войдите, чтобы просматривать посещаемость, график и отпуска.',
-    restaurantName: 'Ресторан',
-    username: 'Логин',
-    password: 'Пароль',
-    signIn: 'Войти',
-    pos: 'POS',
-    profile: 'Профиль',
-    signOut: 'Выйти',
-    editProfileTitle: 'Редактировать профиль',
-    editProfileDesc: 'Обновите имя, телефон, язык, пароль или Face ID.',
-    fullName: 'Полное имя',
-    phone: 'Телефон',
-    currentPassword: 'Текущий пароль',
-    newPassword: 'Новый пароль',
-    repeatPassword: 'Повторите новый пароль',
-    faceIdPhoto: 'Фото Face ID',
-    camera: 'Камера',
-    upload: 'Файл',
-    delete: 'Удалить',
-    captureNow: 'Снять',
-    saveChanges: 'Сохранить',
-    vacationTab: 'Vacation Request',
-    attendanceTab: 'My Attendance',
-    scheduleTab: 'Weekly Schedule',
-    locationTitle: 'Геолокация и учёт',
-    refreshGps: 'Обновить GPS',
-    checkIn: 'Check In',
-    outsideShiftWindow: 'Вне окна смены',
-    workingHoursLabel: 'Рабочие часы',
-    breakIn: 'Начало перерыва',
-    breakOut: 'Конец перерыва',
-    checkOut: 'Check Out',
-    checkedOut: 'Checked Out',
-    holidaysRequestCard: 'Holidays Request',
-    delayAbsentOvertimeStatus: 'Delay / Absent / Overtime',
-    myAttendanceTitle: 'My Attendance',
-    thisWeekSchedule: 'Weekly Schedule (Mon → Sun)',
-    nextWeekBtn: 'Next Week',
-    nextWeekWeekendOnlyMsg:
-      'Вернитесь в субботу или воскресенье, чтобы увидеть график на следующую неделю.',
-    currentWeekBtn: 'Current Week',
-    vacationRequestTitle: 'Заявка на отпуск / выходной',
-    vacationRequestDesc: 'Submit a request for owner approval',
-    leaveType: 'Тип',
-    vacation: 'vacation',
-    holiday: 'holiday',
-    dateFrom: 'С',
-    dateTo: 'По',
-    reason: 'Причина',
-    reasonPlaceholder: 'Причина (необязательно)',
-    submitRequest: 'Отправить',
-    myRequests: 'Заявки pending',
-    noRequests: 'Нет заявок pending.',
-    pending: 'pending',
-    dateCol: 'День / Дата',
-    scheduledCol: 'План',
-    inCol: 'Приход',
-    breakCol: 'Break',
-    outCol: 'Уход',
-    punctualityCol: 'Статус / Опозд. / Сверхур.',
-    durationCol: 'Worked Duration',
-    late: 'Опоздание',
-    overtime: 'Overtime',
-    absent: 'absent',
-    notSet: 'Не задано',
-    today: 'Сегодня',
-    faceSaved: 'Face ID Enrolled',
-    shiftEndedTitle: 'Скоро конец смены',
-    shiftEndedDesc:
-      'Уведомление за 10 мин до конца смены, повтор каждые 10 мин до отключения или ухода.',
-    stopNotification: 'Stop Notification',
-    currentStatusLabel: 'Current Status',
-    workedDurationLabel: 'Today working hours',
-    verifyAndPunch: 'Verify & Confirm',
-    enrollAndPunch: 'Verify & Confirm',
-    faceConfirmed: 'Confirmed',
-    faceNotConfirmed: 'Not confirmed',
-    faceFirstEnroll: 'Первичная регистрация Face ID',
-  },
-};
-
 const SESSION_STORAGE_PREFIX = 'allinone_staff_session_';
-const LANG_STORAGE_PREFIX = 'allinone_staff_lang_';
 const FACE_REF_STORAGE_PREFIX = 'allinone_staff_face_ref_';
 const SHIFT_ALERT_DISMISSED_PREFIX = 'allinone_shift_alert_dismissed_';
 const DEFAULT_TIMEZONE = 'Africa/Casablanca';
@@ -671,24 +208,21 @@ const FACE_MATCH_THRESHOLD = 0.35;
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-const ROLE_LABELS: Record<StaffRole, { ar: string; en: string }> = {
-  chef: { ar: 'طباخ', en: 'Chef' },
-  waiter: { ar: 'نادل', en: 'Waiter' },
-  cashier: { ar: 'كاشير', en: 'Cashier' },
-};
-
 const WEEK_DAYS_MON_TO_SUN: {
   key: WeekDayKey;
   ar: string;
   en: string;
+  es: string;
+  fr: string;
+  ru: string;
 }[] = [
-  { key: 'monday', ar: 'الإثنين', en: 'Mon' },
-  { key: 'tuesday', ar: 'الثلاثاء', en: 'Tue' },
-  { key: 'wednesday', ar: 'الأربعاء', en: 'Wed' },
-  { key: 'thursday', ar: 'الخميس', en: 'Thu' },
-  { key: 'friday', ar: 'الجمعة', en: 'Fri' },
-  { key: 'saturday', ar: 'السبت', en: 'Sat' },
-  { key: 'sunday', ar: 'الأحد', en: 'Sun' },
+  { key: 'monday', ar: 'الإثنين', en: 'Mon', es: 'Lun', fr: 'Lun', ru: 'Пн' },
+  { key: 'tuesday', ar: 'الثلاثاء', en: 'Tue', es: 'Mar', fr: 'Mar', ru: 'Вт' },
+  { key: 'wednesday', ar: 'الأربعاء', en: 'Wed', es: 'Mié', fr: 'Mer', ru: 'Ср' },
+  { key: 'thursday', ar: 'الخميس', en: 'Thu', es: 'Jue', fr: 'Jeu', ru: 'Чт' },
+  { key: 'friday', ar: 'الجمعة', en: 'Fri', es: 'Vie', fr: 'Ven', ru: 'Пт' },
+  { key: 'saturday', ar: 'السبت', en: 'Sat', es: 'Sáb', fr: 'Sam', ru: 'Сб' },
+  { key: 'sunday', ar: 'الأحد', en: 'Sun', es: 'Dom', fr: 'Dim', ru: 'Вс' },
 ];
 
 /* ============================================================
@@ -704,12 +238,14 @@ function normalizeTimezone(tz: string | null | undefined): string {
   }
 }
 
-function getRestaurantDateAndTime(timeZone: string): {
+function getRestaurantDateAndTime(
+  timeZone: string,
+  refDate: Date = new Date()
+): {
   dateIso: string;
   timeHhMm: string;
 } {
   const tz = normalizeTimezone(timeZone);
-  const now = new Date();
   const parts = new Intl.DateTimeFormat('en-CA', {
     timeZone: tz,
     year: 'numeric',
@@ -718,7 +254,7 @@ function getRestaurantDateAndTime(timeZone: string): {
     hour: '2-digit',
     minute: '2-digit',
     hour12: false,
-  }).formatToParts(now);
+  }).formatToParts(refDate);
 
   const map: Record<string, string> = {};
   for (const p of parts) {
@@ -732,6 +268,14 @@ function getRestaurantDateAndTime(timeZone: string): {
   };
 }
 
+function extractTableFromNotes(notes: string | null | undefined): string | null {
+  if (!notes) return null;
+  const match = notes.match(
+    /(?:table|طاولة|mesa|table\s*#?|t-)\s*[:#-]?\s*([a-z0-9_-]+)/i
+  );
+  return match?.[1] ? match[1].trim() : null;
+}
+
 function isSaturdayOrSundayInTimezone(
   dateIso: string,
   timeZone: string
@@ -743,13 +287,6 @@ function isSaturdayOrSundayInTimezone(
     weekday: 'short',
   }).format(dt);
   return weekday === 'Sat' || weekday === 'Sun';
-}
-
-function isLangCode(v: unknown): v is LangCode {
-  return (
-    typeof v === 'string' &&
-    (['en', 'ar', 'es', 'fr', 'ru'] as string[]).includes(v)
-  );
 }
 
 function formatTimeHhMm(t: string | null | undefined): string {
@@ -881,16 +418,26 @@ function computeTotalRangeMinutes(
 
 function formatDurationHoursMinutes(
   totalMinutes: number | null,
-  rtl: boolean
+  lang: LangCode
 ): string {
   if (totalMinutes === null) return '—';
   const safe = Math.max(0, Math.round(totalMinutes));
   const hours = Math.floor(safe / 60);
   const mins = safe % 60;
-  if (rtl) {
+  if (lang === 'ar') {
     if (hours > 0 && mins > 0) return `${hours} س ${mins} د`;
     if (hours > 0) return `${hours} س`;
     return `${mins} د`;
+  }
+  if (lang === 'es') {
+    if (hours > 0 && mins > 0) return `${hours}h ${mins}m`;
+    if (hours > 0) return `${hours}h`;
+    return `${mins}m`;
+  }
+  if (lang === 'ru') {
+    if (hours > 0 && mins > 0) return `${hours} ч ${mins} м`;
+    if (hours > 0) return `${hours} ч`;
+    return `${mins} м`;
   }
   if (hours > 0 && mins > 0) return `${hours}h ${mins}m`;
   if (hours > 0) return `${hours}h`;
@@ -1036,6 +583,32 @@ function buildCurrentMonthDates(dateStr: string): {
     });
   }
   return list;
+}
+
+function buildCalendarGridForMonth(
+  year: number,
+  monthZeroBased: number
+): { iso: string; dayNum: number; inMonth: boolean }[] {
+  const firstOfMonth = new Date(year, monthZeroBased, 1);
+  const jsDay = firstOfMonth.getDay();
+  const leadingBlanks = jsDay === 0 ? 6 : jsDay - 1;
+  const daysInMonth = new Date(year, monthZeroBased + 1, 0).getDate();
+
+  const cells: { iso: string; dayNum: number; inMonth: boolean }[] = [];
+  for (let i = 0; i < leadingBlanks; i++) {
+    const dt = new Date(year, monthZeroBased, -(leadingBlanks - 1 - i));
+    cells.push({ iso: toIsoDate(dt), dayNum: dt.getDate(), inMonth: false });
+  }
+  for (let d = 1; d <= daysInMonth; d++) {
+    const dt = new Date(year, monthZeroBased, d);
+    cells.push({ iso: toIsoDate(dt), dayNum: d, inMonth: true });
+  }
+  while (cells.length % 7 !== 0) {
+    const nextIdx = cells.length - leadingBlanks - daysInMonth + 1;
+    const dt = new Date(year, monthZeroBased + 1, nextIdx);
+    cells.push({ iso: toIsoDate(dt), dayNum: dt.getDate(), inMonth: false });
+  }
+  return cells;
 }
 
 function isWithinScheduleWindow(params: {
@@ -1254,6 +827,9 @@ export default function RestaurantStaffPortalPage() {
   const router = useRouter();
   const params = useParams<{ id: string }>();
   const pathname = usePathname();
+  const { lang, dir, dict, syncRestaurantLanguage } = useI18n();
+  const copy = dict.staffPortal;
+  const rtl = dir === 'rtl';
 
   const [mounted, setMounted] = useState(false);
   useEffect(() => {
@@ -1371,16 +947,6 @@ export default function RestaurantStaffPortalPage() {
     () => `${SESSION_STORAGE_PREFIX}${storageScopeKey}`,
     [storageScopeKey]
   );
-  const langKey = useMemo(
-    () => `${LANG_STORAGE_PREFIX}${storageScopeKey}`,
-    [storageScopeKey]
-  );
-
-  const [lang, setLang] = useState<LangCode>('en');
-  const langRef = useRef<LangCode>('en');
-  useEffect(() => {
-    langRef.current = lang;
-  }, [lang]);
 
   const [theme, setTheme] = useState<'light' | 'dark'>('dark');
 
@@ -1430,6 +996,26 @@ export default function RestaurantStaffPortalPage() {
   }, [staffMember]);
 
   const [routingPos, setRoutingPos] = useState(false);
+  const [routingManager, setRoutingManager] = useState(false);
+
+  // Reservations modal state (for hostess)
+  const [reservationsModalOpen, setReservationsModalOpen] = useState(false);
+  const [allReservations, setAllReservations] = useState<ReservationRow[]>([]);
+  const [selectedReservationDate, setSelectedReservationDate] =
+    useState<string>(todayStr);
+  const [calendarOpen, setCalendarOpen] = useState(false);
+  const [calendarMonth, setCalendarMonth] = useState<{
+    year: number;
+    monthZeroBased: number;
+  }>(() => {
+    const now = new Date();
+    return { year: now.getFullYear(), monthZeroBased: now.getMonth() };
+  });
+  const [loadingReservations, setLoadingReservations] = useState(false);
+  const [reservationSearch, setReservationSearch] = useState('');
+  const [deletingReservationId, setDeletingReservationId] = useState<
+    string | null
+  >(null);
 
   const [activeTab, setActiveTab] = useState<
     'vacation' | 'attendance' | 'schedule'
@@ -1503,8 +1089,53 @@ export default function RestaurantStaffPortalPage() {
 
   const feedbackTimerRef = useRef<number | null>(null);
 
-  const rtl = lang === 'ar';
-  const copy = PORTAL_COPY[lang];
+  const formatCurrentStatusLabel = useCallback(
+    (status: CurrentStatusValue): string => {
+      if (status === 'present') return copy.present;
+      if (status === 'vacation') return copy.vacation;
+      if (status === 'off') return copy.off;
+      return copy.absent;
+    },
+    [copy]
+  );
+
+  const formatLeaveTypeLabel = useCallback(
+    (type: LeaveType): string =>
+      type === 'holiday' ? copy.holiday : copy.vacation,
+    [copy]
+  );
+
+  const formatApprovalStatusLabel = useCallback(
+    (status: ApprovalStatus): string => {
+      if (status === 'approved') return copy.approved;
+      if (status === 'rejected') return copy.rejected;
+      return copy.pending;
+    },
+    [copy]
+  );
+
+  const formatRoleLabel = useCallback(
+    (role: StaffRole): string => {
+      const rolesMap = copy.roles as Record<string, string>;
+      if (rolesMap?.[role]) return rolesMap[role];
+      if (role === 'delivery_driver') {
+        return lang === 'ar' ? 'سائق توصيل' : 'Delivery Driver';
+      }
+      if (role === 'cleaner') {
+        return lang === 'ar' ? 'عامل نظافة' : 'Cleaner';
+      }
+      if (role === 'bar') return lang === 'ar' ? 'بار' : 'Bar';
+      if (role === 'hostess') return lang === 'ar' ? 'استقبال' : 'Hostess';
+      if (role === 'manager') return lang === 'ar' ? 'مدير' : 'Manager';
+      return role;
+    },
+    [copy.roles, lang]
+  );
+
+  const formatDayMetaLabel = useCallback(
+    (meta: (typeof WEEK_DAYS_MON_TO_SUN)[number]): string => meta[lang] ?? meta.en,
+    [lang]
+  );
 
   const faceStorageKey = useCallback(
     (memberId: string) =>
@@ -1512,14 +1143,10 @@ export default function RestaurantStaffPortalPage() {
     [storageScopeKey]
   );
 
-  const applyLang = useCallback(
+  const applyStaffLanguage = useCallback(
     (nextLang: LangCode, memberOverride?: StaffSessionMember | null) => {
-      if (langRef.current !== nextLang) {
-        setLang(nextLang);
-        langRef.current = nextLang;
-      }
+      syncRestaurantLanguage(nextLang, true);
       try {
-        localStorage.setItem(langKey, nextLang);
         const targetMember = memberOverride ?? staffMemberRef.current;
         if (targetMember) {
           const updated = { ...targetMember, preferred_language: nextLang };
@@ -1529,26 +1156,8 @@ export default function RestaurantStaffPortalPage() {
         // ignore
       }
     },
-    [langKey, sessionKey]
+    [sessionKey, syncRestaurantLanguage]
   );
-
-  useEffect(() => {
-    if (!storageScopeKey) return;
-    try {
-      const savedLang = localStorage.getItem(langKey);
-      if (isLangCode(savedLang)) {
-        setLang(savedLang);
-        langRef.current = savedLang;
-      }
-    } catch {
-      // ignore
-    }
-  }, [storageScopeKey, langKey]);
-
-  useEffect(() => {
-    document.documentElement.lang = lang;
-    document.documentElement.dir = rtl ? 'rtl' : 'ltr';
-  }, [lang, rtl]);
 
   const notify = useCallback((type: 'success' | 'error', text: string) => {
     setFeedback({ type, text });
@@ -1655,10 +1264,168 @@ export default function RestaurantStaffPortalPage() {
     loadRestaurantInfo();
   }, [loadRestaurantInfo]);
 
+  const loadReservations = useCallback(
+    async (focusDateIso?: string) => {
+      const targetRestId = resolvedRestaurantId || staffMember?.restaurant_id;
+      if (!targetRestId || !UUID_REGEX.test(targetRestId)) return;
+      const supabase = getSupabaseClient();
+      if (!supabase) return;
+
+      setLoadingReservations(true);
+      try {
+        const { data, error } = await supabase
+          .from('reservations')
+          .select(
+            'id, restaurant_id, client_id, guest_name, guest_phone, party_size, reserved_at, status, notes, created_at'
+          )
+          .eq('restaurant_id', targetRestId)
+          .order('reserved_at', { ascending: true });
+
+        if (error) throw error;
+
+        const rows = ((data ?? []) as ReservationRow[]).filter(
+          (row) => String(row.restaurant_id) === String(targetRestId)
+        );
+        setAllReservations(rows);
+
+        const activeTz = normalizeTimezone(restaurantTimezone);
+        const targetIso =
+          focusDateIso || getRestaurantDateAndTime(activeTz).dateIso;
+        setSelectedReservationDate(targetIso);
+
+        const [y, m] = targetIso.split('-').map(Number);
+        if (y && m) {
+          setCalendarMonth({ year: y, monthZeroBased: m - 1 });
+        }
+      } catch {
+        notify(
+          'error',
+          lang === 'ar' ? 'تعذر تحميل الحجوزات' : 'Failed to load reservations'
+        );
+      } finally {
+        setLoadingReservations(false);
+      }
+    },
+    [resolvedRestaurantId, staffMember?.restaurant_id, restaurantTimezone, notify, lang]
+  );
+
+  const openReservationsModal = useCallback(async () => {
+    const activeTz = normalizeTimezone(restaurantTimezone);
+    const activeToday = getRestaurantDateAndTime(activeTz).dateIso;
+    setReservationSearch('');
+    setCalendarOpen(false);
+    setSelectedReservationDate(activeToday);
+    setReservationsModalOpen(true);
+    await loadReservations(activeToday);
+  }, [restaurantTimezone, loadReservations]);
+
+  const reservationCountByDate = useMemo(() => {
+    const map = new Map<string, number>();
+    const activeTz = normalizeTimezone(restaurantTimezone);
+    for (const row of allReservations) {
+      const dt = new Date(row.reserved_at);
+      if (Number.isNaN(dt.getTime())) continue;
+      const iso = getRestaurantDateAndTime(activeTz, dt).dateIso;
+      map.set(iso, (map.get(iso) ?? 0) + 1);
+    }
+    return map;
+  }, [allReservations, restaurantTimezone]);
+
+  const reservationsForSelectedDate = useMemo(() => {
+    const activeTz = normalizeTimezone(restaurantTimezone);
+    return allReservations.filter((row) => {
+      const dt = new Date(row.reserved_at);
+      if (Number.isNaN(dt.getTime())) return false;
+      return (
+        getRestaurantDateAndTime(activeTz, dt).dateIso ===
+        selectedReservationDate
+      );
+    });
+  }, [allReservations, restaurantTimezone, selectedReservationDate]);
+
+  const filteredReservations = useMemo(() => {
+    const q = reservationSearch.trim().toLowerCase();
+    if (!q) return reservationsForSelectedDate;
+    return reservationsForSelectedDate.filter((r) => {
+      const tableNum = extractTableFromNotes(r.notes) || '';
+      return (
+        r.guest_name.toLowerCase().includes(q) ||
+        (r.guest_phone || '').toLowerCase().includes(q) ||
+        r.status.toLowerCase().includes(q) ||
+        tableNum.toLowerCase().includes(q) ||
+        (r.notes || '').toLowerCase().includes(q)
+      );
+    });
+  }, [reservationsForSelectedDate, reservationSearch]);
+
+  const handleReservationDone = useCallback(
+    async (reservationId: string) => {
+      const targetRestId = resolvedRestaurantId || staffMember?.restaurant_id;
+      const supabase = getSupabaseClient();
+      if (!supabase || !targetRestId || deletingReservationId) return;
+
+      setDeletingReservationId(reservationId);
+      try {
+        const { error } = await supabase
+          .from('reservations')
+          .delete()
+          .eq('id', reservationId)
+          .eq('restaurant_id', targetRestId);
+
+        if (error) throw error;
+
+        setAllReservations((prev) => prev.filter((r) => r.id !== reservationId));
+        notify(
+          'success',
+          lang === 'ar'
+            ? 'تم إنهاء وحذف الحجز'
+            : 'Reservation completed and removed'
+        );
+      } catch {
+        notify(
+          'error',
+          lang === 'ar'
+            ? 'تعذر حذف الحجز'
+            : 'Failed to remove reservation'
+        );
+      } finally {
+        setDeletingReservationId(null);
+      }
+    },
+    [resolvedRestaurantId, staffMember?.restaurant_id, deletingReservationId, notify, lang]
+  );
+
+  const calendarCells = useMemo(
+    () =>
+      buildCalendarGridForMonth(
+        calendarMonth.year,
+        calendarMonth.monthZeroBased
+      ),
+    [calendarMonth.year, calendarMonth.monthZeroBased]
+  );
+
+  const calendarMonthLabel = useMemo(() => {
+    const dt = new Date(calendarMonth.year, calendarMonth.monthZeroBased, 1);
+    const locale =
+      lang === 'ar'
+        ? 'ar-MA'
+        : lang === 'fr'
+        ? 'fr-FR'
+        : lang === 'es'
+        ? 'es-ES'
+        : lang === 'ru'
+        ? 'ru-RU'
+        : 'en-US';
+    return new Intl.DateTimeFormat(locale, {
+      month: 'long',
+      year: 'numeric',
+    }).format(dt);
+  }, [calendarMonth.year, calendarMonth.monthZeroBased, lang]);
+
   const requestGpsLocation = useCallback(async () => {
     if (typeof window === 'undefined' || !navigator.geolocation) {
       setGpsStatus('error');
-      setGpsMessage('Geolocation is not supported.');
+      setGpsMessage(copy.gpsUnsupported);
       return;
     }
     setGpsStatus('locating');
@@ -1669,11 +1436,14 @@ export default function RestaurantStaffPortalPage() {
       setGpsStatus('ready');
     } catch (err) {
       setGpsStatus('error');
+      const msg = (err as { message?: string })?.message;
       setGpsMessage(
-        (err as { message?: string })?.message || 'GPS permission required.'
+        msg === 'GEOLOCATION_UNSUPPORTED'
+          ? copy.gpsUnsupported
+          : copy.gpsPermissionRequired
       );
     }
-  }, []);
+  }, [copy.gpsPermissionRequired, copy.gpsUnsupported]);
 
   const requestDevicePermissions = useCallback(async () => {
     if (typeof window === 'undefined') return;
@@ -1768,9 +1538,9 @@ export default function RestaurantStaffPortalPage() {
             ? staffRes.data.role
             : member.role;
           const verifiedActive = staffRes.data.is_active !== false;
-          const dbLang = isLangCode(staffRes.data.preferred_language)
-            ? staffRes.data.preferred_language
-            : member.preferred_language;
+          const dbLang: LangCode =
+            normalizeI18nLanguage(staffRes.data.preferred_language) ??
+            member.preferred_language;
 
           const updatedMember: StaffSessionMember = {
             ...member,
@@ -1786,9 +1556,7 @@ export default function RestaurantStaffPortalPage() {
           } catch {
             // ignore
           }
-          if (langRef.current !== dbLang) {
-            applyLang(dbLang, updatedMember);
-          }
+          applyStaffLanguage(dbLang, updatedMember);
         }
 
         if (attRes.error) throw attRes.error;
@@ -1803,13 +1571,12 @@ export default function RestaurantStaffPortalPage() {
           )
         );
       } catch (err) {
-        const msg =
-          (err as { message?: string })?.message || 'Failed to load records.';
+        const msg = (err as { message?: string })?.message || '';
         notify(
           'error',
           msg.includes('Failed to fetch')
-            ? 'Network error (Failed to fetch).'
-            : msg
+            ? copy.networkError
+            : msg || copy.loadRecordsFailed
         );
       } finally {
         setLoadingPortal(false);
@@ -1821,8 +1588,10 @@ export default function RestaurantStaffPortalPage() {
       monthEndIso,
       todayStr,
       sessionKey,
-      applyLang,
+      applyStaffLanguage,
       notify,
+      copy.networkError,
+      copy.loadRecordsFailed,
     ]
   );
 
@@ -1843,16 +1612,14 @@ export default function RestaurantStaffPortalPage() {
         isStaffRole(parsed?.role) &&
         (!resolvedRestaurantId || parsed?.restaurant_id === resolvedRestaurantId)
       ) {
-        const memberLang = isLangCode(parsed.preferred_language)
-          ? parsed.preferred_language
-          : langRef.current;
+        const memberLang: LangCode =
+          normalizeI18nLanguage(parsed.preferred_language) ?? lang;
         const normalizedMember: StaffSessionMember = {
           ...parsed,
           preferred_language: memberLang,
         };
         setStaffMember(normalizedMember);
-        setLang(memberLang);
-        langRef.current = memberLang;
+        syncRestaurantLanguage(memberLang, true);
         if (parsed.restaurant_name) setRestaurantName(parsed.restaurant_name);
         const savedFace = localStorage.getItem(faceStorageKey(parsed.id));
         if (savedFace) setFacePhotoUrl(savedFace);
@@ -1867,6 +1634,8 @@ export default function RestaurantStaffPortalPage() {
     sessionKey,
     faceStorageKey,
     loadMemberRecords,
+    lang,
+    syncRestaurantLanguage,
   ]);
 
   const activeStaffId = staffMember?.id ?? null;
@@ -1891,25 +1660,53 @@ export default function RestaurantStaffPortalPage() {
     }
     setFaceModalOpen(false);
     setProfileModalOpen(false);
+    setReservationsModalOpen(false);
+    setCalendarOpen(false);
     setShiftEndAlertVisible(false);
     setStaffMember(null);
     setAttendanceList([]);
     setMonthlySchedules([]);
     setLeaveRequests([]);
+    setAllReservations([]);
     setStoredPasswordPlain('');
     setPasswordInput('');
+    syncRestaurantLanguage(null, false);
     try {
       sessionStorage.removeItem(sessionKey);
     } catch {
       // ignore
     }
-  }, [sessionKey]);
+  }, [sessionKey, syncRestaurantLanguage]);
 
   /* ============================================================
-     STRICT POS ROLE ROUTING
+     STRICT POS / MANAGER / RESERVATIONS ROUTING & VISIBILITY
      ============================================================ */
-  const canAccessPos = useMemo(() => {
+  const showManagerPortalButton = useMemo(
+    () => staffMember?.role === 'manager',
+    [staffMember]
+  );
+
+  const showPosButton = useMemo(() => {
     if (!staffMember) return false;
+    if (
+      staffMember.role === 'bar' ||
+      staffMember.role === 'hostess' ||
+      staffMember.role === 'manager' ||
+      staffMember.role === 'delivery_driver' ||
+      staffMember.role === 'cleaner'
+    ) {
+      return false;
+    }
+    return isPosRole(staffMember.role);
+  }, [staffMember]);
+
+  const showReservationsButton = useMemo(() => {
+    if (!staffMember) return false;
+    return staffMember.role === 'hostess';
+  }, [staffMember]);
+
+  const canAccessPos = useMemo(() => {
+    if (!staffMember || !showPosButton) return false;
     if (!UUID_REGEX.test(staffMember.id)) return false;
     if (!UUID_REGEX.test(staffMember.restaurant_id)) return false;
     if (staffMember.is_active === false) return false;
@@ -1919,20 +1716,71 @@ export default function RestaurantStaffPortalPage() {
     ) {
       return false;
     }
-    return isStaffRole(staffMember.role);
-  }, [staffMember, resolvedRestaurantId]);
+    return isPosRole(staffMember.role);
+  }, [staffMember, showPosButton, resolvedRestaurantId]);
+
+  const handleOpenManagerPortal = useCallback(async () => {
+    if (!staffMember || routingManager || staffMember.role !== 'manager') {
+      return;
+    }
+    const supabase = getSupabaseClient();
+    if (!supabase) {
+      notify('error', copy.supabaseMissingError);
+      return;
+    }
+
+    setRoutingManager(true);
+    try {
+      const targetRestId = resolvedRestaurantId || staffMember.restaurant_id;
+      const { data, error } = await supabase
+        .from('restaurant_staff')
+        .select('id, restaurant_id, role, is_active')
+        .eq('id', staffMember.id)
+        .eq('restaurant_id', targetRestId)
+        .maybeSingle();
+
+      if (error) throw error;
+
+      if (!data || data.is_active === false) {
+        notify('error', copy.accountInactive);
+        handleLogout();
+        return;
+      }
+
+      if (data.role !== 'manager') {
+        notify('error', copy.posUnauthorized);
+        return;
+      }
+
+      const staffScopeSegment = routeParamId || String(data.restaurant_id);
+      router.push(`/staff/${encodeURIComponent(staffScopeSegment)}/manager`);
+    } catch {
+      notify('error', copy.posVerifyFailed);
+    } finally {
+      setRoutingManager(false);
+    }
+  }, [
+    staffMember,
+    routingManager,
+    resolvedRestaurantId,
+    routeParamId,
+    router,
+    notify,
+    handleLogout,
+    copy,
+  ]);
 
   const handleOpenPosPortal = useCallback(async () => {
     if (!staffMember || routingPos) return;
 
-    if (!canAccessPos) {
-      notify('error', 'You are not authorized to access POS.');
+    if (!canAccessPos || !isPosRole(staffMember.role)) {
+      notify('error', copy.posUnauthorized);
       return;
     }
 
     const supabase = getSupabaseClient();
     if (!supabase) {
-      notify('error', 'Supabase is not configured.');
+      notify('error', copy.supabaseMissingError);
       return;
     }
 
@@ -1949,34 +1797,31 @@ export default function RestaurantStaffPortalPage() {
       if (error) throw error;
 
       if (!data || data.is_active === false) {
-        notify('error', 'This staff account is inactive.');
+        notify('error', copy.accountInactive);
         handleLogout();
         return;
       }
 
       if (String(data.restaurant_id) !== String(targetRestId)) {
-        notify('error', 'Restaurant mismatch for staff account.');
+        notify('error', copy.restaurantMismatch);
         return;
       }
 
-      if (!isStaffRole(data.role)) {
-        notify('error', 'Unsupported staff role for POS.');
+      const dbRole = data.role as StaffRole;
+      if (!isStaffRole(dbRole) || !isPosRole(dbRole)) {
+        notify('error', copy.posUnauthorized);
         return;
       }
 
-      const segment = ROLE_POS_SEGMENTS[data.role];
+      const segment = ROLE_POS_SEGMENTS[dbRole];
       const staffScopeSegment = routeParamId || String(data.restaurant_id);
       const targetPath = `/staff/${encodeURIComponent(
         staffScopeSegment
       )}/${segment}`;
 
       router.push(targetPath);
-    } catch (err) {
-      notify(
-        'error',
-        (err as { message?: string })?.message ||
-          'Failed to verify POS access.'
-      );
+    } catch {
+      notify('error', copy.posVerifyFailed);
     } finally {
       setRoutingPos(false);
     }
@@ -1989,6 +1834,7 @@ export default function RestaurantStaffPortalPage() {
     router,
     notify,
     handleLogout,
+    copy,
   ]);
 
   const scheduleByDate = useMemo(() => {
@@ -2299,7 +2145,9 @@ export default function RestaurantStaffPortalPage() {
     const targetRestId = resolvedRestaurantId || staffMember.restaurant_id;
     setProfileName(staffMember.full_name || '');
     setProfilePhone(staffMember.phone || '');
-    setProfileLang(staffMember.preferred_language || lang);
+    setProfileLang(
+      normalizeI18nLanguage(staffMember.preferred_language) ?? lang
+    );
     setProfileCurrentPassword('');
     setProfilePassword('');
     setProfileRepeatPassword('');
@@ -2323,9 +2171,8 @@ export default function RestaurantStaffPortalPage() {
         if (data) {
           if (typeof data.full_name === 'string') setProfileName(data.full_name);
           setProfilePhone(typeof data.phone === 'string' ? data.phone : '');
-          if (isLangCode(data.preferred_language)) {
-            setProfileLang(data.preferred_language);
-          }
+          const dbLang = normalizeI18nLanguage(data.preferred_language);
+          if (dbLang) setProfileLang(dbLang);
           if (typeof data.password_plain === 'string') {
             setStoredPasswordPlain(data.password_plain);
           }
@@ -2342,7 +2189,7 @@ export default function RestaurantStaffPortalPage() {
     const targetRestId = resolvedRestaurantId || staffMember.restaurant_id;
     const trimmedName = profileName.trim();
     if (!trimmedName) {
-      notify('error', 'Full name is required.');
+      notify('error', copy.fullNameRequired);
       return;
     }
 
@@ -2352,18 +2199,18 @@ export default function RestaurantStaffPortalPage() {
 
     if (wantsPasswordChange) {
       if (!profileCurrentPassword.trim()) {
-        notify('error', 'Enter your current password first to change it.');
+        notify('error', copy.currentPasswordRequired);
         return;
       }
       if (
         storedPasswordPlain &&
         profileCurrentPassword.trim() !== storedPasswordPlain
       ) {
-        notify('error', 'Current password is incorrect.');
+        notify('error', copy.currentPasswordIncorrect);
         return;
       }
       if (profilePassword !== profileRepeatPassword) {
-        notify('error', 'New passwords do not match.');
+        notify('error', copy.passwordsMismatch);
         return;
       }
     }
@@ -2373,6 +2220,9 @@ export default function RestaurantStaffPortalPage() {
 
     setSavingProfile(true);
     try {
+      const nextLang: LangCode =
+        normalizeI18nLanguage(profileLang) ?? staffMember.preferred_language;
+
       const payload: {
         full_name: string;
         phone: string | null;
@@ -2381,7 +2231,7 @@ export default function RestaurantStaffPortalPage() {
       } = {
         full_name: trimmedName,
         phone: profilePhone.trim() || null,
-        preferred_language: profileLang,
+        preferred_language: nextLang,
       };
       if (wantsPasswordChange && profilePassword.trim()) {
         payload.password_plain = profilePassword.trim();
@@ -2413,20 +2263,17 @@ export default function RestaurantStaffPortalPage() {
         ...staffMember,
         full_name: trimmedName,
         phone: payload.phone,
-        preferred_language: profileLang,
+        preferred_language: nextLang,
       };
       setStaffMember(updatedMember);
-      applyLang(profileLang, updatedMember);
+      applyStaffLanguage(nextLang, updatedMember);
 
       stopProfileCamera();
       setProfileCamOpen(false);
       setProfileModalOpen(false);
-      notify('success', 'Profile and language updated.');
-    } catch (err) {
-      notify(
-        'error',
-        (err as { message?: string })?.message || 'Failed to update profile.'
-      );
+      notify('success', copy.profileUpdated);
+    } catch {
+      notify('error', copy.profileUpdateFailed);
     } finally {
       setSavingProfile(false);
     }
@@ -2450,7 +2297,7 @@ export default function RestaurantStaffPortalPage() {
     (async () => {
       try {
         if (!navigator.mediaDevices?.getUserMedia) {
-          setCameraError('Camera is not supported on this device.');
+          setCameraError(copy.cameraUnsupported);
           return;
         }
         const stream = await navigator.mediaDevices.getUserMedia({
@@ -2471,14 +2318,14 @@ export default function RestaurantStaffPortalPage() {
           await videoRef.current.play().catch(() => {});
         }
       } catch {
-        if (!cancelled) setCameraError('Camera access denied.');
+        if (!cancelled) setCameraError(copy.cameraDenied);
       }
     })();
     return () => {
       cancelled = true;
       stopCameraStream();
     };
-  }, [faceModalOpen, stopCameraStream]);
+  }, [faceModalOpen, stopCameraStream, copy.cameraUnsupported, copy.cameraDenied]);
 
   const compareFaceWithReference = useCallback(
     async (liveDataUrl: string): Promise<{ verified: boolean; score: number }> => {
@@ -2521,7 +2368,7 @@ export default function RestaurantStaffPortalPage() {
     e.preventDefault();
     const supabase = getSupabaseClient();
     if (!supabase || !storageScopeKey) {
-      notify('error', 'Supabase configuration is missing.');
+      notify('error', copy.supabaseMissingError);
       return;
     }
 
@@ -2555,7 +2402,7 @@ export default function RestaurantStaffPortalPage() {
       }
 
       if (!targetRestaurantId) {
-        notify('error', 'Could not resolve restaurant.');
+        notify('error', copy.restaurantResolveError);
         return;
       }
 
@@ -2571,20 +2418,19 @@ export default function RestaurantStaffPortalPage() {
 
       if (directErr) throw directErr;
       if (!directRow || !directRow.id) {
-        notify('error', 'Invalid credentials.');
+        notify('error', copy.invalidCredentials);
         return;
       }
       if (directRow.is_active === false) {
-        notify('error', 'Account is inactive.');
+        notify('error', copy.accountInactive);
         return;
       }
 
       const memberRole: StaffRole = isStaffRole(directRow.role)
         ? directRow.role
         : 'waiter';
-      const memberLang: LangCode = isLangCode(directRow.preferred_language)
-        ? directRow.preferred_language
-        : lang;
+      const memberLang: LangCode =
+        normalizeI18nLanguage(directRow.preferred_language) ?? lang;
 
       if (typeof directRow.password_plain === 'string') {
         setStoredPasswordPlain(directRow.password_plain);
@@ -2603,7 +2449,7 @@ export default function RestaurantStaffPortalPage() {
       };
 
       setStaffMember(member);
-      applyLang(memberLang, member);
+      applyStaffLanguage(memberLang, member);
 
       try {
         sessionStorage.setItem(sessionKey, JSON.stringify(member));
@@ -2616,12 +2462,10 @@ export default function RestaurantStaffPortalPage() {
       await loadMemberRecords(member, targetRestaurantId);
       void requestDevicePermissions();
     } catch (err) {
-      const msg = (err as { message?: string })?.message || 'Sign in failed.';
+      const msg = (err as { message?: string })?.message || '';
       notify(
         'error',
-        msg.includes('Failed to fetch')
-          ? 'Could not connect to Supabase (Failed to fetch).'
-          : msg
+        msg.includes('Failed to fetch') ? copy.networkError : copy.signInFailed
       );
     } finally {
       setSubmittingLogin(false);
@@ -2706,7 +2550,7 @@ export default function RestaurantStaffPortalPage() {
         )) || restaurantCoords;
 
       if (!activeCoords) {
-        notify('error', 'Could not extract restaurant coordinates.');
+        notify('error', copy.coordsMissingError);
         return;
       }
 
@@ -2718,7 +2562,10 @@ export default function RestaurantStaffPortalPage() {
         haversineDistanceMeters(freshGps, activeCoords)
       );
       if (liveDistance > freshRange) {
-        notify('error', `Outside range (${liveDistance}m / ${freshRange}m).`);
+        notify(
+          'error',
+          `${copy.outsideRangeError} (${liveDistance}m / ${freshRange}m).`
+        );
         return;
       }
 
@@ -2805,7 +2652,7 @@ export default function RestaurantStaffPortalPage() {
           isDayOffOrLeave: schedRow?.is_day_off_or_leave,
           breakMinutes: brk,
         });
-        workedDurationStr = formatDurationHoursMinutes(effWorked, rtl);
+        workedDurationStr = formatDurationHoursMinutes(effWorked, lang);
 
         overtimeMinutes = computeOvertimeMinutesFromSchedule({
           schedule: schedRow,
@@ -2870,11 +2717,8 @@ export default function RestaurantStaffPortalPage() {
       }
 
       await loadMemberRecords(staffMember, targetRestId);
-    } catch (err) {
-      notify(
-        'error',
-        (err as { message?: string })?.message || 'Failed to save attendance.'
-      );
+    } catch {
+      notify('error', copy.attendanceSaveFailed);
     } finally {
       punchLockRef.current = false;
       setActivePunchType(null);
@@ -2909,7 +2753,7 @@ export default function RestaurantStaffPortalPage() {
 
     const video = videoRef.current;
     if (!video || video.readyState < 2) {
-      setCameraError('Camera stream is not ready yet.');
+      setCameraError(copy.cameraNotReady);
       setFaceVerifyState({ status: 'failed', score: null });
       return;
     }
@@ -2955,7 +2799,7 @@ export default function RestaurantStaffPortalPage() {
     if (!staffMember) return;
     const targetRestId = resolvedRestaurantId || staffMember.restaurant_id;
     if (!dateFrom || !dateTo || dateTo < dateFrom) {
-      notify('error', 'Invalid date range.');
+      notify('error', copy.invalidDateRange);
       return;
     }
 
@@ -2976,13 +2820,10 @@ export default function RestaurantStaffPortalPage() {
       if (error) throw error;
 
       setLeaveReason('');
-      notify('success', 'Leave request submitted.');
+      notify('success', copy.leaveSubmitted);
       await loadMemberRecords(staffMember, targetRestId);
-    } catch (err) {
-      notify(
-        'error',
-        (err as { message?: string })?.message || 'Failed to submit request.'
-      );
+    } catch {
+      notify('error', copy.leaveSubmitFailed);
     } finally {
       setSubmittingLeave(false);
     }
@@ -3013,13 +2854,117 @@ export default function RestaurantStaffPortalPage() {
     [leaveRequests]
   );
 
-  const attendanceRowsOnly = useMemo(
-    () =>
-      [...attendanceList].sort((a, b) =>
-        b.work_date.localeCompare(a.work_date)
-      ),
-    [attendanceList]
-  );
+  const monthlyAttendanceRows = useMemo(() => {
+    const daysUpToToday = monthDays
+      .filter((d) => d.iso <= todayStr)
+      .slice()
+      .reverse();
+
+    return daysUpToToday.map(({ iso }) => {
+      const att = attendanceByDate.get(iso) || null;
+      const sched = scheduleByDate.get(iso) || null;
+      const isToday = iso === todayStr;
+
+      const intervals = parseAttendanceIntervals(att);
+      const hasOpenBreakRow = intervals.breaks.some((b) => b.end === null);
+      const breakMins =
+        intervals.breaks.length > 0
+          ? computeTotalRangeMinutes(
+              intervals.breaks,
+              hasOpenBreakRow && isToday ? restaurantNowHhMm : null
+            )
+          : 0;
+
+      const checkInStart = att?.check_in ? formatTimeHhMm(att.check_in) : null;
+      const endRef = att?.check_out
+        ? formatTimeHhMm(att.check_out)
+        : isToday && intervals.shifts.some((s) => s.end === null)
+        ? restaurantNowHhMm
+        : null;
+
+      const workedMins = computeEffectiveWorkedMinutes({
+        checkIn: checkInStart,
+        endRef,
+        scheduledStart: sched?.start_time,
+        isDayOffOrLeave: sched?.is_day_off_or_leave,
+        breakMinutes: breakMins,
+      });
+
+      const overtimeDiff = computeOvertimeMinutesFromSchedule({
+        schedule: sched,
+        checkOut: att?.check_out,
+        fallbackDbOvertime: att?.overtime_minutes,
+      });
+
+      const lateDiff = Number(att?.late_minutes ?? 0);
+
+      let punctLabel: string;
+      let punctCls: string;
+
+      if (sched?.day_note_type === 'vacation') {
+        punctLabel = lang === 'ar' ? 'إجازة' : copy.vacation;
+        punctCls = 'bg-indigo-500/15 text-indigo-400';
+      } else if (
+        sched?.is_day_off_or_leave ||
+        sched?.day_note_type === 'holiday' ||
+        sched?.day_note_type === 'day_off' ||
+        att?.status === 'off'
+      ) {
+        punctLabel = lang === 'ar' ? 'عطلة' : copy.off;
+        punctCls = 'bg-slate-500/15 text-[rgb(var(--muted))]';
+      } else if (overtimeDiff > 0) {
+        punctLabel = `${copy.overtime} +${formatDurationHoursMinutes(
+          overtimeDiff,
+          lang
+        )}`;
+        punctCls = 'bg-emerald-500/15 text-emerald-400';
+      } else if (lateDiff > 2 || att?.status === 'late') {
+        punctLabel = `${lang === 'ar' ? 'متأخر' : copy.late} +${formatDurationHoursMinutes(
+          lateDiff,
+          lang
+        )}`;
+        punctCls = 'bg-amber-500/15 text-amber-400';
+      } else if (
+        att?.check_in ||
+        att?.status === 'present' ||
+        att?.status === 'overtime'
+      ) {
+        punctLabel = lang === 'ar' ? 'حاضر' : copy.present;
+        punctCls = 'bg-emerald-500/15 text-emerald-400';
+      } else {
+        punctLabel = lang === 'ar' ? 'غائب' : copy.absent;
+        punctCls = 'bg-rose-500/15 text-rose-400';
+      }
+
+      const schedLabel = sched?.is_day_off_or_leave
+        ? lang === 'ar'
+          ? 'عطلة'
+          : copy.off
+        : sched?.start_time && sched?.end_time
+        ? `${formatTimeHhMm(sched.start_time)} - ${formatTimeHhMm(sched.end_time)}`
+        : copy.notSet;
+
+      return {
+        iso,
+        isToday,
+        schedLabel,
+        checkInLabel: checkInStart || '—',
+        checkOutLabel: att?.check_out ? formatTimeHhMm(att.check_out) : '—',
+        breakMins,
+        workedMins,
+        punctLabel,
+        punctCls,
+      };
+    });
+  }, [
+    monthDays,
+    todayStr,
+    attendanceByDate,
+    scheduleByDate,
+    restaurantNowHhMm,
+    lang,
+    copy,
+  ]);
 
   const displayStoreName =
     restaurantName ||
@@ -3029,7 +2974,7 @@ export default function RestaurantStaffPortalPage() {
 
   return (
     <div
-      dir={rtl ? 'rtl' : 'ltr'}
+      dir={dir}
       className="bg-[rgb(var(--bg))] text-[rgb(var(--fg))] min-h-dvh w-full max-w-full overflow-x-clip"
     >
       <style>{`
@@ -3087,19 +3032,52 @@ export default function RestaurantStaffPortalPage() {
 
             {staffMember && (
               <>
-                <button
-                  type="button"
-                  onClick={handleOpenPosPortal}
-                  disabled={!canAccessPos || routingPos}
-                  className="inline-flex items-center gap-1.5 bg-gradient-to-r from-indigo-600/15 to-violet-600/15 border border-indigo-500/35 hover:border-indigo-400 text-indigo-400 hover:text-indigo-300 px-2.5 sm:px-3 py-2 rounded-xl text-xs font-black transition cursor-pointer shrink-0 disabled:opacity-40 disabled:cursor-not-allowed"
-                >
-                  {routingPos ? (
-                    <Loader2 className="w-4 h-4 animate-spin" aria-hidden />
-                  ) : (
-                    <MonitorSmartphone className="w-4 h-4" aria-hidden />
-                  )}
-                  <span className="hidden sm:inline">{copy.pos}</span>
-                </button>
+                {showManagerPortalButton && (
+                  <button
+                    type="button"
+                    onClick={() => void handleOpenManagerPortal()}
+                    disabled={routingManager}
+                    className="inline-flex items-center gap-1.5 bg-gradient-to-r from-violet-600/15 to-fuchsia-600/15 border border-violet-500/35 hover:border-violet-400 text-violet-300 hover:text-violet-200 px-2.5 sm:px-3 py-2 rounded-xl text-xs font-black transition cursor-pointer shrink-0 disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    {routingManager ? (
+                      <Loader2 className="w-4 h-4 animate-spin" aria-hidden />
+                    ) : (
+                      <LayoutDashboard className="w-4 h-4" aria-hidden />
+                    )}
+                    <span className="hidden sm:inline">
+                      {lang === 'ar' ? 'بوابة المطعم' : 'Restaurant Portal'}
+                    </span>
+                  </button>
+                )}
+
+                {showPosButton && (
+                  <button
+                    type="button"
+                    onClick={handleOpenPosPortal}
+                    disabled={!canAccessPos || routingPos}
+                    className="inline-flex items-center gap-1.5 bg-gradient-to-r from-indigo-600/15 to-violet-600/15 border border-indigo-500/35 hover:border-indigo-400 text-indigo-400 hover:text-indigo-300 px-2.5 sm:px-3 py-2 rounded-xl text-xs font-black transition cursor-pointer shrink-0 disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    {routingPos ? (
+                      <Loader2 className="w-4 h-4 animate-spin" aria-hidden />
+                    ) : (
+                      <MonitorSmartphone className="w-4 h-4" aria-hidden />
+                    )}
+                    <span className="hidden sm:inline">{copy.pos}</span>
+                  </button>
+                )}
+
+                {showReservationsButton && (
+                  <button
+                    type="button"
+                    onClick={() => void openReservationsModal()}
+                    className="inline-flex items-center gap-1.5 bg-gradient-to-r from-emerald-600/15 to-teal-600/15 border border-emerald-500/35 hover:border-emerald-400 text-emerald-400 hover:text-emerald-300 px-2.5 sm:px-3 py-2 rounded-xl text-xs font-black transition cursor-pointer shrink-0"
+                  >
+                    <CalendarCheck className="w-4 h-4" aria-hidden />
+                    <span className="hidden sm:inline">
+                      {lang === 'ar' ? 'الحجوزات' : 'Reservations'}
+                    </span>
+                  </button>
+                )}
 
                 <button
                   type="button"
@@ -3283,9 +3261,7 @@ export default function RestaurantStaffPortalPage() {
                 <div className="space-y-1 min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className="px-2.5 py-0.5 rounded-lg bg-indigo-500/15 text-indigo-500 text-[11px] font-black">
-                      {rtl
-                        ? ROLE_LABELS[staffMember.role].ar
-                        : ROLE_LABELS[staffMember.role].en}
+                      {formatRoleLabel(staffMember.role)}
                     </span>
                     <span className="inline-flex items-center gap-1 text-xs font-bold text-[rgb(var(--muted))]">
                       <Store className="w-3.5 h-3.5" aria-hidden />
@@ -3326,7 +3302,7 @@ export default function RestaurantStaffPortalPage() {
                           : 'bg-rose-500/15 text-rose-400'
                       }`}
                     >
-                      {todayCurrentStatus}
+                      {formatCurrentStatusLabel(todayCurrentStatus)}
                     </span>
                   </div>
                 </div>
@@ -3336,7 +3312,7 @@ export default function RestaurantStaffPortalPage() {
                     {copy.workedDurationLabel}
                   </div>
                   <div className="text-sm font-mono font-black text-indigo-400 tabular-nums mt-1">
-                    {formatDurationHoursMinutes(todayWorkedMinutes, rtl)}
+                    {formatDurationHoursMinutes(todayWorkedMinutes, lang)}
                   </div>
                 </div>
 
@@ -3345,7 +3321,7 @@ export default function RestaurantStaffPortalPage() {
                     {copy.breakCol}
                   </div>
                   <div className="text-sm font-mono font-black text-amber-400 tabular-nums mt-1">
-                    {formatDurationHoursMinutes(todayBreakMinutes, rtl)}
+                    {formatDurationHoursMinutes(todayBreakMinutes, lang)}
                   </div>
                 </div>
               </div>
@@ -3374,9 +3350,9 @@ export default function RestaurantStaffPortalPage() {
                           : ''}
                       </span>
                     ) : resolvingCoords ? (
-                      'Resolving coordinates...'
+                      copy.resolvingCoords
                     ) : (
-                      gpsMessage || 'GPS pending...'
+                      gpsMessage || copy.gpsPending
                     )}
                   </p>
                 </div>
@@ -3415,7 +3391,7 @@ export default function RestaurantStaffPortalPage() {
                     {hasOpenShift
                       ? `${copy.workingHoursLabel}: ${formatDurationHoursMinutes(
                           todayWorkedMinutes,
-                          rtl
+                          lang
                         )}`
                       : !isWithinShiftWindow
                       ? copy.outsideShiftWindow
@@ -3442,12 +3418,12 @@ export default function RestaurantStaffPortalPage() {
                     {hasOpenBreak
                       ? `${copy.breakOut} (${formatDurationHoursMinutes(
                           todayBreakMinutes,
-                          rtl
+                          lang
                         )})`
                       : todayBreakMinutes > 0
                       ? `${copy.breakIn} (${formatDurationHoursMinutes(
                           todayBreakMinutes,
-                          rtl
+                          lang
                         )})`
                       : copy.breakIn}
                   </span>
@@ -3470,7 +3446,7 @@ export default function RestaurantStaffPortalPage() {
                       : hasCompletedShiftToday
                       ? `${copy.checkedOut} (${formatDurationHoursMinutes(
                           todayWorkedMinutes,
-                          rtl
+                          lang
                         )})`
                       : copy.checkOut}
                   </span>
@@ -3496,11 +3472,13 @@ export default function RestaurantStaffPortalPage() {
                 {pendingLeaves[0] ? (
                   <div className="flex items-center justify-between gap-2 flex-wrap text-xs">
                     <span className="font-mono text-[11px] text-[rgb(var(--muted))]">
-                      {pendingLeaves[0].leave_type}: {pendingLeaves[0].date_from}{' '}
-                      → {pendingLeaves[0].date_to}
+                      {formatLeaveTypeLabel(pendingLeaves[0].leave_type)}:{' '}
+                      {pendingLeaves[0].date_from} → {pendingLeaves[0].date_to}
                     </span>
                     <span className="px-2 py-0.5 rounded-lg text-[10px] font-black border bg-amber-500/15 text-amber-400 border-amber-500/25">
-                      {copy.pending}
+                      {formatApprovalStatusLabel(
+                        pendingLeaves[0].approval_status
+                      )}
                     </span>
                   </div>
                 ) : (
@@ -3525,7 +3503,7 @@ export default function RestaurantStaffPortalPage() {
                       {copy.late}
                     </div>
                     <div className="text-xs sm:text-sm font-black text-amber-300 tabular-nums mt-0.5">
-                      {formatDurationHoursMinutes(todayMetrics.lateMinutes, rtl)}
+                      {formatDurationHoursMinutes(todayMetrics.lateMinutes, lang)}
                     </div>
                   </div>
 
@@ -3545,7 +3523,7 @@ export default function RestaurantStaffPortalPage() {
                     <div className="text-xs sm:text-sm font-black text-emerald-300 tabular-nums mt-0.5">
                       {formatDurationHoursMinutes(
                         todayMetrics.overtimeMinutes,
-                        rtl
+                        lang
                       )}
                     </div>
                   </div>
@@ -3670,7 +3648,7 @@ export default function RestaurantStaffPortalPage() {
                       >
                         <div className="space-y-1 border-b border-[rgb(var(--line)/0.08)] pb-2">
                           <div className="text-xs font-black flex items-center justify-between gap-1">
-                            <span>{rtl ? meta.ar : meta.en}</span>
+                            <span>{formatDayMetaLabel(meta)}</span>
                             {isToday && (
                               <span className="text-[10px] px-1.5 py-0.5 rounded bg-indigo-600 text-white font-bold">
                                 {copy.today}
@@ -3686,8 +3664,8 @@ export default function RestaurantStaffPortalPage() {
                           {isOff ? (
                             <span className="inline-block px-2 py-0.5 rounded text-[10px] font-bold bg-rose-500/15 text-rose-400">
                               {row?.day_note_type === 'vacation'
-                                ? 'vacation'
-                                : 'off'}
+                                ? copy.vacation
+                                : copy.off}
                             </span>
                           ) : hasShift ? (
                             <div className="rounded-xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.08)] p-2 space-y-0.5">
@@ -3722,13 +3700,18 @@ export default function RestaurantStaffPortalPage() {
               </section>
             )}
 
-            {/* TAB: MY ATTENDANCE */}
+            {/* TAB: MY ATTENDANCE (FULL MONTH) */}
             {activeTab === 'attendance' && (
               <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-4">
-                <h3 className="text-sm sm:text-base font-black flex items-center gap-2 flex-wrap">
-                  <Clock className="w-4 h-4 text-indigo-500" aria-hidden />
-                  <span>{copy.myAttendanceTitle}</span>
-                </h3>
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <h3 className="text-sm sm:text-base font-black flex items-center gap-2 flex-wrap">
+                    <Clock className="w-4 h-4 text-indigo-500" aria-hidden />
+                    <span>{copy.myAttendanceTitle}</span>
+                  </h3>
+                  <span className="text-xs font-mono text-[rgb(var(--muted))] tabular-nums">
+                    {monthStartIso} → {monthEndIso}
+                  </span>
+                </div>
 
                 <div className="overflow-x-auto rounded-2xl border border-[rgb(var(--line)/0.12)]">
                   <table className="w-full border-collapse text-xs min-w-[740px]">
@@ -3758,7 +3741,7 @@ export default function RestaurantStaffPortalPage() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[rgb(var(--line)/0.08)]">
-                      {attendanceRowsOnly.length === 0 ? (
+                      {monthlyAttendanceRows.length === 0 ? (
                         <tr>
                           <td
                             colSpan={7}
@@ -3768,129 +3751,45 @@ export default function RestaurantStaffPortalPage() {
                           </td>
                         </tr>
                       ) : (
-                        attendanceRowsOnly.map((att) => {
-                          const sched = scheduleByDate.get(att.work_date);
-                          const isToday = att.work_date === todayStr;
-
-                          const schedLabel = sched?.is_day_off_or_leave
-                            ? 'off'
-                            : sched?.start_time && sched?.end_time
-                            ? `${formatTimeHhMm(
-                                sched.start_time
-                              )} - ${formatTimeHhMm(sched.end_time)}`
-                            : copy.notSet;
-
-                          const intervals = parseAttendanceIntervals(att);
-                          const hasOpenBreakRow = intervals.breaks.some(
-                            (b) => b.end === null
-                          );
-                          const breakMins =
-                            intervals.breaks.length > 0
-                              ? computeTotalRangeMinutes(
-                                  intervals.breaks,
-                                  hasOpenBreakRow && isToday
-                                    ? restaurantNowHhMm
-                                    : null
-                                )
-                              : 0;
-
-                          const checkInStart = att.check_in
-                            ? formatTimeHhMm(att.check_in)
-                            : null;
-                          const endRef = att.check_out
-                            ? formatTimeHhMm(att.check_out)
-                            : isToday &&
-                              intervals.shifts.some((s) => s.end === null)
-                            ? restaurantNowHhMm
-                            : null;
-
-                          const workedMins = computeEffectiveWorkedMinutes({
-                            checkIn: checkInStart,
-                            endRef,
-                            scheduledStart: sched?.start_time,
-                            isDayOffOrLeave: sched?.is_day_off_or_leave,
-                            breakMinutes: breakMins,
-                          });
-
-                          const overtimeDiff = computeOvertimeMinutesFromSchedule({
-                            schedule: sched,
-                            checkOut: att.check_out,
-                            fallbackDbOvertime: att.overtime_minutes,
-                          });
-
-                          const lateDiff = Number(att.late_minutes ?? 0);
-
-                          let punctLabel: string = att.status;
-                          let punctCls =
-                            'bg-slate-500/15 text-[rgb(var(--muted))]';
-
-                          if (att.status === 'off') {
-                            punctLabel = 'off';
-                            punctCls = 'bg-rose-500/15 text-rose-400';
-                          } else if (overtimeDiff > 0) {
-                            punctLabel = `${copy.overtime} +${formatDurationHoursMinutes(
-                              overtimeDiff,
-                              rtl
-                            )}`;
-                            punctCls = 'bg-emerald-500/15 text-emerald-400';
-                          } else if (lateDiff > 2 || att.status === 'late') {
-                            punctLabel = `${copy.late} +${formatDurationHoursMinutes(
-                              lateDiff,
-                              rtl
-                            )}`;
-                            punctCls = 'bg-amber-500/15 text-amber-400';
-                          } else if (att.status === 'absent') {
-                            punctLabel = 'absent';
-                            punctCls = 'bg-rose-500/15 text-rose-400';
-                          } else {
-                            punctLabel = 'present';
-                            punctCls = 'bg-emerald-500/15 text-emerald-400';
-                          }
-
-                          return (
-                            <tr
-                              key={att.id}
-                              className={
-                                isToday ? 'bg-indigo-500/10 font-bold' : ''
-                              }
-                            >
-                              <td className="px-3 py-2.5 whitespace-nowrap font-mono text-[11px]">
-                                {att.work_date}
-                                {isToday && (
-                                  <span className="ms-2 px-1.5 py-0.5 rounded bg-indigo-600 text-white text-[10px] font-sans">
-                                    {copy.today}
-                                  </span>
-                                )}
-                              </td>
-                              <td className="px-3 py-2.5 text-center font-mono tabular-nums whitespace-nowrap">
-                                {schedLabel}
-                              </td>
-                              <td className="px-3 py-2.5 text-center font-mono tabular-nums">
-                                {att.check_in
-                                  ? formatTimeHhMm(att.check_in)
-                                  : '—'}
-                              </td>
-                              <td className="px-3 py-2.5 text-center font-mono tabular-nums text-amber-400">
-                                {formatDurationHoursMinutes(breakMins, rtl)}
-                              </td>
-                              <td className="px-3 py-2.5 text-center font-mono tabular-nums">
-                                {att.check_out
-                                  ? formatTimeHhMm(att.check_out)
-                                  : '—'}
-                              </td>
-                              <td className="px-3 py-2.5 text-center whitespace-nowrap">
-                                <span
-                                  className={`px-2 py-0.5 rounded-lg text-[11px] font-black ${punctCls}`}
-                                >
-                                  {punctLabel}
+                        monthlyAttendanceRows.map((row) => (
+                          <tr
+                            key={row.iso}
+                            className={
+                              row.isToday ? 'bg-indigo-500/10 font-bold' : ''
+                            }
+                          >
+                            <td className="px-3 py-2.5 whitespace-nowrap font-mono text-[11px]">
+                              {row.iso}
+                              {row.isToday && (
+                                <span className="ms-2 px-1.5 py-0.5 rounded bg-indigo-600 text-white text-[10px] font-sans">
+                                  {copy.today}
                                 </span>
-                              </td>
-                              <td className="px-3 py-2.5 text-center font-mono tabular-nums text-indigo-400 font-bold">
-                                {formatDurationHoursMinutes(workedMins, rtl)}
-                              </td>
-                            </tr>
-                          );
-                        })
+                              )}
+                            </td>
+                            <td className="px-3 py-2.5 text-center font-mono tabular-nums whitespace-nowrap">
+                              {row.schedLabel}
+                            </td>
+                            <td className="px-3 py-2.5 text-center font-mono tabular-nums">
+                              {row.checkInLabel}
+                            </td>
+                            <td className="px-3 py-2.5 text-center font-mono tabular-nums text-amber-400">
+                              {formatDurationHoursMinutes(row.breakMins, lang)}
+                            </td>
+                            <td className="px-3 py-2.5 text-center font-mono tabular-nums">
+                              {row.checkOutLabel}
+                            </td>
+                            <td className="px-3 py-2.5 text-center whitespace-nowrap">
+                              <span
+                                className={`px-2 py-0.5 rounded-lg text-[11px] font-black ${row.punctCls}`}
+                              >
+                                {row.punctLabel}
+                              </span>
+                            </td>
+                            <td className="px-3 py-2.5 text-center font-mono tabular-nums text-indigo-400 font-bold">
+                              {formatDurationHoursMinutes(row.workedMins, lang)}
+                            </td>
+                          </tr>
+                        ))
                       )}
                     </tbody>
                   </table>
@@ -4001,7 +3900,9 @@ export default function RestaurantStaffPortalPage() {
                         >
                           <div className="space-y-0.5">
                             <div className="flex items-center gap-2 flex-wrap">
-                              <span className="font-black">{lv.leave_type}</span>
+                              <span className="font-black">
+                                {formatLeaveTypeLabel(lv.leave_type)}
+                              </span>
                               <span className="font-mono text-[rgb(var(--muted))]">
                                 {lv.date_from} → {lv.date_to}
                               </span>
@@ -4014,7 +3915,7 @@ export default function RestaurantStaffPortalPage() {
                           </div>
 
                           <span className="px-2.5 py-1 rounded-lg border text-[11px] font-black bg-amber-500/15 text-amber-400 border-amber-500/25">
-                            {lv.approval_status}
+                            {formatApprovalStatusLabel(lv.approval_status)}
                           </span>
                         </div>
                       ))}
@@ -4026,6 +3927,331 @@ export default function RestaurantStaffPortalPage() {
           </div>
         )}
       </main>
+
+      {/* RESERVATIONS MODAL (HOSTESS) */}
+      {reservationsModalOpen && staffMember?.role === 'hostess' && (
+        <div
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md flex items-center justify-center p-3 sm:p-4"
+          onClick={() => {
+            setCalendarOpen(false);
+            setReservationsModalOpen(false);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            onClick={(e) => e.stopPropagation()}
+            className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-3xl max-w-2xl w-full max-h-[88dvh] flex flex-col overflow-hidden shadow-2xl"
+          >
+            <div className="p-4 sm:p-5 border-b border-[rgb(var(--line)/0.1)] space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-base sm:text-lg font-black flex items-center gap-2 min-w-0">
+                  <CalendarCheck
+                    className="w-5 h-5 text-emerald-400 shrink-0"
+                    aria-hidden
+                  />
+                  <span className="truncate">
+                    {displayStoreName} reservation
+                  </span>
+                </h3>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCalendarOpen(false);
+                    setReservationsModalOpen(false);
+                  }}
+                  aria-label="Close"
+                  className="w-8 h-8 rounded-full bg-[rgb(var(--panel-2))] flex items-center justify-center cursor-pointer shrink-0"
+                >
+                  <X className="w-4 h-4" aria-hidden />
+                </button>
+              </div>
+
+              {/* Date switcher: Previous day | Selected date | Next day | Custom calendar */}
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const prevIso = addDaysToIsoDate(selectedReservationDate, -1);
+                    setSelectedReservationDate(prevIso);
+                    const [y, m] = prevIso.split('-').map(Number);
+                    if (y && m) setCalendarMonth({ year: y, monthZeroBased: m - 1 });
+                  }}
+                  className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 text-xs font-black cursor-pointer"
+                >
+                  <ChevronRight
+                    className={`w-4 h-4 ${rtl ? '' : 'rotate-180'}`}
+                    aria-hidden
+                  />
+                  <span>
+                    {lang === 'ar' ? 'اليوم السابق' : 'Previous day'}
+                  </span>
+                </button>
+
+                <div className="px-3.5 py-2 rounded-xl bg-indigo-500/15 border border-indigo-500/35 text-xs font-mono font-black text-indigo-300 tabular-nums">
+                  {selectedReservationDate}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextIso = addDaysToIsoDate(selectedReservationDate, 1);
+                    setSelectedReservationDate(nextIso);
+                    const [y, m] = nextIso.split('-').map(Number);
+                    if (y && m) setCalendarMonth({ year: y, monthZeroBased: m - 1 });
+                  }}
+                  className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 text-xs font-black cursor-pointer"
+                >
+                  <span>{lang === 'ar' ? 'اليوم اللاحق' : 'Next day'}</span>
+                  <ChevronLeft
+                    className={`w-4 h-4 ${rtl ? '' : 'rotate-180'}`}
+                    aria-hidden
+                  />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setCalendarOpen((o) => !o)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-black border transition cursor-pointer ${
+                    calendarOpen
+                      ? 'bg-emerald-600 text-white border-emerald-500'
+                      : 'bg-[rgb(var(--panel-2))] text-emerald-400 border-emerald-500/35 hover:border-emerald-400'
+                  }`}
+                >
+                  <CalendarDays className="w-4 h-4" aria-hidden />
+                  <span>{lang === 'ar' ? 'Custom' : 'Custom'}</span>
+                </button>
+              </div>
+
+              {/* Calendar popover showing reservation count per day */}
+              {calendarOpen && (
+                <div className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] p-3 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setCalendarMonth((prev) => {
+                          const d = new Date(prev.year, prev.monthZeroBased - 1, 1);
+                          return {
+                            year: d.getFullYear(),
+                            monthZeroBased: d.getMonth(),
+                          };
+                        })
+                      }
+                      aria-label="Previous month"
+                      className="w-8 h-8 rounded-lg bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] flex items-center justify-center cursor-pointer"
+                    >
+                      <ChevronRight
+                        className={`w-4 h-4 ${rtl ? '' : 'rotate-180'}`}
+                        aria-hidden
+                      />
+                    </button>
+
+                    <span className="text-xs font-black">
+                      {calendarMonthLabel}
+                    </span>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setCalendarMonth((prev) => {
+                          const d = new Date(prev.year, prev.monthZeroBased + 1, 1);
+                          return {
+                            year: d.getFullYear(),
+                            monthZeroBased: d.getMonth(),
+                          };
+                        })
+                      }
+                      aria-label="Next month"
+                      className="w-8 h-8 rounded-lg bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] flex items-center justify-center cursor-pointer"
+                    >
+                      <ChevronLeft
+                        className={`w-4 h-4 ${rtl ? '' : 'rotate-180'}`}
+                        aria-hidden
+                      />
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-7 gap-1 text-center text-[10px] font-bold text-[rgb(var(--muted))]">
+                    {WEEK_DAYS_MON_TO_SUN.map((d) => (
+                      <div key={d.key} className="py-1">
+                        {formatDayMetaLabel(d)}
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="grid grid-cols-7 gap-1">
+                    {calendarCells.map((cell) => {
+                      const count = reservationCountByDate.get(cell.iso) ?? 0;
+                      const isSelected = cell.iso === selectedReservationDate;
+                      const isTodayCell = cell.iso === todayStr;
+
+                      return (
+                        <button
+                          key={cell.iso}
+                          type="button"
+                          onClick={() => {
+                            setSelectedReservationDate(cell.iso);
+                            setCalendarOpen(false);
+                          }}
+                          className={`rounded-xl py-1.5 px-1 border flex flex-col items-center justify-center gap-0.5 transition cursor-pointer ${
+                            isSelected
+                              ? 'bg-indigo-600 text-white border-indigo-400'
+                              : isTodayCell
+                              ? 'bg-indigo-500/15 border-indigo-500/40 text-[rgb(var(--fg))]'
+                              : cell.inMonth
+                              ? 'bg-[rgb(var(--panel))] border-[rgb(var(--line)/0.08)] text-[rgb(var(--fg))] hover:border-indigo-500/40'
+                              : 'bg-transparent border-transparent text-[rgb(var(--muted))]/40'
+                          }`}
+                        >
+                          <span className="text-[11px] font-mono font-black tabular-nums">
+                            {cell.dayNum}
+                          </span>
+                          {count > 0 && (
+                            <span
+                              className={`text-[9px] font-mono font-black px-1.5 py-0.2 rounded-full tabular-nums ${
+                                isSelected
+                                  ? 'bg-white/20 text-white'
+                                  : 'bg-emerald-500/20 text-emerald-400'
+                              }`}
+                            >
+                              {count}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <div className="relative">
+                <Search
+                  className="w-4 h-4 text-[rgb(var(--muted))] absolute start-3 top-1/2 -translate-y-1/2"
+                  aria-hidden
+                />
+                <input
+                  type="search"
+                  value={reservationSearch}
+                  onChange={(e) => setReservationSearch(e.target.value)}
+                  placeholder={
+                    lang === 'ar'
+                      ? 'ابحث بالاسم، الهاتف، الطاولة، أو الحالة...'
+                      : 'Search by guest name, phone, table, or status...'
+                  }
+                  className={`${inputCls} ps-9`}
+                />
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-2.5">
+              {loadingReservations ? (
+                <div className="py-12 flex items-center justify-center gap-2 text-xs font-bold text-[rgb(var(--muted))]">
+                  <Loader2
+                    className="w-5 h-5 animate-spin text-indigo-500"
+                    aria-hidden
+                  />
+                  <span>
+                    {lang === 'ar'
+                      ? 'جاري تحميل الحجوزات...'
+                      : 'Loading reservations...'}
+                  </span>
+                </div>
+              ) : filteredReservations.length === 0 ? (
+                <div className="py-12 text-center text-xs text-[rgb(var(--muted))]">
+                  {lang === 'ar'
+                    ? 'لا توجد حجوزات في هذا اليوم'
+                    : 'No reservations on this date'}
+                </div>
+              ) : (
+                filteredReservations.map((resv) => {
+                  const tableNum = extractTableFromNotes(resv.notes);
+                  const resTime = getRestaurantDateAndTime(
+                    restaurantTimezone,
+                    new Date(resv.reserved_at)
+                  ).timeHhMm;
+
+                  const statusBadgeCls =
+                    resv.status === 'confirmed'
+                      ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
+                      : resv.status === 'cancelled'
+                      ? 'bg-rose-500/15 text-rose-400 border-rose-500/30'
+                      : resv.status === 'completed'
+                      ? 'bg-indigo-500/15 text-indigo-400 border-indigo-500/30'
+                      : 'bg-amber-500/15 text-amber-400 border-amber-500/30';
+
+                  const isDeleting = deletingReservationId === resv.id;
+
+                  return (
+                    <div
+                      key={resv.id}
+                      className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] p-3.5 space-y-2"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="text-sm font-black truncate">
+                            {resv.guest_name}
+                          </span>
+                          <span className="text-xs font-mono font-bold text-indigo-400 tabular-nums">
+                            {resTime}
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`px-2.5 py-0.5 rounded-lg border text-[11px] font-black uppercase ${statusBadgeCls}`}
+                          >
+                            {resv.status}
+                          </span>
+
+                          <button
+                            type="button"
+                            disabled={isDeleting}
+                            onClick={() => void handleReservationDone(resv.id)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-black transition cursor-pointer disabled:opacity-50"
+                          >
+                            {isDeleting ? (
+                              <Loader2
+                                className="w-3.5 h-3.5 animate-spin"
+                                aria-hidden
+                              />
+                            ) : (
+                              <Check className="w-3.5 h-3.5" aria-hidden />
+                            )}
+                            <span>Reservation done</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-3 text-xs text-[rgb(var(--muted))]">
+                        <span className="inline-flex items-center gap-1 font-mono">
+                          <Phone className="w-3.5 h-3.5 text-emerald-400" />
+                          {resv.guest_phone || '—'}
+                        </span>
+                        <span className="inline-flex items-center gap-1 font-bold text-[rgb(var(--fg))]">
+                          <Users className="w-3.5 h-3.5 text-indigo-400" />
+                          {resv.party_size}
+                        </span>
+                        <span className="inline-flex items-center gap-1 font-bold text-[rgb(var(--fg))]">
+                          <Utensils className="w-3.5 h-3.5 text-amber-400" />
+                          {lang === 'ar' ? 'طاولة' : 'Table'}: {tableNum || '—'}
+                        </span>
+                      </div>
+
+                      {resv.notes && (
+                        <p className="text-xs text-[rgb(var(--muted))] bg-[rgb(var(--panel))] rounded-xl px-3 py-2 border border-[rgb(var(--line)/0.06)] break-words">
+                          {resv.notes}
+                        </p>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* EDIT PROFILE MODAL */}
       {profileModalOpen && staffMember && (
@@ -4067,7 +4293,7 @@ export default function RestaurantStaffPortalPage() {
                   {profileFaceDraft ? (
                     <img
                       src={profileFaceDraft}
-                      alt="Face ID"
+                      alt={copy.faceIdPhoto}
                       className="w-20 h-20 rounded-2xl object-cover border-2 border-indigo-500/60 shrink-0"
                     />
                   ) : (
@@ -4124,7 +4350,7 @@ export default function RestaurantStaffPortalPage() {
                       const dataUrl = await readFileAsPortraitDataUrl(file);
                       setProfileFaceDraft(dataUrl);
                     } catch {
-                      notify('error', 'Failed to process image.');
+                      notify('error', copy.imageProcessFailed);
                     } finally {
                       e.target.value = '';
                     }
@@ -4178,16 +4404,20 @@ export default function RestaurantStaffPortalPage() {
 
               <div>
                 <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                  Language
+                  {copy.languageLabel}
                 </label>
                 <select
                   value={profileLang}
-                  onChange={(e) => setProfileLang(e.target.value as LangCode)}
+                  onChange={(e) =>
+                    setProfileLang(
+                      (normalizeI18nLanguage(e.target.value) ?? 'en') as LangCode
+                    )
+                  }
                   className={inputCls}
                 >
-                  {SUPPORTED_LANGS.map((l) => (
-                    <option key={l.code} value={l.code}>
-                      {l.label}
+                  {I18N_SUPPORTED_LANGUAGES.map((code) => (
+                    <option key={code} value={code}>
+                      {LANG_LABELS[code]}
                     </option>
                   ))}
                 </select>
@@ -4286,7 +4516,7 @@ export default function RestaurantStaffPortalPage() {
         </div>
       )}
 
-      {/* FACE ID CAMERA MODAL (NO CAPTURE BUTTON - VERIFY & CONFIRM ONLY) */}
+      {/* FACE ID CAMERA MODAL */}
       {faceModalOpen && (
         <div
           className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-xl flex items-center justify-center p-3 sm:p-4"
@@ -4314,8 +4544,8 @@ export default function RestaurantStaffPortalPage() {
               </h3>
               <p className="text-[11px] text-slate-400">
                 {pendingFaceAction === 'check_out'
-                  ? 'Align your face in the frame and press Verify & Confirm to Check Out.'
-                  : 'Align your face in the frame and press Verify & Confirm to Check In.'}
+                  ? copy.faceAlignCheckOut
+                  : copy.faceAlignCheckIn}
               </p>
             </div>
 
@@ -4354,7 +4584,7 @@ export default function RestaurantStaffPortalPage() {
                   )}
                   <span>
                     {faceVerifyState.status === 'verifying'
-                      ? 'Verifying...'
+                      ? copy.verifyingFace
                       : faceVerifyState.status === 'failed'
                       ? copy.faceNotConfirmed
                       : faceVerifyState.status === 'enrolled'
@@ -4386,7 +4616,7 @@ export default function RestaurantStaffPortalPage() {
                       localStorage.setItem(faceStorageKey(staffMember.id), dataUrl);
                       setFaceVerifyState({ status: 'enrolled', score: 100 });
                     } catch {
-                      notify('error', 'Failed to upload photo.');
+                      notify('error', copy.imageProcessFailed);
                     } finally {
                       e.target.value = '';
                     }

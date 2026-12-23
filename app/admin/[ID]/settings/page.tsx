@@ -46,7 +46,7 @@ import type { ParsedCoords } from '@/lib/googleMaps';
 import {
   SubscriptionGate,
   type SubscriptionState,
-} from '@/components/subscription/SubscriptionGate';
+} from '@/components/SubscriptionGate';
 import { useI18n } from '@/i18n/provider';
 import { normalizeLanguage } from '@/i18n/detect';
 import type { AppLanguage } from '@/i18n/types';

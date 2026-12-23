@@ -65,6 +65,7 @@ interface BillingDraftState {
   subscription_status: SubscriptionStatus;
   is_active: boolean;
   subscription_expires_at: string;
+  grace_period_started_at: string;
   whatsapp_phone: string;
 }
 
@@ -97,6 +98,7 @@ interface BillingTranslations {
   subscription_status: string;
   whatsapp_phone: string;
   expires_at: string;
+  grace_period: string;
   saved_ok: string;
   no_valid_phone: string;
   proof_alt: string;
@@ -132,6 +134,7 @@ const TRANSLATIONS: Record<Language, BillingTranslations> = {
     subscription_status: 'حالة الاشتراك',
     whatsapp_phone: 'رقم الواتساب',
     expires_at: 'تاريخ انتهاء الاشتراك',
+    grace_period: 'فترة السماح (Grace Period)',
     saved_ok: 'تم حفظ حالة الاشتراك وبيانات الدفع للمطعم',
     no_valid_phone: 'لا يتوفر على رقم واتساب صالح.',
     proof_alt: 'إيصال دفع',
@@ -165,6 +168,7 @@ const TRANSLATIONS: Record<Language, BillingTranslations> = {
     subscription_status: 'Subscription Status',
     whatsapp_phone: 'WhatsApp Phone',
     expires_at: 'Subscription Expires At',
+    grace_period: 'Grace Period',
     saved_ok: 'Saved subscription status and billing details for',
     no_valid_phone: 'does not have a valid WhatsApp number.',
     proof_alt: 'Payment proof for',
@@ -198,6 +202,7 @@ const TRANSLATIONS: Record<Language, BillingTranslations> = {
     subscription_status: 'Statut abonnement',
     whatsapp_phone: 'Numéro WhatsApp',
     expires_at: "Date d'expiration",
+    grace_period: 'Grace Period',
     saved_ok: 'Statut enregistré pour',
     no_valid_phone: "n'a pas de numéro WhatsApp valide.",
     proof_alt: 'Preuve de paiement de',
@@ -231,6 +236,7 @@ const TRANSLATIONS: Record<Language, BillingTranslations> = {
     subscription_status: 'Estado de suscripción',
     whatsapp_phone: 'Teléfono WhatsApp',
     expires_at: 'Vencimiento',
+    grace_period: 'Grace Period',
     saved_ok: 'Estado guardado para',
     no_valid_phone: 'no tiene un número de WhatsApp válido.',
     proof_alt: 'Comprobante de pago de',
@@ -264,6 +270,7 @@ const TRANSLATIONS: Record<Language, BillingTranslations> = {
     subscription_status: 'Статус подписки',
     whatsapp_phone: 'Телефон WhatsApp',
     expires_at: 'Дата окончания',
+    grace_period: 'Grace Period',
     saved_ok: 'Статус сохранён для',
     no_valid_phone: 'не имеет корректного номера WhatsApp.',
     proof_alt: 'Чек оплаты',
@@ -763,6 +770,7 @@ export default function BillingPage() {
         subscription_status: r.subscription_status,
         is_active: r.is_active,
         subscription_expires_at: toDateInputValue(r.subscription_expires_at),
+        grace_period_started_at: toDateInputValue(r.grace_period_started_at),
         whatsapp_phone: r.whatsapp_phone ?? '',
       };
     }
@@ -944,12 +952,19 @@ export default function BillingPage() {
             ).toISOString()
           : null;
 
+        const graceStartedIso = draft.grace_period_started_at
+          ? new Date(
+              `${draft.grace_period_started_at}T00:00:00.000Z`
+            ).toISOString()
+          : null;
+
         const isNowPaid = draft.subscription_status === 'paid';
         const payload: Record<string, unknown> = {
           subscription_status: draft.subscription_status,
           is_active: draft.is_active,
           whatsapp_phone: draft.whatsapp_phone.trim() || null,
           subscription_expires_at: expiresIso,
+          grace_period_started_at: graceStartedIso,
         };
 
         if (isNowPaid) {
@@ -987,6 +1002,7 @@ export default function BillingPage() {
                   is_active: draft.is_active,
                   whatsapp_phone: draft.whatsapp_phone.trim() || null,
                   subscription_expires_at: expiresIso,
+                  grace_period_started_at: graceStartedIso,
                   payment_proof_url: nextProofUrl,
                   last_paid_at:
                     isNowPaid && row.subscription_status !== 'paid'
@@ -1360,7 +1376,7 @@ export default function BillingPage() {
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-3 border-t border-slate-800">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-3 border-t border-slate-800">
                     <div>
                       <label className="block text-[11px] font-bold text-slate-400 mb-1">
                         {t.subscription_status}
@@ -1408,6 +1424,22 @@ export default function BillingPage() {
                         onChange={(e) =>
                           updateDraft(row.id, {
                             subscription_expires_at: e.target.value,
+                          })
+                        }
+                        className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-xs focus:outline-none focus:border-indigo-500"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-400 mb-1">
+                        {t.grace_period}
+                      </label>
+                      <input
+                        type="date"
+                        value={draft.grace_period_started_at}
+                        onChange={(e) =>
+                          updateDraft(row.id, {
+                            grace_period_started_at: e.target.value,
                           })
                         }
                         className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-xs focus:outline-none focus:border-indigo-500"

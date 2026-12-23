@@ -21,6 +21,7 @@ import {
   Copy,
   Check,
   MessageCircle,
+  Hourglass,
 } from 'lucide-react';
 import MenuImageUploader from '@/components/MenuImageUploader';
 
@@ -49,7 +50,8 @@ interface OwnerContactInfo {
 
 const MEDIA_BUCKET = 'restaurant-media';
 const PROOF_BUCKET = 'payment-proofs';
-const GRACE_PERIOD_DAYS = 15;
+const GRACE_PERIOD_DAYS = 14;
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
 const COPY: Record<
   PreferredLanguage,
@@ -71,9 +73,9 @@ const COPY: Record<
     dueDateLabel: string;
     graceExpired: string;
     daysRemaining: (days: number) => string;
-    accountStatusLabel: string;
-    active: string;
-    inactive: string;
+    remainingDaysToPayLabel: string;
+    daysValue: (days: number) => string;
+    graceDeadlineSuffix: (dateStr: string) => string;
     uploadSectionTitle: string;
     uploadButtonLabel: string;
     saveButtonLabel: string;
@@ -110,9 +112,9 @@ const COPY: Record<
     dueDateLabel: 'Payment Due Date',
     graceExpired: 'Grace period expired',
     daysRemaining: (days) => `${days} days remaining`,
-    accountStatusLabel: 'Account Status',
-    active: 'Active',
-    inactive: 'Inactive',
+    remainingDaysToPayLabel: 'Remaining Days to Pay',
+    daysValue: (days) => `${days} days`,
+    graceDeadlineSuffix: (dateStr) => `Until ${dateStr}`,
     uploadSectionTitle: 'Submit Payment Screenshot',
     uploadButtonLabel: 'Upload Payment Proof',
     saveButtonLabel: 'Save Screenshot',
@@ -150,9 +152,9 @@ const COPY: Record<
     dueDateLabel: 'Date limite de paiement',
     graceExpired: 'Période de grâce expirée',
     daysRemaining: (days) => `${days} jours restants`,
-    accountStatusLabel: 'État du compte',
-    active: 'Actif',
-    inactive: 'Inactif',
+    remainingDaysToPayLabel: 'Remaining Days to Pay',
+    daysValue: (days) => `${days} jours`,
+    graceDeadlineSuffix: (dateStr) => `Jusqu’au ${dateStr}`,
     uploadSectionTitle: 'Submit Payment Screenshot',
     uploadButtonLabel: 'Téléverser la preuve',
     saveButtonLabel: 'Enregistrer',
@@ -190,9 +192,9 @@ const COPY: Record<
     dueDateLabel: 'Fecha límite de pago',
     graceExpired: 'Período de gracia vencido',
     daysRemaining: (days) => `${days} días restantes`,
-    accountStatusLabel: 'Estado de la cuenta',
-    active: 'Activo',
-    inactive: 'Inactivo',
+    remainingDaysToPayLabel: 'Remaining Days to Pay',
+    daysValue: (days) => `${days} días`,
+    graceDeadlineSuffix: (dateStr) => `Hasta el ${dateStr}`,
     uploadSectionTitle: 'Submit Payment Screenshot',
     uploadButtonLabel: 'Subir comprobante',
     saveButtonLabel: 'Guardar captura',
@@ -230,9 +232,9 @@ const COPY: Record<
     dueDateLabel: 'Срок оплаты',
     graceExpired: 'Льготный период истёк',
     daysRemaining: (days) => `Осталось дней: ${days}`,
-    accountStatusLabel: 'Статус аккаунта',
-    active: 'Активен',
-    inactive: 'Неактивен',
+    remainingDaysToPayLabel: 'Remaining Days to Pay',
+    daysValue: (days) => `${days} дн.`,
+    graceDeadlineSuffix: (dateStr) => `До ${dateStr}`,
     uploadSectionTitle: 'Submit Payment Screenshot',
     uploadButtonLabel: 'Загрузить чек',
     saveButtonLabel: 'Сохранить',
@@ -270,9 +272,9 @@ const COPY: Record<
     dueDateLabel: 'آخر يوم للدفع',
     graceExpired: 'انتهت المهلة',
     daysRemaining: (days) => `متبقي ${days} يوم`,
-    accountStatusLabel: 'حالة الحساب',
-    active: 'نشط',
-    inactive: 'غير نشط',
+    remainingDaysToPayLabel: 'Remaining Days to Pay',
+    daysValue: (days) => `${days} يوم`,
+    graceDeadlineSuffix: (dateStr) => `حتى ${dateStr}`,
     uploadSectionTitle: 'Submit Payment Screenshot',
     uploadButtonLabel: 'رفع لقطة الدفع',
     saveButtonLabel: 'حفظ',
@@ -382,52 +384,75 @@ function normalizeStatus(raw: unknown): SubscriptionStatus {
   return 'paid';
 }
 
-function computeDueDateInfo(
+function formatDateLabel(ms: number, locale: PreferredLanguage): string {
+  try {
+    return new Intl.DateTimeFormat(locale, {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+    }).format(new Date(ms));
+  } catch {
+    return new Date(ms).toISOString().slice(0, 10);
+  }
+}
+
+function computePaymentDatesInfo(
   row: RestaurantPaymentRow,
   locale: PreferredLanguage
 ): {
   dueDateLabel: string;
   daysRemaining: number | null;
   isExpired: boolean;
+  graceTargetMs: number | null;
+  remainingDaysToPay: number | null;
+  graceDateLabel: string | null;
+  isGraceExpired: boolean;
 } {
-  const msPerDay = 24 * 60 * 60 * 1000;
-  let targetMs: number | null = null;
+  let dueMs: number | null = null;
 
   if (row.subscription_expires_at) {
     const parsed = Date.parse(row.subscription_expires_at);
-    if (!Number.isNaN(parsed)) targetMs = parsed;
-  } else if (row.grace_period_started_at) {
-    const parsed = Date.parse(row.grace_period_started_at);
-    if (!Number.isNaN(parsed)) {
-      targetMs = parsed + GRACE_PERIOD_DAYS * msPerDay;
-    }
+    if (!Number.isNaN(parsed)) dueMs = parsed;
   } else if (row.last_paid_at) {
     const parsed = Date.parse(row.last_paid_at);
-    if (!Number.isNaN(parsed)) {
-      targetMs = parsed + 30 * msPerDay;
-    }
+    if (!Number.isNaN(parsed)) dueMs = parsed + 30 * MS_PER_DAY;
   }
 
-  if (targetMs === null) {
-    return { dueDateLabel: '—', daysRemaining: null, isExpired: false };
-  }
+  const graceFromDbMs = row.grace_period_started_at
+    ? Date.parse(row.grace_period_started_at)
+    : Number.NaN;
 
-  const diffDays = Math.ceil((targetMs - Date.now()) / msPerDay);
-  let dueDateLabel: string;
-  try {
-    dueDateLabel = new Intl.DateTimeFormat(locale, {
-      year: 'numeric',
-      month: 'short',
-      day: 'numeric',
-    }).format(new Date(targetMs));
-  } catch {
-    dueDateLabel = new Date(targetMs).toISOString().slice(0, 10);
-  }
+  // Payment Due Date + 14 days (يُخزن أيضاً في grace_period_started_at)
+  const graceTargetMs =
+    dueMs !== null
+      ? dueMs + GRACE_PERIOD_DAYS * MS_PER_DAY
+      : !Number.isNaN(graceFromDbMs)
+      ? graceFromDbMs
+      : null;
+
+  const now = Date.now();
+
+  const dueDateLabel = dueMs !== null ? formatDateLabel(dueMs, locale) : '—';
+  const daysRemaining =
+    dueMs !== null ? Math.ceil((dueMs - now) / MS_PER_DAY) : null;
+  const isExpired = dueMs !== null ? now >= dueMs : false;
+
+  const remainingDaysToPay =
+    graceTargetMs !== null
+      ? Math.ceil((graceTargetMs - now) / MS_PER_DAY)
+      : null;
+  const graceDateLabel =
+    graceTargetMs !== null ? formatDateLabel(graceTargetMs, locale) : null;
+  const isGraceExpired = graceTargetMs !== null ? now >= graceTargetMs : false;
 
   return {
     dueDateLabel,
-    daysRemaining: diffDays,
-    isExpired: Date.now() >= targetMs,
+    daysRemaining,
+    isExpired,
+    graceTargetMs,
+    remainingDaysToPay,
+    graceDateLabel,
+    isGraceExpired,
   };
 }
 
@@ -530,6 +555,41 @@ export default function AdminRestaurantPaymentPage() {
         typeof row.payment_proof_url === 'string'
           ? row.payment_proof_url
           : null;
+      const expiresAt =
+        typeof row.subscription_expires_at === 'string'
+          ? row.subscription_expires_at
+          : null;
+      let graceStartedAt =
+        typeof row.grace_period_started_at === 'string'
+          ? row.grace_period_started_at
+          : null;
+
+      // مزامنة grace_period_started_at لتكون Payment Due Date + 14 يوم إن لم تكن مضبوطة
+      if (expiresAt) {
+        const expiresMs = Date.parse(expiresAt);
+        if (!Number.isNaN(expiresMs)) {
+          const expectedGraceIso = new Date(
+            expiresMs + GRACE_PERIOD_DAYS * MS_PER_DAY
+          ).toISOString();
+          const currentGraceMs = graceStartedAt
+            ? Date.parse(graceStartedAt)
+            : Number.NaN;
+          const expectedGraceMs = Date.parse(expectedGraceIso);
+
+          if (
+            Number.isNaN(currentGraceMs) ||
+            Math.abs(currentGraceMs - expectedGraceMs) > 1000
+          ) {
+            const { error: syncErr } = await supabase
+              .from('restaurants')
+              .update({ grace_period_started_at: expectedGraceIso })
+              .eq('id', String(row.id));
+            if (!syncErr) {
+              graceStartedAt = expectedGraceIso;
+            }
+          }
+        }
+      }
 
       const [resolvedLogo, resolvedProof] = await Promise.all([
         resolveMediaUrl(rawLogo, supabase, MEDIA_BUCKET),
@@ -541,14 +601,8 @@ export default function AdminRestaurantPaymentPage() {
         name: String(row.name ?? 'Restaurant'),
         logo_url: resolvedLogo,
         subscription_status: status,
-        subscription_expires_at:
-          typeof row.subscription_expires_at === 'string'
-            ? row.subscription_expires_at
-            : null,
-        grace_period_started_at:
-          typeof row.grace_period_started_at === 'string'
-            ? row.grace_period_started_at
-            : null,
+        subscription_expires_at: expiresAt,
+        grace_period_started_at: graceStartedAt,
         last_paid_at:
           typeof row.last_paid_at === 'string' ? row.last_paid_at : null,
         payment_proof_url: rawProof,
@@ -638,9 +692,17 @@ export default function AdminRestaurantPaymentPage() {
 
   const dueInfo = useMemo(() => {
     if (!restaurant) {
-      return { dueDateLabel: '—', daysRemaining: null, isExpired: false };
+      return {
+        dueDateLabel: '—',
+        daysRemaining: null,
+        isExpired: false,
+        graceTargetMs: null,
+        remainingDaysToPay: null,
+        graceDateLabel: null,
+        isGraceExpired: false,
+      };
     }
-    return computeDueDateInfo(restaurant, restaurant.preferred_language);
+    return computePaymentDatesInfo(restaurant, restaurant.preferred_language);
   }, [restaurant]);
 
   const statusMeta = useMemo(() => {
@@ -855,14 +917,21 @@ export default function AdminRestaurantPaymentPage() {
                 </div>
 
                 <div className="rounded-2xl bg-[#131724] border border-white/8 p-4 space-y-1">
-                  <div className="text-xs text-slate-400 font-bold">
-                    {t.accountStatusLabel}
+                  <div className="flex items-center gap-1.5 text-xs text-slate-400 font-bold">
+                    <Hourglass className="w-4 h-4 text-amber-400" aria-hidden />
+                    <span>{t.remainingDaysToPayLabel}</span>
                   </div>
-                  <div className="text-base font-black">
-                    {restaurant.is_active ? t.active : t.inactive}
+                  <div className="text-base font-black tabular-nums">
+                    {dueInfo.remainingDaysToPay !== null
+                      ? dueInfo.isGraceExpired
+                        ? t.graceExpired
+                        : t.daysValue(Math.max(0, dueInfo.remainingDaysToPay))
+                      : '—'}
                   </div>
-                  <div className="text-[11px] text-slate-400 truncate">
-                    ID: {restaurant.id}
+                  <div className="text-[11px] text-slate-400 truncate tabular-nums">
+                    {dueInfo.graceDateLabel
+                      ? t.graceDeadlineSuffix(dueInfo.graceDateLabel)
+                      : `ID: ${restaurant.id}`}
                   </div>
                 </div>
               </div>

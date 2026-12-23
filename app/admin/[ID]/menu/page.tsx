@@ -40,7 +40,7 @@ import MenuImageUploader from '@/components/MenuImageUploader';
 import {
   SubscriptionGate,
   type SubscriptionState,
-} from '@/components/subscription/SubscriptionGate';
+} from '@/components/SubscriptionGate';
 
 type LangCode = 'ar' | 'en' | 'es' | 'fr' | 'ru';
 
