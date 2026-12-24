@@ -13,27 +13,19 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { useParams, useRouter, usePathname } from 'next/navigation';
 import Link from 'next/link';
 import {
-  Users,
   Wallet,
   CreditCard,
   HelpCircle,
-  Plug,
   Warehouse,
-  Award,
-  Megaphone,
   UtensilsCrossed,
   Percent,
-  ClipboardList,
   MonitorSmartphone,
   ShoppingBag,
   BookOpen,
   BarChart3,
   CalendarCheck,
-  Star,
   Settings,
   UserCog,
-  Truck,
-  Trash2,
   ChefHat,
   LogOut,
   User,
@@ -186,27 +178,19 @@ interface AdminModuleItem {
 }
 
 const ADMIN_MODULES: AdminModuleItem[] = [
-  { slug: 'customers', labelEn: 'Customers', labelAr: 'العملاء', labelFr: 'Clients', labelEs: 'Clientes', labelRu: 'Клиенты', icon: Users },
   { slug: 'finances', labelEn: 'Finances', labelAr: 'المالية', labelFr: 'Finances', labelEs: 'Finanzas', labelRu: 'Финансы', icon: Wallet },
   { slug: 'payment', labelEn: 'Payment', labelAr: 'الدفع', labelFr: 'Paiement', labelEs: 'Pago', labelRu: 'Оплата', icon: CreditCard },
   { slug: 'help', labelEn: 'Help', labelAr: 'المساعدة', labelFr: 'Aide', labelEs: 'Ayuda', labelRu: 'Помощь', icon: HelpCircle },
-  { slug: 'integrations', labelEn: 'Integrations', labelAr: 'التكاملات', labelFr: 'Intégrations', labelEs: 'Integraciones', labelRu: 'Интеграции', icon: Plug },
   { slug: 'inventory', labelEn: 'Inventory', labelAr: 'المخزون', labelFr: 'Inventaire', labelEs: 'Inventario', labelRu: 'Склад', icon: Warehouse },
-  { slug: 'loyalty', labelEn: 'Loyalty', labelAr: 'الولاء', labelFr: 'Fidélité', labelEs: 'Lealtad', labelRu: 'Лояльность', icon: Award },
-  { slug: 'marketing', labelEn: 'Marketing', labelAr: 'التسويق', labelFr: 'Marketing', labelEs: 'Marketing', labelRu: 'Маркетинг', icon: Megaphone },
   { slug: 'menu', labelEn: 'Menu', labelAr: 'المنيو', labelFr: 'Menu', labelEs: 'Menú', labelRu: 'Меню', icon: UtensilsCrossed },
   { slug: 'offers', labelEn: 'Offers', labelAr: 'العروض', labelFr: 'Offres', labelEs: 'Ofertas', labelRu: 'Предложения', icon: Percent },
-  { slug: 'orders', labelEn: 'Orders', labelAr: 'الطلبات', labelFr: 'Commandes', labelEs: 'Pedidos', labelRu: 'Заказы', icon: ClipboardList },
   { slug: 'pos', labelEn: 'POS', labelAr: 'نقاط البيع', labelFr: 'POS', labelEs: 'POS', labelRu: 'POS', icon: MonitorSmartphone },
   { slug: 'purchases', labelEn: 'Purchases', labelAr: 'المشتريات', labelFr: 'Achats', labelEs: 'Compras', labelRu: 'Закупки', icon: ShoppingBag },
   { slug: 'recipes', labelEn: 'Recipes', labelAr: 'الوصفات', labelFr: 'Recettes', labelEs: 'Recetas', labelRu: 'Рецепты', icon: BookOpen },
   { slug: 'reports', labelEn: 'Reports', labelAr: 'التقارير', labelFr: 'Rapports', labelEs: 'Reportes', labelRu: 'Отчёты', icon: BarChart3 },
   { slug: 'reservations', labelEn: 'Reservations', labelAr: 'الحجوزات', labelFr: 'Réservations', labelEs: 'Reservas', labelRu: 'Бронирования', icon: CalendarCheck },
-  { slug: 'reviews', labelEn: 'Reviews', labelAr: 'التقييمات', labelFr: 'Avis', labelEs: 'Reseñas', labelRu: 'Отзывы', icon: Star },
   { slug: 'settings', labelEn: 'Settings', labelAr: 'الإعدادات', labelFr: 'Paramètres', labelEs: 'Ajustes', labelRu: 'Настройки', icon: Settings },
   { slug: 'staff', labelEn: 'Staff', labelAr: 'الموظفون', labelFr: 'Personnel', labelEs: 'Personal', labelRu: 'Персонал', icon: UserCog },
-  { slug: 'suppliers', labelEn: 'Suppliers', labelAr: 'الموردون', labelFr: 'Fournisseurs', labelEs: 'Proveedores', labelRu: 'Поставщики', icon: Truck },
-  { slug: 'waste', labelEn: 'Waste', labelAr: 'الهدر', labelFr: 'Pertes', labelEs: 'Mermas', labelRu: 'Списания', icon: Trash2 },
 ];
 
 /* ============================================================
@@ -1257,11 +1241,7 @@ export default function AdminRestaurantDashboardPage() {
                 </Link>
               </div>
             </section>
-          ) : (
-            <div className="w-full max-w-4xl rounded-3xl border border-[rgb(var(--line)/0.1)] bg-[rgb(var(--panel))] p-6 text-center text-sm text-[rgb(var(--muted))]">
-              {restaurantName || txt.restaurantDefault}
-            </div>
-          )}
+          ) : null}
         </main>
       </div>
 
