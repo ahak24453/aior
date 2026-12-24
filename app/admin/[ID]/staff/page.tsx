@@ -10,7 +10,7 @@ import {
   type ChangeEvent,
 } from 'react';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import { useParams, usePathname } from 'next/navigation';
+import { useParams, usePathname, useRouter } from 'next/navigation';
 import ExcelJS from 'exceljs';
 import {
   Users,
@@ -48,11 +48,11 @@ import {
   Copy,
   Search,
   DatabaseBackup,
+  CreditCard,
+  LogOut,
+  ShieldAlert,
+  Camera,
 } from 'lucide-react';
-import {
-  SubscriptionGate,
-  type SubscriptionState,
-} from '@/components/SubscriptionGate';
 import { useI18n } from '@/i18n/provider';
 import { normalizeLanguage as normalizeAppLanguage } from '@/i18n/detect';
 import type { AppLanguage } from '@/i18n/types';
@@ -95,6 +95,16 @@ type WeekDayKey =
   | 'saturday'
   | 'sunday';
 
+type SubscriptionAccessMode = 'loading' | 'active' | 'grace' | 'locked';
+
+interface SubscriptionStatusState {
+  mode: SubscriptionAccessMode;
+  expiresAt: string | null;
+  graceStartedAt: string | null;
+  timezone: string;
+  showGraceModal: boolean;
+}
+
 interface WorkingDayConfig {
   open?: string;
   close?: string;
@@ -107,6 +117,8 @@ interface RestaurantMeta {
   timezone: string;
   preferred_language: PreferredLanguage;
   working_hours?: Partial<Record<WeekDayKey, WorkingDayConfig>> | null;
+  subscription_expires_at?: string | null;
+  grace_period_started_at?: string | null;
 }
 
 interface StaffMember {
@@ -251,6 +263,71 @@ function normalizeStaffRole(role: unknown): StaffRole {
     return raw as StaffRole;
   }
   return 'waiter';
+}
+
+function parseTimestampMs(raw: string | null | undefined): number | null {
+  if (!raw) return null;
+  const trimmed = String(raw).trim();
+  if (!trimmed) return null;
+  const normalized = /^\d{4}-\d{2}-\d{2}$/.test(trimmed)
+    ? `${trimmed}T00:00:00Z`
+    : trimmed;
+  const ms = Date.parse(normalized);
+  return Number.isNaN(ms) ? null : ms;
+}
+
+function formatZonedTimestamp(
+  raw: string | null | undefined,
+  timeZone: string,
+  lang: PreferredLanguage
+): string {
+  const ms = parseTimestampMs(raw);
+  if (ms === null) return '—';
+  try {
+    return new Intl.DateTimeFormat(getLocaleForLang(lang), {
+      timeZone: timeZone || 'Africa/Casablanca',
+      dateStyle: 'medium',
+      timeStyle: 'short',
+    }).format(new Date(ms));
+  } catch {
+    return new Date(ms).toISOString();
+  }
+}
+
+function evaluateRestaurantSubscription(params: {
+  expiresAt?: string | null;
+  graceStartedAt?: string | null;
+  timeZone?: string;
+}): Omit<SubscriptionStatusState, 'showGraceModal'> {
+  const tz = params.timeZone || 'Africa/Casablanca';
+  const nowMs = Date.now();
+  const graceMs = parseTimestampMs(params.graceStartedAt);
+  const expiresMs = parseTimestampMs(params.expiresAt);
+
+  if (graceMs !== null && nowMs >= graceMs) {
+    return {
+      mode: 'locked',
+      expiresAt: params.expiresAt ?? null,
+      graceStartedAt: params.graceStartedAt ?? null,
+      timezone: tz,
+    };
+  }
+
+  if (graceMs !== null || (expiresMs !== null && nowMs >= expiresMs)) {
+    return {
+      mode: 'grace',
+      expiresAt: params.expiresAt ?? null,
+      graceStartedAt: params.graceStartedAt ?? null,
+      timezone: tz,
+    };
+  }
+
+  return {
+    mode: 'active',
+    expiresAt: params.expiresAt ?? null,
+    graceStartedAt: params.graceStartedAt ?? null,
+    timezone: tz,
+  };
 }
 
 interface UiCopy {
@@ -441,6 +518,18 @@ interface UiCopy {
   roleDelivery: string;
   roleCleaner: string;
   roleHostess: string;
+  graceTitle: string;
+  graceFreezeWarning: string;
+  subscriptionExpiresLabel: string;
+  graceStartedLabel: string;
+  timezoneLabel: string;
+  continueBtn: string;
+  paymentBtn: string;
+  paymentPageBtn: string;
+  logoutBtn: string;
+  lockedTitle: string;
+  lockedDesc: string;
+  paymentScreenshotHint: string;
 }
 
 const UI_COPY: Record<PreferredLanguage, UiCopy> = {
@@ -641,6 +730,21 @@ const UI_COPY: Record<PreferredLanguage, UiCopy> = {
     roleDelivery: 'سائق توصيل',
     roleCleaner: 'عامل نظافة',
     roleHostess: 'مضيفة / استقبال',
+    graceTitle: 'تنبيه فترة السماح للاشتراك',
+    graceFreezeWarning:
+      'تحذير التجميد: اشتراك المطعم في فترة السماح وسيتم تجميد الحساب وقفل لوحة الإدارة بالكامل عند الوصول إلى موعد بدء التجميد.',
+    subscriptionExpiresLabel: 'تاريخ انتهاء الاشتراك',
+    graceStartedLabel: 'موعد بدء التجميد / فترة السماح',
+    timezoneLabel: 'المنطقة الزمنية للمطعم',
+    continueBtn: 'Continue',
+    paymentBtn: 'Payment',
+    paymentPageBtn: 'Payment Page',
+    logoutBtn: 'Logout',
+    lockedTitle: 'تم تجميد الاشتراك وقفل الصفحة',
+    lockedDesc:
+      'تم الوصول إلى موعد بدء فترة السماح أو تجاوزه حسب توقيت المطعم. يرجى إتمام الدفع عبر صفحة الدفع لإعادة تفعيل الحساب.',
+    paymentScreenshotHint:
+      'في صفحة الدفع، يرجى إرفاق لقطة شاشة واضحة لإيصال أو تأكيد الدفع (Payment Screenshot) ليتم مراجعتها وتفعيل الاشتراك.',
   },
   en: {
     pageTitle: 'Staff Management',
@@ -841,6 +945,21 @@ const UI_COPY: Record<PreferredLanguage, UiCopy> = {
     roleDelivery: 'Delivery Driver',
     roleCleaner: 'Cleaner',
     roleHostess: 'Hostess',
+    graceTitle: 'Subscription Grace Period Notice',
+    graceFreezeWarning:
+      'Freeze warning: The restaurant subscription is in its grace period and will be frozen/locked once the grace period start date is reached.',
+    subscriptionExpiresLabel: 'Subscription Expires At',
+    graceStartedLabel: 'Grace Period / Freeze Date',
+    timezoneLabel: 'Restaurant Timezone',
+    continueBtn: 'Continue',
+    paymentBtn: 'Payment',
+    paymentPageBtn: 'Payment Page',
+    logoutBtn: 'Logout',
+    lockedTitle: 'Subscription Frozen & Page Locked',
+    lockedDesc:
+      'The grace period start date has been reached or passed according to the restaurant timezone. Please complete payment on the Payment Page to restore access.',
+    paymentScreenshotHint:
+      'On the Payment Page, please attach a clear payment screenshot/receipt so your subscription can be reviewed and reactivated.',
   },
   fr: {
     pageTitle: 'Gestion du personnel',
@@ -1046,6 +1165,21 @@ const UI_COPY: Record<PreferredLanguage, UiCopy> = {
     roleDelivery: 'Livreur',
     roleCleaner: 'Agent d’entretien',
     roleHostess: 'Hôtesse / Accueil',
+    graceTitle: 'Avis de période de grâce',
+    graceFreezeWarning:
+      'Avertissement de gel : l’abonnement est en période de grâce et sera verrouillé à la date de début de grâce.',
+    subscriptionExpiresLabel: 'Expiration de l’abonnement',
+    graceStartedLabel: 'Début de période de grâce / gel',
+    timezoneLabel: 'Fuseau horaire',
+    continueBtn: 'Continue',
+    paymentBtn: 'Payment',
+    paymentPageBtn: 'Payment Page',
+    logoutBtn: 'Logout',
+    lockedTitle: 'Abonnement gelé et page verrouillée',
+    lockedDesc:
+      'La date de début de période de grâce est atteinte ou dépassée. Veuillez effectuer le paiement sur la page de paiement.',
+    paymentScreenshotHint:
+      'Sur la page de paiement, veuillez joindre une capture d’écran claire du paiement pour validation.',
   },
   es: {
     pageTitle: 'Gestión de personal',
@@ -1246,6 +1380,21 @@ const UI_COPY: Record<PreferredLanguage, UiCopy> = {
     roleDelivery: 'Repartidor',
     roleCleaner: 'Limpieza',
     roleHostess: 'Anfitriona',
+    graceTitle: 'Aviso de período de gracia',
+    graceFreezeWarning:
+      'Advertencia de congelación: la suscripción está en período de gracia y se bloqueará al llegar la fecha de inicio.',
+    subscriptionExpiresLabel: 'Vencimiento de suscripción',
+    graceStartedLabel: 'Inicio de período de gracia / bloqueo',
+    timezoneLabel: 'Zona horaria',
+    continueBtn: 'Continue',
+    paymentBtn: 'Payment',
+    paymentPageBtn: 'Payment Page',
+    logoutBtn: 'Logout',
+    lockedTitle: 'Suscripción bloqueada',
+    lockedDesc:
+      'Se alcanzó o superó la fecha de inicio del período de gracia. Completa el pago en la página de pago.',
+    paymentScreenshotHint:
+      'En la página de pago, adjunta una captura de pantalla del comprobante para validar tu suscripción.',
   },
   ru: {
     pageTitle: 'Управление персоналом',
@@ -1449,6 +1598,21 @@ const UI_COPY: Record<PreferredLanguage, UiCopy> = {
     roleDelivery: 'Курьер',
     roleCleaner: 'Уборщик',
     roleHostess: 'Хостес',
+    graceTitle: 'Уведомление о льготном периоде',
+    graceFreezeWarning:
+      'Предупреждение о заморозке: подписка в льготном периоде и будет заблокирована с даты начала периода.',
+    subscriptionExpiresLabel: 'Окончание подписки',
+    graceStartedLabel: 'Начало льготного периода / блокировки',
+    timezoneLabel: 'Часовой пояс',
+    continueBtn: 'Continue',
+    paymentBtn: 'Payment',
+    paymentPageBtn: 'Payment Page',
+    logoutBtn: 'Logout',
+    lockedTitle: 'Подписка заморожена',
+    lockedDesc:
+      'Дата начала льготного периода наступила или прошла. Оплатите подписку на странице оплаты.',
+    paymentScreenshotHint:
+      'На странице оплаты прикрепите скриншот подтверждения платежа для активации.',
   },
 };
 
@@ -2676,6 +2840,7 @@ const inputCls =
 export default function StaffManagementPage() {
   const params = useParams<{ ID?: string; id?: string }>();
   const pathname = usePathname();
+  const router = useRouter();
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
   const loadRequestRef = useRef<number>(0);
 
@@ -2698,6 +2863,11 @@ export default function StaffManagementPage() {
     return `/admin/${encodeURIComponent(restaurantId)}`;
   }, [restaurantId]);
 
+  const paymentHref = useMemo(() => {
+    if (!restaurantId) return '/admin';
+    return `/admin/${encodeURIComponent(restaurantId)}/payment`;
+  }, [restaurantId]);
+
   const [theme, setTheme] = useState<'light' | 'dark'>('dark');
   const [origin, setOrigin] = useState<string>('');
   const [restaurantMeta, setRestaurantMeta] = useState<RestaurantMeta>({
@@ -2706,7 +2876,18 @@ export default function StaffManagementPage() {
     timezone: 'Africa/Casablanca',
     preferred_language: normalizeLanguage(providerLang),
     working_hours: null,
+    subscription_expires_at: null,
+    grace_period_started_at: null,
   });
+
+  const [subscriptionStatus, setSubscriptionStatus] =
+    useState<SubscriptionStatusState>({
+      mode: 'loading',
+      expiresAt: null,
+      graceStartedAt: null,
+      timezone: 'Africa/Casablanca',
+      showGraceModal: false,
+    });
 
   const lang: PreferredLanguage = useMemo(
     () => normalizeLanguage(restaurantMeta.preferred_language || providerLang),
@@ -2868,24 +3049,17 @@ export default function StaffManagementPage() {
     };
   }, [lang, providerLang, dict]);
 
-  const handleSubscriptionState = useCallback(
-    (state: SubscriptionState) => {
-      const normalized = normalizeLanguage(state.language);
-      setRestaurantMeta((prev) => ({
-        name: state.restaurantName || prev.name || '',
-        logo_url: prev.logo_url,
-        timezone: prev.timezone,
-        preferred_language: state.language
-          ? normalized
-          : prev.preferred_language,
-        working_hours: prev.working_hours,
-      }));
-      if (state.language) {
-        syncRestaurantLanguage(normalized, false);
+  const handleLogout = useCallback(async () => {
+    const supabase = getSupabaseClient();
+    if (supabase) {
+      try {
+        await supabase.auth.signOut();
+      } catch {
+        // ignore
       }
-    },
-    [syncRestaurantLanguage]
-  );
+    }
+    router.push('/admin/login');
+  }, [router]);
 
   const notify = useCallback(
     (type: 'success' | 'error' | 'warning', text: string) => {
@@ -2939,6 +3113,9 @@ export default function StaffManagementPage() {
       setEditingAttendance(null);
       setEditingCell(null);
       setAddTeamModalOpen(false);
+      setSubscriptionStatus((prev) =>
+        prev.mode === 'grace' ? { ...prev, showGraceModal: false } : prev
+      );
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
@@ -2977,17 +3154,49 @@ export default function StaffManagementPage() {
     [restaurantMeta.timezone]
   );
 
-  // من اليوم 1 إلى اليوم 7 من الشهر: وميض أزرار Download Schedule (للشهر الحالي) و Download PDF
+  // إعادة تقييم الاشتراك دورياً حسب timezone المطعم
+  useEffect(() => {
+    const recompute = () => {
+      const nextEval = evaluateRestaurantSubscription({
+        expiresAt: restaurantMeta.subscription_expires_at,
+        graceStartedAt: restaurantMeta.grace_period_started_at,
+        timeZone: restaurantMeta.timezone,
+      });
+      setSubscriptionStatus((prev) => ({
+        ...nextEval,
+        showGraceModal:
+          nextEval.mode === 'grace'
+            ? prev.mode === 'grace'
+              ? prev.showGraceModal
+              : true
+            : false,
+      }));
+    };
+
+    recompute();
+    const timer = window.setInterval(recompute, 30_000);
+    return () => window.clearInterval(timer);
+  }, [
+    restaurantMeta.subscription_expires_at,
+    restaurantMeta.grace_period_started_at,
+    restaurantMeta.timezone,
+  ]);
+
   const isDaysOneToSevenWindow = zonedNow.day >= 1 && zonedNow.day <= 7;
 
-  // إظهار نافذة Backup في كل refresh (عندما يكون في نافذة التذكير)
   useEffect(() => {
-    if (!restaurantId || backupShownOnMountRef.current) return;
+    if (
+      !restaurantId ||
+      subscriptionStatus.mode === 'locked' ||
+      backupShownOnMountRef.current
+    ) {
+      return;
+    }
     if (zonedNow.day >= 1 && zonedNow.day <= 7) {
       backupShownOnMountRef.current = true;
       setBackupModalOpen(true);
     }
-  }, [restaurantId, zonedNow.day]);
+  }, [restaurantId, zonedNow.day, subscriptionStatus.mode]);
 
   const isFutureScheduleDate = useCallback(
     (isoDate: string) => isoDate > zonedNow.isoDate,
@@ -3079,27 +3288,20 @@ export default function StaffManagementPage() {
   const activeRangeEnd =
     activeScheduleTab === 'next_month' ? nextMonthEndIso : monthEndIso;
 
-  // وجود جدول للشهر الحالي أو الشهر الماضي في قاعدة البيانات
   const hasCurrentOrPrevMonthScheduleInDb =
     currentMonthSchedules.length > 0 || prevMonthSchedules.length > 0;
 
-  // شرط وميض زر Download Schedule للشهر الحالي:
-  // يكون في الأيام 1..7 بشرط وجود جدول للشهر الحالي أو الماضي في قاعدة البيانات
   const currentMonthDownloadBlinkCls =
     isDaysOneToSevenWindow && hasCurrentOrPrevMonthScheduleInDb
       ? 'save-schedule-blink'
       : '';
 
-  // شرط وميض زر Download PDF في الحضور:
-  // يكون في الأيام 1..7 بشرط وجود سجلات حضور أو جدول في قاعدة البيانات
   const attendancePdfBlinkCls =
     isDaysOneToSevenWindow &&
     (attendanceRows.length > 0 || hasCurrentOrPrevMonthScheduleInDb)
       ? 'save-schedule-blink'
       : '';
 
-  // شرط وميض زر Download Schedule للشهر القادم:
-  // غير متعلق باليوم نهائياً، فقط بالتعديلات اليدوية أو عبر Upload Schedule
   const nextMonthDownloadBlinkCls = hasNextMonthUnsavedChanges
     ? 'save-schedule-blink'
     : '';
@@ -3140,8 +3342,72 @@ export default function StaffManagementPage() {
     const reqId = ++loadRequestRef.current;
     setLoading(true);
     try {
+      const restRes = await supabase
+        .from('restaurants')
+        .select(
+          'name, logo_url, timezone, preferred_language, working_hours, subscription_expires_at, grace_period_started_at'
+        )
+        .eq('id', restaurantId)
+        .maybeSingle();
+
+      if (reqId !== loadRequestRef.current) return;
+
+      let resolvedLang: PreferredLanguage = lang;
+      let resolvedTimezone = restaurantMeta.timezone || 'Africa/Casablanca';
+      let expiresAt: string | null = null;
+      let graceStartedAt: string | null = null;
+
+      if (restRes.data) {
+        resolvedLang = normalizeLanguage(restRes.data.preferred_language);
+        resolvedTimezone = String(
+          restRes.data.timezone || 'Africa/Casablanca'
+        );
+        expiresAt = restRes.data.subscription_expires_at
+          ? String(restRes.data.subscription_expires_at)
+          : null;
+        graceStartedAt = restRes.data.grace_period_started_at
+          ? String(restRes.data.grace_period_started_at)
+          : null;
+
+        setRestaurantMeta({
+          name: String(restRes.data.name || ''),
+          logo_url: restRes.data.logo_url
+            ? String(restRes.data.logo_url)
+            : null,
+          timezone: resolvedTimezone,
+          preferred_language: resolvedLang,
+          working_hours:
+            (restRes.data.working_hours as Partial<
+              Record<WeekDayKey, WorkingDayConfig>
+            > | null) ?? null,
+          subscription_expires_at: expiresAt,
+          grace_period_started_at: graceStartedAt,
+        });
+        syncRestaurantLanguage(resolvedLang, false);
+      }
+
+      const subEval = evaluateRestaurantSubscription({
+        expiresAt,
+        graceStartedAt,
+        timeZone: resolvedTimezone,
+      });
+
+      setSubscriptionStatus((prev) => ({
+        ...subEval,
+        showGraceModal:
+          subEval.mode === 'grace'
+            ? prev.mode === 'grace'
+              ? prev.showGraceModal
+              : true
+            : false,
+      }));
+
+      // إذا وصل أو تجاوز grace_period_started_at نقفل الصفحة بالكامل ولا نحمل بقية البيانات
+      if (subEval.mode === 'locked') {
+        return;
+      }
+
       const [
-        restRes,
         staffRes,
         prevSchedRes,
         currSchedRes,
@@ -3149,11 +3415,6 @@ export default function StaffManagementPage() {
         attRes,
         leavesRes,
       ] = await Promise.all([
-        supabase
-          .from('restaurants')
-          .select('name, logo_url, timezone, preferred_language, working_hours')
-          .eq('id', restaurantId)
-          .maybeSingle(),
         supabase
           .from('restaurant_staff')
           .select('*')
@@ -3190,24 +3451,6 @@ export default function StaffManagementPage() {
       ]);
 
       if (reqId !== loadRequestRef.current) return;
-
-      let resolvedLang: PreferredLanguage = lang;
-      if (restRes.data) {
-        resolvedLang = normalizeLanguage(restRes.data.preferred_language);
-        setRestaurantMeta({
-          name: String(restRes.data.name || ''),
-          logo_url: restRes.data.logo_url
-            ? String(restRes.data.logo_url)
-            : null,
-          timezone: String(restRes.data.timezone || 'Africa/Casablanca'),
-          preferred_language: resolvedLang,
-          working_hours:
-            (restRes.data.working_hours as Partial<
-              Record<WeekDayKey, WorkingDayConfig>
-            > | null) ?? null,
-        });
-        syncRestaurantLanguage(resolvedLang, false);
-      }
 
       if (staffRes.error) throw staffRes.error;
       if (prevSchedRes.error) throw prevSchedRes.error;
@@ -3273,6 +3516,7 @@ export default function StaffManagementPage() {
     nextMonthEndIso,
     notify,
     lang,
+    restaurantMeta.timezone,
     syncRestaurantLanguage,
   ]);
 
@@ -3304,18 +3548,47 @@ export default function StaffManagementPage() {
           if (nextLang) {
             syncRestaurantLanguage(nextLang, false);
           }
-          setRestaurantMeta((prev) => ({
-            name: typeof row.name === 'string' ? row.name : prev.name,
-            logo_url:
-              row.logo_url !== undefined ? row.logo_url : prev.logo_url,
-            timezone:
-              typeof row.timezone === 'string' ? row.timezone : prev.timezone,
-            preferred_language: nextLang ?? prev.preferred_language,
-            working_hours:
-              row.working_hours !== undefined
-                ? row.working_hours
-                : prev.working_hours,
-          }));
+          setRestaurantMeta((prev) => {
+            const updated: RestaurantMeta = {
+              name: typeof row.name === 'string' ? row.name : prev.name,
+              logo_url:
+                row.logo_url !== undefined ? row.logo_url : prev.logo_url,
+              timezone:
+                typeof row.timezone === 'string'
+                  ? row.timezone
+                  : prev.timezone,
+              preferred_language: nextLang ?? prev.preferred_language,
+              working_hours:
+                row.working_hours !== undefined
+                  ? row.working_hours
+                  : prev.working_hours,
+              subscription_expires_at:
+                row.subscription_expires_at !== undefined
+                  ? row.subscription_expires_at
+                  : prev.subscription_expires_at,
+              grace_period_started_at:
+                row.grace_period_started_at !== undefined
+                  ? row.grace_period_started_at
+                  : prev.grace_period_started_at,
+            };
+
+            const subEval = evaluateRestaurantSubscription({
+              expiresAt: updated.subscription_expires_at,
+              graceStartedAt: updated.grace_period_started_at,
+              timeZone: updated.timezone,
+            });
+            setSubscriptionStatus((curr) => ({
+              ...subEval,
+              showGraceModal:
+                subEval.mode === 'grace'
+                  ? curr.mode === 'grace'
+                    ? curr.showGraceModal
+                    : true
+                  : false,
+            }));
+
+            return updated;
+          });
         }
       )
       .subscribe();
@@ -3420,7 +3693,6 @@ export default function StaffManagementPage() {
     [restaurantId, zonedNow.day, prevMonthStartIso, prevMonthEndIso]
   );
 
-  // بناء جدول كامل مستقل لكل موظف تابع لـ restaurantId فقط
   const buildScheduleRowsForStaffAndDays = useCallback(
     (
       member: StaffMember,
@@ -3503,7 +3775,6 @@ export default function StaffManagementPage() {
     ]
   );
 
-  // زر Add Schedule: يتحقق من كل موظفي المطعم ويخلق جدولاً مستقلاً لكل موظف في قاعدة البيانات
   const handleAddScheduleForTab = async (tab: ScheduleTabKey) => {
     if (!restaurantId) return;
     const supabase = getSupabaseClient();
@@ -3581,7 +3852,6 @@ export default function StaffManagementPage() {
     }
   };
 
-  // إنشاء جدول الشهر القادم الافتراضي لجميع الموظفين من restaurant_staff
   const handleGenerateNextMonthSchedule = async () => {
     if (!restaurantId) return;
     const supabase = getSupabaseClient();
@@ -5446,684 +5716,778 @@ export default function StaffManagementPage() {
         className="hidden"
       />
 
-      <SubscriptionGate
-        restaurantId={restaurantId}
-        paymentHref={`/admin/${encodeURIComponent(restaurantId)}/payment`}
-        onStateChange={handleSubscriptionState}
-      >
-        <header className="sticky top-0 z-30 border-b border-[rgb(var(--line)/0.08)] bg-[rgb(var(--bg)/0.95)] backdrop-blur-xl">
-          <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-2.5 flex flex-wrap items-center justify-between gap-2 min-w-0">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <a
-                href={adminHref}
-                aria-label={t.back}
-                className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] hover:border-indigo-500/40 text-xs font-bold shrink-0 transition"
-              >
-                <BackIcon className="w-4 h-4" aria-hidden />
-                <span className="hidden sm:inline">{t.back}</span>
-              </a>
-
-              <div className="w-9 h-9 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] overflow-hidden flex items-center justify-center shrink-0">
-                {restaurantMeta.logo_url ? (
-                  <img
-                    src={restaurantMeta.logo_url}
-                    alt={restaurantMeta.name || t.pageTitle}
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
-                  <Building2
-                    className="w-4 h-4 text-indigo-400"
-                    aria-hidden
-                  />
-                )}
+      {subscriptionStatus.mode === 'locked' ? (
+        <div className="min-h-dvh flex items-center justify-center p-4 sm:p-6">
+          <div className="w-full max-w-lg rounded-3xl bg-[rgb(var(--panel))] border border-rose-500/35 p-6 sm:p-7 space-y-5 shadow-2xl">
+            <div className="flex items-center gap-3">
+              <div className="w-12 h-12 rounded-2xl bg-rose-500/15 border border-rose-500/35 flex items-center justify-center shrink-0">
+                <ShieldAlert
+                  className="w-6 h-6 text-rose-400"
+                  aria-hidden
+                />
               </div>
-
               <div className="min-w-0">
-                <h1 className="text-sm sm:text-base font-black truncate">
-                  {t.pageTitle}
+                <h1 className="text-base sm:text-lg font-black text-rose-400">
+                  {t.lockedTitle}
                 </h1>
-                <p className="text-[11px] text-[rgb(var(--muted))] truncate">
+                <p className="text-xs text-[rgb(var(--muted))] truncate">
                   {restaurantMeta.name || restaurantId}
                 </p>
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-              <button
-                type="button"
-                onClick={handleCopyPortalLink}
-                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] hover:border-indigo-500/40 text-xs font-bold transition cursor-pointer"
-              >
-                <Link2 className="w-3.5 h-3.5 text-indigo-400" aria-hidden />
-                <span>{t.teamPortalLink}</span>
-              </button>
+            <p className="text-xs sm:text-sm leading-relaxed text-[rgb(var(--muted))]">
+              {t.lockedDesc}
+            </p>
 
+            <dl className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] p-4 space-y-2 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <dt className="text-[rgb(var(--muted))]">
+                  {t.subscriptionExpiresLabel}
+                </dt>
+                <dd className="font-bold tabular-nums">
+                  {formatZonedTimestamp(
+                    subscriptionStatus.expiresAt,
+                    subscriptionStatus.timezone,
+                    lang
+                  )}
+                </dd>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <dt className="text-[rgb(var(--muted))]">
+                  {t.graceStartedLabel}
+                </dt>
+                <dd className="font-bold text-rose-400 tabular-nums">
+                  {formatZonedTimestamp(
+                    subscriptionStatus.graceStartedAt,
+                    subscriptionStatus.timezone,
+                    lang
+                  )}
+                </dd>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <dt className="text-[rgb(var(--muted))]">{t.timezoneLabel}</dt>
+                <dd className="font-mono text-[11px]">
+                  {subscriptionStatus.timezone}
+                </dd>
+              </div>
+            </dl>
+
+            <div className="rounded-2xl bg-amber-500/10 border border-amber-400/35 p-3.5 flex items-start gap-2.5 text-xs text-amber-200">
+              <Camera className="w-4 h-4 shrink-0 mt-0.5 text-amber-300" aria-hidden />
+              <span>{t.paymentScreenshotHint}</span>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
               <a
-                href={teamPortalUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] hover:border-indigo-500/40 text-xs font-bold transition"
+                href={paymentHref}
+                className="flex-1 min-w-[160px] inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs sm:text-sm font-black transition"
               >
-                <ExternalLink
-                  className="w-3.5 h-3.5 text-indigo-400"
-                  aria-hidden
-                />
-                <span className="hidden sm:inline">{t.teamPortal}</span>
+                <CreditCard className="w-4 h-4" aria-hidden />
+                <span>{t.paymentPageBtn}</span>
               </a>
 
               <button
                 type="button"
-                onClick={() => setAddTeamModalOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black transition cursor-pointer"
+                onClick={handleLogout}
+                className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-rose-600/15 hover:bg-rose-600/25 border border-rose-500/35 text-rose-300 text-xs sm:text-sm font-black transition cursor-pointer"
               >
-                <UserPlus className="w-4 h-4" aria-hidden />
-                <span>{t.addTeam}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={toggleTheme}
-                aria-label={t.toggleThemeAria}
-                className="w-9 h-9 inline-flex items-center justify-center rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] transition cursor-pointer"
-              >
-                {theme === 'dark' ? (
-                  <Sun className="w-4 h-4" aria-hidden />
-                ) : (
-                  <Moon className="w-4 h-4" aria-hidden />
-                )}
+                <LogOut className="w-4 h-4" aria-hidden />
+                <span>{t.logoutBtn}</span>
               </button>
             </div>
           </div>
-        </header>
+        </div>
+      ) : (
+        <>
+          <header className="sticky top-0 z-30 border-b border-[rgb(var(--line)/0.08)] bg-[rgb(var(--bg)/0.95)] backdrop-blur-xl">
+            <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-2.5 flex flex-wrap items-center justify-between gap-2 min-w-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <a
+                  href={adminHref}
+                  aria-label={t.back}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] hover:border-indigo-500/40 text-xs font-bold shrink-0 transition"
+                >
+                  <BackIcon className="w-4 h-4" aria-hidden />
+                  <span className="hidden sm:inline">{t.back}</span>
+                </a>
 
-        <main className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-5 space-y-4">
-          {feedback && (
-            <div
-              role="status"
-              className={`flex items-center gap-2.5 rounded-2xl px-4 py-3 text-xs font-bold border ${
-                feedback.type === 'success'
-                  ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-400'
-                  : feedback.type === 'warning'
-                  ? 'bg-amber-500/15 border-amber-400/45 text-amber-300'
-                  : 'bg-rose-500/10 border-rose-500/25 text-rose-400'
-              }`}
-            >
-              {feedback.type === 'success' ? (
-                <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden />
-              ) : (
-                <AlertCircle className="w-4 h-4 shrink-0" aria-hidden />
-              )}
-              <span>{feedback.text}</span>
-            </div>
-          )}
-
-          <nav
-            aria-label={t.sectionsNavAria}
-            className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-1.5 flex flex-wrap gap-1.5"
-          >
-            <button
-              type="button"
-              onClick={() => setActiveSection('staff')}
-              className={`inline-flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-black transition cursor-pointer ${
-                activeSection === 'staff'
-                  ? 'bg-indigo-600 text-white'
-                  : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))]'
-              }`}
-            >
-              <Users className="w-4 h-4" aria-hidden />
-              <span>
-                {t.staffTab} ({staffList.length})
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveSection('current_month')}
-              className={`inline-flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-black transition cursor-pointer ${
-                activeSection === 'current_month'
-                  ? 'bg-indigo-600 text-white'
-                  : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))]'
-              }`}
-            >
-              <CalendarRange className="w-4 h-4" aria-hidden />
-              <span>{currentMonthTabLabel}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveSection('next_month')}
-              className={`inline-flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-black transition cursor-pointer ${
-                activeSection === 'next_month'
-                  ? 'bg-indigo-600 text-white'
-                  : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))]'
-              }`}
-            >
-              <CalendarPlus className="w-4 h-4" aria-hidden />
-              <span>{nextMonthTabLabel}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveSection('attendance')}
-              className={`inline-flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-black transition cursor-pointer ${
-                activeSection === 'attendance'
-                  ? 'bg-indigo-600 text-white'
-                  : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))]'
-              }`}
-            >
-              <ClipboardCheck className="w-4 h-4" aria-hidden />
-              <span>{t.attendanceTab}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveSection('leaves')}
-              className={`inline-flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-black transition cursor-pointer ${
-                activeSection === 'leaves'
-                  ? 'bg-indigo-600 text-white'
-                  : pendingLeavesCount > 0
-                  ? 'bg-amber-500/20 text-amber-300 border border-amber-400/60 ring-2 ring-amber-400/35 animate-pulse hover:bg-amber-500/30'
-                  : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))]'
-              }`}
-            >
-              <CalendarOff className="w-4 h-4" aria-hidden />
-              <span>
-                {t.leavesTab} ({pendingLeavesCount})
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveSection('overtime')}
-              className={`inline-flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-black transition cursor-pointer ${
-                activeSection === 'overtime'
-                  ? 'bg-indigo-600 text-white'
-                  : pendingOvertimeCount > 0
-                  ? 'bg-amber-500/20 text-amber-300 border border-amber-400/60 ring-2 ring-amber-400/35 animate-pulse hover:bg-amber-500/30'
-                  : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))]'
-              }`}
-            >
-              <Timer className="w-4 h-4" aria-hidden />
-              <span>
-                {t.overtimeTab} ({pendingOvertimeCount})
-              </span>
-            </button>
-          </nav>
-
-          {loading ? (
-            <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-10 flex items-center justify-center gap-2.5 text-xs font-bold text-[rgb(var(--muted))]">
-              <Loader2
-                className="w-4 h-4 animate-spin text-indigo-400"
-                aria-hidden
-              />
-              <span>{t.loading}</span>
-            </div>
-          ) : activeSection === 'staff' ? (
-            <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-3.5 sm:p-5 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2.5">
-                <div className="flex flex-wrap items-center gap-3 flex-1 min-w-[220px]">
-                  <h2 className="text-sm font-black shrink-0">{t.teamMembers}</h2>
-                  <div className="relative flex-1 max-w-sm min-w-[190px]">
-                    <Search
-                      className="w-3.5 h-3.5 text-[rgb(var(--muted))] absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                <div className="w-9 h-9 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] overflow-hidden flex items-center justify-center shrink-0">
+                  {restaurantMeta.logo_url ? (
+                    <img
+                      src={restaurantMeta.logo_url}
+                      alt={restaurantMeta.name || t.pageTitle}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <Building2
+                      className="w-4 h-4 text-indigo-400"
                       aria-hidden
                     />
-                    <input
-                      type="search"
-                      value={staffSearch}
-                      onChange={(e) => setStaffSearch(e.target.value)}
-                      placeholder={t.searchStaffPlaceholder}
-                      aria-label={t.searchStaffPlaceholder}
-                      className="w-full bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] rounded-xl ps-8 pe-3 py-1.5 text-xs text-[rgb(var(--fg))] focus:outline-none focus:border-indigo-500/60 transition"
-                    />
-                  </div>
+                  )}
                 </div>
+
+                <div className="min-w-0">
+                  <h1 className="text-sm sm:text-base font-black truncate">
+                    {t.pageTitle}
+                  </h1>
+                  <p className="text-[11px] text-[rgb(var(--muted))] truncate">
+                    {restaurantMeta.name || restaurantId}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                {subscriptionStatus.mode === 'grace' && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSubscriptionStatus((prev) => ({
+                        ...prev,
+                        showGraceModal: true,
+                      }))
+                    }
+                    className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl bg-amber-500/20 border border-amber-400/50 text-amber-300 text-xs font-black transition cursor-pointer"
+                  >
+                    <ShieldAlert className="w-3.5 h-3.5" aria-hidden />
+                    <span>{t.graceTitle}</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={handleCopyPortalLink}
+                  className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] hover:border-indigo-500/40 text-xs font-bold transition cursor-pointer"
+                >
+                  <Link2 className="w-3.5 h-3.5 text-indigo-400" aria-hidden />
+                  <span>{t.teamPortalLink}</span>
+                </button>
+
+                <a
+                  href={teamPortalUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] hover:border-indigo-500/40 text-xs font-bold transition"
+                >
+                  <ExternalLink
+                    className="w-3.5 h-3.5 text-indigo-400"
+                    aria-hidden
+                  />
+                  <span className="hidden sm:inline">{t.teamPortal}</span>
+                </a>
 
                 <button
                   type="button"
                   onClick={() => setAddTeamModalOpen(true)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black transition cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black transition cursor-pointer"
                 >
-                  <UserPlus className="w-3.5 h-3.5" aria-hidden />
+                  <UserPlus className="w-4 h-4" aria-hidden />
                   <span>{t.addTeam}</span>
                 </button>
-              </div>
 
-              {filteredStaffList.length === 0 ? (
-                <p className="text-xs text-[rgb(var(--muted))] py-8 text-center">
-                  {t.noStaff}
-                </p>
-              ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
-                  {filteredStaffList.map((member) => {
-                    const isPassVisible = Boolean(visiblePasswords[member.id]);
-                    return (
-                      <div
-                        key={member.id}
-                        className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] p-3 space-y-2"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-black truncate">
-                            {member.full_name}
-                          </span>
-                          <span
-                            className={`px-2 py-0.5 rounded-md text-[10px] font-bold shrink-0 ${
-                              member.is_active
-                                ? 'bg-emerald-500/15 text-emerald-400'
-                                : 'bg-rose-500/15 text-rose-400'
-                            }`}
-                          >
-                            {member.is_active ? t.active : t.inactive}
-                          </span>
-                        </div>
-
-                        <dl className="text-[11px] space-y-1 text-[rgb(var(--muted))]">
-                          <div className="flex items-center justify-between gap-2">
-                            <dt>{t.staffId}</dt>
-                            <dd className="inline-flex items-center gap-1 font-mono text-[10px] text-[rgb(var(--fg))] min-w-0">
-                              <span className="truncate max-w-[130px]">
-                                {member.id}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => handleCopyStaffId(member.id)}
-                                aria-label={t.copyId}
-                                title={t.copyId}
-                                className="p-0.5 rounded hover:bg-[rgb(var(--panel))] text-[rgb(var(--muted))] hover:text-indigo-400 cursor-pointer shrink-0"
-                              >
-                                <Copy className="w-3 h-3" aria-hidden />
-                              </button>
-                            </dd>
-                          </div>
-                          <div className="flex items-center justify-between gap-2">
-                            <dt>{t.role}</dt>
-                            <dd className="font-bold text-[rgb(var(--fg))]">
-                              {getRoleLabel(member.role, t)}
-                            </dd>
-                          </div>
-                          <div className="flex items-center justify-between gap-2">
-                            <dt>{t.username}</dt>
-                            <dd className="font-bold text-[rgb(var(--fg))] truncate">
-                              {member.username}
-                            </dd>
-                          </div>
-                          <div className="flex items-center justify-between gap-2">
-                            <dt>{t.password}</dt>
-                            <dd className="inline-flex items-center gap-1 font-mono text-[rgb(var(--fg))]">
-                              <span>
-                                {isPassVisible
-                                  ? member.password_plain
-                                  : '••••••••'}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setVisiblePasswords((prev) => ({
-                                    ...prev,
-                                    [member.id]: !prev[member.id],
-                                  }))
-                                }
-                                aria-label={
-                                  isPassVisible ? t.hidePassword : t.showPassword
-                                }
-                                className="p-0.5 rounded hover:bg-[rgb(var(--panel))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] cursor-pointer"
-                              >
-                                {isPassVisible ? (
-                                  <EyeOff className="w-3.5 h-3.5" aria-hidden />
-                                ) : (
-                                  <Eye className="w-3.5 h-3.5" aria-hidden />
-                                )}
-                              </button>
-                            </dd>
-                          </div>
-                          <div className="flex items-center justify-between gap-2">
-                            <dt>{t.phoneNumber}</dt>
-                            <dd className="font-medium text-[rgb(var(--fg))] truncate">
-                              {member.phone || '—'}
-                            </dd>
-                          </div>
-                        </dl>
-
-                        <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[rgb(var(--line)/0.08)]">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditingMember({
-                                ...member,
-                                role: normalizeStaffRole(member.role),
-                              });
-                              setShowEditPassword(false);
-                            }}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-500/15 text-indigo-400 hover:bg-indigo-500/25 text-[11px] font-bold transition cursor-pointer"
-                          >
-                            <Edit3 className="w-3 h-3" aria-hidden />
-                            <span>{t.edit}</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteMember(member.id)}
-                            aria-label={`${t.remove} ${member.full_name}`}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-500/10 text-rose-400 hover:bg-rose-500/20 text-[11px] font-bold transition cursor-pointer"
-                          >
-                            <Trash2 className="w-3 h-3" aria-hidden />
-                            <span>{t.remove}</span>
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
-          ) : isScheduleSection ? (
-            <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-3.5 sm:p-5 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="space-y-0.5">
-                  <h2 className="text-sm font-black">
-                    {activeScheduleTab === 'next_month'
-                      ? nextMonthTabLabel
-                      : currentMonthTabLabel}{' '}
-                    — {activeMonthTitle}
-                  </h2>
-                  {hasUnsavedActiveSchedule ? (
-                    <p className="text-xs font-bold text-amber-300">
-                      {t.saveScheduleReminder}
-                    </p>
+                <button
+                  type="button"
+                  onClick={toggleTheme}
+                  aria-label={t.toggleThemeAria}
+                  className="w-9 h-9 inline-flex items-center justify-center rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] transition cursor-pointer"
+                >
+                  {theme === 'dark' ? (
+                    <Sun className="w-4 h-4" aria-hidden />
                   ) : (
-                    t.scheduleHint && (
-                      <p className="text-xs text-[rgb(var(--muted))]">
-                        {t.scheduleHint}
-                      </p>
-                    )
+                    <Moon className="w-4 h-4" aria-hidden />
                   )}
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  {activeScheduleTab === 'next_month' && (
-                    <button
-                      type="button"
-                      disabled={generatingNextMonth}
-                      onClick={handleGenerateNextMonthSchedule}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600/15 border border-emerald-500/35 hover:bg-emerald-600/25 text-emerald-300 text-xs font-black transition cursor-pointer disabled:opacity-50"
-                    >
-                      {generatingNextMonth ? (
-                        <Loader2
-                          className="w-3.5 h-3.5 animate-spin"
-                          aria-hidden
-                        />
-                      ) : (
-                        <CalendarPlus className="w-3.5 h-3.5" aria-hidden />
-                      )}
-                      <span>
-                        {generatingNextMonth
-                          ? t.generatingNextMonth
-                          : addNextMonthScheduleLabel}
-                      </span>
-                    </button>
-                  )}
-
-                  <button
-                    type="button"
-                    disabled={staffList.length === 0}
-                    onClick={() => {
-                      setTemplateMode(
-                        activeScheduleTab === 'next_month'
-                          ? 'next_month'
-                          : 'current_month'
-                      );
-                      setTemplateModalOpen(true);
-                    }}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.16)] hover:border-emerald-500/50 text-xs font-black transition cursor-pointer disabled:opacity-50"
-                  >
-                    <FileSpreadsheet
-                      className="w-3.5 h-3.5 text-emerald-400"
-                      aria-hidden
-                    />
-                    <span>{t.downloadTemplate}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={uploadingSchedule || staffList.length === 0}
-                    onClick={() => uploadInputRef.current?.click()}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.16)] hover:border-amber-500/50 text-xs font-black transition cursor-pointer disabled:opacity-50"
-                  >
-                    {uploadingSchedule ? (
-                      <Loader2
-                        className="w-3.5 h-3.5 animate-spin text-amber-400"
-                        aria-hidden
-                      />
-                    ) : (
-                      <Upload
-                        className="w-3.5 h-3.5 text-amber-400"
-                        aria-hidden
-                      />
-                    )}
-                    <span>
-                      {uploadingSchedule
-                        ? t.uploadingSchedule
-                        : t.uploadSchedule}
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={staffList.length === 0}
-                    onClick={() => {
-                      const nextWeek = getNextWeekMondayToSundayRange(
-                        zonedNow.isoDate
-                      );
-                      setExportFrom(nextWeek.from);
-                      setExportTo(nextWeek.to);
-                      setDownloadModalOpen(true);
-                    }}
-                    className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.16)] hover:border-indigo-500/50 text-xs font-black transition cursor-pointer disabled:opacity-50 ${
-                      activeScheduleTab === 'next_month'
-                        ? nextMonthDownloadBlinkCls
-                        : currentMonthDownloadBlinkCls
-                    }`}
-                  >
-                    <Download
-                      className="w-3.5 h-3.5 text-indigo-400"
-                      aria-hidden
-                    />
-                    <span>{t.downloadSchedule}</span>
-                  </button>
-
-                  {showAddScheduleButton && (
-                    <button
-                      type="button"
-                      disabled={
-                        addingScheduleForTab === activeScheduleTab ||
-                        staffList.length === 0
-                      }
-                      onClick={() => handleAddScheduleForTab(activeScheduleTab)}
-                      className="save-schedule-blink inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-black border transition cursor-pointer disabled:opacity-60"
-                    >
-                      {addingScheduleForTab === activeScheduleTab ? (
-                        <Loader2
-                          className="w-3.5 h-3.5 animate-spin"
-                          aria-hidden
-                        />
-                      ) : (
-                        <CalendarPlus className="w-3.5 h-3.5" aria-hidden />
-                      )}
-                      <span>
-                        {addingScheduleForTab === activeScheduleTab
-                          ? t.addingScheduleBtn
-                          : activeScheduleTab === 'next_month'
-                          ? addNextMonthScheduleLabel
-                          : t.addScheduleBtn}
-                      </span>
-                    </button>
-                  )}
-
-                  <button
-                    type="button"
-                    disabled={savingSchedule || staffList.length === 0}
-                    onClick={handleSaveMonthlySchedule}
-                    className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-black border transition cursor-pointer disabled:opacity-60 ${
-                      hasUnsavedActiveSchedule
-                        ? 'save-schedule-blink'
-                        : 'bg-indigo-600 hover:bg-indigo-500 text-white border-indigo-500/60'
-                    }`}
-                  >
-                    {savingSchedule ? (
-                      <Loader2
-                        className="w-3.5 h-3.5 animate-spin"
-                        aria-hidden
-                      />
-                    ) : (
-                      <Save className="w-3.5 h-3.5" aria-hidden />
-                    )}
-                    <span>{t.saveMonthlySchedule}</span>
-                  </button>
-                </div>
+                </button>
               </div>
+            </div>
+          </header>
 
-              {staffList.length === 0 ? (
-                <p className="text-xs text-[rgb(var(--muted))] py-8 text-center">
-                  {t.noStaff}
-                </p>
-              ) : (
-                <div className="overflow-x-auto rounded-2xl border border-[rgb(var(--line)/0.12)]">
-                  <table className="w-full border-collapse text-xs min-w-[3300px]">
-                    <thead>
-                      <tr className="bg-amber-500/15 text-[rgb(var(--fg))]">
-                        <th
-                          rowSpan={2}
-                          className="sticky start-0 z-20 bg-[rgb(var(--panel))] border-e border-b border-[rgb(var(--line)/0.14)] px-3 py-2 text-start font-black min-w-[175px] whitespace-nowrap"
+          <main className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-5 space-y-4">
+            {feedback && (
+              <div
+                role="status"
+                className={`flex items-center gap-2.5 rounded-2xl px-4 py-3 text-xs font-bold border ${
+                  feedback.type === 'success'
+                    ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-400'
+                    : feedback.type === 'warning'
+                    ? 'bg-amber-500/15 border-amber-400/45 text-amber-300'
+                    : 'bg-rose-500/10 border-rose-500/25 text-rose-400'
+                }`}
+              >
+                {feedback.type === 'success' ? (
+                  <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden />
+                ) : (
+                  <AlertCircle className="w-4 h-4 shrink-0" aria-hidden />
+                )}
+                <span>{feedback.text}</span>
+              </div>
+            )}
+
+            <nav
+              aria-label={t.sectionsNavAria}
+              className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-1.5 flex flex-wrap gap-1.5"
+            >
+              <button
+                type="button"
+                onClick={() => setActiveSection('staff')}
+                className={`inline-flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-black transition cursor-pointer ${
+                  activeSection === 'staff'
+                    ? 'bg-indigo-600 text-white'
+                    : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))]'
+                }`}
+              >
+                <Users className="w-4 h-4" aria-hidden />
+                <span>
+                  {t.staffTab} ({staffList.length})
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveSection('current_month')}
+                className={`inline-flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-black transition cursor-pointer ${
+                  activeSection === 'current_month'
+                    ? 'bg-indigo-600 text-white'
+                    : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))]'
+                }`}
+              >
+                <CalendarRange className="w-4 h-4" aria-hidden />
+                <span>{currentMonthTabLabel}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveSection('next_month')}
+                className={`inline-flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-black transition cursor-pointer ${
+                  activeSection === 'next_month'
+                    ? 'bg-indigo-600 text-white'
+                    : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))]'
+                }`}
+              >
+                <CalendarPlus className="w-4 h-4" aria-hidden />
+                <span>{nextMonthTabLabel}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveSection('attendance')}
+                className={`inline-flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-black transition cursor-pointer ${
+                  activeSection === 'attendance'
+                    ? 'bg-indigo-600 text-white'
+                    : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))]'
+                }`}
+              >
+                <ClipboardCheck className="w-4 h-4" aria-hidden />
+                <span>{t.attendanceTab}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveSection('leaves')}
+                className={`inline-flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-black transition cursor-pointer ${
+                  activeSection === 'leaves'
+                    ? 'bg-indigo-600 text-white'
+                    : pendingLeavesCount > 0
+                    ? 'bg-amber-500/20 text-amber-300 border border-amber-400/60 ring-2 ring-amber-400/35 animate-pulse hover:bg-amber-500/30'
+                    : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))]'
+                }`}
+              >
+                <CalendarOff className="w-4 h-4" aria-hidden />
+                <span>
+                  {t.leavesTab} ({pendingLeavesCount})
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveSection('overtime')}
+                className={`inline-flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-black transition cursor-pointer ${
+                  activeSection === 'overtime'
+                    ? 'bg-indigo-600 text-white'
+                    : pendingOvertimeCount > 0
+                    ? 'bg-amber-500/20 text-amber-300 border border-amber-400/60 ring-2 ring-amber-400/35 animate-pulse hover:bg-amber-500/30'
+                    : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))]'
+                }`}
+              >
+                <Timer className="w-4 h-4" aria-hidden />
+                <span>
+                  {t.overtimeTab} ({pendingOvertimeCount})
+                </span>
+              </button>
+            </nav>
+
+            {loading ? (
+              <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-10 flex items-center justify-center gap-2.5 text-xs font-bold text-[rgb(var(--muted))]">
+                <Loader2
+                  className="w-4 h-4 animate-spin text-indigo-400"
+                  aria-hidden
+                />
+                <span>{t.loading}</span>
+              </div>
+            ) : activeSection === 'staff' ? (
+              <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-3.5 sm:p-5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2.5">
+                  <div className="flex flex-wrap items-center gap-3 flex-1 min-w-[220px]">
+                    <h2 className="text-sm font-black shrink-0">{t.teamMembers}</h2>
+                    <div className="relative flex-1 max-w-sm min-w-[190px]">
+                      <Search
+                        className="w-3.5 h-3.5 text-[rgb(var(--muted))] absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                        aria-hidden
+                      />
+                      <input
+                        type="search"
+                        value={staffSearch}
+                        onChange={(e) => setStaffSearch(e.target.value)}
+                        placeholder={t.searchStaffPlaceholder}
+                        aria-label={t.searchStaffPlaceholder}
+                        className="w-full bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] rounded-xl ps-8 pe-3 py-1.5 text-xs text-[rgb(var(--fg))] focus:outline-none focus:border-indigo-500/60 transition"
+                      />
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setAddTeamModalOpen(true)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black transition cursor-pointer"
+                  >
+                    <UserPlus className="w-3.5 h-3.5" aria-hidden />
+                    <span>{t.addTeam}</span>
+                  </button>
+                </div>
+
+                {filteredStaffList.length === 0 ? (
+                  <p className="text-xs text-[rgb(var(--muted))] py-8 text-center">
+                    {t.noStaff}
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                    {filteredStaffList.map((member) => {
+                      const isPassVisible = Boolean(visiblePasswords[member.id]);
+                      return (
+                        <div
+                          key={member.id}
+                          className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] p-3 space-y-2"
                         >
-                          {t.name}
-                        </th>
-                        <th
-                          rowSpan={2}
-                          className="sticky start-[175px] z-20 bg-[rgb(var(--panel))] border-e border-b border-[rgb(var(--line)/0.14)] px-3 py-2 text-start font-black min-w-[110px] whitespace-nowrap"
-                        >
-                          {t.role}
-                        </th>
-                        {activeDays.map((day) => {
-                          const isToday = day.isoDate === zonedNow.isoDate;
-                          return (
-                            <th
-                              key={day.isoDate}
-                              colSpan={2}
-                              className={`border-e border-b border-[rgb(var(--line)/0.14)] px-2 py-2 text-center font-black min-w-[118px] whitespace-nowrap ${
-                                isToday
-                                  ? 'bg-indigo-600 text-white'
-                                  : 'bg-[rgb(var(--panel-2))]'
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-black truncate">
+                              {member.full_name}
+                            </span>
+                            <span
+                              className={`px-2 py-0.5 rounded-md text-[10px] font-bold shrink-0 ${
+                                member.is_active
+                                  ? 'bg-emerald-500/15 text-emerald-400'
+                                  : 'bg-rose-500/15 text-rose-400'
                               }`}
                             >
-                              {day.shortLabel} {day.dayOfMonth}
-                            </th>
-                          );
-                        })}
-                      </tr>
-                      <tr className="bg-[rgb(var(--panel-2))] text-[11px] text-[rgb(var(--muted))]">
-                        {activeDays.map((day) => (
-                          <th
-                            key={`${day.isoDate}-sub`}
-                            colSpan={2}
-                            className="border-e border-b border-[rgb(var(--line)/0.14)] px-1 py-1.5 text-center font-bold whitespace-nowrap"
-                          >
-                            <div className="grid grid-cols-2 divide-x divide-[rgb(var(--line)/0.12)]">
-                              <span>{t.start}</span>
-                              <span>{t.finish}</span>
+                              {member.is_active ? t.active : t.inactive}
+                            </span>
+                          </div>
+
+                          <dl className="text-[11px] space-y-1 text-[rgb(var(--muted))]">
+                            <div className="flex items-center justify-between gap-2">
+                              <dt>{t.staffId}</dt>
+                              <dd className="inline-flex items-center gap-1 font-mono text-[10px] text-[rgb(var(--fg))] min-w-0">
+                                <span className="truncate max-w-[130px]">
+                                  {member.id}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleCopyStaffId(member.id)}
+                                  aria-label={t.copyId}
+                                  title={t.copyId}
+                                  className="p-0.5 rounded hover:bg-[rgb(var(--panel))] text-[rgb(var(--muted))] hover:text-indigo-400 cursor-pointer shrink-0"
+                                >
+                                  <Copy className="w-3 h-3" aria-hidden />
+                                </button>
+                              </dd>
                             </div>
+                            <div className="flex items-center justify-between gap-2">
+                              <dt>{t.role}</dt>
+                              <dd className="font-bold text-[rgb(var(--fg))]">
+                                {getRoleLabel(member.role, t)}
+                              </dd>
+                            </div>
+                            <div className="flex items-center justify-between gap-2">
+                              <dt>{t.username}</dt>
+                              <dd className="font-bold text-[rgb(var(--fg))] truncate">
+                                {member.username}
+                              </dd>
+                            </div>
+                            <div className="flex items-center justify-between gap-2">
+                              <dt>{t.password}</dt>
+                              <dd className="inline-flex items-center gap-1 font-mono text-[rgb(var(--fg))]">
+                                <span>
+                                  {isPassVisible
+                                    ? member.password_plain
+                                    : '••••••••'}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setVisiblePasswords((prev) => ({
+                                      ...prev,
+                                      [member.id]: !prev[member.id],
+                                    }))
+                                  }
+                                  aria-label={
+                                    isPassVisible ? t.hidePassword : t.showPassword
+                                  }
+                                  className="p-0.5 rounded hover:bg-[rgb(var(--panel))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] cursor-pointer"
+                                >
+                                  {isPassVisible ? (
+                                    <EyeOff className="w-3.5 h-3.5" aria-hidden />
+                                  ) : (
+                                    <Eye className="w-3.5 h-3.5" aria-hidden />
+                                  )}
+                                </button>
+                              </dd>
+                            </div>
+                            <div className="flex items-center justify-between gap-2">
+                              <dt>{t.phoneNumber}</dt>
+                              <dd className="font-medium text-[rgb(var(--fg))] truncate">
+                                {member.phone || '—'}
+                              </dd>
+                            </div>
+                          </dl>
+
+                          <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[rgb(var(--line)/0.08)]">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingMember({
+                                  ...member,
+                                  role: normalizeStaffRole(member.role),
+                                });
+                                setShowEditPassword(false);
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-500/15 text-indigo-400 hover:bg-indigo-500/25 text-[11px] font-bold transition cursor-pointer"
+                            >
+                              <Edit3 className="w-3 h-3" aria-hidden />
+                              <span>{t.edit}</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteMember(member.id)}
+                              aria-label={`${t.remove} ${member.full_name}`}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-500/10 text-rose-400 hover:bg-rose-500/20 text-[11px] font-bold transition cursor-pointer"
+                            >
+                              <Trash2 className="w-3 h-3" aria-hidden />
+                              <span>{t.remove}</span>
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            ) : isScheduleSection ? (
+              <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-3.5 sm:p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="space-y-0.5">
+                    <h2 className="text-sm font-black">
+                      {activeScheduleTab === 'next_month'
+                        ? nextMonthTabLabel
+                        : currentMonthTabLabel}{' '}
+                      — {activeMonthTitle}
+                    </h2>
+                    {hasUnsavedActiveSchedule ? (
+                      <p className="text-xs font-bold text-amber-300">
+                        {t.saveScheduleReminder}
+                      </p>
+                    ) : (
+                      t.scheduleHint && (
+                        <p className="text-xs text-[rgb(var(--muted))]">
+                          {t.scheduleHint}
+                        </p>
+                      )
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {activeScheduleTab === 'next_month' && (
+                      <button
+                        type="button"
+                        disabled={generatingNextMonth}
+                        onClick={handleGenerateNextMonthSchedule}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600/15 border border-emerald-500/35 hover:bg-emerald-600/25 text-emerald-300 text-xs font-black transition cursor-pointer disabled:opacity-50"
+                      >
+                        {generatingNextMonth ? (
+                          <Loader2
+                            className="w-3.5 h-3.5 animate-spin"
+                            aria-hidden
+                          />
+                        ) : (
+                          <CalendarPlus className="w-3.5 h-3.5" aria-hidden />
+                        )}
+                        <span>
+                          {generatingNextMonth
+                            ? t.generatingNextMonth
+                            : addNextMonthScheduleLabel}
+                        </span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      disabled={staffList.length === 0}
+                      onClick={() => {
+                        setTemplateMode(
+                          activeScheduleTab === 'next_month'
+                            ? 'next_month'
+                            : 'current_month'
+                        );
+                        setTemplateModalOpen(true);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.16)] hover:border-emerald-500/50 text-xs font-black transition cursor-pointer disabled:opacity-50"
+                    >
+                      <FileSpreadsheet
+                        className="w-3.5 h-3.5 text-emerald-400"
+                        aria-hidden
+                      />
+                      <span>{t.downloadTemplate}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={uploadingSchedule || staffList.length === 0}
+                      onClick={() => uploadInputRef.current?.click()}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.16)] hover:border-amber-500/50 text-xs font-black transition cursor-pointer disabled:opacity-50"
+                    >
+                      {uploadingSchedule ? (
+                        <Loader2
+                          className="w-3.5 h-3.5 animate-spin text-amber-400"
+                          aria-hidden
+                        />
+                      ) : (
+                        <Upload
+                          className="w-3.5 h-3.5 text-amber-400"
+                          aria-hidden
+                        />
+                      )}
+                      <span>
+                        {uploadingSchedule
+                          ? t.uploadingSchedule
+                          : t.uploadSchedule}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={staffList.length === 0}
+                      onClick={() => {
+                        const nextWeek = getNextWeekMondayToSundayRange(
+                          zonedNow.isoDate
+                        );
+                        setExportFrom(nextWeek.from);
+                        setExportTo(nextWeek.to);
+                        setDownloadModalOpen(true);
+                      }}
+                      className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.16)] hover:border-indigo-500/50 text-xs font-black transition cursor-pointer disabled:opacity-50 ${
+                        activeScheduleTab === 'next_month'
+                          ? nextMonthDownloadBlinkCls
+                          : currentMonthDownloadBlinkCls
+                      }`}
+                    >
+                      <Download
+                        className="w-3.5 h-3.5 text-indigo-400"
+                        aria-hidden
+                      />
+                      <span>{t.downloadSchedule}</span>
+                    </button>
+
+                    {showAddScheduleButton && (
+                      <button
+                        type="button"
+                        disabled={
+                          addingScheduleForTab === activeScheduleTab ||
+                          staffList.length === 0
+                        }
+                        onClick={() => handleAddScheduleForTab(activeScheduleTab)}
+                        className="save-schedule-blink inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-black border transition cursor-pointer disabled:opacity-60"
+                      >
+                        {addingScheduleForTab === activeScheduleTab ? (
+                          <Loader2
+                            className="w-3.5 h-3.5 animate-spin"
+                            aria-hidden
+                          />
+                        ) : (
+                          <CalendarPlus className="w-3.5 h-3.5" aria-hidden />
+                        )}
+                        <span>
+                          {addingScheduleForTab === activeScheduleTab
+                            ? t.addingScheduleBtn
+                            : activeScheduleTab === 'next_month'
+                            ? addNextMonthScheduleLabel
+                            : t.addScheduleBtn}
+                        </span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      disabled={savingSchedule || staffList.length === 0}
+                      onClick={handleSaveMonthlySchedule}
+                      className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-black border transition cursor-pointer disabled:opacity-60 ${
+                        hasUnsavedActiveSchedule
+                          ? 'save-schedule-blink'
+                          : 'bg-indigo-600 hover:bg-indigo-500 text-white border-indigo-500/60'
+                      }`}
+                    >
+                      {savingSchedule ? (
+                        <Loader2
+                          className="w-3.5 h-3.5 animate-spin"
+                          aria-hidden
+                        />
+                      ) : (
+                        <Save className="w-3.5 h-3.5" aria-hidden />
+                      )}
+                      <span>{t.saveMonthlySchedule}</span>
+                    </button>
+                  </div>
+                </div>
+
+                {staffList.length === 0 ? (
+                  <p className="text-xs text-[rgb(var(--muted))] py-8 text-center">
+                    {t.noStaff}
+                  </p>
+                ) : (
+                  <div className="overflow-x-auto rounded-2xl border border-[rgb(var(--line)/0.12)]">
+                    <table className="w-full border-collapse text-xs min-w-[3300px]">
+                      <thead>
+                        <tr className="bg-amber-500/15 text-[rgb(var(--fg))]">
+                          <th
+                            rowSpan={2}
+                            className="sticky start-0 z-20 bg-[rgb(var(--panel))] border-e border-b border-[rgb(var(--line)/0.14)] px-3 py-2 text-start font-black min-w-[175px] whitespace-nowrap"
+                          >
+                            {t.name}
                           </th>
-                        ))}
-                      </tr>
-                    </thead>
-
-                    <tbody>
-                      {staffList.map((member) => (
-                        <tr
-                          key={member.id}
-                          className="hover:bg-[rgb(var(--panel-2)/0.55)]"
-                        >
-                          <td className="sticky start-0 z-10 bg-[rgb(var(--panel))] border-e border-b border-[rgb(var(--line)/0.12)] px-3 py-2 font-black whitespace-nowrap">
-                            {member.full_name}
-                          </td>
-                          <td className="sticky start-[175px] z-10 bg-[rgb(var(--panel))] border-e border-b border-[rgb(var(--line)/0.12)] px-3 py-2 font-bold text-[rgb(var(--muted))] whitespace-nowrap">
-                            {getRoleLabel(member.role, t)}
-                          </td>
-
+                          <th
+                            rowSpan={2}
+                            className="sticky start-[175px] z-20 bg-[rgb(var(--panel))] border-e border-b border-[rgb(var(--line)/0.14)] px-3 py-2 text-start font-black min-w-[110px] whitespace-nowrap"
+                          >
+                            {t.role}
+                          </th>
                           {activeDays.map((day) => {
-                            const isEditableDate = isFutureScheduleDate(
-                              day.isoDate
+                            const isToday = day.isoDate === zonedNow.isoDate;
+                            return (
+                              <th
+                                key={day.isoDate}
+                                colSpan={2}
+                                className={`border-e border-b border-[rgb(var(--line)/0.14)] px-2 py-2 text-center font-black min-w-[118px] whitespace-nowrap ${
+                                  isToday
+                                    ? 'bg-indigo-600 text-white'
+                                    : 'bg-[rgb(var(--panel-2))]'
+                                }`}
+                              >
+                                {day.shortLabel} {day.dayOfMonth}
+                              </th>
                             );
-                            const lockedLeave =
-                              approvedLeaveLocksByStaffDate.get(
-                                `${member.id}__${day.isoDate}`
-                              );
-                            const cell = activeDrafts[member.id]?.[day.isoDate];
-                            const isOff =
-                              Boolean(lockedLeave) ||
-                              Boolean(cell?.is_day_off_or_leave);
+                          })}
+                        </tr>
+                        <tr className="bg-[rgb(var(--panel-2))] text-[11px] text-[rgb(var(--muted))]">
+                          {activeDays.map((day) => (
+                            <th
+                              key={`${day.isoDate}-sub`}
+                              colSpan={2}
+                              className="border-e border-b border-[rgb(var(--line)/0.14)] px-1 py-1.5 text-center font-bold whitespace-nowrap"
+                            >
+                              <div className="grid grid-cols-2 divide-x divide-[rgb(var(--line)/0.12)]">
+                                <span>{t.start}</span>
+                                <span>{t.finish}</span>
+                              </div>
+                            </th>
+                          ))}
+                        </tr>
+                      </thead>
 
-                            if (lockedLeave) {
-                              return (
-                                <td
-                                  key={day.isoDate}
-                                  colSpan={2}
-                                  className="border-e border-b border-[rgb(var(--line)/0.12)] p-1"
-                                >
-                                  <div
-                                    title={`${lockedLeave.reason} (${t.approved})`}
-                                    aria-disabled="true"
-                                    className="w-full h-10 rounded-lg bg-rose-700/90 text-white font-black text-[11px] flex items-center justify-center gap-1 cursor-not-allowed select-none whitespace-nowrap px-2"
+                      <tbody>
+                        {staffList.map((member) => (
+                          <tr
+                            key={member.id}
+                            className="hover:bg-[rgb(var(--panel-2)/0.55)]"
+                          >
+                            <td className="sticky start-0 z-10 bg-[rgb(var(--panel))] border-e border-b border-[rgb(var(--line)/0.12)] px-3 py-2 font-black whitespace-nowrap">
+                              {member.full_name}
+                            </td>
+                            <td className="sticky start-[175px] z-10 bg-[rgb(var(--panel))] border-e border-b border-[rgb(var(--line)/0.12)] px-3 py-2 font-bold text-[rgb(var(--muted))] whitespace-nowrap">
+                              {getRoleLabel(member.role, t)}
+                            </td>
+
+                            {activeDays.map((day) => {
+                              const isEditableDate = isFutureScheduleDate(
+                                day.isoDate
+                              );
+                              const lockedLeave =
+                                approvedLeaveLocksByStaffDate.get(
+                                  `${member.id}__${day.isoDate}`
+                                );
+                              const cell = activeDrafts[member.id]?.[day.isoDate];
+                              const isOff =
+                                Boolean(lockedLeave) ||
+                                Boolean(cell?.is_day_off_or_leave);
+
+                              if (lockedLeave) {
+                                return (
+                                  <td
+                                    key={day.isoDate}
+                                    colSpan={2}
+                                    className="border-e border-b border-[rgb(var(--line)/0.12)] p-1"
                                   >
-                                    <Lock
-                                      className="w-3 h-3 shrink-0"
-                                      aria-hidden
-                                    />
-                                    <span>
-                                      {getDayOffLabel(lockedLeave.noteType, t)}
-                                    </span>
-                                  </div>
-                                </td>
-                              );
-                            }
+                                    <div
+                                      title={`${lockedLeave.reason} (${t.approved})`}
+                                      aria-disabled="true"
+                                      className="w-full h-10 rounded-lg bg-rose-700/90 text-white font-black text-[11px] flex items-center justify-center gap-1 cursor-not-allowed select-none whitespace-nowrap px-2"
+                                    >
+                                      <Lock
+                                        className="w-3 h-3 shrink-0"
+                                        aria-hidden
+                                      />
+                                      <span>
+                                        {getDayOffLabel(lockedLeave.noteType, t)}
+                                      </span>
+                                    </div>
+                                  </td>
+                                );
+                              }
 
-                            if (!isEditableDate) {
-                              return (
-                                <td
-                                  key={day.isoDate}
-                                  colSpan={2}
-                                  className="border-e border-b border-[rgb(var(--line)/0.12)] p-1"
-                                >
-                                  <button
-                                    type="button"
-                                    disabled
-                                    aria-disabled="true"
-                                    title={t.pastOrTodayLockedMsg}
-                                    className={`w-full h-10 rounded-lg font-bold text-[11px] flex items-center justify-center gap-1 cursor-not-allowed opacity-65 select-none whitespace-nowrap px-2 ${
-                                      isOff
-                                        ? 'bg-rose-600/80 text-white'
-                                        : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] border border-[rgb(var(--line)/0.12)]'
-                                    }`}
+                              if (!isEditableDate) {
+                                return (
+                                  <td
+                                    key={day.isoDate}
+                                    colSpan={2}
+                                    className="border-e border-b border-[rgb(var(--line)/0.12)] p-1"
                                   >
-                                    <Lock
-                                      className="w-3 h-3 shrink-0"
-                                      aria-hidden
-                                    />
-                                    <span>
-                                      {isOff
-                                        ? getDayOffLabel(
-                                            cell?.day_note_type || 'day_off',
-                                            t
-                                          )
-                                        : `${cell?.start_time || '09:00'}-${
-                                            cell?.end_time || '17:00'
-                                          }`}
-                                    </span>
-                                  </button>
-                                </td>
-                              );
-                            }
+                                    <button
+                                      type="button"
+                                      disabled
+                                      aria-disabled="true"
+                                      title={t.pastOrTodayLockedMsg}
+                                      className={`w-full h-10 rounded-lg font-bold text-[11px] flex items-center justify-center gap-1 cursor-not-allowed opacity-65 select-none whitespace-nowrap px-2 ${
+                                        isOff
+                                          ? 'bg-rose-600/80 text-white'
+                                          : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] border border-[rgb(var(--line)/0.12)]'
+                                      }`}
+                                    >
+                                      <Lock
+                                        className="w-3 h-3 shrink-0"
+                                        aria-hidden
+                                      />
+                                      <span>
+                                        {isOff
+                                          ? getDayOffLabel(
+                                              cell?.day_note_type || 'day_off',
+                                              t
+                                            )
+                                          : `${cell?.start_time || '09:00'} - ${
+                                              cell?.end_time || '17:00'
+                                            }`}
+                                      </span>
+                                    </button>
+                                  </td>
+                                );
+                              }
 
-                            if (isOff) {
                               return (
                                 <td
                                   key={day.isoDate}
@@ -6139,1567 +6503,1645 @@ export default function StaffManagementPage() {
                                         day
                                       )
                                     }
-                                    title={cell?.owner_note || t.dayOffOption}
-                                    className="w-full h-10 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-black text-[11px] cursor-pointer transition whitespace-nowrap px-2"
+                                    className={`w-full h-10 rounded-lg font-bold text-[11px] flex items-center justify-center transition cursor-pointer whitespace-nowrap px-2 ${
+                                      isOff
+                                        ? 'bg-rose-600 text-white hover:bg-rose-500'
+                                        : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--fg))] hover:border-indigo-500/50 border border-[rgb(var(--line)/0.12)]'
+                                    }`}
                                   >
-                                    {getDayOffLabel(
-                                      cell?.day_note_type || 'day_off',
-                                      t
+                                    {isOff ? (
+                                      <span>
+                                        {getDayOffLabel(
+                                          cell?.day_note_type || 'day_off',
+                                          t
+                                        )}
+                                      </span>
+                                    ) : (
+                                      <span className="grid grid-cols-2 w-full divide-x divide-[rgb(var(--line)/0.15)] font-mono tabular-nums">
+                                        <span className="px-1">
+                                          {cell?.start_time || '09:00'}
+                                        </span>
+                                        <span className="px-1">
+                                          {cell?.end_time || '17:00'}
+                                        </span>
+                                      </span>
                                     )}
                                   </button>
                                 </td>
                               );
-                            }
+                            })}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
+            ) : activeSection === 'attendance' ? (
+              <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-3.5 sm:p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-sm font-black">
+                      {t.attendanceTitle} — {monthTitle}
+                    </h2>
+                    {t.attendanceHint && (
+                      <p className="text-xs text-[rgb(var(--muted))]">
+                        {t.attendanceHint}
+                      </p>
+                    )}
+                  </div>
 
-                            return (
-                              <td
-                                key={day.isoDate}
-                                colSpan={2}
-                                className="border-e border-b border-[rgb(var(--line)/0.12)] p-1"
-                              >
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    openCellEditor(
-                                      activeScheduleTab,
-                                      member.id,
-                                      day
-                                    )
-                                  }
-                                  title={cell?.owner_note || ''}
-                                  className="w-full h-10 grid grid-cols-2 items-center divide-x divide-[rgb(var(--line)/0.12)] rounded-lg bg-[rgb(var(--panel-2))] hover:border-indigo-500/50 border border-transparent text-[11px] font-bold tabular-nums cursor-pointer transition whitespace-nowrap"
-                                >
-                                  <span className="px-1.5 text-center">
-                                    {cell?.start_time || '09:00'}
-                                  </span>
-                                  <span className="px-1.5 text-center">
-                                    {cell?.end_time || '17:00'}
-                                  </span>
-                                </button>
-                              </td>
-                            );
-                          })}
-                        </tr>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      value={attendanceStaffFilter}
+                      onChange={(e) => setAttendanceStaffFilter(e.target.value)}
+                      aria-label={t.filterAttendanceAria}
+                      className="bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] rounded-xl px-3 py-2 text-xs font-bold"
+                    >
+                      <option value="all">{t.allStaff}</option>
+                      {staffList.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.full_name}
+                        </option>
                       ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </section>
-          ) : activeSection === 'attendance' ? (
-            <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-3.5 sm:p-5 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h2 className="text-sm font-black">
-                    {t.attendanceTitle} — {monthTitle}
-                  </h2>
-                  {t.attendanceHint && (
-                    <p className="text-[11px] text-[rgb(var(--muted))]">
-                      {t.attendanceHint}
-                    </p>
-                  )}
+                    </select>
+
+                    <button
+                      type="button"
+                      onClick={() => handleExportAttendance('pdf')}
+                      className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.16)] hover:border-indigo-500/50 text-xs font-black transition cursor-pointer ${attendancePdfBlinkCls}`}
+                    >
+                      <Printer
+                        className="w-3.5 h-3.5 text-indigo-400"
+                        aria-hidden
+                      />
+                      <span>{t.downloadPdf}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handleExportAttendance('excel')}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.16)] hover:border-emerald-500/50 text-xs font-black transition cursor-pointer"
+                    >
+                      <FileSpreadsheet
+                        className="w-3.5 h-3.5 text-emerald-400"
+                        aria-hidden
+                      />
+                      <span>{t.downloadExcel}</span>
+                    </button>
+                  </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={staffList.length === 0}
-                    onClick={() => handleExportAttendance('pdf')}
-                    className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.15)] hover:border-rose-500/50 text-xs font-black transition cursor-pointer disabled:opacity-50 ${attendancePdfBlinkCls}`}
-                  >
-                    <Printer
-                      className="w-3.5 h-3.5 text-rose-400"
-                      aria-hidden
-                    />
-                    <span>{t.downloadPdf}</span>
-                  </button>
-
-                  <select
-                    aria-label={t.filterAttendanceAria}
-                    value={attendanceStaffFilter}
-                    onChange={(e) => setAttendanceStaffFilter(e.target.value)}
-                    className="bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] rounded-xl px-3 py-2 text-xs font-bold"
-                  >
-                    <option value="all">
-                      {t.allStaff} ({staffList.length})
-                    </option>
-                    {staffList.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.full_name} ({getRoleLabel(m.role, t)})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              {staffList.length === 0 ? (
-                <p className="text-xs text-[rgb(var(--muted))] py-8 text-center">
-                  {t.noStaff}
-                </p>
-              ) : (
-                <div className="overflow-x-auto rounded-2xl border border-[rgb(var(--line)/0.12)]">
-                  <table className="w-full border-collapse text-[10px] min-w-[2600px]">
-                    <thead>
-                      <tr className="bg-[rgb(var(--panel-2))] text-[rgb(var(--fg))]">
-                        <th className="sticky start-0 z-20 bg-[rgb(var(--panel))] border-e border-b border-[rgb(var(--line)/0.14)] px-3 py-2 text-start font-black min-w-[165px]">
-                          {t.name} / {t.role}
-                        </th>
-                        {monthDays.map((day) => {
-                          const isToday = day.isoDate === zonedNow.isoDate;
-                          return (
+                {attendanceStaffRows.length === 0 ? (
+                  <p className="text-xs text-[rgb(var(--muted))] py-8 text-center">
+                    {t.noStaff}
+                  </p>
+                ) : (
+                  <div className="overflow-x-auto rounded-2xl border border-[rgb(var(--line)/0.12)]">
+                    <table className="w-full border-collapse text-xs min-w-[2600px]">
+                      <thead>
+                        <tr className="bg-[rgb(var(--panel-2))]">
+                          <th className="sticky start-0 z-20 bg-[rgb(var(--panel))] border-e border-b border-[rgb(var(--line)/0.14)] px-3 py-2.5 text-start font-black min-w-[175px]">
+                            {t.name}
+                          </th>
+                          <th className="border-e border-b border-[rgb(var(--line)/0.14)] px-2.5 py-2.5 text-center font-black">
+                            {t.days}
+                          </th>
+                          <th className="border-e border-b border-[rgb(var(--line)/0.14)] px-2.5 py-2.5 text-center font-black">
+                            {t.late}
+                          </th>
+                          <th className="border-e border-b border-[rgb(var(--line)/0.14)] px-2.5 py-2.5 text-center font-black">
+                            {t.early}
+                          </th>
+                          <th className="border-e border-b border-[rgb(var(--line)/0.14)] px-2.5 py-2.5 text-center font-black">
+                            {t.hours}
+                          </th>
+                          {monthDays.map((day) => (
                             <th
                               key={day.isoDate}
-                              className={`border-e border-b border-[rgb(var(--line)/0.14)] px-2 py-1.5 text-center font-black min-w-[116px] ${
-                                isToday
-                                  ? 'bg-indigo-600 text-white'
-                                  : 'bg-[rgb(var(--panel-2))]'
-                              }`}
+                              className="border-e border-b border-[rgb(var(--line)/0.14)] px-2 py-2 text-center font-black min-w-[92px]"
                             >
                               {day.shortLabel} {day.dayOfMonth}
                             </th>
-                          );
-                        })}
-                      </tr>
-                    </thead>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {attendanceStaffRows.map((member) => {
+                          const sum = attendanceSummaryByStaff.get(member.id) || {
+                            presentDays: 0,
+                            lateCount: 0,
+                            earlyExitCount: 0,
+                            totalMinutes: 0,
+                          };
+                          return (
+                            <tr
+                              key={member.id}
+                              className="hover:bg-[rgb(var(--panel-2)/0.5)]"
+                            >
+                              <td className="sticky start-0 z-10 bg-[rgb(var(--panel))] border-e border-b border-[rgb(var(--line)/0.12)] px-3 py-2 font-black whitespace-nowrap">
+                                {member.full_name}
+                              </td>
+                              <td className="border-e border-b border-[rgb(var(--line)/0.12)] px-2 py-2 text-center font-bold text-emerald-400">
+                                {sum.presentDays}
+                              </td>
+                              <td className="border-e border-b border-[rgb(var(--line)/0.12)] px-2 py-2 text-center font-bold text-amber-400">
+                                {sum.lateCount}
+                              </td>
+                              <td className="border-e border-b border-[rgb(var(--line)/0.12)] px-2 py-2 text-center font-bold text-rose-400">
+                                {sum.earlyExitCount}
+                              </td>
+                              <td className="border-e border-b border-[rgb(var(--line)/0.12)] px-2 py-2 text-center font-mono font-bold">
+                                {formatMinutesDuration(sum.totalMinutes)}
+                              </td>
+                              {monthDays.map((day) => {
+                                const rec = attendanceByStaffDate.get(
+                                  `${member.id}__${day.isoDate}`
+                                );
+                                const stats = computeAttendanceAnalytics(
+                                  member.id,
+                                  day,
+                                  rec
+                                );
+                                const isVacationOrHoliday =
+                                  stats.dayNoteType === 'vacation' ||
+                                  stats.dayNoteType === 'holiday';
+                                const isOffDay =
+                                  stats.status === 'off' &&
+                                  !isVacationOrHoliday;
 
-                    <tbody>
-                      {attendanceStaffRows.map((member) => (
-                        <tr
-                          key={member.id}
-                          className="hover:bg-[rgb(var(--panel-2)/0.4)]"
-                        >
-                          <td className="sticky start-0 z-10 bg-[rgb(var(--panel))] border-e border-b border-[rgb(var(--line)/0.12)] px-3 py-2 whitespace-nowrap">
-                            <div className="text-xs font-black">
-                              {member.full_name}
-                            </div>
-                            <div className="text-[10px] text-[rgb(var(--muted))] font-bold">
-                              {getRoleLabel(member.role, t)}
-                            </div>
-                          </td>
+                                const badgeCls = isVacationOrHoliday
+                                  ? 'bg-slate-400/25 text-slate-200 border border-slate-400/40'
+                                  : isOffDay
+                                  ? 'bg-amber-400/25 text-amber-200 border border-amber-400/45'
+                                  : stats.isOvertime
+                                  ? 'bg-indigo-500/20 text-indigo-300 border border-indigo-500/35'
+                                  : stats.status === 'absent'
+                                  ? 'bg-rose-500/20 text-rose-300 border border-rose-500/35'
+                                  : stats.isLate
+                                  ? 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
+                                  : 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30';
 
-                          {monthDays.map((day) => {
-                            const rec = attendanceByStaffDate.get(
-                              `${member.id}__${day.isoDate}`
-                            );
-                            const stats = computeAttendanceAnalytics(
-                              member.id,
-                              day,
-                              rec
-                            );
-
-                            const statusBadgeCls =
-                              stats.status === 'present'
-                                ? 'bg-emerald-500/20 text-emerald-400'
-                                : stats.status === 'late'
-                                ? 'bg-amber-500/20 text-amber-400'
-                                : stats.status === 'overtime'
-                                ? 'bg-indigo-500/20 text-indigo-400'
-                                : stats.status === 'off'
-                                ? 'bg-rose-600/20 text-rose-400'
-                                : 'bg-[rgb(var(--panel))] text-[rgb(var(--muted))]';
-
-                            return (
-                              <td
-                                key={day.isoDate}
-                                className="border-e border-b border-[rgb(var(--line)/0.12)] p-1 align-top"
-                              >
-                                <div className="rounded-lg bg-[rgb(var(--panel-2))] p-1.5 space-y-1">
-                                  <div className="flex items-center justify-between gap-1">
-                                    <span
-                                      className={`px-1.5 py-0.5 rounded text-[9px] font-black ${statusBadgeCls}`}
-                                    >
-                                      {getStatusLabel(stats.status, t)}
-                                    </span>
+                                return (
+                                  <td
+                                    key={day.isoDate}
+                                    className="border-e border-b border-[rgb(var(--line)/0.12)] p-1"
+                                  >
                                     <button
                                       type="button"
                                       onClick={() =>
                                         openAttendanceEditor(member.id, day)
                                       }
-                                      aria-label={`${t.edit} ${member.full_name} ${day.isoDate}`}
-                                      className="p-0.5 rounded hover:bg-[rgb(var(--panel))] text-[rgb(var(--muted))] hover:text-indigo-400 cursor-pointer"
+                                      className={`w-full rounded-lg px-1.5 py-1.5 text-[10px] font-bold flex flex-col items-center gap-0.5 cursor-pointer transition ${badgeCls}`}
                                     >
-                                      <Edit3 className="w-3 h-3" aria-hidden />
+                                      <span>
+                                        {getStatusLabel(stats.status, t)}
+                                      </span>
+                                      <span className="font-mono opacity-90">
+                                        {stats.checkIn}-{stats.checkOut}
+                                      </span>
+                                      {stats.lateMinutes > 0 && (
+                                        <span className="text-[9px] text-amber-300 font-black">
+                                          {t.late} +{stats.lateMinutes}m
+                                        </span>
+                                      )}
+                                      {stats.overtimeMinutes > 0 && (
+                                        <span className="text-[9px] text-indigo-200 font-black">
+                                          +{formatMinutesDuration(
+                                            stats.overtimeMinutes
+                                          )}
+                                        </span>
+                                      )}
                                     </button>
-                                  </div>
-
-                                  <div className="text-[9px] tabular-nums text-[rgb(var(--muted))] flex items-center justify-between">
-                                    <span className="inline-flex items-center gap-0.5">
-                                      <Clock
-                                        className="w-2.5 h-2.5"
-                                        aria-hidden
-                                      />
-                                      {stats.checkIn}→{stats.checkOut}
-                                    </span>
-                                    {stats.breakMinutes > 0 && (
-                                      <span className="inline-flex items-center gap-0.5 text-amber-400">
-                                        <Coffee
-                                          className="w-2.5 h-2.5"
-                                          aria-hidden
-                                        />
-                                        {stats.breakMinutes}m
-                                      </span>
-                                    )}
-                                  </div>
-
-                                  <div className="text-[9px] font-bold flex flex-wrap gap-1">
-                                    <span
-                                      className={
-                                        stats.isLate
-                                          ? 'text-amber-400'
-                                          : 'text-emerald-400'
-                                      }
-                                    >
-                                      {stats.arrivalLabel}
-                                    </span>
-                                    {stats.isEarlyExit && (
-                                      <span className="text-rose-400">
-                                        {stats.exitLabel}
-                                      </span>
-                                    )}
-                                  </div>
-
-                                  <div className="text-[9px] font-black text-indigo-400 tabular-nums">
-                                    {stats.workedLabel}
-                                  </div>
-                                </div>
-                              </td>
-                            );
-                          })}
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </section>
-          ) : activeSection === 'leaves' ? (
-            <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-3.5 sm:p-5 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h2 className="text-sm font-black">{t.leavesTitle}</h2>
-                  {t.leavesHint && (
-                    <p className="text-[11px] text-[rgb(var(--muted))]">
+                                  </td>
+                                );
+                              })}
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
+            ) : activeSection === 'leaves' ? (
+              <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-3.5 sm:p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-sm font-black">{t.leavesTitle}</h2>
+                    <p className="text-xs text-[rgb(var(--muted))]">
                       {t.leavesHint}
                     </p>
-                  )}
+                  </div>
                 </div>
 
-                <span className="px-3 py-1.5 rounded-xl bg-amber-500/15 border border-amber-500/25 text-amber-300 text-xs font-black tabular-nums">
-                  {t.pending}: {pendingLeavesCount}
-                </span>
-              </div>
-
-              <form
-                onSubmit={handleCreateLeave}
-                className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5 bg-[rgb(var(--panel-2))] p-3.5 rounded-2xl border border-[rgb(var(--line)/0.08)]"
-              >
-                <select
-                  aria-label={t.name}
-                  value={leaveStaffId}
-                  onChange={(e) => setLeaveStaffId(e.target.value)}
-                  className={inputCls}
+                <form
+                  onSubmit={handleCreateLeave}
+                  className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-2.5 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-3"
                 >
-                  {staffList.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.full_name}
-                    </option>
-                  ))}
-                </select>
+                  <select
+                    value={leaveStaffId}
+                    onChange={(e) => setLeaveStaffId(e.target.value)}
+                    className={inputCls}
+                  >
+                    {staffList.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.full_name}
+                      </option>
+                    ))}
+                  </select>
 
-                <select
-                  aria-label={t.leaveType}
-                  value={leaveType}
-                  onChange={(e) => setLeaveType(e.target.value as LeaveType)}
-                  className={inputCls}
-                >
-                  <option value="vacation">{t.vacation}</option>
-                  <option value="holiday">{t.holiday}</option>
-                </select>
+                  <select
+                    value={leaveType}
+                    onChange={(e) =>
+                      setLeaveType(e.target.value as LeaveType)
+                    }
+                    className={inputCls}
+                  >
+                    <option value="vacation">{t.vacation}</option>
+                    <option value="holiday">{t.holiday}</option>
+                  </select>
 
-                <select
-                  aria-label={t.status}
-                  value={leaveInitialStatus}
-                  onChange={(e) =>
-                    setLeaveInitialStatus(e.target.value as ApprovalStatus)
-                  }
-                  className={inputCls}
-                >
-                  <option value="pending">{t.pending}</option>
-                  <option value="approved">{t.approved}</option>
-                  <option value="rejected">{t.rejected}</option>
-                </select>
+                  <select
+                    value={leaveInitialStatus}
+                    onChange={(e) =>
+                      setLeaveInitialStatus(e.target.value as ApprovalStatus)
+                    }
+                    className={inputCls}
+                  >
+                    <option value="pending">{t.pending}</option>
+                    <option value="approved">{t.approved}</option>
+                    <option value="rejected">{t.rejected}</option>
+                  </select>
 
-                <input
-                  type="date"
-                  value={dateFrom}
-                  onChange={(e) => setDateFrom(e.target.value)}
-                  className={inputCls}
-                />
+                  <input
+                    type="date"
+                    value={dateFrom}
+                    onChange={(e) => setDateFrom(e.target.value)}
+                    className={inputCls}
+                  />
 
-                <input
-                  type="date"
-                  value={dateTo}
-                  onChange={(e) => setDateTo(e.target.value)}
-                  className={inputCls}
-                />
+                  <input
+                    type="date"
+                    value={dateTo}
+                    onChange={(e) => setDateTo(e.target.value)}
+                    className={inputCls}
+                  />
 
-                <button
-                  type="submit"
-                  disabled={savingLeave || !leaveStaffId}
-                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black cursor-pointer disabled:opacity-60"
-                >
-                  {savingLeave && (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden />
-                  )}
-                  <span>{t.addRequest}</span>
-                </button>
+                  <input
+                    type="text"
+                    value={leaveReason}
+                    onChange={(e) => setLeaveReason(e.target.value)}
+                    placeholder={t.reasonPlaceholder}
+                    className={inputCls}
+                  />
 
-                <input
-                  type="text"
-                  value={leaveReason}
-                  onChange={(e) => setLeaveReason(e.target.value)}
-                  placeholder={t.reasonPlaceholder}
-                  className={`${inputCls} sm:col-span-2 lg:col-span-6`}
-                />
-              </form>
+                  <button
+                    type="submit"
+                    disabled={savingLeave || !leaveStaffId}
+                    className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black transition cursor-pointer disabled:opacity-50"
+                  >
+                    {savingLeave ? (
+                      <Loader2
+                        className="w-4 h-4 animate-spin"
+                        aria-hidden
+                      />
+                    ) : (
+                      <span>{t.addRequest}</span>
+                    )}
+                  </button>
+                </form>
 
-              {pendingLeaves.length === 0 ? (
-                <p className="text-xs text-[rgb(var(--muted))] py-6 text-center">
-                  {t.noLeaves}
-                </p>
-              ) : (
-                <div className="space-y-2">
-                  {pendingLeaves.map((lv) => {
-                    const isUpdating = updatingLeaveId === lv.id;
-                    return (
-                      <div
-                        key={lv.id}
-                        className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] p-3.5 text-xs"
-                      >
-                        <div className="space-y-0.5">
-                          <div className="font-black">
-                            {staffNameById.get(lv.staff_id) || lv.staff_id} —{' '}
-                            <span className="text-indigo-400">
-                              {lv.leave_type === 'holiday'
-                                ? t.holiday
-                                : t.vacation}
-                            </span>
+                {pendingLeaves.length === 0 ? (
+                  <p className="text-xs text-[rgb(var(--muted))] py-8 text-center">
+                    {t.noLeaves}
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {pendingLeaves.map((lv) => {
+                      const isBusy = updatingLeaveId === lv.id;
+                      return (
+                        <div
+                          key={lv.id}
+                          className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] p-3.5 flex flex-wrap items-center justify-between gap-3"
+                        >
+                          <div className="space-y-0.5 min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-xs font-black">
+                                {staffNameById.get(lv.staff_id) || lv.staff_id}
+                              </span>
+                              <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-indigo-500/15 text-indigo-300">
+                                {lv.leave_type === 'holiday'
+                                  ? t.holiday
+                                  : t.vacation}
+                              </span>
+                              <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-500/15 text-amber-300">
+                                {t.pending}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-[rgb(var(--muted))] font-mono">
+                              {lv.date_from} → {lv.date_to}
+                              {lv.reason ? ` • ${lv.reason}` : ''}
+                            </p>
                           </div>
-                          <div className="text-[11px] text-[rgb(var(--muted))]">
-                            {lv.date_from} → {lv.date_to}
-                            {lv.reason ? ` • ${lv.reason}` : ''}
+
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() =>
+                                handleLeaveStatusChange(lv, 'approved')
+                              }
+                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black transition cursor-pointer disabled:opacity-50"
+                            >
+                              <Check className="w-3.5 h-3.5" aria-hidden />
+                              <span>{t.approve}</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() =>
+                                handleLeaveStatusChange(lv, 'rejected')
+                              }
+                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-black transition cursor-pointer disabled:opacity-50"
+                            >
+                              <Ban className="w-3.5 h-3.5" aria-hidden />
+                              <span>{t.reject}</span>
+                            </button>
                           </div>
                         </div>
-
-                        <div className="flex items-center gap-2">
-                          <span className="px-2.5 py-1 rounded-lg text-[11px] font-black bg-amber-500/15 text-amber-300">
-                            {t.pending}
-                          </span>
-                          <button
-                            type="button"
-                            disabled={isUpdating}
-                            onClick={() => handleLeaveStatusChange(lv, 'approved')}
-                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-[11px] cursor-pointer disabled:opacity-50"
-                          >
-                            <Check className="w-3.5 h-3.5" aria-hidden />
-                            <span>{t.approve}</span>
-                          </button>
-                          <button
-                            type="button"
-                            disabled={isUpdating}
-                            onClick={() => handleLeaveStatusChange(lv, 'rejected')}
-                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-black text-[11px] cursor-pointer disabled:opacity-50"
-                          >
-                            <Ban className="w-3.5 h-3.5" aria-hidden />
-                            <span>{t.reject}</span>
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
-          ) : (
-            <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-3.5 sm:p-5 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            ) : (
+              <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-3.5 sm:p-5 space-y-4">
                 <div>
                   <h2 className="text-sm font-black">{t.overtimeTitle}</h2>
-                  <p className="text-[11px] text-[rgb(var(--muted))]">
+                  <p className="text-xs text-[rgb(var(--muted))]">
                     {t.overtimeSubtitle}
                   </p>
                 </div>
-                <span className="px-3 py-1.5 rounded-xl bg-amber-500/15 border border-amber-500/25 text-amber-300 text-xs font-black tabular-nums">
-                  {t.overtimeDecisionPending}: {pendingOvertimeCount}
-                </span>
-              </div>
 
-              {overtimeCandidates.length === 0 ? (
-                <p className="text-xs text-[rgb(var(--muted))] py-8 text-center">
-                  {t.noOvertime}
-                </p>
-              ) : (
-                <div className="space-y-2.5">
-                  {overtimeCandidates.map((item) => {
-                    const isUpdating = updatingOvertimeId === item.record.id;
-                    return (
-                      <div
-                        key={item.record.id}
-                        className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] p-3.5 text-xs"
-                      >
-                        <div className="space-y-1">
-                          <div className="font-black flex flex-wrap items-center gap-2">
-                            <span>{item.staff.full_name}</span>
-                            <span className="text-[11px] text-[rgb(var(--muted))] font-bold">
-                              ({getRoleLabel(item.staff.role, t)})
-                            </span>
-                            <span className="px-2 py-0.5 rounded-md bg-indigo-500/15 text-indigo-300 text-[11px] font-mono">
-                              {item.record.work_date}
-                            </span>
-                            <span
-                              className={`px-2 py-0.5 rounded-md text-[10px] font-black ${
-                                item.decision === 'approved'
-                                  ? 'bg-emerald-500/15 text-emerald-300'
-                                  : item.decision === 'declined'
-                                  ? 'bg-rose-500/15 text-rose-300'
-                                  : 'bg-amber-500/15 text-amber-300'
-                              }`}
-                            >
-                              {item.decision === 'approved'
-                                ? t.overtimeDecisionApproved
-                                : item.decision === 'declined'
-                                ? t.overtimeDecisionDeclined
-                                : t.overtimeDecisionPending}
-                            </span>
-                          </div>
-                          <div className="text-[11px] text-[rgb(var(--muted))] flex flex-wrap gap-3 tabular-nums">
-                            <span>
-                              {t.scheduledEnd}:{' '}
-                              <strong className="text-[rgb(var(--fg))]">
-                                {item.scheduledEnd}
-                              </strong>
-                            </span>
-                            <span>
-                              {t.actualCheckOut}:{' '}
-                              <strong className="text-[rgb(var(--fg))]">
-                                {item.actualCheckOut}
-                              </strong>
-                            </span>
-                            <span>
-                              {t.extraTime}:{' '}
-                              <strong className="text-amber-300">
-                                +{formatMinutesDuration(item.overtimeMinutes)}
-                              </strong>
-                            </span>
-                          </div>
-                        </div>
+                {overtimeCandidates.length === 0 ? (
+                  <p className="text-xs text-[rgb(var(--muted))] py-8 text-center">
+                    {t.noOvertime}
+                  </p>
+                ) : (
+                  <div className="space-y-2.5">
+                    {overtimeCandidates.map((item) => {
+                      const isBusy = updatingOvertimeId === item.record.id;
+                      const badgeCls =
+                        item.decision === 'approved'
+                          ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/35'
+                          : item.decision === 'declined'
+                          ? 'bg-rose-500/15 text-rose-300 border border-rose-500/35'
+                          : 'bg-amber-500/15 text-amber-300 border border-amber-500/35';
+                      const badgeText =
+                        item.decision === 'approved'
+                          ? t.overtimeDecisionApproved
+                          : item.decision === 'declined'
+                          ? t.overtimeDecisionDeclined
+                          : t.overtimeDecisionPending;
 
-                        <div className="flex flex-wrap items-center gap-2">
-                          <button
-                            type="button"
-                            disabled={isUpdating}
-                            onClick={() => handleApproveOvertime(item)}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-[11px] cursor-pointer disabled:opacity-50"
-                          >
-                            {isUpdating ? (
-                              <Loader2
-                                className="w-3.5 h-3.5 animate-spin"
-                                aria-hidden
-                              />
-                            ) : (
-                              <Check className="w-3.5 h-3.5" aria-hidden />
-                            )}
-                            <span>{t.approvedExtraHour}</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            disabled={isUpdating}
-                            onClick={() => handleDeclineOvertime(item)}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-black text-[11px] cursor-pointer disabled:opacity-50"
-                          >
-                            {isUpdating ? (
-                              <Loader2
-                                className="w-3.5 h-3.5 animate-spin"
-                                aria-hidden
-                              />
-                            ) : (
-                              <Ban className="w-3.5 h-3.5" aria-hidden />
-                            )}
-                            <span>{t.declinedExtraHours}</span>
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
-          )}
-        </main>
-
-        {/* Backup Modal (يظهر في كل refresh خلال نافذة التذكير دون حفظ dismissed) */}
-        {backupModalOpen && (
-          <div
-            role="dialog"
-            aria-modal="true"
-            className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
-          >
-            <div className="w-full max-w-lg rounded-3xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.16)] p-5 space-y-4">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <DatabaseBackup
-                    className="w-5 h-5 text-amber-400"
-                    aria-hidden
-                  />
-                  <h3 className="text-sm font-black">{t.backupModalTitle}</h3>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setBackupModalOpen(false)}
-                  className="p-1.5 rounded-lg hover:bg-[rgb(var(--panel-2))] cursor-pointer"
-                >
-                  <X className="w-4 h-4" aria-hidden />
-                </button>
-              </div>
-
-              <p className="text-xs leading-relaxed text-[rgb(var(--muted))]">
-                {t.backupModalBody}
-              </p>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                <button
-                  type="button"
-                  onClick={async () => {
-                    try {
-                      await downloadHorizontalScheduleXlsx({
-                        filename: `backup_schedule_${
-                          zonedNow.year
-                        }-${String(zonedNow.month).padStart(2, '0')}.xlsx`,
-                        restaurantName:
-                          restaurantMeta.name || restaurantId || 'Restaurant',
-                        days: monthDays,
-                        staffList,
-                        scheduleDrafts: currentMonthDrafts,
-                        approvedLeaveLocksByStaffDate,
-                        leavesList,
-                        lang,
-                        t,
-                      });
-                      notify('success', t.exportSuccess);
-                    } catch {
-                      notify('error', t.excelExportError);
-                    }
-                  }}
-                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black cursor-pointer"
-                >
-                  <FileSpreadsheet className="w-3.5 h-3.5" aria-hidden />
-                  <span>{t.backupDownloadSchedule}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => handleExportAttendance('pdf')}
-                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-black cursor-pointer"
-                >
-                  <Printer className="w-3.5 h-3.5" aria-hidden />
-                  <span>{t.backupDownloadAttendancePdf}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => handleExportAttendance('excel')}
-                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black cursor-pointer"
-                >
-                  <Download className="w-3.5 h-3.5" aria-hidden />
-                  <span>{t.backupDownloadAttendanceExcel}</span>
-                </button>
-              </div>
-
-              <div className="flex justify-end pt-1">
-                <button
-                  type="button"
-                  onClick={() => setBackupModalOpen(false)}
-                  className="px-4 py-2 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] text-xs font-bold cursor-pointer"
-                >
-                  {t.close}
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Template Download Modal */}
-        {templateModalOpen && (
-          <div
-            role="dialog"
-            aria-modal="true"
-            className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
-          >
-            <div className="w-full max-w-md rounded-3xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.16)] p-5 space-y-4">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-sm font-black">{t.templateModalTitle}</h3>
-                <button
-                  type="button"
-                  onClick={() => setTemplateModalOpen(false)}
-                  className="p-1.5 rounded-lg hover:bg-[rgb(var(--panel-2))] cursor-pointer"
-                >
-                  <X className="w-4 h-4" aria-hidden />
-                </button>
-              </div>
-
-              <div className="space-y-2 text-xs">
-                <label className="flex items-center gap-2.5 p-3 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] cursor-pointer">
-                  <input
-                    type="radio"
-                    name="templateMode"
-                    checked={templateMode === 'current_month'}
-                    onChange={() => setTemplateMode('current_month')}
-                  />
-                  <span className="font-bold">
-                    {currentMonthTabLabel} ({monthTitle})
-                  </span>
-                </label>
-
-                <label className="flex items-center gap-2.5 p-3 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] cursor-pointer">
-                  <input
-                    type="radio"
-                    name="templateMode"
-                    checked={templateMode === 'next_month'}
-                    onChange={() => setTemplateMode('next_month')}
-                  />
-                  <span className="font-bold">
-                    {nextMonthTabLabel} ({nextMonthTitle})
-                  </span>
-                </label>
-
-                <label className="flex items-center gap-2.5 p-3 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] cursor-pointer">
-                  <input
-                    type="radio"
-                    name="templateMode"
-                    checked={templateMode === 'current_week'}
-                    onChange={() => setTemplateMode('current_week')}
-                  />
-                  <span className="font-bold">{t.templateCurrentWeek}</span>
-                </label>
-
-                <label className="flex items-center gap-2.5 p-3 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] cursor-pointer">
-                  <input
-                    type="radio"
-                    name="templateMode"
-                    checked={templateMode === 'next_week'}
-                    onChange={() => setTemplateMode('next_week')}
-                  />
-                  <span className="font-bold">{t.templateNextWeek}</span>
-                </label>
-              </div>
-
-              <div className="flex items-center justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setTemplateModalOpen(false)}
-                  className="px-4 py-2 rounded-xl bg-[rgb(var(--panel-2))] text-xs font-bold cursor-pointer"
-                >
-                  {t.cancel}
-                </button>
-                <button
-                  type="button"
-                  disabled={downloadingTemplate}
-                  onClick={handleDownloadScheduleTemplate}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black cursor-pointer disabled:opacity-60"
-                >
-                  {downloadingTemplate ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden />
-                  ) : (
-                    <Download className="w-3.5 h-3.5" aria-hidden />
-                  )}
-                  <span>{t.downloadTemplate}</span>
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Excel Upload Summary Modal */}
-        {uploadModalState && (
-          <div
-            role="dialog"
-            aria-modal="true"
-            className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
-          >
-            <div className="w-full max-w-4xl max-h-[90dvh] overflow-y-auto rounded-3xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.16)] p-5 space-y-4">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-sm font-black">{t.uploadModalTitle}</h3>
-                <button
-                  type="button"
-                  onClick={() => setUploadModalState(null)}
-                  className="p-1.5 rounded-lg hover:bg-[rgb(var(--panel-2))] cursor-pointer"
-                >
-                  <X className="w-4 h-4" aria-hidden />
-                </button>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                <div className="rounded-2xl bg-emerald-500/10 border border-emerald-500/35 p-3.5 space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-black text-emerald-300">
-                      {t.uploadAppliedCardTitle}
-                    </span>
-                    <span className="px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-200 text-xs font-black tabular-nums">
-                      {uploadModalState.appliedDetails.length}
-                    </span>
-                  </div>
-                  {uploadModalState.appliedDetails.length === 0 ? (
-                    <p className="text-[11px] text-emerald-200/80">
-                      {t.uploadNoApplied}
-                    </p>
-                  ) : (
-                    <ul className="space-y-1 max-h-48 overflow-y-auto text-[11px] text-emerald-100">
-                      {uploadModalState.appliedDetails.map((item, idx) => (
-                        <li
-                          key={`${item.staffId}-${item.isoDate}-ok-${idx}`}
-                          className="rounded-lg bg-emerald-950/40 px-2.5 py-1.5 flex items-center justify-between gap-2"
+                      return (
+                        <div
+                          key={item.record.id}
+                          className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] p-3.5 flex flex-wrap items-center justify-between gap-3"
                         >
-                          <span className="font-bold truncate">
-                            {item.staffName} • {item.isoDate}
-                          </span>
-                          <span className="font-mono text-[10px] text-emerald-300 shrink-0">
-                            {item.summary}
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
+                          <div className="space-y-1 min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-xs font-black">
+                                {item.staff.full_name}
+                              </span>
+                              <span className="text-[11px] text-[rgb(var(--muted))]">
+                                ({getRoleLabel(item.staff.role, t)})
+                              </span>
+                              <span className="font-mono text-[11px] text-indigo-300">
+                                {item.record.work_date}
+                              </span>
+                              <span
+                                className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${badgeCls}`}
+                              >
+                                {badgeText}
+                              </span>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-4 text-[11px] text-[rgb(var(--muted))] font-mono">
+                              <span>
+                                {t.scheduledEnd}:{' '}
+                                <strong className="text-[rgb(var(--fg))]">
+                                  {item.scheduledEnd}
+                                </strong>
+                              </span>
+                              <span>
+                                {t.actualCheckOut}:{' '}
+                                <strong className="text-[rgb(var(--fg))]">
+                                  {item.actualCheckOut}
+                                </strong>
+                              </span>
+                              <span>
+                                {t.extraTime}:{' '}
+                                <strong className="text-indigo-300">
+                                  +{formatMinutesDuration(item.overtimeMinutes)}
+                                </strong>
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => handleApproveOvertime(item)}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black transition cursor-pointer disabled:opacity-50"
+                            >
+                              {isBusy ? (
+                                <Loader2
+                                  className="w-3.5 h-3.5 animate-spin"
+                                  aria-hidden
+                                />
+                              ) : (
+                                <Check className="w-3.5 h-3.5" aria-hidden />
+                              )}
+                              <span>{t.approvedExtraHour}</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => handleDeclineOvertime(item)}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-black transition cursor-pointer disabled:opacity-50"
+                            >
+                              {isBusy ? (
+                                <Loader2
+                                  className="w-3.5 h-3.5 animate-spin"
+                                  aria-hidden
+                                />
+                              ) : (
+                                <Ban className="w-3.5 h-3.5" aria-hidden />
+                              )}
+                              <span>{t.declinedExtraHours}</span>
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            )}
+          </main>
+
+          {/* نافذة فترة السماح للاشتراك (Grace Period Modal) */}
+          {subscriptionStatus.mode === 'grace' &&
+            subscriptionStatus.showGraceModal && (
+              <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+                <div className="w-full max-w-md rounded-3xl bg-[rgb(var(--panel))] border border-amber-400/45 p-6 space-y-4 shadow-2xl">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-center gap-2.5">
+                      <ShieldAlert
+                        className="w-5 h-5 text-amber-400 shrink-0"
+                        aria-hidden
+                      />
+                      <h3 className="text-sm font-black text-amber-300">
+                        {t.graceTitle}
+                      </h3>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSubscriptionStatus((prev) => ({
+                          ...prev,
+                          showGraceModal: false,
+                        }))
+                      }
+                      aria-label={t.close}
+                      className="p-1.5 rounded-xl bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] cursor-pointer"
+                    >
+                      <X className="w-4 h-4" aria-hidden />
+                    </button>
+                  </div>
+
+                  <p className="text-xs leading-relaxed text-amber-200 bg-amber-500/10 border border-amber-400/30 rounded-2xl p-3">
+                    {t.graceFreezeWarning}
+                  </p>
+
+                  <dl className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] p-3.5 space-y-2 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <dt className="text-[rgb(var(--muted))]">
+                        {t.subscriptionExpiresLabel}
+                      </dt>
+                      <dd className="font-bold tabular-nums">
+                        {formatZonedTimestamp(
+                          subscriptionStatus.expiresAt,
+                          subscriptionStatus.timezone,
+                          lang
+                        )}
+                      </dd>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <dt className="text-[rgb(var(--muted))]">
+                        {t.graceStartedLabel}
+                      </dt>
+                      <dd className="font-bold text-amber-300 tabular-nums">
+                        {formatZonedTimestamp(
+                          subscriptionStatus.graceStartedAt,
+                          subscriptionStatus.timezone,
+                          lang
+                        )}
+                      </dd>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <dt className="text-[rgb(var(--muted))]">
+                        {t.timezoneLabel}
+                      </dt>
+                      <dd className="font-mono text-[11px]">
+                        {subscriptionStatus.timezone}
+                      </dd>
+                    </div>
+                  </dl>
+
+                  <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSubscriptionStatus((prev) => ({
+                          ...prev,
+                          showGraceModal: false,
+                        }))
+                      }
+                      className="px-4 py-2.5 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] text-xs font-black cursor-pointer"
+                    >
+                      {t.continueBtn}
+                    </button>
+                    <a
+                      href={paymentHref}
+                      className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black transition"
+                    >
+                      <CreditCard className="w-4 h-4" aria-hidden />
+                      <span>{t.paymentBtn}</span>
+                    </a>
+                  </div>
+                </div>
+              </div>
+            )}
+
+          {/* نافذة تنبيه النسخ الاحتياطي الشهري (Backup) */}
+          {backupModalOpen && (
+            <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+              <div className="w-full max-w-md rounded-3xl bg-[rgb(var(--panel))] border border-amber-400/40 p-6 space-y-4 shadow-2xl">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <DatabaseBackup
+                      className="w-5 h-5 text-amber-400 shrink-0"
+                      aria-hidden
+                    />
+                    <h3 className="text-sm font-black text-amber-300">
+                      {t.backupModalTitle}
+                    </h3>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setBackupModalOpen(false)}
+                    aria-label={t.close}
+                    className="p-1.5 rounded-xl bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] cursor-pointer"
+                  >
+                    <X className="w-4 h-4" aria-hidden />
+                  </button>
                 </div>
 
-                <div
-                  className={`rounded-2xl border p-3.5 space-y-2 ${
-                    uploadModalState.skippedDetails.length > 0
-                      ? 'import-failed-blink text-rose-100'
-                      : 'bg-[rgb(var(--panel-2))] border-[rgb(var(--line)/0.12)]'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-black text-rose-200">
-                      {t.uploadFailedCardTitle}
+                <p className="text-xs leading-relaxed text-[rgb(var(--muted))]">
+                  {t.backupModalBody}
+                </p>
+
+                <div className="space-y-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={staffList.length === 0 || downloadingTemplate}
+                    onClick={async () => {
+                      setDownloadingTemplate(true);
+                      try {
+                        await downloadHorizontalScheduleXlsx({
+                          filename: `backup_schedule_${zonedNow.year}-${String(
+                            zonedNow.month
+                          ).padStart(2, '0')}.xlsx`,
+                          restaurantName:
+                            restaurantMeta.name || restaurantId || 'Restaurant',
+                          days: monthDays,
+                          staffList,
+                          scheduleDrafts: currentMonthDrafts,
+                          approvedLeaveLocksByStaffDate,
+                          leavesList,
+                          lang,
+                          t,
+                        });
+                        notify('success', t.exportSuccess);
+                      } catch {
+                        notify('error', t.excelExportError);
+                      } finally {
+                        setDownloadingTemplate(false);
+                      }
+                    }}
+                    className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black transition cursor-pointer disabled:opacity-50"
+                  >
+                    <FileSpreadsheet className="w-4 h-4" aria-hidden />
+                    <span>{t.backupDownloadSchedule}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={staffList.length === 0}
+                    onClick={() => handleExportAttendance('pdf')}
+                    className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black transition cursor-pointer disabled:opacity-50"
+                  >
+                    <Printer className="w-4 h-4" aria-hidden />
+                    <span>{t.backupDownloadAttendancePdf}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={staffList.length === 0}
+                    onClick={() => handleExportAttendance('excel')}
+                    className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.16)] hover:border-emerald-500/50 text-xs font-black transition cursor-pointer disabled:opacity-50"
+                  >
+                    <Download
+                      className="w-4 h-4 text-emerald-400"
+                      aria-hidden
+                    />
+                    <span>{t.backupDownloadAttendanceExcel}</span>
+                  </button>
+                </div>
+
+                <div className="flex justify-end pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setBackupModalOpen(false)}
+                    className="px-4 py-2 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] text-xs font-bold cursor-pointer"
+                  >
+                    {t.close}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* نافذة اختيار نطاق تحميل قالب إكسل */}
+          {templateModalOpen && (
+            <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+              <div className="w-full max-w-md rounded-3xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] p-6 space-y-4">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-black">{t.templateModalTitle}</h3>
+                  <button
+                    type="button"
+                    onClick={() => setTemplateModalOpen(false)}
+                    aria-label={t.close}
+                    className="p-1.5 rounded-xl bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] cursor-pointer"
+                  >
+                    <X className="w-4 h-4" aria-hidden />
+                  </button>
+                </div>
+
+                <div className="space-y-2 text-xs">
+                  <label className="flex items-center gap-2.5 p-3 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] cursor-pointer">
+                    <input
+                      type="radio"
+                      name="templateMode"
+                      checked={templateMode === 'current_month'}
+                      onChange={() => setTemplateMode('current_month')}
+                    />
+                    <span className="font-bold">
+                      {currentMonthTabLabel} ({monthTitle})
                     </span>
-                    <span className="px-2 py-0.5 rounded-md bg-rose-500/25 text-rose-100 text-xs font-black tabular-nums">
-                      {uploadModalState.skippedDetails.length}
+                  </label>
+
+                  <label className="flex items-center gap-2.5 p-3 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] cursor-pointer">
+                    <input
+                      type="radio"
+                      name="templateMode"
+                      checked={templateMode === 'next_month'}
+                      onChange={() => setTemplateMode('next_month')}
+                    />
+                    <span className="font-bold">
+                      {nextMonthTabLabel} ({nextMonthTitle})
                     </span>
+                  </label>
+
+                  <label className="flex items-center gap-2.5 p-3 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] cursor-pointer">
+                    <input
+                      type="radio"
+                      name="templateMode"
+                      checked={templateMode === 'current_week'}
+                      onChange={() => setTemplateMode('current_week')}
+                    />
+                    <span className="font-bold">{t.templateCurrentWeek}</span>
+                  </label>
+
+                  <label className="flex items-center gap-2.5 p-3 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] cursor-pointer">
+                    <input
+                      type="radio"
+                      name="templateMode"
+                      checked={templateMode === 'next_week'}
+                      onChange={() => setTemplateMode('next_week')}
+                    />
+                    <span className="font-bold">{t.templateNextWeek}</span>
+                  </label>
+                </div>
+
+                <div className="flex items-center justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setTemplateModalOpen(false)}
+                    className="px-4 py-2 rounded-xl bg-[rgb(var(--panel-2))] text-xs font-bold cursor-pointer"
+                  >
+                    {t.cancel}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={downloadingTemplate}
+                    onClick={handleDownloadScheduleTemplate}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black cursor-pointer disabled:opacity-50"
+                  >
+                    {downloadingTemplate ? (
+                      <Loader2
+                        className="w-4 h-4 animate-spin"
+                        aria-hidden
+                      />
+                    ) : (
+                      <Download className="w-4 h-4" aria-hidden />
+                    )}
+                    <span>{t.downloadTemplate}</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* تقرير استيراد الجدول من إكسل */}
+          {uploadModalState && (
+            <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+              <div className="w-full max-w-2xl rounded-3xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] p-6 space-y-4 max-h-[88vh] overflow-y-auto">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-sm font-black">
+                      {t.uploadModalTitle}
+                    </h3>
+                    <p className="text-[11px] text-[rgb(var(--muted))]">
+                      {t.teamMembers}: {uploadModalState.matchedMembersCount}
+                    </p>
                   </div>
-                  {uploadModalState.skippedDetails.length === 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => setUploadModalState(null)}
+                    aria-label={t.close}
+                    className="p-1.5 rounded-xl bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] cursor-pointer"
+                  >
+                    <X className="w-4 h-4" aria-hidden />
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div className="rounded-2xl bg-emerald-500/10 border border-emerald-500/30 p-3.5 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-black text-emerald-300">
+                        {t.uploadAppliedCardTitle}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full text-[11px] font-black bg-emerald-500/20 text-emerald-200">
+                        {uploadModalState.appliedDetails.length}
+                      </span>
+                    </div>
+                    {uploadModalState.appliedDetails.length === 0 ? (
+                      <p className="text-[11px] text-[rgb(var(--muted))]">
+                        {t.uploadNoApplied}
+                      </p>
+                    ) : (
+                      <ul className="space-y-1.5 max-h-52 overflow-y-auto pe-1">
+                        {uploadModalState.appliedDetails.map((item, idx) => (
+                          <li
+                            key={`${item.staffId}-${item.isoDate}-ok-${idx}`}
+                            className="rounded-xl bg-[rgb(var(--panel)/0.7)] border border-emerald-500/20 px-2.5 py-1.5 text-[11px] flex items-center justify-between gap-2"
+                          >
+                            <span className="font-bold truncate">
+                              {item.staffName}
+                            </span>
+                            <span className="font-mono text-[10px] text-[rgb(var(--muted))] shrink-0">
+                              {item.isoDate} • {item.summary}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+
+                  <div
+                    className={`rounded-2xl border p-3.5 space-y-2 ${
+                      uploadModalState.skippedDetails.length > 0
+                        ? 'import-failed-blink'
+                        : 'bg-[rgb(var(--panel-2))] border-[rgb(var(--line)/0.12)]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-black text-rose-300">
+                        {t.uploadFailedCardTitle}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full text-[11px] font-black bg-rose-500/25 text-rose-200">
+                        {uploadModalState.skippedDetails.length}
+                      </span>
+                    </div>
+                    {uploadModalState.skippedDetails.length === 0 ? (
+                      <p className="text-[11px] text-[rgb(var(--muted))]">
+                        {t.uploadNoLocked}
+                      </p>
+                    ) : (
+                      <ul className="space-y-1.5 max-h-52 overflow-y-auto pe-1">
+                        {uploadModalState.skippedDetails.map((item, idx) => (
+                          <li
+                            key={`${item.staffId}-${item.isoDate}-skip-${idx}`}
+                            className="rounded-xl bg-[rgb(var(--panel)/0.8)] border border-rose-500/30 px-2.5 py-1.5 text-[11px] space-y-0.5"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-bold truncate">
+                                {item.staffName}
+                              </span>
+                              <span className="font-mono text-[10px] text-rose-200 shrink-0">
+                                {item.isoDate}
+                              </span>
+                            </div>
+                            <p className="text-[10px] text-amber-200 font-bold">
+                              {getSkippedReasonLabel(item.reasonKind)}
+                              {item.attemptedValue
+                                ? ` (${item.attemptedValue})`
+                                : ''}
+                            </p>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                </div>
+
+                <div className="rounded-2xl bg-rose-500/10 border border-rose-500/25 p-3.5 space-y-2">
+                  <div className="text-xs font-black text-rose-300">
+                    {t.uploadLockedListTitle} ({uploadModalState.lockedDetails.length})
+                  </div>
+                  {uploadModalState.lockedDetails.length === 0 ? (
                     <p className="text-[11px] text-[rgb(var(--muted))]">
                       {t.uploadNoLocked}
                     </p>
                   ) : (
-                    <ul className="space-y-1.5 max-h-48 overflow-y-auto text-[11px]">
-                      {uploadModalState.skippedDetails.map((item, idx) => (
+                    <ul className="space-y-1.5 max-h-40 overflow-y-auto pe-1">
+                      {uploadModalState.lockedDetails.map((lk, idx) => (
                         <li
-                          key={`${item.staffId}-${item.isoDate}-fail-${idx}`}
-                          className="rounded-lg bg-black/35 px-2.5 py-1.5 space-y-0.5"
+                          key={`${lk.staffId}-${lk.isoDate}-${idx}`}
+                          className="rounded-xl bg-[rgb(var(--panel)/0.75)] border border-rose-500/20 px-2.5 py-1.5 text-[11px] flex flex-wrap items-center justify-between gap-2"
                         >
-                          <div className="flex items-center justify-between gap-2 font-bold">
-                            <span className="truncate">
-                              {item.staffName} • {item.isoDate}
-                            </span>
-                            {item.attemptedValue && (
-                              <span className="font-mono text-[10px] text-amber-200 shrink-0">
-                                {item.attemptedValue}
-                              </span>
-                            )}
-                          </div>
-                          <div className="text-[10px] text-amber-200">
-                            {getSkippedReasonLabel(item.reasonKind)}
-                          </div>
+                          <span className="font-bold">
+                            {lk.staffName} — {lk.isoDate}
+                          </span>
+                          <span className="text-[10px] font-bold text-rose-200">
+                            {lk.noteType === 'holiday' ? t.holiday : t.vacation}
+                            {lk.reason ? `: ${lk.reason}` : ''}
+                          </span>
                         </li>
                       ))}
                     </ul>
                   )}
                 </div>
-              </div>
 
-              <div className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] p-3.5 space-y-2">
-                <div className="text-xs font-black">
-                  {t.uploadLockedListTitle}
+                <div className="flex justify-end pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setUploadModalState(null)}
+                    className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black cursor-pointer"
+                  >
+                    {t.close}
+                  </button>
                 </div>
-                {uploadModalState.lockedDetails.length === 0 ? (
-                  <p className="text-[11px] text-[rgb(var(--muted))]">
-                    {t.uploadNoLocked}
-                  </p>
-                ) : (
-                  <ul className="space-y-1 max-h-40 overflow-y-auto text-[11px]">
-                    {uploadModalState.lockedDetails.map((lk, idx) => (
-                      <li
-                        key={`${lk.staffId}-${lk.isoDate}-${idx}`}
-                        className="rounded-lg bg-rose-500/10 border border-rose-500/25 px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2"
+              </div>
+            </div>
+          )}
+
+          {/* نافذة تحميل الجدول PDF */}
+          {downloadModalOpen && (
+            <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+              <div className="w-full max-w-md rounded-3xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] p-6 space-y-4">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-black">{t.exportTitle}</h3>
+                  <button
+                    type="button"
+                    onClick={() => setDownloadModalOpen(false)}
+                    aria-label={t.close}
+                    className="p-1.5 rounded-xl bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] cursor-pointer"
+                  >
+                    <X className="w-4 h-4" aria-hidden />
+                  </button>
+                </div>
+
+                <div className="space-y-3 text-xs">
+                  <div>
+                    <label className="block text-[rgb(var(--muted))] font-bold mb-1">
+                      {t.exportRange}
+                    </label>
+                    <select
+                      value={exportRangeMode}
+                      onChange={(e) =>
+                        setExportRangeMode(e.target.value as ExportRangeMode)
+                      }
+                      className={inputCls}
+                    >
+                      <option value="month">{t.exportFullMonth}</option>
+                      <option value="next_week">{t.exportNextWeek}</option>
+                      <option value="custom">{t.exportCustom}</option>
+                    </select>
+                  </div>
+
+                  {exportRangeMode === 'custom' && (
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="block text-[rgb(var(--muted))] font-bold mb-1">
+                          {t.exportFrom}
+                        </label>
+                        <input
+                          type="date"
+                          value={exportFrom}
+                          onChange={(e) => setExportFrom(e.target.value)}
+                          className={inputCls}
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[rgb(var(--muted))] font-bold mb-1">
+                          {t.exportTo}
+                        </label>
+                        <input
+                          type="date"
+                          value={exportTo}
+                          onChange={(e) => setExportTo(e.target.value)}
+                          className={inputCls}
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  <div>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label className="block text-[rgb(var(--muted))] font-bold">
+                        {t.exportRoles}
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExportRoles(
+                            exportRoles.length === ROLE_ORDER.length
+                              ? [ROLE_ORDER[0]]
+                              : [...ROLE_ORDER]
+                          )
+                        }
+                        className="text-[11px] font-bold text-indigo-400 hover:underline cursor-pointer"
                       >
-                        <span className="font-bold">
-                          {lk.staffName} • {lk.isoDate} •{' '}
-                          {getDayOffLabel(lk.noteType, t)}
-                          {lk.reason ? ` (${lk.reason})` : ''}
-                        </span>
-                        {lk.attemptedValue && (
-                          <span className="font-mono text-[10px] text-rose-300">
-                            {lk.attemptedValue}
-                          </span>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-
-              <div className="flex justify-end">
-                <button
-                  type="button"
-                  onClick={() => setUploadModalState(null)}
-                  className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black cursor-pointer"
-                >
-                  {t.close}
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Export Schedule PDF Modal */}
-        {downloadModalOpen && (
-          <div
-            role="dialog"
-            aria-modal="true"
-            className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
-          >
-            <div className="w-full max-w-md rounded-3xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.16)] p-5 space-y-4">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-sm font-black">{t.exportTitle}</h3>
-                <button
-                  type="button"
-                  onClick={() => setDownloadModalOpen(false)}
-                  className="p-1.5 rounded-lg hover:bg-[rgb(var(--panel-2))] cursor-pointer"
-                >
-                  <X className="w-4 h-4" aria-hidden />
-                </button>
-              </div>
-
-              <div className="space-y-3 text-xs">
-                <div className="space-y-1.5">
-                  <div className="font-bold text-[rgb(var(--muted))]">
-                    {t.exportRange}
+                        {t.exportAllRoles}
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] rounded-xl p-2.5 max-h-40 overflow-y-auto">
+                      {ROLE_ORDER.map((r) => {
+                        const checked = exportRoles.includes(r);
+                        return (
+                          <label
+                            key={r}
+                            className="flex items-center gap-2 text-xs font-bold cursor-pointer py-0.5"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => toggleExportRole(r)}
+                              className="rounded accent-indigo-600"
+                            />
+                            <span>{getRoleLabel(r, t)}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
                   </div>
-                  <label className="flex items-center gap-2 p-2.5 rounded-xl bg-[rgb(var(--panel-2))] cursor-pointer">
-                    <input
-                      type="radio"
-                      name="exportRange"
-                      checked={exportRangeMode === 'month'}
-                      onChange={() => setExportRangeMode('month')}
-                    />
-                    <span className="font-bold">
-                      {t.exportFullMonth} ({activeMonthTitle})
-                    </span>
-                  </label>
-                  <label className="flex items-center gap-2 p-2.5 rounded-xl bg-[rgb(var(--panel-2))] cursor-pointer">
-                    <input
-                      type="radio"
-                      name="exportRange"
-                      checked={exportRangeMode === 'next_week'}
-                      onChange={() => setExportRangeMode('next_week')}
-                    />
-                    <span className="font-bold">{t.exportNextWeek}</span>
-                  </label>
-                  <label className="flex items-center gap-2 p-2.5 rounded-xl bg-[rgb(var(--panel-2))] cursor-pointer">
-                    <input
-                      type="radio"
-                      name="exportRange"
-                      checked={exportRangeMode === 'custom'}
-                      onChange={() => setExportRangeMode('custom')}
-                    />
-                    <span className="font-bold">{t.exportCustom}</span>
-                  </label>
                 </div>
 
-                {exportRangeMode === 'custom' && (
-                  <div className="grid grid-cols-2 gap-2">
-                    <div>
-                      <label className="block text-[11px] font-bold mb-1">
-                        {t.exportFrom}
-                      </label>
-                      <input
-                        type="date"
-                        value={exportFrom}
-                        onChange={(e) => setExportFrom(e.target.value)}
-                        className={inputCls}
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-bold mb-1">
-                        {t.exportTo}
-                      </label>
-                      <input
-                        type="date"
-                        value={exportTo}
-                        onChange={(e) => setExportTo(e.target.value)}
-                        className={inputCls}
-                      />
-                    </div>
-                  </div>
-                )}
+                <div className="flex items-center justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setDownloadModalOpen(false)}
+                    className="px-4 py-2 rounded-xl bg-[rgb(var(--panel-2))] text-xs font-bold cursor-pointer"
+                  >
+                    {t.cancel}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleExportSchedulePdf}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black cursor-pointer"
+                  >
+                    <Printer className="w-4 h-4" aria-hidden />
+                    <span>{t.exportAction}</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
 
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-bold text-[rgb(var(--muted))]">
-                      {t.exportRoles}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setExportRoles(
-                          exportRoles.length === ROLE_ORDER.length
-                            ? ['waiter']
-                            : [...ROLE_ORDER]
-                        )
-                      }
-                      className="text-[11px] font-black text-indigo-400 hover:underline cursor-pointer"
-                    >
-                      {t.exportAllRoles}
-                    </button>
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {ROLE_ORDER.map((r) => {
-                      const active = exportRoles.includes(r);
-                      return (
+          {/* نافذة إضافة عضو فريق */}
+          {addTeamModalOpen && (
+            <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+              <div className="w-full max-w-lg rounded-3xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] p-6 space-y-4">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-black">{t.addTeam}</h3>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAddTeamModalOpen(false);
+                      setShowAddPassword(false);
+                    }}
+                    aria-label={t.close}
+                    className="p-1.5 rounded-xl bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] cursor-pointer"
+                  >
+                    <X className="w-4 h-4" aria-hidden />
+                  </button>
+                </div>
+
+                <form onSubmit={handleCreateMember} className="space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1">
+                        {t.fullName}
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={fullName}
+                        onChange={(e) => setFullName(e.target.value)}
+                        className={inputCls}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1">
+                        {t.role}
+                      </label>
+                      <select
+                        value={role}
+                        onChange={(e) =>
+                          setRole(normalizeStaffRole(e.target.value))
+                        }
+                        className={inputCls}
+                      >
+                        {ROLE_ORDER.map((r) => (
+                          <option key={r} value={r}>
+                            {getRoleLabel(r, t)}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1">
+                        {t.phoneNumber}
+                      </label>
+                      <input
+                        type="tel"
+                        value={phone}
+                        onChange={(e) => setPhone(e.target.value)}
+                        className={inputCls}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1">
+                        {t.username}
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={username}
+                        onChange={(e) => setUsername(e.target.value)}
+                        className={inputCls}
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1">
+                        {t.password}
+                      </label>
+                      <div className="relative">
+                        <input
+                          type={showAddPassword ? 'text' : 'password'}
+                          required
+                          value={passwordPlain}
+                          onChange={(e) => setPasswordPlain(e.target.value)}
+                          className={`${inputCls} pe-10`}
+                        />
                         <button
-                          key={r}
                           type="button"
-                          onClick={() => toggleExportRole(r)}
-                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer transition ${
-                            active
-                              ? 'bg-indigo-600 text-white border-indigo-500'
-                              : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] border-[rgb(var(--line)/0.14)]'
-                          }`}
+                          onClick={() => setShowAddPassword((prev) => !prev)}
+                          aria-label={
+                            showAddPassword ? t.hidePassword : t.showPassword
+                          }
+                          className="absolute end-2.5 top-1/2 -translate-y-1/2 p-1 text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] cursor-pointer"
                         >
-                          {getRoleLabel(r, t)}
+                          {showAddPassword ? (
+                            <EyeOff className="w-4 h-4" aria-hidden />
+                          ) : (
+                            <Eye className="w-4 h-4" aria-hidden />
+                          )}
                         </button>
-                      );
-                    })}
+                      </div>
+                    </div>
                   </div>
-                </div>
-              </div>
 
-              <div className="flex items-center justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setDownloadModalOpen(false)}
-                  className="px-4 py-2 rounded-xl bg-[rgb(var(--panel-2))] text-xs font-bold cursor-pointer"
-                >
-                  {t.cancel}
-                </button>
-                <button
-                  type="button"
-                  onClick={handleExportSchedulePdf}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-black cursor-pointer"
-                >
-                  <Printer className="w-3.5 h-3.5" aria-hidden />
-                  <span>{t.exportAction}</span>
-                </button>
+                  <div className="flex items-center justify-end gap-2 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAddTeamModalOpen(false);
+                        setShowAddPassword(false);
+                      }}
+                      className="px-4 py-2 rounded-xl bg-[rgb(var(--panel-2))] text-xs font-bold cursor-pointer"
+                    >
+                      {t.cancel}
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={savingMember}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black cursor-pointer disabled:opacity-50"
+                    >
+                      {savingMember ? (
+                        <Loader2
+                          className="w-4 h-4 animate-spin"
+                          aria-hidden
+                        />
+                      ) : (
+                        <UserPlus className="w-4 h-4" aria-hidden />
+                      )}
+                      <span>{t.saveMember}</span>
+                    </button>
+                  </div>
+                </form>
               </div>
             </div>
-          </div>
-        )}
+          )}
 
-        {/* Schedule Cell Editor Modal */}
-        {editingCell && (
-          <div
-            role="dialog"
-            aria-modal="true"
-            className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
-          >
-            <div className="w-full max-w-md rounded-3xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.16)] p-5 space-y-4">
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <h3 className="text-sm font-black">
-                    {staffNameById.get(editingCell.staffId) || ''}
-                  </h3>
-                  <p className="text-xs text-[rgb(var(--muted))]">
-                    {editingCell.isoDate}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setEditingCell(null)}
-                  className="p-1.5 rounded-lg hover:bg-[rgb(var(--panel-2))] cursor-pointer"
-                >
-                  <X className="w-4 h-4" aria-hidden />
-                </button>
-              </div>
-
-              <label className="flex items-center gap-2.5 text-xs font-bold cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={editDraft.is_day_off_or_leave}
-                  onChange={(e) =>
-                    setEditDraft((prev) => ({
-                      ...prev,
-                      is_day_off_or_leave: e.target.checked,
-                      day_note_type: e.target.checked
-                        ? prev.day_note_type === 'none'
-                          ? 'day_off'
-                          : prev.day_note_type
-                        : 'none',
-                    }))
-                  }
-                />
-                <span>{t.dayOffRed}</span>
-              </label>
-
-              {editDraft.is_day_off_or_leave ? (
-                <div>
-                  <label className="block text-xs font-bold mb-1">
-                    {t.leaveType}
-                  </label>
-                  <select
-                    value={
-                      editDraft.day_note_type === 'none'
-                        ? 'day_off'
-                        : editDraft.day_note_type
-                    }
-                    onChange={(e) =>
-                      setEditDraft((prev) => ({
-                        ...prev,
-                        day_note_type: e.target.value as DayNoteType,
-                      }))
-                    }
-                    className={inputCls}
+          {/* نافذة تعديل عضو فريق */}
+          {editingMember && (
+            <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+              <div className="w-full max-w-lg rounded-3xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] p-6 space-y-4">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-black">{t.editMember}</h3>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingMember(null);
+                      setShowEditPassword(false);
+                    }}
+                    aria-label={t.close}
+                    className="p-1.5 rounded-xl bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] cursor-pointer"
                   >
-                    <option value="day_off">{t.dayOffOption}</option>
-                    <option value="vacation">{t.vacationOption}</option>
-                    <option value="holiday">{t.holidayOption}</option>
-                  </select>
+                    <X className="w-4 h-4" aria-hidden />
+                  </button>
                 </div>
-              ) : (
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-bold mb-1">
-                      {t.start}
-                    </label>
-                    <input
-                      type="time"
-                      value={editDraft.start_time}
-                      onChange={(e) =>
-                        setEditDraft((prev) => ({
-                          ...prev,
-                          start_time: e.target.value,
-                        }))
-                      }
-                      className={inputCls}
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-bold mb-1">
-                      {t.finish}
-                    </label>
-                    <input
-                      type="time"
-                      value={editDraft.end_time}
-                      onChange={(e) =>
-                        setEditDraft((prev) => ({
-                          ...prev,
-                          end_time: e.target.value,
-                        }))
-                      }
-                      className={inputCls}
-                    />
-                  </div>
-                </div>
-              )}
 
-              <div>
-                <label className="block text-xs font-bold mb-1">
-                  {t.note}
-                </label>
-                <input
-                  type="text"
-                  value={editDraft.owner_note}
-                  onChange={(e) =>
-                    setEditDraft((prev) => ({
-                      ...prev,
-                      owner_note: e.target.value,
-                    }))
-                  }
-                  placeholder={t.reasonPlaceholder}
-                  className={inputCls}
-                />
-              </div>
+                <form onSubmit={handleUpdateMember} className="space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1">
+                        {t.fullName}
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={editingMember.full_name}
+                        onChange={(e) =>
+                          setEditingMember({
+                            ...editingMember,
+                            full_name: e.target.value,
+                          })
+                        }
+                        className={inputCls}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1">
+                        {t.role}
+                      </label>
+                      <select
+                        value={normalizeStaffRole(editingMember.role)}
+                        onChange={(e) =>
+                          setEditingMember({
+                            ...editingMember,
+                            role: normalizeStaffRole(e.target.value),
+                          })
+                        }
+                        className={inputCls}
+                      >
+                        {ROLE_ORDER.map((r) => (
+                          <option key={r} value={r}>
+                            {getRoleLabel(r, t)}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1">
+                        {t.phoneNumber}
+                      </label>
+                      <input
+                        type="tel"
+                        value={editingMember.phone || ''}
+                        onChange={(e) =>
+                          setEditingMember({
+                            ...editingMember,
+                            phone: e.target.value,
+                          })
+                        }
+                        className={inputCls}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1">
+                        {t.username}
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={editingMember.username}
+                        onChange={(e) =>
+                          setEditingMember({
+                            ...editingMember,
+                            username: e.target.value,
+                          })
+                        }
+                        className={inputCls}
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1">
+                        {t.password}
+                      </label>
+                      <div className="relative">
+                        <input
+                          type={showEditPassword ? 'text' : 'password'}
+                          required
+                          value={editingMember.password_plain}
+                          onChange={(e) =>
+                            setEditingMember({
+                              ...editingMember,
+                              password_plain: e.target.value,
+                            })
+                          }
+                          className={`${inputCls} pe-10`}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowEditPassword((prev) => !prev)}
+                          aria-label={
+                            showEditPassword ? t.hidePassword : t.showPassword
+                          }
+                          className="absolute end-2.5 top-1/2 -translate-y-1/2 p-1 text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] cursor-pointer"
+                        >
+                          {showEditPassword ? (
+                            <EyeOff className="w-4 h-4" aria-hidden />
+                          ) : (
+                            <Eye className="w-4 h-4" aria-hidden />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
 
-              <div className="flex items-center justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setEditingCell(null)}
-                  className="px-4 py-2 rounded-xl bg-[rgb(var(--panel-2))] text-xs font-bold cursor-pointer"
-                >
-                  {t.cancel}
-                </button>
-                <button
-                  type="button"
-                  onClick={handleApplyCellEdit}
-                  className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black cursor-pointer"
-                >
-                  {t.apply}
-                </button>
+                  <label className="flex items-center gap-2 text-xs font-bold cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={editingMember.is_active}
+                      onChange={(e) =>
+                        setEditingMember({
+                          ...editingMember,
+                          is_active: e.target.checked,
+                        })
+                      }
+                    />
+                    <span>{t.activeAccount}</span>
+                  </label>
+
+                  <div className="flex items-center justify-end gap-2 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingMember(null);
+                        setShowEditPassword(false);
+                      }}
+                      className="px-4 py-2 rounded-xl bg-[rgb(var(--panel-2))] text-xs font-bold cursor-pointer"
+                    >
+                      {t.cancel}
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={updatingMember}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black cursor-pointer disabled:opacity-50"
+                    >
+                      {updatingMember ? (
+                        <Loader2
+                          className="w-4 h-4 animate-spin"
+                          aria-hidden
+                        />
+                      ) : (
+                        <Save className="w-4 h-4" aria-hidden />
+                      )}
+                      <span>{t.updateMember}</span>
+                    </button>
+                  </div>
+                </form>
               </div>
             </div>
-          </div>
-        )}
+          )}
 
-        {/* Attendance Editor Modal */}
-        {editingAttendance && (
-          <div
-            role="dialog"
-            aria-modal="true"
-            className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
-          >
-            <form
-              onSubmit={handleSaveAttendanceRecord}
-              className="w-full max-w-md rounded-3xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.16)] p-5 space-y-4"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <div>
+          {/* نافذة تعديل الحضور */}
+          {editingAttendance && (
+            <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+              <div className="w-full max-w-md rounded-3xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] p-6 space-y-4">
+                <div className="flex items-center justify-between">
                   <h3 className="text-sm font-black">
-                    {staffNameById.get(editingAttendance.staffId) || ''}
-                  </h3>
-                  <p className="text-xs text-[rgb(var(--muted))]">
+                    {staffNameById.get(editingAttendance.staffId)} •{' '}
                     {editingAttendance.workDate}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setEditingAttendance(null)}
-                  className="p-1.5 rounded-lg hover:bg-[rgb(var(--panel-2))] cursor-pointer"
-                >
-                  <X className="w-4 h-4" aria-hidden />
-                </button>
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold mb-1">
-                  {t.status}
-                </label>
-                <select
-                  value={editingAttendance.status}
-                  onChange={(e) =>
-                    setEditingAttendance((prev) =>
-                      prev
-                        ? {
-                            ...prev,
-                            status: e.target.value as AttendanceStatus,
-                          }
-                        : null
-                    )
-                  }
-                  className={inputCls}
-                >
-                  <option value="present">{t.statusPresent}</option>
-                  <option value="late">{t.statusLate}</option>
-                  <option value="overtime">{t.statusOvertime}</option>
-                  <option value="absent">{t.statusAbsent}</option>
-                  <option value="off">{t.statusOff}</option>
-                </select>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-bold mb-1">
-                    {t.checkIn}
-                  </label>
-                  <input
-                    type="time"
-                    value={editingAttendance.checkIn}
-                    onChange={(e) =>
-                      setEditingAttendance((prev) =>
-                        prev ? { ...prev, checkIn: e.target.value } : null
-                      )
-                    }
-                    className={inputCls}
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold mb-1">
-                    {t.checkOut}
-                  </label>
-                  <input
-                    type="time"
-                    value={editingAttendance.checkOut}
-                    onChange={(e) =>
-                      setEditingAttendance((prev) =>
-                        prev ? { ...prev, checkOut: e.target.value } : null
-                      )
-                    }
-                    className={inputCls}
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold mb-1">
-                  {t.breakMin}
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  max={240}
-                  value={editingAttendance.breakMinutes}
-                  onChange={(e) =>
-                    setEditingAttendance((prev) =>
-                      prev
-                        ? {
-                            ...prev,
-                            breakMinutes: Math.max(
-                              0,
-                              Number(e.target.value) || 0
-                            ),
-                          }
-                        : null
-                    )
-                  }
-                  className={inputCls}
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold mb-1">
-                  {t.note}
-                </label>
-                <input
-                  type="text"
-                  value={editingAttendance.note}
-                  onChange={(e) =>
-                    setEditingAttendance((prev) =>
-                      prev ? { ...prev, note: e.target.value } : null
-                    )
-                  }
-                  className={inputCls}
-                />
-              </div>
-
-              <div className="flex items-center justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setEditingAttendance(null)}
-                  className="px-4 py-2 rounded-xl bg-[rgb(var(--panel-2))] text-xs font-bold cursor-pointer"
-                >
-                  {t.cancel}
-                </button>
-                <button
-                  type="submit"
-                  disabled={savingAttendance}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black cursor-pointer disabled:opacity-60"
-                >
-                  {savingAttendance && (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden />
-                  )}
-                  <span>{t.saveAttendance}</span>
-                </button>
-              </div>
-            </form>
-          </div>
-        )}
-
-        {/* Add Team Member Modal */}
-        {addTeamModalOpen && (
-          <div
-            role="dialog"
-            aria-modal="true"
-            className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
-          >
-            <form
-              onSubmit={handleCreateMember}
-              className="w-full max-w-lg rounded-3xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.16)] p-5 space-y-4"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-sm font-black">{t.addTeam}</h3>
-                <button
-                  type="button"
-                  onClick={() => setAddTeamModalOpen(false)}
-                  className="p-1.5 rounded-lg hover:bg-[rgb(var(--panel-2))] cursor-pointer"
-                >
-                  <X className="w-4 h-4" aria-hidden />
-                </button>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-bold mb-1">
-                    {t.fullName}
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={fullName}
-                    onChange={(e) => setFullName(e.target.value)}
-                    placeholder={t.fullName}
-                    className={inputCls}
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold mb-1">
-                    {t.role}
-                  </label>
-                  <select
-                    value={role}
-                    onChange={(e) =>
-                      setRole(normalizeStaffRole(e.target.value))
-                    }
-                    className={inputCls}
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => setEditingAttendance(null)}
+                    aria-label={t.close}
+                    className="p-1.5 rounded-xl bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] cursor-pointer"
                   >
-                    {ROLE_ORDER.map((r) => (
-                      <option key={r} value={r}>
-                        {getRoleLabel(r, t)}
-                      </option>
-                    ))}
-                  </select>
+                    <X className="w-4 h-4" aria-hidden />
+                  </button>
                 </div>
-                <div>
-                  <label className="block text-xs font-bold mb-1">
-                    {t.phoneNumber}
-                  </label>
-                  <input
-                    type="tel"
-                    value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
-                    placeholder={t.phoneNumber}
-                    className={inputCls}
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold mb-1">
-                    {t.username}
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={username}
-                    onChange={(e) => setUsername(e.target.value)}
-                    placeholder={t.username}
-                    className={inputCls}
-                  />
-                </div>
-                <div className="sm:col-span-2">
-                  <label className="block text-xs font-bold mb-1">
-                    {t.password}
-                  </label>
-                  <div className="relative">
-                    <input
-                      type={showAddPassword ? 'text' : 'password'}
-                      required
-                      value={passwordPlain}
-                      onChange={(e) => setPasswordPlain(e.target.value)}
-                      placeholder={t.password}
-                      className={`${inputCls} pe-10`}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowAddPassword((p) => !p)}
-                      aria-label={
-                        showAddPassword ? t.hidePassword : t.showPassword
-                      }
-                      className="absolute end-2.5 top-1/2 -translate-y-1/2 p-1 text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] cursor-pointer"
-                    >
-                      {showAddPassword ? (
-                        <EyeOff className="w-4 h-4" aria-hidden />
-                      ) : (
-                        <Eye className="w-4 h-4" aria-hidden />
-                      )}
-                    </button>
-                  </div>
-                </div>
-              </div>
 
-              <div className="flex items-center justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setAddTeamModalOpen(false)}
-                  className="px-4 py-2 rounded-xl bg-[rgb(var(--panel-2))] text-xs font-bold cursor-pointer"
+                <form
+                  onSubmit={handleSaveAttendanceRecord}
+                  className="space-y-3 text-xs"
                 >
-                  {t.cancel}
-                </button>
-                <button
-                  type="submit"
-                  disabled={savingMember}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black cursor-pointer disabled:opacity-60"
-                >
-                  {savingMember && (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden />
-                  )}
-                  <span>{t.saveMember}</span>
-                </button>
-              </div>
-            </form>
-          </div>
-        )}
-
-        {/* Edit Member Modal */}
-        {editingMember && (
-          <div
-            role="dialog"
-            aria-modal="true"
-            className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
-          >
-            <form
-              onSubmit={handleUpdateMember}
-              className="w-full max-w-lg rounded-3xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.16)] p-5 space-y-4"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-sm font-black">{t.editMember}</h3>
-                <button
-                  type="button"
-                  onClick={() => setEditingMember(null)}
-                  className="p-1.5 rounded-lg hover:bg-[rgb(var(--panel-2))] cursor-pointer"
-                >
-                  <X className="w-4 h-4" aria-hidden />
-                </button>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-bold mb-1">
-                    {t.fullName}
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={editingMember.full_name}
-                    onChange={(e) =>
-                      setEditingMember((prev) =>
-                        prev ? { ...prev, full_name: e.target.value } : null
-                      )
-                    }
-                    className={inputCls}
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold mb-1">
-                    {t.role}
-                  </label>
-                  <select
-                    value={normalizeStaffRole(editingMember.role)}
-                    onChange={(e) =>
-                      setEditingMember((prev) =>
-                        prev
-                          ? { ...prev, role: normalizeStaffRole(e.target.value) }
-                          : null
-                      )
-                    }
-                    className={inputCls}
-                  >
-                    {ROLE_ORDER.map((r) => (
-                      <option key={r} value={r}>
-                        {getRoleLabel(r, t)}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-bold mb-1">
-                    {t.phoneNumber}
-                  </label>
-                  <input
-                    type="tel"
-                    value={editingMember.phone || ''}
-                    onChange={(e) =>
-                      setEditingMember((prev) =>
-                        prev ? { ...prev, phone: e.target.value } : null
-                      )
-                    }
-                    className={inputCls}
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold mb-1">
-                    {t.username}
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={editingMember.username}
-                    onChange={(e) =>
-                      setEditingMember((prev) =>
-                        prev ? { ...prev, username: e.target.value } : null
-                      )
-                    }
-                    className={inputCls}
-                  />
-                </div>
-                <div className="sm:col-span-2">
-                  <label className="block text-xs font-bold mb-1">
-                    {t.password}
-                  </label>
-                  <div className="relative">
-                    <input
-                      type={showEditPassword ? 'text' : 'password'}
-                      required
-                      value={editingMember.password_plain}
+                  <div>
+                    <label className="block text-[rgb(var(--muted))] font-bold mb-1">
+                      {t.status}
+                    </label>
+                    <select
+                      value={editingAttendance.status}
                       onChange={(e) =>
-                        setEditingMember((prev) =>
-                          prev
-                            ? { ...prev, password_plain: e.target.value }
-                            : null
-                        )
+                        setEditingAttendance({
+                          ...editingAttendance,
+                          status: e.target.value as AttendanceStatus,
+                        })
                       }
-                      className={`${inputCls} pe-10`}
+                      className={inputCls}
+                    >
+                      <option value="present">{t.statusPresent}</option>
+                      <option value="late">{t.statusLate}</option>
+                      <option value="absent">{t.statusAbsent}</option>
+                      <option value="off">{t.statusOff}</option>
+                      <option value="overtime">{t.statusOvertime}</option>
+                    </select>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block text-[rgb(var(--muted))] font-bold mb-1">
+                        <Clock className="w-3.5 h-3.5 inline me-1" aria-hidden />
+                        {t.checkIn}
+                      </label>
+                      <input
+                        type="time"
+                        value={editingAttendance.checkIn}
+                        onChange={(e) =>
+                          setEditingAttendance({
+                            ...editingAttendance,
+                            checkIn: e.target.value,
+                          })
+                        }
+                        className={inputCls}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[rgb(var(--muted))] font-bold mb-1">
+                        <Clock className="w-3.5 h-3.5 inline me-1" aria-hidden />
+                        {t.checkOut}
+                      </label>
+                      <input
+                        type="time"
+                        value={editingAttendance.checkOut}
+                        onChange={(e) =>
+                          setEditingAttendance({
+                            ...editingAttendance,
+                            checkOut: e.target.value,
+                          })
+                        }
+                        className={inputCls}
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[rgb(var(--muted))] font-bold mb-1">
+                      <Coffee className="w-3.5 h-3.5 inline me-1" aria-hidden />
+                      {t.breakMin}
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={480}
+                      value={editingAttendance.breakMinutes}
+                      onChange={(e) =>
+                        setEditingAttendance({
+                          ...editingAttendance,
+                          breakMinutes: Number(e.target.value) || 0,
+                        })
+                      }
+                      className={inputCls}
                     />
+                  </div>
+
+                  <div>
+                    <label className="block text-[rgb(var(--muted))] font-bold mb-1">
+                      {t.note}
+                    </label>
+                    <input
+                      type="text"
+                      value={editingAttendance.note}
+                      onChange={(e) =>
+                        setEditingAttendance({
+                          ...editingAttendance,
+                          note: e.target.value,
+                        })
+                      }
+                      className={inputCls}
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-end gap-2 pt-2">
                     <button
                       type="button"
-                      onClick={() => setShowEditPassword((p) => !p)}
-                      aria-label={
-                        showEditPassword ? t.hidePassword : t.showPassword
-                      }
-                      className="absolute end-2.5 top-1/2 -translate-y-1/2 p-1 text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] cursor-pointer"
+                      onClick={() => setEditingAttendance(null)}
+                      className="px-4 py-2 rounded-xl bg-[rgb(var(--panel-2))] font-bold cursor-pointer"
                     >
-                      {showEditPassword ? (
-                        <EyeOff className="w-4 h-4" aria-hidden />
+                      {t.cancel}
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={savingAttendance}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-black cursor-pointer disabled:opacity-50"
+                    >
+                      {savingAttendance ? (
+                        <Loader2
+                          className="w-4 h-4 animate-spin"
+                          aria-hidden
+                        />
                       ) : (
-                        <Eye className="w-4 h-4" aria-hidden />
+                        <Save className="w-4 h-4" aria-hidden />
                       )}
+                      <span>{t.saveAttendance}</span>
                     </button>
                   </div>
+                </form>
+              </div>
+            </div>
+          )}
+
+          {/* نافذة تعديل خلية الجدول */}
+          {editingCell && (
+            <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+              <div className="w-full max-w-md rounded-3xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] p-6 space-y-4">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-black">
+                    {staffNameById.get(editingCell.staffId)} •{' '}
+                    {editingCell.isoDate}
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => setEditingCell(null)}
+                    aria-label={t.close}
+                    className="p-1.5 rounded-xl bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] cursor-pointer"
+                  >
+                    <X className="w-4 h-4" aria-hidden />
+                  </button>
+                </div>
+
+                <div className="space-y-3 text-xs">
+                  <label className="flex items-center gap-2 font-bold cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={editDraft.is_day_off_or_leave}
+                      onChange={(e) =>
+                        setEditDraft((prev) => ({
+                          ...prev,
+                          is_day_off_or_leave: e.target.checked,
+                          day_note_type: e.target.checked
+                            ? prev.day_note_type === 'none'
+                              ? 'day_off'
+                              : prev.day_note_type
+                            : 'none',
+                        }))
+                      }
+                    />
+                    <span className="text-rose-400">{t.dayOffRed}</span>
+                  </label>
+
+                  {editDraft.is_day_off_or_leave ? (
+                    <div>
+                      <label className="block text-[rgb(var(--muted))] font-bold mb-1">
+                        {t.leaveType}
+                      </label>
+                      <select
+                        value={
+                          editDraft.day_note_type === 'none'
+                            ? 'day_off'
+                            : editDraft.day_note_type
+                        }
+                        onChange={(e) =>
+                          setEditDraft((prev) => ({
+                            ...prev,
+                            day_note_type: e.target.value as DayNoteType,
+                          }))
+                        }
+                        className={inputCls}
+                      >
+                        <option value="day_off">{t.dayOffOption}</option>
+                        <option value="vacation">{t.vacationOption}</option>
+                        <option value="holiday">{t.holidayOption}</option>
+                      </select>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="block text-[rgb(var(--muted))] font-bold mb-1">
+                          {t.start}
+                        </label>
+                        <input
+                          type="time"
+                          value={editDraft.start_time}
+                          onChange={(e) =>
+                            setEditDraft((prev) => ({
+                              ...prev,
+                              start_time: e.target.value,
+                            }))
+                          }
+                          className={inputCls}
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[rgb(var(--muted))] font-bold mb-1">
+                          {t.finish}
+                        </label>
+                        <input
+                          type="time"
+                          value={editDraft.end_time}
+                          onChange={(e) =>
+                            setEditDraft((prev) => ({
+                              ...prev,
+                              end_time: e.target.value,
+                            }))
+                          }
+                          className={inputCls}
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  <div>
+                    <label className="block text-[rgb(var(--muted))] font-bold mb-1">
+                      {t.note}
+                    </label>
+                    <input
+                      type="text"
+                      value={editDraft.owner_note}
+                      onChange={(e) =>
+                        setEditDraft((prev) => ({
+                          ...prev,
+                          owner_note: e.target.value,
+                        }))
+                      }
+                      className={inputCls}
+                    />
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditingCell(null)}
+                    className="px-4 py-2 rounded-xl bg-[rgb(var(--panel-2))] font-bold cursor-pointer"
+                  >
+                    {t.cancel}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleApplyCellEdit}
+                    className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-black cursor-pointer"
+                  >
+                    {t.apply}
+                  </button>
                 </div>
               </div>
-
-              <label className="flex items-center gap-2 text-xs font-bold cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={editingMember.is_active}
-                  onChange={(e) =>
-                    setEditingMember((prev) =>
-                      prev ? { ...prev, is_active: e.target.checked } : null
-                    )
-                  }
-                />
-                <span>{t.activeAccount}</span>
-              </label>
-
-              <div className="flex items-center justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setEditingMember(null)}
-                  className="px-4 py-2 rounded-xl bg-[rgb(var(--panel-2))] text-xs font-bold cursor-pointer"
-                >
-                  {t.cancel}
-                </button>
-                <button
-                  type="submit"
-                  disabled={updatingMember}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black cursor-pointer disabled:opacity-60"
-                >
-                  {updatingMember && (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden />
-                  )}
-                  <span>{t.updateMember}</span>
-                </button>
-              </div>
-            </form>
-          </div>
-        )}
-      </SubscriptionGate>
+            </div>
+          )}
+        </>
+      )}
     </div>
   );
 }

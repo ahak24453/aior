@@ -15,7 +15,6 @@ import {
   MapPin,
   ExternalLink,
   Eye,
-  Lock,
   Globe,
   Check,
 } from 'lucide-react';
@@ -119,7 +118,6 @@ interface Dictionary {
   noItems: string;
   loadingMenu: string;
   unavailableBadge: string;
-  unavailableRestaurant: string;
   loadError: string;
   notFound: string;
   viewDetails: string;
@@ -166,9 +164,8 @@ const DICTIONARY: Record<LangCode, Dictionary> = {
     noItems: 'لا توجد أطباق متاحة في هذا التصنيف حالياً.',
     loadingMenu: 'جاري تحميل قائمة الطعام...',
     unavailableBadge: 'غير متوفر',
-    unavailableRestaurant: 'هذا المطعم غير متوفر حالياً، يرجى المحاولة لاحقاً.',
     loadError: 'تعذر تحميل بيانات المطعم أو القائمة.',
-    notFound: 'المطعم غير موجود أو غير نشط.',
+    notFound: 'المطعم غير موجود أو غير متاح.',
     viewDetails: 'عرض التفاصيل',
     close: 'إغلاق',
     days: {
@@ -195,7 +192,6 @@ const DICTIONARY: Record<LangCode, Dictionary> = {
     noItems: 'No menu items available in this category.',
     loadingMenu: 'Loading menu...',
     unavailableBadge: 'Unavailable',
-    unavailableRestaurant: 'This restaurant is unavailable now. Please try later.',
     loadError: 'Failed to load restaurant menu.',
     notFound: 'Restaurant not found.',
     viewDetails: 'View details',
@@ -224,8 +220,6 @@ const DICTIONARY: Record<LangCode, Dictionary> = {
     noItems: 'No hay platos disponibles en esta categoría.',
     loadingMenu: 'Cargando menú...',
     unavailableBadge: 'No disponible',
-    unavailableRestaurant:
-      'Este restaurante no está disponible ahora. Inténtalo más tarde.',
     loadError: 'No se pudo cargar el menú.',
     notFound: 'Restaurante no encontrado.',
     viewDetails: 'Ver detalles',
@@ -254,8 +248,6 @@ const DICTIONARY: Record<LangCode, Dictionary> = {
     noItems: 'Aucun plat disponible dans cette catégorie.',
     loadingMenu: 'Chargement du menu...',
     unavailableBadge: 'Indisponible',
-    unavailableRestaurant:
-      'Ce restaurant est indisponible pour le moment. Réessayez plus tard.',
     loadError: 'Impossible de charger le menu.',
     notFound: 'Restaurant introuvable.',
     viewDetails: 'Voir détails',
@@ -284,8 +276,6 @@ const DICTIONARY: Record<LangCode, Dictionary> = {
     noItems: 'В этой категории пока нет блюд.',
     loadingMenu: 'Загрузка меню...',
     unavailableBadge: 'Нет в наличии',
-    unavailableRestaurant:
-      'Ресторан сейчас недоступен. Пожалуйста, попробуйте позже.',
     loadError: 'Не удалось загрузить меню.',
     notFound: 'Ресторан не найден.',
     viewDetails: 'Подробнее',
@@ -399,10 +389,6 @@ function getCalendarDayKeyInTimezone(
   return date.toISOString().slice(0, 10);
 }
 
-/**
- * إغلاق الصفحة مرتبط حصراً بـ grace_period_started_at (بالإضافة إلى is_active):
- * إذا كان اليوم الحالي >= يوم grace_period_started_at حسب timezone المطعم، تُغلق الصفحة.
- */
 function hasReachedGracePeriodDay(
   gracePeriodStartedAt: string | null | undefined,
   timeZone?: string | null,
@@ -418,7 +404,7 @@ function hasReachedGracePeriodDay(
   return todayDayKey >= graceDayKey;
 }
 
-function isRestaurantUnavailable(row: {
+function isRestaurantHiddenFromClient(row: {
   is_active?: unknown;
   grace_period_started_at?: unknown;
   timezone?: unknown;
@@ -915,37 +901,6 @@ function BrandMark({
   );
 }
 
-function UnavailableRestaurantCard({
-  restaurant,
-  message,
-}: {
-  restaurant: Pick<RestaurantRow, 'name' | 'logo_url'>;
-  message: string;
-}) {
-  return (
-    <div
-      role="status"
-      className="my-auto bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-3xl p-8 text-center shadow-xl flex flex-col items-center gap-4"
-    >
-      <BrandMark
-        logoUrl={restaurant.logo_url}
-        name={restaurant.name}
-        sizeClass="w-20 h-20 rounded-3xl"
-        textClass="text-2xl"
-      />
-
-      <h1 className="text-lg font-black tracking-tight break-words">
-        {restaurant.name}
-      </h1>
-
-      <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-rose-500/12 border border-rose-500/25 text-rose-500 text-[11px] font-black">
-        <Lock className="w-3.5 h-3.5 shrink-0" aria-hidden />
-        <span>{message}</span>
-      </div>
-    </div>
-  );
-}
-
 function RestaurantInfoModal({
   open,
   onClose,
@@ -1324,10 +1279,6 @@ export default function RestaurantMenuPage() {
   const [theme, setTheme] = useState<'light' | 'dark'>('dark');
 
   const [restaurant, setRestaurant] = useState<RestaurantRow | null>(null);
-  const [unavailableRestaurant, setUnavailableRestaurant] = useState<{
-    name: string;
-    logo_url: string | null;
-  } | null>(null);
   const [categories, setCategories] = useState<MenuCategoryRow[]>([]);
   const [items, setItems] = useState<MenuItemRow[]>([]);
   const [promotions, setPromotions] = useState<PromotionRow[]>([]);
@@ -1410,7 +1361,6 @@ export default function RestaurantMenuPage() {
 
     setLoading(true);
     setErrorMsg(null);
-    setUnavailableRestaurant(null);
 
     try {
       let restQuery = supabase
@@ -1431,27 +1381,6 @@ export default function RestaurantMenuPage() {
 
       if (!restData) {
         setRestaurant(null);
-        setUnavailableRestaurant(null);
-        setCategories([]);
-        setItems([]);
-        setPromotions([]);
-        return;
-      }
-
-      const row = restData as Record<string, unknown>;
-      const resolvedLogoUrl = resolveMediaUrl(
-        typeof row.logo_url === 'string' ? row.logo_url : null,
-        supabase,
-        STORAGE_BUCKET
-      );
-      const resolvedName = String(row.name ?? '');
-
-      if (isRestaurantUnavailable(row)) {
-        setRestaurant(null);
-        setUnavailableRestaurant({
-          name: resolvedName,
-          logo_url: resolvedLogoUrl,
-        });
         setCategories([]);
         setItems([]);
         setPromotions([]);
@@ -1459,6 +1388,26 @@ export default function RestaurantMenuPage() {
         setSelectedItemId(null);
         return;
       }
+
+      const row = restData as Record<string, unknown>;
+
+      // حجب المطعم بالكامل (لا يظهر اسمه ولا شعاره ولا منتجاته)
+      if (isRestaurantHiddenFromClient(row)) {
+        setRestaurant(null);
+        setCategories([]);
+        setItems([]);
+        setPromotions([]);
+        setInfoModalOpen(false);
+        setSelectedItemId(null);
+        return;
+      }
+
+      const resolvedLogoUrl = resolveMediaUrl(
+        typeof row.logo_url === 'string' ? row.logo_url : null,
+        supabase,
+        STORAGE_BUCKET
+      );
+      const resolvedName = String(row.name ?? '');
 
       const normalizedRestaurant: RestaurantRow = {
         id: String(row.id),
@@ -1653,8 +1602,6 @@ export default function RestaurantMenuPage() {
     [activeItem, lang, restaurant, currencyCode, promotions, zonedNow]
   );
 
-  const isUnavailable = Boolean(unavailableRestaurant && !restaurant);
-
   return (
     <div
       dir={rtl ? 'rtl' : 'ltr'}
@@ -1682,7 +1629,7 @@ export default function RestaurantMenuPage() {
               <h1 className="text-sm font-black truncate leading-tight">
                 {restaurant?.name || ''}
               </h1>
-              {!isUnavailable && openStatus !== null && (
+              {restaurant && openStatus !== null && (
                 <span
                   className={`inline-flex items-center gap-1 text-[10px] font-black leading-tight ${
                     openStatus ? 'text-emerald-500' : 'text-rose-500'
@@ -1700,7 +1647,7 @@ export default function RestaurantMenuPage() {
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            {!isUnavailable && (
+            {restaurant && (
               <button
                 type="button"
                 onClick={() => setInfoModalOpen(true)}
@@ -1746,11 +1693,6 @@ export default function RestaurantMenuPage() {
               <AlertCircle className="w-4 h-4 shrink-0" aria-hidden />
               <span>{errorMsg}</span>
             </div>
-          ) : unavailableRestaurant ? (
-            <UnavailableRestaurantCard
-              restaurant={unavailableRestaurant}
-              message={t.unavailableRestaurant}
-            />
           ) : !restaurant ? (
             <div className="my-auto bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-8 text-center text-xs font-bold text-[rgb(var(--muted))]">
               {t.notFound}
@@ -1844,7 +1786,7 @@ export default function RestaurantMenuPage() {
         </main>
       </div>
 
-      {!isUnavailable && (
+      {restaurant && (
         <>
           <RestaurantInfoModal
             open={infoModalOpen}

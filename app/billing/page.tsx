@@ -31,9 +31,12 @@ import {
   X,
   Mail,
   Copy,
+  Eye,
+  Clock,
 } from 'lucide-react';
 
 type SubscriptionStatus = 'paid' | 'unpaid' | 'suspended';
+type StatusFilterValue = 'all' | SubscriptionStatus | 'grace';
 type Language = 'en' | 'ar' | 'fr' | 'es' | 'ru';
 
 const PLATFORM_OWNER_RESTAURANT_ID = 'ae98b6f1-01d6-4e2f-8726-7c569ff81509';
@@ -55,7 +58,6 @@ interface RestaurantBillingRow {
   subscription_status: SubscriptionStatus;
   subscription_expires_at: string | null;
   grace_period_started_at: string | null;
-  last_paid_at: string | null;
   delivery_platform_url: string | null;
   payment_proof_url: string | null;
   owner_email: string | null;
@@ -75,7 +77,8 @@ interface BillingTranslations {
   loading_restaurants: string;
   refresh: string;
   logout: string;
-  total_restaurants: string;
+  grace_count_label: string;
+  grace_filter_label: string;
   paid_label: string;
   unpaid_label: string;
   suspended_label: string;
@@ -95,11 +98,13 @@ interface BillingTranslations {
   no_payment_proof: string;
   back_from_proof: string;
   close: string;
+  view_controls: string;
+  manage_modal_title: string;
   subscription_status: string;
-  whatsapp_phone: string;
   expires_at: string;
   grace_period: string;
   saved_ok: string;
+  auto_unpaid_ok: string;
   no_valid_phone: string;
   proof_alt: string;
 }
@@ -111,7 +116,8 @@ const TRANSLATIONS: Record<Language, BillingTranslations> = {
     loading_restaurants: 'جاري تحميل المطاعم...',
     refresh: 'تحديث',
     logout: 'خروج',
-    total_restaurants: 'الإجمالي',
+    grace_count_label: 'فترة السماح',
+    grace_filter_label: 'داخل فترة السماح (Grace)',
     paid_label: 'مدفوع',
     unpaid_label: 'غير مدفوع',
     suspended_label: 'معلّق',
@@ -124,18 +130,20 @@ const TRANSLATIONS: Record<Language, BillingTranslations> = {
     whatsapp: 'واتساب',
     not_registered: 'غير مسجل',
     remind_restaurant_whatsapp: 'remind restaurant by whatsapp',
-    save: 'حفظ',
+    save: 'save',
     update_restaurant_payment: 'update restaurant payment',
     check_payment_proof: 'Check Payment Proof',
     loading_proof: 'جاري تحميل صورة إثبات الدفع...',
     no_payment_proof: 'لا توجد صورة إثبات دفع مسجلة لهذا المطعم.',
     back_from_proof: 'العودة',
     close: 'إغلاق',
-    subscription_status: 'حالة الاشتراك',
-    whatsapp_phone: 'رقم الواتساب',
-    expires_at: 'تاريخ انتهاء الاشتراك',
-    grace_period: 'فترة السماح (Grace Period)',
+    view_controls: 'عرض وإدارة الاشتراك',
+    manage_modal_title: 'إدارة اشتراك المطعم',
+    subscription_status: 'Subscription Status',
+    expires_at: 'Subscription Expires At',
+    grace_period: 'Grace Period',
     saved_ok: 'تم حفظ حالة الاشتراك وبيانات الدفع للمطعم',
+    auto_unpaid_ok: 'تم تحويل حالة الاشتراك تلقائياً إلى unpaid لعدد من المطاعم:',
     no_valid_phone: 'لا يتوفر على رقم واتساب صالح.',
     proof_alt: 'إيصال دفع',
   },
@@ -145,7 +153,8 @@ const TRANSLATIONS: Record<Language, BillingTranslations> = {
     loading_restaurants: 'Loading restaurants...',
     refresh: 'Refresh',
     logout: 'Logout',
-    total_restaurants: 'Total',
+    grace_count_label: 'Grace Period',
+    grace_filter_label: 'In Grace Period',
     paid_label: 'Paid',
     unpaid_label: 'Unpaid',
     suspended_label: 'Suspended',
@@ -158,18 +167,20 @@ const TRANSLATIONS: Record<Language, BillingTranslations> = {
     whatsapp: 'WhatsApp',
     not_registered: 'Not set',
     remind_restaurant_whatsapp: 'remind restaurant by whatsapp',
-    save: 'Save',
+    save: 'save',
     update_restaurant_payment: 'update restaurant payment',
     check_payment_proof: 'Check Payment Proof',
     loading_proof: 'Loading payment proof image...',
     no_payment_proof: 'No payment proof image is registered for this restaurant.',
     back_from_proof: 'Back',
     close: 'Close',
+    view_controls: 'View & manage billing',
+    manage_modal_title: 'Manage Restaurant Billing',
     subscription_status: 'Subscription Status',
-    whatsapp_phone: 'WhatsApp Phone',
     expires_at: 'Subscription Expires At',
     grace_period: 'Grace Period',
     saved_ok: 'Saved subscription status and billing details for',
+    auto_unpaid_ok: 'Automatically switched subscription status to unpaid for:',
     no_valid_phone: 'does not have a valid WhatsApp number.',
     proof_alt: 'Payment proof for',
   },
@@ -179,7 +190,8 @@ const TRANSLATIONS: Record<Language, BillingTranslations> = {
     loading_restaurants: 'Chargement des restaurants...',
     refresh: 'Actualiser',
     logout: 'Déconnexion',
-    total_restaurants: 'Total',
+    grace_count_label: 'Grace Period',
+    grace_filter_label: 'En période de grâce',
     paid_label: 'Payé',
     unpaid_label: 'Impayé',
     suspended_label: 'Suspendu',
@@ -192,18 +204,20 @@ const TRANSLATIONS: Record<Language, BillingTranslations> = {
     whatsapp: 'WhatsApp',
     not_registered: 'Non renseigné',
     remind_restaurant_whatsapp: 'remind restaurant by whatsapp',
-    save: 'Enregistrer',
+    save: 'save',
     update_restaurant_payment: 'update restaurant payment',
     check_payment_proof: 'Check Payment Proof',
     loading_proof: 'Chargement de la preuve de paiement...',
     no_payment_proof: 'Aucune preuve de paiement enregistrée pour ce restaurant.',
     back_from_proof: 'Retour',
     close: 'Fermer',
-    subscription_status: 'Statut abonnement',
-    whatsapp_phone: 'Numéro WhatsApp',
-    expires_at: "Date d'expiration",
+    view_controls: 'Voir et gérer',
+    manage_modal_title: 'Gestion abonnement',
+    subscription_status: 'Subscription Status',
+    expires_at: 'Subscription Expires At',
     grace_period: 'Grace Period',
     saved_ok: 'Statut enregistré pour',
+    auto_unpaid_ok: 'Passage automatique à unpaid pour :',
     no_valid_phone: "n'a pas de numéro WhatsApp valide.",
     proof_alt: 'Preuve de paiement de',
   },
@@ -213,7 +227,8 @@ const TRANSLATIONS: Record<Language, BillingTranslations> = {
     loading_restaurants: 'Cargando restaurantes...',
     refresh: 'Actualizar',
     logout: 'Salir',
-    total_restaurants: 'Total',
+    grace_count_label: 'Grace Period',
+    grace_filter_label: 'En período de gracia',
     paid_label: 'Pagado',
     unpaid_label: 'Pendiente',
     suspended_label: 'Suspendido',
@@ -226,18 +241,20 @@ const TRANSLATIONS: Record<Language, BillingTranslations> = {
     whatsapp: 'WhatsApp',
     not_registered: 'No registrado',
     remind_restaurant_whatsapp: 'remind restaurant by whatsapp',
-    save: 'Guardar',
+    save: 'save',
     update_restaurant_payment: 'update restaurant payment',
     check_payment_proof: 'Check Payment Proof',
     loading_proof: 'Cargando comprobante de pago...',
     no_payment_proof: 'No hay comprobante de pago registrado para este restaurante.',
     back_from_proof: 'Volver',
     close: 'Cerrar',
-    subscription_status: 'Estado de suscripción',
-    whatsapp_phone: 'Teléfono WhatsApp',
-    expires_at: 'Vencimiento',
+    view_controls: 'Ver y gestionar',
+    manage_modal_title: 'Gestionar suscripción',
+    subscription_status: 'Subscription Status',
+    expires_at: 'Subscription Expires At',
     grace_period: 'Grace Period',
     saved_ok: 'Estado guardado para',
+    auto_unpaid_ok: 'Cambio automático a unpaid para:',
     no_valid_phone: 'no tiene un número de WhatsApp válido.',
     proof_alt: 'Comprobante de pago de',
   },
@@ -247,7 +264,8 @@ const TRANSLATIONS: Record<Language, BillingTranslations> = {
     loading_restaurants: 'Загрузка ресторанов...',
     refresh: 'Обновить',
     logout: 'Выйти',
-    total_restaurants: 'Всего',
+    grace_count_label: 'Grace Period',
+    grace_filter_label: 'В льготном периоде',
     paid_label: 'Оплачено',
     unpaid_label: 'Не оплачено',
     suspended_label: 'Приостановлено',
@@ -260,18 +278,20 @@ const TRANSLATIONS: Record<Language, BillingTranslations> = {
     whatsapp: 'WhatsApp',
     not_registered: 'Не указан',
     remind_restaurant_whatsapp: 'remind restaurant by whatsapp',
-    save: 'Сохранить',
+    save: 'save',
     update_restaurant_payment: 'update restaurant payment',
     check_payment_proof: 'Check Payment Proof',
     loading_proof: 'Загрузка чека об оплате...',
     no_payment_proof: 'Чек об оплате для этого ресторана не загружен.',
     back_from_proof: 'Назад',
     close: 'Закрыть',
-    subscription_status: 'Статус подписки',
-    whatsapp_phone: 'Телефон WhatsApp',
-    expires_at: 'Дата окончания',
+    view_controls: 'Открыть управление',
+    manage_modal_title: 'Управление подпиской',
+    subscription_status: 'Subscription Status',
+    expires_at: 'Subscription Expires At',
     grace_period: 'Grace Period',
     saved_ok: 'Статус сохранён для',
+    auto_unpaid_ok: 'Автоматически переведено в unpaid:',
     no_valid_phone: 'не имеет корректного номера WhatsApp.',
     proof_alt: 'Чек оплаты',
   },
@@ -305,6 +325,77 @@ const OWNER_EMAILS = new Set(
 function normalizeLanguage(value: string | null | undefined): Language {
   const clean = (value ?? '').trim().toLowerCase() as Language;
   return SUPPORTED_LANGS.has(clean) ? clean : 'en';
+}
+
+function getCalendarDayKeyInTimezone(
+  dateInput: Date | string,
+  timeZone?: string | null
+): string | null {
+  const date = typeof dateInput === 'string' ? new Date(dateInput) : dateInput;
+  if (Number.isNaN(date.getTime())) return null;
+
+  const safeTz =
+    typeof timeZone === 'string' && timeZone.trim().length > 0
+      ? timeZone.trim()
+      : 'Africa/Casablanca';
+
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: safeTz,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(date);
+
+    const year = parts.find((p) => p.type === 'year')?.value;
+    const month = parts.find((p) => p.type === 'month')?.value;
+    const day = parts.find((p) => p.type === 'day')?.value;
+    if (year && month && day) return `${year}-${month}-${day}`;
+  } catch {
+    // Fallback to UTC
+  }
+  return date.toISOString().slice(0, 10);
+}
+
+/**
+ * كارد فترة السماح: كل مطعم وصل اليوم الحالي إلى subscription_expires_at أو بعده،
+ * كحد أقصى يوم grace_period_started_at (بدون ربط بأي حالة اشتراك).
+ */
+function isInGracePeriod(
+  expiresAt: string | null | undefined,
+  graceStartedAt: string | null | undefined,
+  timeZone: string | null | undefined
+): boolean {
+  if (!expiresAt?.trim()) return false;
+
+  const todayKey = getCalendarDayKeyInTimezone(new Date(), timeZone);
+  const expiresKey = getCalendarDayKeyInTimezone(expiresAt, timeZone);
+  if (!todayKey || !expiresKey) return false;
+
+  if (todayKey < expiresKey) return false;
+
+  if (graceStartedAt?.trim()) {
+    const graceKey = getCalendarDayKeyInTimezone(graceStartedAt, timeZone);
+    if (graceKey && todayKey > graceKey) return false;
+  }
+
+  return true;
+}
+
+/**
+ * وميض أحمر + ترتيب أولي: أي مطعم وصل اليوم الحالي إلى grace_period_started_at أو بعده.
+ */
+function isPastGraceStart(
+  graceStartedAt: string | null | undefined,
+  timeZone: string | null | undefined
+): boolean {
+  if (!graceStartedAt?.trim()) return false;
+
+  const todayKey = getCalendarDayKeyInTimezone(new Date(), timeZone);
+  const graceKey = getCalendarDayKeyInTimezone(graceStartedAt, timeZone);
+  if (!todayKey || !graceKey) return false;
+
+  return todayKey >= graceKey;
 }
 
 function getHourInTimezone(timezone: string | null | undefined): number {
@@ -747,6 +838,8 @@ export default function BillingPage() {
   const [savingId, setSavingId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
+  const [activeManageId, setActiveManageId] = useState<string | null>(null);
+
   const [proofViewerRow, setProofViewerRow] =
     useState<RestaurantBillingRow | null>(null);
   const [proofViewerUrl, setProofViewerUrl] = useState<string | null>(null);
@@ -759,9 +852,7 @@ export default function BillingPage() {
 
   const [search, setSearch] = useState('');
   const deferredSearch = useDeferredValue(search);
-  const [statusFilter, setStatusFilter] = useState<'all' | SubscriptionStatus>(
-    'all'
-  );
+  const [statusFilter, setStatusFilter] = useState<StatusFilterValue>('all');
 
   const hydrateDrafts = useCallback((rows: RestaurantBillingRow[]) => {
     const next: Record<string, BillingDraftState> = {};
@@ -777,62 +868,115 @@ export default function BillingPage() {
     setDrafts(next);
   }, []);
 
-  const loadRestaurants = useCallback(async () => {
-    const supabase = getSupabaseClient();
-    if (!supabase) return;
+  const loadRestaurants = useCallback(
+    async (options?: { syncGraceOnRefresh?: boolean }) => {
+      const supabase = getSupabaseClient();
+      if (!supabase) return;
 
-    setLoading(true);
-    setFeedback(null);
+      setLoading(true);
+      setFeedback(null);
 
-    try {
-      const { data, error } = await supabase
-        .from('restaurants')
-        .select(
-          'id, owner_id, slug, name, logo_url, country_code, currency_code, timezone, is_active, whatsapp_phone, preferred_language, subscription_status, subscription_expires_at, grace_period_started_at, last_paid_at, delivery_platform_url, payment_proof_url'
-        )
-        .neq('id', PLATFORM_OWNER_RESTAURANT_ID)
-        .order('created_at', { ascending: false });
+      try {
+        const { data, error } = await supabase
+          .from('restaurants')
+          .select(
+            'id, owner_id, slug, name, logo_url, country_code, currency_code, timezone, is_active, whatsapp_phone, preferred_language, subscription_status, subscription_expires_at, grace_period_started_at, delivery_platform_url, payment_proof_url'
+          )
+          .neq('id', PLATFORM_OWNER_RESTAURANT_ID)
+          .order('created_at', { ascending: false });
 
-      if (error) {
-        setFeedback({ type: 'error', text: error.message });
-        return;
-      }
-
-      const baseRows = (
-        (data ?? []) as Omit<RestaurantBillingRow, 'owner_email'>[]
-      ).filter((r) => r.id !== PLATFORM_OWNER_RESTAURANT_ID);
-
-      const ownerIds = Array.from(
-        new Set(baseRows.map((r) => r.owner_id).filter(Boolean))
-      );
-      const emailByOwnerId = new Map<string, string | null>();
-
-      if (ownerIds.length > 0) {
-        const { data: profilesData } = await supabase
-          .from('profiles')
-          .select('id, email')
-          .in('id', ownerIds);
-
-        for (const p of (profilesData ?? []) as {
-          id: string;
-          email: string | null;
-        }[]) {
-          emailByOwnerId.set(p.id, p.email?.trim() || null);
+        if (error) {
+          setFeedback({ type: 'error', text: error.message });
+          return;
         }
+
+        let baseRows = (
+          (data ?? []) as Omit<RestaurantBillingRow, 'owner_email'>[]
+        ).filter((r) => r.id !== PLATFORM_OWNER_RESTAURANT_ID);
+
+        const switchedNames: string[] = [];
+        const syncErrors: string[] = [];
+
+        if (options?.syncGraceOnRefresh) {
+          const dueRows = baseRows.filter((r) => {
+            if (r.subscription_status !== 'paid') return false;
+            return isPastGraceStart(r.grace_period_started_at, r.timezone);
+          });
+
+          if (dueRows.length > 0) {
+            const results = await Promise.all(
+              dueRows.map(async (r) => {
+                const { error: updateErr } = await supabase
+                  .from('restaurants')
+                  .update({ subscription_status: 'unpaid' })
+                  .eq('id', r.id)
+                  .eq('subscription_status', 'paid');
+                return { row: r, error: updateErr };
+              })
+            );
+
+            const updatedIds = new Set<string>();
+            for (const res of results) {
+              if (res.error) {
+                syncErrors.push(`${res.row.name}: ${res.error.message}`);
+              } else {
+                updatedIds.add(res.row.id);
+                switchedNames.push(res.row.name);
+              }
+            }
+
+            if (updatedIds.size > 0) {
+              baseRows = baseRows.map((r) =>
+                updatedIds.has(r.id)
+                  ? { ...r, subscription_status: 'unpaid' }
+                  : r
+              );
+            }
+          }
+        }
+
+        const ownerIds = Array.from(
+          new Set(baseRows.map((r) => r.owner_id).filter(Boolean))
+        );
+        const emailByOwnerId = new Map<string, string | null>();
+
+        if (ownerIds.length > 0) {
+          const { data: profilesData } = await supabase
+            .from('profiles')
+            .select('id, email')
+            .in('id', ownerIds);
+
+          for (const p of (profilesData ?? []) as {
+            id: string;
+            email: string | null;
+          }[]) {
+            emailByOwnerId.set(p.id, p.email?.trim() || null);
+          }
+        }
+
+        const rows: RestaurantBillingRow[] = baseRows.map((r) => ({
+          ...r,
+          timezone: r.timezone || 'Africa/Casablanca',
+          owner_email: emailByOwnerId.get(r.owner_id) ?? null,
+        }));
+
+        setRestaurants(rows);
+        hydrateDrafts(rows);
+
+        if (syncErrors.length > 0) {
+          setFeedback({ type: 'error', text: syncErrors.join(' | ') });
+        } else if (switchedNames.length > 0) {
+          setFeedback({
+            type: 'success',
+            text: `${t.auto_unpaid_ok} ${switchedNames.join('، ')}`,
+          });
+        }
+      } finally {
+        setLoading(false);
       }
-
-      const rows: RestaurantBillingRow[] = baseRows.map((r) => ({
-        ...r,
-        timezone: r.timezone || 'Africa/Casablanca',
-        owner_email: emailByOwnerId.get(r.owner_id) ?? null,
-      }));
-
-      setRestaurants(rows);
-      hydrateDrafts(rows);
-    } finally {
-      setLoading(false);
-    }
-  }, [hydrateDrafts]);
+    },
+    [hydrateDrafts, t.auto_unpaid_ok]
+  );
 
   useEffect(() => {
     let active = true;
@@ -884,6 +1028,22 @@ export default function BillingPage() {
       active = false;
     };
   }, [router, loadRestaurants]);
+
+  useEffect(() => {
+    if (!activeManageId && !proofViewerRow) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (proofViewerRow) {
+          setProofViewerRow(null);
+          setProofViewerUrl(null);
+        } else {
+          setActiveManageId(null);
+        }
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [activeManageId, proofViewerRow]);
 
   const closeProofViewer = useCallback(() => {
     setProofViewerRow(null);
@@ -969,9 +1129,6 @@ export default function BillingPage() {
 
         if (isNowPaid) {
           payload.payment_proof_url = null;
-          if (row.subscription_status !== 'paid') {
-            payload.last_paid_at = new Date().toISOString();
-          }
         }
 
         const { error } = await supabase
@@ -1004,10 +1161,6 @@ export default function BillingPage() {
                   subscription_expires_at: expiresIso,
                   grace_period_started_at: graceStartedIso,
                   payment_proof_url: nextProofUrl,
-                  last_paid_at:
-                    isNowPaid && row.subscription_status !== 'paid'
-                      ? (payload.last_paid_at as string)
-                      : item.last_paid_at,
                 }
               : item
           )
@@ -1077,12 +1230,48 @@ export default function BillingPage() {
     router.replace('/');
   }, [router]);
 
+  const counts = useMemo(() => {
+    let paid = 0;
+    let unpaid = 0;
+    let suspended = 0;
+    let grace = 0;
+    for (const r of restaurants) {
+      const draft = drafts[r.id];
+      const st = draft?.subscription_status ?? r.subscription_status;
+      if (st === 'paid') paid++;
+      else if (st === 'unpaid') unpaid++;
+      else if (st === 'suspended') suspended++;
+
+      const expiresAt =
+        draft?.subscription_expires_at || r.subscription_expires_at;
+      const graceStarted =
+        draft?.grace_period_started_at || r.grace_period_started_at;
+      if (isInGracePeriod(expiresAt, graceStarted, r.timezone)) {
+        grace++;
+      }
+    }
+    return { grace, paid, unpaid, suspended };
+  }, [restaurants, drafts]);
+
   const filteredRestaurants = useMemo(() => {
     const q = deferredSearch.trim().toLowerCase();
-    return restaurants.filter((r) => {
+    const list = restaurants.filter((r) => {
       if (r.id === PLATFORM_OWNER_RESTAURANT_ID) return false;
-      const status = drafts[r.id]?.subscription_status ?? r.subscription_status;
-      if (statusFilter !== 'all' && status !== statusFilter) return false;
+      const draft = drafts[r.id];
+      const status = draft?.subscription_status ?? r.subscription_status;
+
+      if (statusFilter === 'grace') {
+        const expiresAt =
+          draft?.subscription_expires_at || r.subscription_expires_at;
+        const graceStarted =
+          draft?.grace_period_started_at || r.grace_period_started_at;
+        if (!isInGracePeriod(expiresAt, graceStarted, r.timezone)) {
+          return false;
+        }
+      } else if (statusFilter !== 'all' && status !== statusFilter) {
+        return false;
+      }
+
       if (!q) return true;
       return (
         r.name.toLowerCase().includes(q) ||
@@ -1091,20 +1280,37 @@ export default function BillingPage() {
         r.country_code.toLowerCase().includes(q)
       );
     });
+
+    return list.sort((a, b) => {
+      const draftA = drafts[a.id];
+      const draftB = drafts[b.id];
+      const alertA = isPastGraceStart(
+        draftA?.grace_period_started_at || a.grace_period_started_at,
+        a.timezone
+      )
+        ? 1
+        : 0;
+      const alertB = isPastGraceStart(
+        draftB?.grace_period_started_at || b.grace_period_started_at,
+        b.timezone
+      )
+        ? 1
+        : 0;
+      return alertB - alertA;
+    });
   }, [restaurants, drafts, deferredSearch, statusFilter]);
 
-  const counts = useMemo(() => {
-    let paid = 0;
-    let unpaid = 0;
-    let suspended = 0;
-    for (const r of restaurants) {
-      const st = drafts[r.id]?.subscription_status ?? r.subscription_status;
-      if (st === 'paid') paid++;
-      else if (st === 'unpaid') unpaid++;
-      else if (st === 'suspended') suspended++;
-    }
-    return { total: restaurants.length, paid, unpaid, suspended };
-  }, [restaurants, drafts]);
+  const activeManageRow = useMemo(
+    () =>
+      activeManageId
+        ? restaurants.find((r) => r.id === activeManageId) ?? null
+        : null,
+    [restaurants, activeManageId]
+  );
+
+  const activeManageDraft = activeManageRow
+    ? drafts[activeManageRow.id]
+    : undefined;
 
   if (checkingAuth) {
     return (
@@ -1141,7 +1347,7 @@ export default function BillingPage() {
 
             <button
               type="button"
-              onClick={loadRestaurants}
+              onClick={() => loadRestaurants({ syncGraceOnRefresh: true })}
               className="px-2.5 sm:px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-bold flex items-center gap-1.5 cursor-pointer transition"
             >
               <RefreshCw className="w-3.5 h-3.5" />
@@ -1161,14 +1367,14 @@ export default function BillingPage() {
       </header>
 
       <main className="max-w-7xl mx-auto px-3 sm:px-6 py-4 sm:py-6 space-y-4">
-        {/* Compact Single-Row Stats */}
         <div className="grid grid-cols-4 gap-1.5 sm:gap-3">
-          <div className="rounded-xl sm:rounded-2xl bg-slate-900/80 border border-slate-800 px-2.5 py-2 sm:px-4 sm:py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-0.5 min-w-0">
-            <span className="text-[10px] sm:text-xs font-bold text-slate-400 truncate">
-              {t.total_restaurants}
+          <div className="rounded-xl sm:rounded-2xl bg-indigo-500/10 border border-indigo-500/30 px-2.5 py-2 sm:px-4 sm:py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-0.5 min-w-0">
+            <span className="text-[10px] sm:text-xs font-bold text-indigo-300 truncate flex items-center gap-1">
+              <Clock className="w-3 h-3 hidden sm:inline shrink-0" />
+              {t.grace_count_label}
             </span>
-            <span className="text-base sm:text-xl font-black tabular-nums">
-              {counts.total}
+            <span className="text-base sm:text-xl font-black text-indigo-300 tabular-nums">
+              {counts.grace}
             </span>
           </div>
           <div className="rounded-xl sm:rounded-2xl bg-emerald-500/10 border border-emerald-500/30 px-2.5 py-2 sm:px-4 sm:py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-0.5 min-w-0">
@@ -1197,7 +1403,6 @@ export default function BillingPage() {
           </div>
         </div>
 
-        {/* Search & Filter */}
         <div className="flex flex-col sm:flex-row gap-2.5">
           <div className="relative flex-1 min-w-0">
             <Search className="w-4 h-4 text-slate-400 absolute start-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -1212,12 +1417,11 @@ export default function BillingPage() {
 
           <select
             value={statusFilter}
-            onChange={(e) =>
-              setStatusFilter(e.target.value as 'all' | SubscriptionStatus)
-            }
+            onChange={(e) => setStatusFilter(e.target.value as StatusFilterValue)}
             className="rounded-xl bg-slate-900 border border-slate-800 px-4 py-2.5 text-sm font-bold focus:outline-none focus:border-indigo-500 shrink-0"
           >
             <option value="all">{t.all_statuses}</option>
+            <option value="grace">{t.grace_filter_label}</option>
             <option value="paid">{t.paid_label}</option>
             <option value="unpaid">{t.unpaid_label}</option>
             <option value="suspended">{t.suspended_label}</option>
@@ -1252,206 +1456,255 @@ export default function BillingPage() {
             {t.no_results}
           </div>
         ) : (
-          <div className="space-y-3.5">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
             {filteredRestaurants.map((row) => {
               const draft = drafts[row.id];
               if (!draft) return null;
               const isEmailCopied = copiedId === row.id;
+              const isLockAlert = isPastGraceStart(
+                draft.grace_period_started_at || row.grace_period_started_at,
+                row.timezone
+              );
 
               return (
                 <article
                   key={row.id}
-                  className="rounded-2xl border border-slate-800 bg-slate-900/80 p-4 sm:p-5 space-y-4"
+                  className={`rounded-2xl border p-4 flex items-center justify-between gap-3 min-w-0 transition ${
+                    isLockAlert
+                      ? 'border-rose-500 bg-rose-950/45 shadow-lg shadow-rose-950/40 animate-pulse'
+                      : 'border-slate-800 bg-slate-900/80'
+                  }`}
                 >
-                  <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-                    <div className="flex items-center gap-3 min-w-0">
-                      {row.logo_url ? (
-                        <img
-                          src={row.logo_url}
-                          alt={row.name}
-                          loading="lazy"
-                          className="w-12 h-12 rounded-xl object-cover border border-slate-700 shrink-0"
+                  <div className="flex items-center gap-3 min-w-0">
+                    {row.logo_url ? (
+                      <img
+                        src={row.logo_url}
+                        alt={row.name}
+                        loading="lazy"
+                        className="w-12 h-12 rounded-xl object-cover border border-slate-700 shrink-0"
+                      />
+                    ) : (
+                      <div className="w-12 h-12 rounded-xl bg-slate-800 border border-slate-700 flex items-center justify-center shrink-0">
+                        <Building2 className="w-6 h-6 text-slate-400" />
+                      </div>
+                    )}
+
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <h2 className="text-sm sm:text-base font-black truncate">
+                          {row.name}
+                        </h2>
+                        <StatusBadge
+                          status={draft.subscription_status}
+                          t={t}
                         />
-                      ) : (
-                        <div className="w-12 h-12 rounded-xl bg-slate-800 border border-slate-700 flex items-center justify-center shrink-0">
-                          <Building2 className="w-6 h-6 text-slate-400" />
-                        </div>
-                      )}
+                        <span className="text-[11px] font-bold uppercase px-2 py-0.5 rounded-md bg-slate-800 text-slate-300">
+                          {normalizeLanguage(row.preferred_language)}
+                        </span>
+                      </div>
 
-                      <div className="min-w-0 space-y-1">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <h2 className="text-base font-black truncate">
-                            {row.name}
-                          </h2>
-                          <StatusBadge
-                            status={draft.subscription_status}
-                            t={t}
-                          />
-                          <span className="text-[11px] font-bold uppercase px-2 py-0.5 rounded-md bg-slate-800 text-slate-300">
-                            {normalizeLanguage(row.preferred_language)}
-                          </span>
-                        </div>
+                      <p className="text-xs text-slate-400 truncate">
+                        {t.whatsapp}:{' '}
+                        <span dir="ltr" className="text-slate-200">
+                          {draft.whatsapp_phone || t.not_registered}
+                        </span>
+                      </p>
 
-                        <p className="text-xs text-slate-400 truncate">
-                          {t.whatsapp}:{' '}
-                          <span dir="ltr" className="text-slate-200">
-                            {draft.whatsapp_phone || t.not_registered}
-                          </span>
-                        </p>
-
-                        <div className="flex items-center gap-1.5 text-xs text-slate-400 min-w-0">
-                          <Mail className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
-                          <span className="shrink-0">{t.email}:</span>
-                          <span
-                            dir="ltr"
-                            className="text-slate-200 font-medium truncate"
+                      <div className="flex items-center gap-1.5 text-xs text-slate-400 min-w-0">
+                        <Mail className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+                        <span
+                          dir="ltr"
+                          className="text-slate-200 font-medium truncate"
+                        >
+                          {row.owner_email || t.not_registered}
+                        </span>
+                        {row.owner_email && (
+                          <button
+                            type="button"
+                            onClick={() => handleCopyEmail(row)}
+                            aria-label={t.copy_email}
+                            title={isEmailCopied ? t.copied : t.copy_email}
+                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-slate-800 hover:bg-slate-700 text-[11px] font-bold text-slate-200 shrink-0 cursor-pointer transition"
                           >
-                            {row.owner_email || t.not_registered}
-                          </span>
-                          {row.owner_email && (
-                            <button
-                              type="button"
-                              onClick={() => handleCopyEmail(row)}
-                              aria-label={t.copy_email}
-                              title={isEmailCopied ? t.copied : t.copy_email}
-                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-slate-800 hover:bg-slate-700 text-[11px] font-bold text-slate-200 shrink-0 cursor-pointer transition"
-                            >
-                              {isEmailCopied ? (
-                                <>
-                                  <Check className="w-3 h-3 text-emerald-400" />
-                                  <span className="text-emerald-300">
-                                    {t.copied}
-                                  </span>
-                                </>
-                              ) : (
-                                <Copy className="w-3 h-3 text-slate-300" />
-                              )}
-                            </button>
-                          )}
-                        </div>
+                            {isEmailCopied ? (
+                              <>
+                                <Check className="w-3 h-3 text-emerald-400" />
+                                <span className="text-emerald-300">
+                                  {t.copied}
+                                </span>
+                              </>
+                            ) : (
+                              <Copy className="w-3 h-3 text-slate-300" />
+                            )}
+                          </button>
+                        )}
                       </div>
                     </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 xl:flex flex-wrap items-center gap-2 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => handleOpenProofViewer(row)}
-                        className="px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 text-xs font-black flex items-center justify-center gap-2 cursor-pointer transition"
-                      >
-                        <ImageIcon className="w-4 h-4 text-indigo-400 shrink-0" />
-                        <span>{t.check_payment_proof}</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => openWhatsAppForRow(row, 'remind')}
-                        className="px-3.5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black flex items-center justify-center gap-2 cursor-pointer transition"
-                      >
-                        <MessageSquareWarning className="w-4 h-4 shrink-0" />
-                        <span>{t.remind_restaurant_whatsapp}</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        disabled={savingId === row.id}
-                        onClick={() => handleSave(row)}
-                        className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 text-white text-xs font-black flex items-center justify-center gap-2 cursor-pointer transition"
-                      >
-                        {savingId === row.id ? (
-                          <Loader2 className="w-4 h-4 animate-spin" />
-                        ) : (
-                          <Save className="w-4 h-4 shrink-0" />
-                        )}
-                        <span>{t.save}</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => openWhatsAppForRow(row, 'payment')}
-                        className="px-3.5 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-black flex items-center justify-center gap-2 cursor-pointer transition"
-                      >
-                        <BadgeCheck className="w-4 h-4 shrink-0" />
-                        <span>{t.update_restaurant_payment}</span>
-                      </button>
-                    </div>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-3 border-t border-slate-800">
-                    <div>
-                      <label className="block text-[11px] font-bold text-slate-400 mb-1">
-                        {t.subscription_status}
-                      </label>
-                      <select
-                        value={draft.subscription_status}
-                        onChange={(e) =>
-                          updateDraft(row.id, {
-                            subscription_status: e.target
-                              .value as SubscriptionStatus,
-                          })
-                        }
-                        className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-xs font-bold focus:outline-none focus:border-indigo-500"
-                      >
-                        <option value="paid">{t.paid_label}</option>
-                        <option value="unpaid">{t.unpaid_label}</option>
-                        <option value="suspended">{t.suspended_label}</option>
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="block text-[11px] font-bold text-slate-400 mb-1">
-                        {t.whatsapp_phone}
-                      </label>
-                      <input
-                        type="tel"
-                        value={draft.whatsapp_phone}
-                        onChange={(e) =>
-                          updateDraft(row.id, {
-                            whatsapp_phone: e.target.value,
-                          })
-                        }
-                        placeholder="+212600000000"
-                        className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-xs focus:outline-none focus:border-indigo-500"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-[11px] font-bold text-slate-400 mb-1">
-                        {t.expires_at}
-                      </label>
-                      <input
-                        type="date"
-                        value={draft.subscription_expires_at}
-                        onChange={(e) =>
-                          updateDraft(row.id, {
-                            subscription_expires_at: e.target.value,
-                          })
-                        }
-                        className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-xs focus:outline-none focus:border-indigo-500"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-[11px] font-bold text-slate-400 mb-1">
-                        {t.grace_period}
-                      </label>
-                      <input
-                        type="date"
-                        value={draft.grace_period_started_at}
-                        onChange={(e) =>
-                          updateDraft(row.id, {
-                            grace_period_started_at: e.target.value,
-                          })
-                        }
-                        className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-xs focus:outline-none focus:border-indigo-500"
-                      />
-                    </div>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setActiveManageId(row.id)}
+                    aria-label={`${t.view_controls} — ${row.name}`}
+                    title={t.view_controls}
+                    className={`w-10 h-10 sm:w-11 sm:h-11 rounded-xl border flex items-center justify-center shrink-0 cursor-pointer transition ${
+                      isLockAlert
+                        ? 'bg-rose-600/30 hover:bg-rose-600/45 border-rose-400/60 text-rose-100'
+                        : 'bg-indigo-600/20 hover:bg-indigo-600/35 border-indigo-500/40 text-indigo-300'
+                    }`}
+                  >
+                    <Eye className="w-5 h-5" />
+                  </button>
                 </article>
               );
             })}
           </div>
         )}
       </main>
+
+      {activeManageRow && activeManageDraft && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setActiveManageId(null)}
+          className="fixed inset-0 z-40 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-lg rounded-3xl border border-slate-700 bg-slate-900 p-4 sm:p-6 space-y-4 shadow-2xl max-h-[92dvh] overflow-y-auto"
+          >
+            <div className="flex items-center justify-between gap-3 pb-3 border-b border-slate-800">
+              <div className="flex items-center gap-3 min-w-0">
+                {activeManageRow.logo_url ? (
+                  <img
+                    src={activeManageRow.logo_url}
+                    alt={activeManageRow.name}
+                    className="w-11 h-11 rounded-xl object-cover border border-slate-700 shrink-0"
+                  />
+                ) : (
+                  <div className="w-11 h-11 rounded-xl bg-slate-800 border border-slate-700 flex items-center justify-center shrink-0">
+                    <Building2 className="w-5 h-5 text-slate-400" />
+                  </div>
+                )}
+                <div className="min-w-0">
+                  <h2 className="text-sm sm:text-base font-black truncate">
+                    {activeManageRow.name}
+                  </h2>
+                  <p className="text-xs text-slate-400 truncate" dir="ltr">
+                    {activeManageDraft.whatsapp_phone || t.not_registered}
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                aria-label={t.close}
+                onClick={() => setActiveManageId(null)}
+                className="w-8 h-8 rounded-full bg-slate-800 hover:bg-slate-700 flex items-center justify-center cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-400 mb-1">
+                  {t.subscription_status}
+                </label>
+                <select
+                  value={activeManageDraft.subscription_status}
+                  onChange={(e) =>
+                    updateDraft(activeManageRow.id, {
+                      subscription_status: e.target
+                        .value as SubscriptionStatus,
+                    })
+                  }
+                  className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-xs font-bold focus:outline-none focus:border-indigo-500"
+                >
+                  <option value="paid">{t.paid_label}</option>
+                  <option value="unpaid">{t.unpaid_label}</option>
+                  <option value="suspended">{t.suspended_label}</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-slate-400 mb-1">
+                  {t.expires_at}
+                </label>
+                <input
+                  type="date"
+                  value={activeManageDraft.subscription_expires_at}
+                  onChange={(e) =>
+                    updateDraft(activeManageRow.id, {
+                      subscription_expires_at: e.target.value,
+                    })
+                  }
+                  className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-xs focus:outline-none focus:border-indigo-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-slate-400 mb-1">
+                  {t.grace_period}
+                </label>
+                <input
+                  type="date"
+                  value={activeManageDraft.grace_period_started_at}
+                  onChange={(e) =>
+                    updateDraft(activeManageRow.id, {
+                      grace_period_started_at: e.target.value,
+                    })
+                  }
+                  className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-xs focus:outline-none focus:border-indigo-500"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-2 pt-1">
+              <button
+                type="button"
+                onClick={() => handleOpenProofViewer(activeManageRow)}
+                className="w-full px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 text-xs font-black flex items-center justify-center gap-2 cursor-pointer transition"
+              >
+                <ImageIcon className="w-4 h-4 text-indigo-400 shrink-0" />
+                <span>{t.check_payment_proof}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => openWhatsAppForRow(activeManageRow, 'remind')}
+                className="w-full px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black flex items-center justify-center gap-2 cursor-pointer transition"
+              >
+                <MessageSquareWarning className="w-4 h-4 shrink-0" />
+                <span>{t.remind_restaurant_whatsapp}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => openWhatsAppForRow(activeManageRow, 'payment')}
+                className="w-full px-4 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-black flex items-center justify-center gap-2 cursor-pointer transition"
+              >
+                <BadgeCheck className="w-4 h-4 shrink-0" />
+                <span>{t.update_restaurant_payment}</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={savingId === activeManageRow.id}
+                onClick={() => handleSave(activeManageRow)}
+                className="w-full px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 text-white text-xs font-black flex items-center justify-center gap-2 cursor-pointer transition"
+              >
+                {savingId === activeManageRow.id ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Save className="w-4 h-4 shrink-0" />
+                )}
+                <span>{t.save}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {proofViewerRow && (
         <div

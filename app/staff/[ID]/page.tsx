@@ -55,10 +55,6 @@ import {
   haversineDistanceMeters,
   type LatLng,
 } from '@/lib/googleMaps';
-import {
-  SubscriptionGate,
-  type SubscriptionState,
-} from '@/components/SubscriptionGate';
 import type { AppLanguage } from '@/i18n/types';
 import { SUPPORTED_LANGUAGES as I18N_SUPPORTED_LANGUAGES } from '@/i18n/dictionaries';
 import { normalizeLanguage as normalizeI18nLanguage } from '@/i18n/detect';
@@ -246,7 +242,7 @@ const WEEK_DAYS_MON_TO_SUN: {
 ];
 
 /* ============================================================
-   TIMEZONE-SAFE & DURATION HELPERS
+   TIMEZONE-SAFE & SUBSCRIPTION HELPERS
    ============================================================ */
 function normalizeTimezone(tz: string | null | undefined): string {
   const candidate = (tz || '').trim() || DEFAULT_TIMEZONE;
@@ -286,6 +282,43 @@ function getRestaurantDateAndTime(
     dateIso: `${map.year || '2026'}-${map.month || '01'}-${map.day || '01'}`,
     timeHhMm: `${hour}:${minute}`,
   };
+}
+
+function parseTimestampMs(raw: string | null | undefined): number | null {
+  if (!raw || typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    const [y, m, d] = trimmed.split('-').map(Number);
+    return Date.UTC(y, (m || 1) - 1, d || 1, 23, 59, 59, 999);
+  }
+  const ms = Date.parse(trimmed);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+function evaluateRestaurantAvailability(row: {
+  subscription_expires_at?: string | null;
+  grace_period_started_at?: string | null;
+  timezone?: string | null;
+}): {
+  isLocked: boolean;
+  inGracePeriod: boolean;
+  timezone: string;
+} {
+  const tz = normalizeTimezone(row.timezone);
+  const nowMs = Date.now();
+  const expiresMs = parseTimestampMs(row.subscription_expires_at);
+  const graceStartedMs = parseTimestampMs(row.grace_period_started_at);
+
+  if (graceStartedMs !== null && nowMs >= graceStartedMs) {
+    return { isLocked: true, inGracePeriod: false, timezone: tz };
+  }
+
+  if (expiresMs !== null && nowMs > expiresMs) {
+    return { isLocked: false, inGracePeriod: true, timezone: tz };
+  }
+
+  return { isLocked: false, inGracePeriod: false, timezone: tz };
 }
 
 function extractTableFromNotes(notes: string | null | undefined): string | null {
@@ -868,13 +901,6 @@ export default function RestaurantStaffPortalPage() {
     UUID_REGEX.test(routeParamId) ? routeParamId : ''
   );
 
-  const paymentHref = useMemo(() => {
-    const scope = resolvedRestaurantId || routeParamId;
-    return scope
-      ? `/admin/${encodeURIComponent(scope)}/payment`
-      : '/admin';
-  }, [resolvedRestaurantId, routeParamId]);
-
   const [restaurantName, setRestaurantName] = useState<string>('');
   const [restaurantLogoUrl, setRestaurantLogoUrl] = useState<string | null>(
     null
@@ -887,6 +913,9 @@ export default function RestaurantStaffPortalPage() {
   );
   const [restaurantCoords, setRestaurantCoords] = useState<LatLng | null>(null);
   const [resolvingCoords, setResolvingCoords] = useState<boolean>(false);
+
+  // حالة التوفر المباشرة من public.restaurants (بدون كشف أي تفاصيل دفع للموظفين)
+  const [checkingAvailability, setCheckingAvailability] = useState<boolean>(true);
   const [subscriptionLocked, setSubscriptionLocked] = useState<boolean>(false);
 
   const [restaurantClock, setRestaurantClock] = useState<{
@@ -930,45 +959,6 @@ export default function RestaurantStaffPortalPage() {
   const monthDays = useMemo(() => buildCurrentMonthDates(todayStr), [todayStr]);
   const monthStartIso = monthDays[0]?.iso || `${todayStr.slice(0, 7)}-01`;
   const monthEndIso = monthDays[monthDays.length - 1]?.iso || todayStr;
-
-  useEffect(() => {
-    if (UUID_REGEX.test(routeParamId)) {
-      setResolvedRestaurantId(routeParamId);
-      return;
-    }
-    if (!routeParamId) {
-      setResolvedRestaurantId('');
-      return;
-    }
-    const supabase = getSupabaseClient();
-    if (!supabase) return;
-
-    let cancelled = false;
-    (async () => {
-      try {
-        const { data } = await supabase
-          .from('restaurants')
-          .select('id, name, timezone')
-          .eq('slug', routeParamId)
-          .maybeSingle();
-        if (!cancelled && data?.id) {
-          setResolvedRestaurantId(String(data.id));
-          if (typeof data.name === 'string' && data.name.trim()) {
-            setRestaurantName(data.name.trim());
-          }
-          if (typeof data.timezone === 'string' && data.timezone.trim()) {
-            setRestaurantTimezone(normalizeTimezone(data.timezone));
-          }
-        }
-      } catch {
-        // ignore
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [routeParamId]);
 
   const storageScopeKey = resolvedRestaurantId || routeParamId;
   const sessionKey = useMemo(
@@ -1187,26 +1177,6 @@ export default function RestaurantStaffPortalPage() {
     [sessionKey, syncRestaurantLanguage]
   );
 
-  const handleSubscriptionState = useCallback(
-    (state: SubscriptionState) => {
-      if (state.restaurantName) {
-        setRestaurantName((prev) => prev || state.restaurantName);
-      }
-      const blocked =
-        Boolean(state.isLocked) ||
-        Boolean(state.isBlocked) ||
-        state.status === 'suspended' ||
-        state.status === 'unpaid';
-      setSubscriptionLocked(blocked);
-
-      const currentMember = staffMemberRef.current;
-      if (!currentMember && state.language) {
-        syncRestaurantLanguage(toDbStaffLanguage(state.language), false);
-      }
-    },
-    [syncRestaurantLanguage]
-  );
-
   const notify = useCallback((type: 'success' | 'error', text: string) => {
     setFeedback({ type, text });
     if (feedbackTimerRef.current) {
@@ -1256,60 +1226,89 @@ export default function RestaurantStaffPortalPage() {
     []
   );
 
+  /* ============================================================
+     DIRECT RESTAURANT AVAILABILITY CHECK (NO BILLING LEAKS)
+     ============================================================ */
   const loadRestaurantInfo = useCallback(async () => {
-    if (!resolvedRestaurantId || !UUID_REGEX.test(resolvedRestaurantId)) return;
-    const supabase = getSupabaseClient();
-    if (!supabase) return;
-
-    try {
-      const { data } = await supabase
-        .from('restaurants')
-        .select(
-          'id, name, logo_url, timezone, google_maps_url, latitude, longitude, checkin_checkout_range_meters'
-        )
-        .eq('id', resolvedRestaurantId)
-        .maybeSingle();
-
-      if (data) {
-        if (typeof data.name === 'string' && data.name.trim()) {
-          setRestaurantName(data.name.trim());
-        }
-        setRestaurantLogoUrl(
-          typeof data.logo_url === 'string' && data.logo_url.trim()
-            ? data.logo_url.trim()
-            : null
-        );
-        const tz = normalizeTimezone(data.timezone);
-        setRestaurantTimezone(tz);
-        setRestaurantClock(getRestaurantDateAndTime(tz));
-
-        const mapsUrl =
-          typeof data.google_maps_url === 'string'
-            ? data.google_maps_url.trim()
-            : '';
-        setGoogleMapsUrl(mapsUrl);
-
-        const rawRange = Number(data.checkin_checkout_range_meters);
-        setAllowedRangeMeters(
-          Number.isFinite(rawRange) && rawRange > 0 && rawRange <= 10000
-            ? Math.round(rawRange)
-            : DEFAULT_RANGE_METERS
-        );
-
-        const coords = await resolveRestaurantCoordinates(
-          data.latitude,
-          data.longitude,
-          mapsUrl
-        );
-        setRestaurantCoords(coords);
-      }
-    } catch {
-      // ignore
+    if (!routeParamId) {
+      setCheckingAvailability(false);
+      return;
     }
-  }, [resolvedRestaurantId, resolveRestaurantCoordinates]);
+    const supabase = getSupabaseClient();
+    if (!supabase) {
+      setCheckingAvailability(false);
+      return;
+    }
+
+    setCheckingAvailability(true);
+    try {
+      const selectCols =
+        'id, name, logo_url, timezone, google_maps_url, latitude, longitude, checkin_checkout_range_meters, subscription_expires_at, grace_period_started_at';
+
+      const query = UUID_REGEX.test(routeParamId)
+        ? supabase.from('restaurants').select(selectCols).eq('id', routeParamId).maybeSingle()
+        : supabase.from('restaurants').select(selectCols).eq('slug', routeParamId).maybeSingle();
+
+      const { data, error } = await query;
+      if (error || !data) {
+        setSubscriptionLocked(true);
+        return;
+      }
+
+      const restId = String(data.id);
+      setResolvedRestaurantId(restId);
+
+      if (typeof data.name === 'string' && data.name.trim()) {
+        setRestaurantName(data.name.trim());
+      }
+      setRestaurantLogoUrl(
+        typeof data.logo_url === 'string' && data.logo_url.trim()
+          ? data.logo_url.trim()
+          : null
+      );
+
+      const availability = evaluateRestaurantAvailability({
+        subscription_expires_at: data.subscription_expires_at as string | null,
+        grace_period_started_at: data.grace_period_started_at as string | null,
+        timezone: data.timezone as string | null,
+      });
+
+      setRestaurantTimezone(availability.timezone);
+      setRestaurantClock(getRestaurantDateAndTime(availability.timezone));
+      setSubscriptionLocked(availability.isLocked);
+
+      const mapsUrl =
+        typeof data.google_maps_url === 'string'
+          ? data.google_maps_url.trim()
+          : '';
+      setGoogleMapsUrl(mapsUrl);
+
+      const rawRange = Number(data.checkin_checkout_range_meters);
+      setAllowedRangeMeters(
+        Number.isFinite(rawRange) && rawRange > 0 && rawRange <= 10000
+          ? Math.round(rawRange)
+          : DEFAULT_RANGE_METERS
+      );
+
+      const coords = await resolveRestaurantCoordinates(
+        data.latitude,
+        data.longitude,
+        mapsUrl
+      );
+      setRestaurantCoords(coords);
+    } catch {
+      // ignore transient network errors
+    } finally {
+      setCheckingAvailability(false);
+    }
+  }, [routeParamId, resolveRestaurantCoordinates]);
 
   useEffect(() => {
-    loadRestaurantInfo();
+    void loadRestaurantInfo();
+    const timer = window.setInterval(() => {
+      void loadRestaurantInfo();
+    }, 60000);
+    return () => window.clearInterval(timer);
   }, [loadRestaurantInfo]);
 
   const loadReservations = useCallback(
@@ -1686,10 +1685,10 @@ export default function RestaurantStaffPortalPage() {
 
   const activeStaffId = staffMember?.id ?? null;
   useEffect(() => {
-    if (activeStaffId) {
+    if (activeStaffId && !subscriptionLocked) {
       void requestDevicePermissions();
     }
-  }, [activeStaffId, requestDevicePermissions]);
+  }, [activeStaffId, subscriptionLocked, requestDevicePermissions]);
 
   const handleLogout = useCallback(() => {
     punchLockRef.current = false;
@@ -1752,7 +1751,7 @@ export default function RestaurantStaffPortalPage() {
   }, [staffMember]);
 
   const canAccessPos = useMemo(() => {
-    if (!staffMember || !showPosButton) return false;
+    if (!staffMember || !showPosButton || subscriptionLocked) return false;
     if (!UUID_REGEX.test(staffMember.id)) return false;
     if (!UUID_REGEX.test(staffMember.restaurant_id)) return false;
     if (staffMember.is_active === false) return false;
@@ -1763,10 +1762,15 @@ export default function RestaurantStaffPortalPage() {
       return false;
     }
     return isPosRole(staffMember.role);
-  }, [staffMember, showPosButton, resolvedRestaurantId]);
+  }, [staffMember, showPosButton, subscriptionLocked, resolvedRestaurantId]);
 
   const handleOpenManagerPortal = useCallback(async () => {
-    if (!staffMember || routingManager || staffMember.role !== 'manager') {
+    if (
+      !staffMember ||
+      routingManager ||
+      staffMember.role !== 'manager' ||
+      subscriptionLocked
+    ) {
       return;
     }
     const supabase = getSupabaseClient();
@@ -1808,6 +1812,7 @@ export default function RestaurantStaffPortalPage() {
   }, [
     staffMember,
     routingManager,
+    subscriptionLocked,
     resolvedRestaurantId,
     routeParamId,
     router,
@@ -1817,7 +1822,7 @@ export default function RestaurantStaffPortalPage() {
   ]);
 
   const handleOpenPosPortal = useCallback(async () => {
-    if (!staffMember || routingPos) return;
+    if (!staffMember || routingPos || subscriptionLocked) return;
 
     if (!canAccessPos || !isPosRole(staffMember.role)) {
       notify('error', copy.posUnauthorized);
@@ -1874,6 +1879,7 @@ export default function RestaurantStaffPortalPage() {
   }, [
     staffMember,
     routingPos,
+    subscriptionLocked,
     canAccessPos,
     resolvedRestaurantId,
     routeParamId,
@@ -1934,9 +1940,17 @@ export default function RestaurantStaffPortalPage() {
   );
 
   const canCheckInNow = useMemo(() => {
-    if (!isAtRestaurantSite || isPunchBusy || hasOpenShift) return false;
+    if (subscriptionLocked || !isAtRestaurantSite || isPunchBusy || hasOpenShift) {
+      return false;
+    }
     return isWithinShiftWindow;
-  }, [isAtRestaurantSite, isPunchBusy, hasOpenShift, isWithinShiftWindow]);
+  }, [
+    subscriptionLocked,
+    isAtRestaurantSite,
+    isPunchBusy,
+    hasOpenShift,
+    isWithinShiftWindow,
+  ]);
 
   const todayBreakMinutes = useMemo(() => {
     if (todayIntervals.breaks.length === 0) return 0;
@@ -2058,7 +2072,12 @@ export default function RestaurantStaffPortalPage() {
   }, [currentAlertKey]);
 
   useEffect(() => {
-    if (!staffMember || !todayScheduledEndTime || !hasOpenShift) {
+    if (
+      subscriptionLocked ||
+      !staffMember ||
+      !todayScheduledEndTime ||
+      !hasOpenShift
+    ) {
       setShiftEndAlertVisible(false);
       return;
     }
@@ -2111,6 +2130,7 @@ export default function RestaurantStaffPortalPage() {
       }
     }
   }, [
+    subscriptionLocked,
     staffMember,
     todaySchedule?.start_time,
     todayScheduledEndTime,
@@ -2408,6 +2428,7 @@ export default function RestaurantStaffPortalPage() {
 
   const handleLogin = async (e: FormEvent) => {
     e.preventDefault();
+    if (subscriptionLocked) return;
     const supabase = getSupabaseClient();
     if (!supabase || !storageScopeKey) {
       notify('error', copy.supabaseMissingError);
@@ -2428,18 +2449,31 @@ export default function RestaurantStaffPortalPage() {
       if (!targetRestaurantId && routeParamId) {
         const { data: restBySlug } = await supabase
           .from('restaurants')
-          .select('id, name, timezone')
+          .select(
+            'id, name, timezone, subscription_expires_at, grace_period_started_at'
+          )
           .eq('slug', routeParamId)
           .maybeSingle();
         if (restBySlug?.id) {
+          const av = evaluateRestaurantAvailability({
+            subscription_expires_at: restBySlug.subscription_expires_at as
+              | string
+              | null,
+            grace_period_started_at: restBySlug.grace_period_started_at as
+              | string
+              | null,
+            timezone: restBySlug.timezone as string | null,
+          });
+          if (av.isLocked) {
+            setSubscriptionLocked(true);
+            return;
+          }
           targetRestaurantId = String(restBySlug.id);
           setResolvedRestaurantId(targetRestaurantId);
           if (typeof restBySlug.name === 'string') {
             resolvedStoreTitle = restBySlug.name.trim();
           }
-          if (typeof restBySlug.timezone === 'string') {
-            setRestaurantTimezone(normalizeTimezone(restBySlug.timezone));
-          }
+          setRestaurantTimezone(av.timezone);
         }
       }
 
@@ -2559,19 +2593,31 @@ export default function RestaurantStaffPortalPage() {
       const { data: restRow } = await supabase
         .from('restaurants')
         .select(
-          'latitude, longitude, google_maps_url, checkin_checkout_range_meters, timezone'
+          'latitude, longitude, google_maps_url, checkin_checkout_range_meters, timezone, subscription_expires_at, grace_period_started_at'
         )
         .eq('id', targetRestId)
         .maybeSingle();
 
-      const activeTz = normalizeTimezone(
-        typeof restRow?.timezone === 'string'
-          ? restRow.timezone
-          : restaurantTimezone
-      );
-      setRestaurantTimezone(activeTz);
+      const availability = evaluateRestaurantAvailability({
+        subscription_expires_at: restRow?.subscription_expires_at as
+          | string
+          | null,
+        grace_period_started_at: restRow?.grace_period_started_at as
+          | string
+          | null,
+        timezone:
+          typeof restRow?.timezone === 'string'
+            ? restRow.timezone
+            : restaurantTimezone,
+      });
 
-      const serverClock = getRestaurantDateAndTime(activeTz);
+      setRestaurantTimezone(availability.timezone);
+      if (availability.isLocked) {
+        setSubscriptionLocked(true);
+        return;
+      }
+
+      const serverClock = getRestaurantDateAndTime(availability.timezone);
       const activeWorkDate = serverClock.dateIso;
       const nowTime = serverClock.timeHhMm;
       setRestaurantClock(serverClock);
@@ -3015,9 +3061,10 @@ export default function RestaurantStaffPortalPage() {
     resolvedRestaurantId ||
     routeParamId;
 
-  const activeStaffLang: LangCode = staffMember
-    ? toDbStaffLanguage(staffMember.preferred_language)
-    : lang;
+  const unavailableMessage =
+    lang === 'ar'
+      ? 'هذا المطعم غير متاح حالياً.'
+      : 'This restaurant is not available right now.';
 
   return (
     <div
@@ -3037,954 +3084,984 @@ export default function RestaurantStaffPortalPage() {
         }
       `}</style>
 
-      <SubscriptionGate
-        restaurantId={resolvedRestaurantId}
-        paymentHref={paymentHref}
-        overrideLang={staffMember ? activeStaffLang : null}
-        showLogout={Boolean(staffMember)}
-        onLogout={handleLogout}
-        onStateChange={handleSubscriptionState}
-      >
-        {/* TOP BAR */}
-        <header className="sticky top-0 z-30 border-b border-[rgb(var(--line)/0.08)] bg-[rgb(var(--bg)/0.92)] backdrop-blur-xl">
-          <div className="max-w-6xl mx-auto px-2.5 sm:px-6 lg:px-8 min-h-14 sm:min-h-16 py-2 flex items-center justify-between gap-2 min-w-0">
-            <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1">
-              {restaurantLogoUrl ? (
-                <img
-                  src={restaurantLogoUrl}
-                  alt={displayStoreName}
-                  className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl object-cover border border-[rgb(var(--line)/0.12)] shrink-0"
-                />
-              ) : (
-                <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-gradient-to-tr from-indigo-600 to-violet-500 flex items-center justify-center shrink-0">
-                  <ChefHat className="w-4 h-4 text-white" aria-hidden />
-                </div>
-              )}
-              <div className="min-w-0 leading-tight">
-                <h1 className="text-xs sm:text-base font-black truncate">
-                  {displayStoreName}
-                </h1>
-                <p className="text-[10px] sm:text-[11px] text-[rgb(var(--muted))] font-semibold truncate">
-                  {copy.portalSubtitle}
-                </p>
+      {/* TOP BAR */}
+      <header className="sticky top-0 z-30 border-b border-[rgb(var(--line)/0.08)] bg-[rgb(var(--bg)/0.92)] backdrop-blur-xl">
+        <div className="max-w-6xl mx-auto px-2.5 sm:px-6 lg:px-8 min-h-14 sm:min-h-16 py-2 flex items-center justify-between gap-2 min-w-0">
+          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1">
+            {restaurantLogoUrl ? (
+              <img
+                src={restaurantLogoUrl}
+                alt={displayStoreName}
+                className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl object-cover border border-[rgb(var(--line)/0.12)] shrink-0"
+              />
+            ) : (
+              <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-gradient-to-tr from-indigo-600 to-violet-500 flex items-center justify-center shrink-0">
+                <ChefHat className="w-4 h-4 text-white" aria-hidden />
               </div>
-            </div>
-
-            <div className="flex items-center gap-1 sm:gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={toggleTheme}
-                aria-label="Toggle theme mode"
-                suppressHydrationWarning
-                className="inline-flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] hover:border-indigo-500/40 transition cursor-pointer shrink-0"
-              >
-                {mounted && theme === 'dark' ? (
-                  <Sun className="w-4 h-4 text-amber-400" aria-hidden />
-                ) : (
-                  <Moon className="w-4 h-4 text-indigo-500" aria-hidden />
-                )}
-              </button>
-
-              {staffMember && (
-                <>
-                  {showManagerPortalButton && (
-                    <button
-                      type="button"
-                      onClick={() => void handleOpenManagerPortal()}
-                      disabled={routingManager}
-                      className="inline-flex items-center gap-1.5 bg-gradient-to-r from-violet-600/15 to-fuchsia-600/15 border border-violet-500/35 hover:border-violet-400 text-violet-300 hover:text-violet-200 px-2 sm:px-3 py-2 rounded-xl text-xs font-black transition cursor-pointer shrink-0 disabled:opacity-40 disabled:cursor-not-allowed"
-                    >
-                      {routingManager ? (
-                        <Loader2 className="w-4 h-4 animate-spin" aria-hidden />
-                      ) : (
-                        <LayoutDashboard className="w-4 h-4" aria-hidden />
-                      )}
-                      <span className="hidden md:inline">
-                        {lang === 'ar' ? 'بوابة المطعم' : 'Restaurant Portal'}
-                      </span>
-                    </button>
-                  )}
-
-                  {showPosButton && (
-                    <button
-                      type="button"
-                      onClick={handleOpenPosPortal}
-                      disabled={!canAccessPos || routingPos}
-                      className="inline-flex items-center gap-1.5 bg-gradient-to-r from-indigo-600/15 to-violet-600/15 border border-indigo-500/35 hover:border-indigo-400 text-indigo-400 hover:text-indigo-300 px-2 sm:px-3 py-2 rounded-xl text-xs font-black transition cursor-pointer shrink-0 disabled:opacity-40 disabled:cursor-not-allowed"
-                    >
-                      {routingPos ? (
-                        <Loader2 className="w-4 h-4 animate-spin" aria-hidden />
-                      ) : (
-                        <MonitorSmartphone className="w-4 h-4" aria-hidden />
-                      )}
-                      <span className="hidden md:inline">{copy.pos}</span>
-                    </button>
-                  )}
-
-                  {showReservationsButton && (
-                    <button
-                      type="button"
-                      onClick={() => void openReservationsModal()}
-                      className="inline-flex items-center gap-1.5 bg-gradient-to-r from-emerald-600/15 to-teal-600/15 border border-emerald-500/35 hover:border-emerald-400 text-emerald-400 hover:text-emerald-300 px-2 sm:px-3 py-2 rounded-xl text-xs font-black transition cursor-pointer shrink-0"
-                    >
-                      <CalendarCheck className="w-4 h-4" aria-hidden />
-                      <span className="hidden md:inline">
-                        {lang === 'ar' ? 'الحجوزات' : 'Reservations'}
-                      </span>
-                    </button>
-                  )}
-
-                  <button
-                    type="button"
-                    onClick={openProfileModal}
-                    className="inline-flex items-center gap-1.5 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 px-2 sm:px-3 py-2 rounded-xl text-xs font-bold transition cursor-pointer shrink-0"
-                  >
-                    <UserCog className="w-4 h-4 text-indigo-500" aria-hidden />
-                    <span className="hidden md:inline">{copy.profile}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={handleLogout}
-                    className="inline-flex items-center gap-1.5 bg-rose-500/10 text-rose-500 hover:bg-rose-500/20 border border-rose-500/25 px-2 sm:px-3 py-2 rounded-xl text-xs font-bold transition cursor-pointer shrink-0"
-                  >
-                    <LogOut className="w-3.5 h-3.5" aria-hidden />
-                    <span className="hidden md:inline">{copy.signOut}</span>
-                  </button>
-                </>
-              )}
+            )}
+            <div className="min-w-0 leading-tight">
+              <h1 className="text-xs sm:text-base font-black truncate">
+                {displayStoreName}
+              </h1>
+              <p className="text-[10px] sm:text-[11px] text-[rgb(var(--muted))] font-semibold truncate">
+                {copy.portalSubtitle}
+              </p>
             </div>
           </div>
-        </header>
 
-        <main className="max-w-6xl mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6 space-y-4 sm:space-y-5">
-          {staffMember && shiftEndAlertVisible && (
-            <div
-              role="alert"
-              className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl px-4 py-3.5 bg-amber-500/20 border border-amber-400/60 ring-2 ring-amber-400/30 text-amber-300"
+          <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label="Toggle theme mode"
+              suppressHydrationWarning
+              className="inline-flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] hover:border-indigo-500/40 transition cursor-pointer shrink-0"
             >
-              <div className="flex items-start gap-2.5 min-w-0">
-                <BellOff className="w-5 h-5 shrink-0 mt-0.5" aria-hidden />
-                <div className="text-xs font-bold">
-                  <div className="font-black text-amber-200">
-                    {copy.shiftEndedTitle} ({todayScheduledEndTime})
-                  </div>
-                  <div className="text-[11px] opacity-95">
-                    {copy.shiftEndedDesc}
-                  </div>
-                </div>
-              </div>
+              {mounted && theme === 'dark' ? (
+                <Sun className="w-4 h-4 text-amber-400" aria-hidden />
+              ) : (
+                <Moon className="w-4 h-4 text-indigo-500" aria-hidden />
+              )}
+            </button>
+
+            {staffMember && !subscriptionLocked && (
+              <>
+                {showManagerPortalButton && (
+                  <button
+                    type="button"
+                    onClick={() => void handleOpenManagerPortal()}
+                    disabled={routingManager}
+                    className="inline-flex items-center gap-1.5 bg-gradient-to-r from-violet-600/15 to-fuchsia-600/15 border border-violet-500/35 hover:border-violet-400 text-violet-300 hover:text-violet-200 px-2 sm:px-3 py-2 rounded-xl text-xs font-black transition cursor-pointer shrink-0 disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    {routingManager ? (
+                      <Loader2 className="w-4 h-4 animate-spin" aria-hidden />
+                    ) : (
+                      <LayoutDashboard className="w-4 h-4" aria-hidden />
+                    )}
+                    <span className="hidden md:inline">
+                      {lang === 'ar' ? 'بوابة المطعم' : 'Restaurant Portal'}
+                    </span>
+                  </button>
+                )}
+
+                {showPosButton && (
+                  <button
+                    type="button"
+                    onClick={handleOpenPosPortal}
+                    disabled={!canAccessPos || routingPos}
+                    className="inline-flex items-center gap-1.5 bg-gradient-to-r from-indigo-600/15 to-violet-600/15 border border-indigo-500/35 hover:border-indigo-400 text-indigo-400 hover:text-indigo-300 px-2 sm:px-3 py-2 rounded-xl text-xs font-black transition cursor-pointer shrink-0 disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    {routingPos ? (
+                      <Loader2 className="w-4 h-4 animate-spin" aria-hidden />
+                    ) : (
+                      <MonitorSmartphone className="w-4 h-4" aria-hidden />
+                    )}
+                    <span className="hidden md:inline">{copy.pos}</span>
+                  </button>
+                )}
+
+                {showReservationsButton && (
+                  <button
+                    type="button"
+                    onClick={() => void openReservationsModal()}
+                    className="inline-flex items-center gap-1.5 bg-gradient-to-r from-emerald-600/15 to-teal-600/15 border border-emerald-500/35 hover:border-emerald-400 text-emerald-400 hover:text-emerald-300 px-2 sm:px-3 py-2 rounded-xl text-xs font-black transition cursor-pointer shrink-0"
+                  >
+                    <CalendarCheck className="w-4 h-4" aria-hidden />
+                    <span className="hidden md:inline">
+                      {lang === 'ar' ? 'الحجوزات' : 'Reservations'}
+                    </span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={openProfileModal}
+                  className="inline-flex items-center gap-1.5 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 px-2 sm:px-3 py-2 rounded-xl text-xs font-bold transition cursor-pointer shrink-0"
+                >
+                  <UserCog className="w-4 h-4 text-indigo-500" aria-hidden />
+                  <span className="hidden md:inline">{copy.profile}</span>
+                </button>
+              </>
+            )}
+
+            {staffMember && (
               <button
                 type="button"
-                onClick={handleStopShiftNotification}
-                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-black shrink-0 cursor-pointer"
+                onClick={handleLogout}
+                className="inline-flex items-center gap-1.5 bg-rose-500/10 text-rose-500 hover:bg-rose-500/20 border border-rose-500/25 px-2 sm:px-3 py-2 rounded-xl text-xs font-bold transition cursor-pointer shrink-0"
               >
-                <BellOff className="w-3.5 h-3.5" aria-hidden />
-                <span>{copy.stopNotification}</span>
+                <LogOut className="w-3.5 h-3.5" aria-hidden />
+                <span className="hidden md:inline">{copy.signOut}</span>
               </button>
-            </div>
-          )}
+            )}
+          </div>
+        </div>
+      </header>
 
-          {feedback && (
-            <div
-              role="status"
-              className={`flex items-center gap-2.5 rounded-2xl px-4 py-3 text-xs font-bold border ${
-                feedback.type === 'success'
-                  ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-500'
-                  : 'bg-rose-500/10 border-rose-500/25 text-rose-500'
-              }`}
-            >
-              {feedback.type === 'success' ? (
-                <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden />
-              ) : (
-                <AlertCircle className="w-4 h-4 shrink-0" aria-hidden />
-              )}
-              <span className="break-words">{feedback.text}</span>
-            </div>
-          )}
-
-          {!staffMember ? (
-            <div className="max-w-md mx-auto mt-3 sm:mt-8 bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-5 sm:p-8 shadow-2xl space-y-5">
-              <div className="space-y-1.5">
-                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-indigo-500/10 text-indigo-500 text-[11px] font-black">
-                  <KeyRound className="w-3.5 h-3.5" aria-hidden />
-                  <span>{copy.signInBadge}</span>
-                </div>
-                <h2 className="text-lg sm:text-xl font-black">
-                  {copy.welcomeTitle}
-                </h2>
-                <p className="text-xs text-[rgb(var(--muted))]">
-                  {copy.welcomeDesc}
-                </p>
-              </div>
-
-              <div className="p-3.5 rounded-2xl bg-[rgb(var(--panel-2)/0.55)] border border-[rgb(var(--line)/0.08)] flex items-center gap-3 min-w-0">
-                {restaurantLogoUrl ? (
-                  <img
-                    src={restaurantLogoUrl}
-                    alt={displayStoreName}
-                    className="w-10 h-10 rounded-xl object-cover shrink-0"
-                  />
-                ) : (
-                  <div className="w-10 h-10 rounded-xl bg-[rgb(var(--panel))] flex items-center justify-center shrink-0">
-                    <ImageIcon
-                      className="w-4 h-4 text-[rgb(var(--muted))]"
-                      aria-hidden
-                    />
-                  </div>
-                )}
-                <div className="flex-1 min-w-0">
-                  <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                    {copy.restaurantName}
-                  </label>
-                  <input
-                    type="text"
-                    readOnly
-                    value={displayStoreName || '—'}
-                    className={readOnlyCls}
-                  />
-                </div>
-              </div>
-
-              <form onSubmit={handleLogin} className="space-y-4">
-                <div>
-                  <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1.5">
-                    {copy.username}
-                  </label>
-                  <input
-                    required
-                    autoComplete="username"
-                    value={usernameInput}
-                    onChange={(e) => setUsernameInput(e.target.value)}
-                    className={inputCls}
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1.5">
-                    {copy.password}
-                  </label>
-                  <div className="relative">
-                    <input
-                      required
-                      type={showPassword ? 'text' : 'password'}
-                      autoComplete="current-password"
-                      value={passwordInput}
-                      onChange={(e) => setPasswordInput(e.target.value)}
-                      className={`${inputCls} pe-10`}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowPassword((p) => !p)}
-                      aria-label="Toggle password visibility"
-                      className="absolute end-3 top-1/2 -translate-y-1/2 text-[rgb(var(--muted))] cursor-pointer"
-                    >
-                      {showPassword ? (
-                        <EyeOff className="w-4 h-4" aria-hidden />
-                      ) : (
-                        <Eye className="w-4 h-4" aria-hidden />
-                      )}
-                    </button>
-                  </div>
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={submittingLogin}
-                  className="w-full bg-gradient-to-r from-indigo-600 to-violet-600 text-white py-3 rounded-xl text-sm font-black transition cursor-pointer flex items-center justify-center gap-2 disabled:opacity-60"
-                >
-                  {submittingLogin && (
-                    <Loader2 className="w-4 h-4 animate-spin" aria-hidden />
-                  )}
-                  <span>{copy.signIn}</span>
-                </button>
-              </form>
-            </div>
-          ) : loadingPortal ? (
-            <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-10 flex items-center justify-center gap-3 text-sm font-bold text-[rgb(var(--muted))]">
-              <Loader2
-                className="w-5 h-5 animate-spin text-indigo-500"
+      <main className="max-w-6xl mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6 space-y-4 sm:space-y-5">
+        {checkingAvailability ? (
+          <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-10 flex items-center justify-center gap-3 text-sm font-bold text-[rgb(var(--muted))]">
+            <Loader2
+              className="w-5 h-5 animate-spin text-indigo-500"
+              aria-hidden
+            />
+            <span>{copy.myAttendanceTitle}</span>
+          </div>
+        ) : subscriptionLocked ? (
+          <div className="max-w-md mx-auto mt-8 bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-3xl p-7 text-center space-y-4 shadow-xl">
+            <div className="w-12 h-12 rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] mx-auto flex items-center justify-center">
+              <AlertCircle
+                className="w-6 h-6 text-[rgb(var(--muted))]"
                 aria-hidden
               />
-              <span>{copy.myAttendanceTitle}</span>
             </div>
-          ) : (
-            <div className="space-y-4 sm:space-y-5">
-              {/* MEMBER & TODAY SUMMARY */}
-              <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-5 space-y-4">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                  <div className="space-y-1 min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="px-2.5 py-0.5 rounded-lg bg-indigo-500/15 text-indigo-500 text-[11px] font-black">
-                        {formatRoleLabel(staffMember.role)}
-                      </span>
-                      <span className="inline-flex items-center gap-1 text-xs font-bold text-[rgb(var(--muted))]">
-                        <Store className="w-3.5 h-3.5" aria-hidden />
-                        <span>{displayStoreName}</span>
-                      </span>
+            <h2 className="text-base sm:text-lg font-black">
+              {unavailableMessage}
+            </h2>
+            {staffMember && (
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-rose-500/10 text-rose-500 hover:bg-rose-500/20 border border-rose-500/25 text-xs font-bold transition cursor-pointer"
+              >
+                <LogOut className="w-4 h-4" aria-hidden />
+                <span>{copy.signOut}</span>
+              </button>
+            )}
+          </div>
+        ) : (
+          <>
+            {staffMember && shiftEndAlertVisible && (
+              <div
+                role="alert"
+                className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl px-4 py-3.5 bg-amber-500/20 border border-amber-400/60 ring-2 ring-amber-400/30 text-amber-300"
+              >
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <BellOff className="w-5 h-5 shrink-0 mt-0.5" aria-hidden />
+                  <div className="text-xs font-bold">
+                    <div className="font-black text-amber-200">
+                      {copy.shiftEndedTitle} ({todayScheduledEndTime})
                     </div>
-                    <h2 className="text-lg sm:text-xl font-black truncate">
-                      {staffMember.full_name}
-                    </h2>
-                  </div>
-
-                  {facePhotoUrl && (
-                    <div className="inline-flex items-center gap-3.5 px-4 py-2.5 rounded-2xl bg-[rgb(var(--panel-2))] border border-emerald-500/30 shrink-0 self-start sm:self-auto">
-                      <img
-                        src={facePhotoUrl}
-                        alt={staffMember.full_name}
-                        className="w-14 h-14 sm:w-20 sm:h-20 rounded-2xl object-cover border-2 border-emerald-500/60 shadow-md"
-                      />
-                      <span className="text-xs sm:text-sm font-black text-emerald-400">
-                        {copy.faceSaved}
-                      </span>
-                    </div>
-                  )}
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                  <div className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)] p-3.5">
-                    <div className="text-[11px] font-bold text-[rgb(var(--muted))]">
-                      {copy.currentStatusLabel}
-                    </div>
-                    <div className="mt-1">
-                      <span
-                        className={`inline-flex px-2.5 py-1 rounded-lg text-xs font-black ${
-                          todayCurrentStatus === 'present'
-                            ? 'bg-emerald-500/15 text-emerald-400'
-                            : todayCurrentStatus === 'vacation'
-                            ? 'bg-indigo-500/15 text-indigo-400'
-                            : 'bg-rose-500/15 text-rose-400'
-                        }`}
-                      >
-                        {formatCurrentStatusLabel(todayCurrentStatus)}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)] p-3.5">
-                    <div className="text-[11px] font-bold text-[rgb(var(--muted))]">
-                      {copy.workedDurationLabel}
-                    </div>
-                    <div className="text-sm font-mono font-black text-indigo-400 tabular-nums mt-1">
-                      {formatDurationHoursMinutes(todayWorkedMinutes, lang)}
-                    </div>
-                  </div>
-
-                  <div className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)] p-3.5">
-                    <div className="text-[11px] font-bold text-[rgb(var(--muted))]">
-                      {copy.breakCol}
-                    </div>
-                    <div className="text-sm font-mono font-black text-amber-400 tabular-nums mt-1">
-                      {formatDurationHoursMinutes(todayBreakMinutes, lang)}
+                    <div className="text-[11px] opacity-95">
+                      {copy.shiftEndedDesc}
                     </div>
                   </div>
                 </div>
-              </section>
-
-              {/* GPS & PUNCH BUTTONS */}
-              <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-5 space-y-3.5">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                  <div className="space-y-0.5 min-w-0">
-                    <h3 className="text-sm font-black flex items-center gap-2">
-                      <MapPin className="w-4 h-4 text-indigo-500" aria-hidden />
-                      <span>{copy.locationTitle}</span>
-                    </h3>
-                    <p className="text-xs text-[rgb(var(--muted))] break-words">
-                      {restaurantCoords && distanceMeters !== null ? (
-                        <span
-                          className={
-                            isAtRestaurantSite
-                              ? 'text-emerald-500 font-bold'
-                              : 'text-rose-500 font-bold'
-                          }
-                        >
-                          {distanceMeters}m / {allowedRangeMeters}m
-                          {typeof userCoords?.accuracy === 'number'
-                            ? ` (±${userCoords.accuracy}m)`
-                            : ''}
-                        </span>
-                      ) : resolvingCoords ? (
-                        copy.resolvingCoords
-                      ) : (
-                        gpsMessage || copy.gpsPending
-                      )}
-                    </p>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={requestDevicePermissions}
-                    disabled={gpsStatus === 'locating' || isPunchBusy}
-                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-xs font-bold cursor-pointer shrink-0 disabled:opacity-60 w-full sm:w-auto"
-                  >
-                    {gpsStatus === 'locating' ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden />
-                    ) : (
-                      <Navigation
-                        className="w-3.5 h-3.5 text-indigo-500"
-                        aria-hidden
-                      />
-                    )}
-                    <span>{copy.refreshGps}</span>
-                  </button>
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
-                  <button
-                    type="button"
-                    disabled={!canCheckInNow}
-                    onClick={() => handleAttendancePunch('check_in')}
-                    className="py-3 px-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black flex items-center justify-center gap-2 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                  >
-                    {activePunchType === 'check_in' ? (
-                      <Loader2 className="w-4 h-4 animate-spin" aria-hidden />
-                    ) : (
-                      <ScanFace className="w-4 h-4" aria-hidden />
-                    )}
-                    <span className="truncate">
-                      {hasOpenShift
-                        ? `${copy.workingHoursLabel}: ${formatDurationHoursMinutes(
-                            todayWorkedMinutes,
-                            lang
-                          )}`
-                        : !isWithinShiftWindow
-                        ? copy.outsideShiftWindow
-                        : copy.checkIn}
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={
-                      !isAtRestaurantSite ||
-                      isPunchBusy ||
-                      (!hasOpenShift && !hasOpenBreak)
-                    }
-                    onClick={() => handleAttendancePunch('break_toggle')}
-                    className="py-3 px-3.5 rounded-2xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-black flex items-center justify-center gap-2 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                  >
-                    {activePunchType === 'break_toggle' ? (
-                      <Loader2 className="w-4 h-4 animate-spin" aria-hidden />
-                    ) : (
-                      <Coffee className="w-4 h-4" aria-hidden />
-                    )}
-                    <span className="truncate">
-                      {hasOpenBreak
-                        ? `${copy.breakOut} (${formatDurationHoursMinutes(
-                            todayBreakMinutes,
-                            lang
-                          )})`
-                        : todayBreakMinutes > 0
-                        ? `${copy.breakIn} (${formatDurationHoursMinutes(
-                            todayBreakMinutes,
-                            lang
-                          )})`
-                        : copy.breakIn}
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={!isAtRestaurantSite || isPunchBusy || !hasOpenShift}
-                    onClick={() => handleAttendancePunch('check_out')}
-                    className="py-3 px-3.5 rounded-2xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-black flex items-center justify-center gap-2 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                  >
-                    {activePunchType === 'check_out' ? (
-                      <Loader2 className="w-4 h-4 animate-spin" aria-hidden />
-                    ) : (
-                      <ScanFace className="w-4 h-4" aria-hidden />
-                    )}
-                    <span className="truncate">
-                      {hasOpenShift
-                        ? copy.checkOut
-                        : hasCompletedShiftToday
-                        ? `${copy.checkedOut} (${formatDurationHoursMinutes(
-                            todayWorkedMinutes,
-                            lang
-                          )})`
-                        : copy.checkOut}
-                    </span>
-                  </button>
-                </div>
-              </section>
-
-              {/* STATS: HOLIDAYS REQUEST & TODAY DELAY / ABSENT / OVERTIME */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4">
                 <button
                   type="button"
-                  onClick={() => setActiveTab('vacation')}
-                  className="text-start bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] hover:border-indigo-500/40 rounded-2xl p-4 transition cursor-pointer flex flex-col justify-between gap-2"
+                  onClick={handleStopShiftNotification}
+                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-black shrink-0 cursor-pointer"
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-[rgb(var(--muted))]">
-                      {copy.holidaysRequestCard}
-                    </span>
-                    <span className="text-lg font-black text-amber-400 tabular-nums">
-                      {pendingLeaves.length}
-                    </span>
-                  </div>
-                  {pendingLeaves[0] ? (
-                    <div className="flex items-center justify-between gap-2 flex-wrap text-xs">
-                      <span className="font-mono text-[11px] text-[rgb(var(--muted))]">
-                        {formatLeaveTypeLabel(pendingLeaves[0].leave_type)}:{' '}
-                        {pendingLeaves[0].date_from} → {pendingLeaves[0].date_to}
-                      </span>
-                      <span className="px-2 py-0.5 rounded-lg text-[10px] font-black border bg-amber-500/15 text-amber-400 border-amber-500/25">
-                        {formatApprovalStatusLabel(
-                          pendingLeaves[0].approval_status
-                        )}
-                      </span>
-                    </div>
-                  ) : (
-                    <div className="text-xs text-[rgb(var(--muted))]">
-                      {copy.noRequests}
-                    </div>
-                  )}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('attendance')}
-                  className="text-start bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] hover:border-indigo-500/40 rounded-2xl p-4 transition cursor-pointer space-y-2.5"
-                >
-                  <div className="text-xs font-bold text-[rgb(var(--muted))]">
-                    {copy.delayAbsentOvertimeStatus}
-                  </div>
-
-                  <div className="grid grid-cols-3 gap-2">
-                    <div className="rounded-xl bg-amber-500/10 border border-amber-500/25 p-2.5 text-center">
-                      <div className="text-[10px] font-bold text-amber-400">
-                        {copy.late}
-                      </div>
-                      <div className="text-xs sm:text-sm font-black text-amber-300 tabular-nums mt-0.5">
-                        {formatDurationHoursMinutes(todayMetrics.lateMinutes, lang)}
-                      </div>
-                    </div>
-
-                    <div className="rounded-xl bg-rose-500/10 border border-rose-500/25 p-2.5 text-center">
-                      <div className="text-[10px] font-bold text-rose-400">
-                        {copy.absent}
-                      </div>
-                      <div className="text-xs sm:text-sm font-black text-rose-300 tabular-nums mt-0.5">
-                        {todayMetrics.isAbsent ? '1' : '0'}
-                      </div>
-                    </div>
-
-                    <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/25 p-2.5 text-center">
-                      <div className="text-[10px] font-bold text-emerald-400">
-                        {copy.overtime}
-                      </div>
-                      <div className="text-xs sm:text-sm font-black text-emerald-300 tabular-nums mt-0.5">
-                        {formatDurationHoursMinutes(
-                          todayMetrics.overtimeMinutes,
-                          lang
-                        )}
-                      </div>
-                    </div>
-                  </div>
+                  <BellOff className="w-3.5 h-3.5" aria-hidden />
+                  <span>{copy.stopNotification}</span>
                 </button>
               </div>
+            )}
 
-              {/* NAVIGATION TABS */}
-              <nav className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-1.5 grid grid-cols-3 gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('schedule')}
-                  className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-2.5 rounded-xl text-[11px] sm:text-xs font-black transition cursor-pointer ${
-                    activeTab === 'schedule'
-                      ? 'bg-indigo-600 text-white'
-                      : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))]'
-                  }`}
-                >
-                  <CalendarDays className="w-4 h-4 shrink-0" aria-hidden />
-                  <span className="truncate">{copy.scheduleTab}</span>
-                </button>
+            {feedback && (
+              <div
+                role="status"
+                className={`flex items-center gap-2.5 rounded-2xl px-4 py-3 text-xs font-bold border ${
+                  feedback.type === 'success'
+                    ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-500'
+                    : 'bg-rose-500/10 border-rose-500/25 text-rose-500'
+                }`}
+              >
+                {feedback.type === 'success' ? (
+                  <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden />
+                ) : (
+                  <AlertCircle className="w-4 h-4 shrink-0" aria-hidden />
+                )}
+                <span className="break-words">{feedback.text}</span>
+              </div>
+            )}
 
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('attendance')}
-                  className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-2.5 rounded-xl text-[11px] sm:text-xs font-black transition cursor-pointer ${
-                    activeTab === 'attendance'
-                      ? 'bg-indigo-600 text-white'
-                      : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))]'
-                  }`}
-                >
-                  <Clock className="w-4 h-4 shrink-0" aria-hidden />
-                  <span className="truncate">{copy.attendanceTab}</span>
-                </button>
+            {!staffMember ? (
+              <div className="max-w-md mx-auto mt-3 sm:mt-8 bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-5 sm:p-8 shadow-2xl space-y-5">
+                <div className="space-y-1.5">
+                  <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-indigo-500/10 text-indigo-500 text-[11px] font-black">
+                    <KeyRound className="w-3.5 h-3.5" aria-hidden />
+                    <span>{copy.signInBadge}</span>
+                  </div>
+                  <h2 className="text-lg sm:text-xl font-black">
+                    {copy.welcomeTitle}
+                  </h2>
+                  <p className="text-xs text-[rgb(var(--muted))]">
+                    {copy.welcomeDesc}
+                  </p>
+                </div>
 
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('vacation')}
-                  className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-2.5 rounded-xl text-[11px] sm:text-xs font-black transition cursor-pointer ${
-                    activeTab === 'vacation'
-                      ? 'bg-indigo-600 text-white'
-                      : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))]'
-                  }`}
-                >
-                  <Palmtree className="w-4 h-4 shrink-0" aria-hidden />
-                  <span className="truncate">{copy.vacationTab}</span>
-                </button>
-              </nav>
+                <div className="p-3.5 rounded-2xl bg-[rgb(var(--panel-2)/0.55)] border border-[rgb(var(--line)/0.08)] flex items-center gap-3 min-w-0">
+                  {restaurantLogoUrl ? (
+                    <img
+                      src={restaurantLogoUrl}
+                      alt={displayStoreName}
+                      className="w-10 h-10 rounded-xl object-cover shrink-0"
+                    />
+                  ) : (
+                    <div className="w-10 h-10 rounded-xl bg-[rgb(var(--panel))] flex items-center justify-center shrink-0">
+                      <ImageIcon
+                        className="w-4 h-4 text-[rgb(var(--muted))]"
+                        aria-hidden
+                      />
+                    </div>
+                  )}
+                  <div className="flex-1 min-w-0">
+                    <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                      {copy.restaurantName}
+                    </label>
+                    <input
+                      type="text"
+                      readOnly
+                      value={displayStoreName || '—'}
+                      className={readOnlyCls}
+                    />
+                  </div>
+                </div>
 
-              {/* TAB: WEEKLY SCHEDULE */}
-              {activeTab === 'schedule' && (
-                <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-4">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div className="space-y-0.5">
-                      <h3 className="text-sm sm:text-base font-black flex items-center gap-2">
-                        <CalendarDays
-                          className="w-4 h-4 text-indigo-500"
-                          aria-hidden
+                <form onSubmit={handleLogin} className="space-y-4">
+                  <div>
+                    <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1.5">
+                      {copy.username}
+                    </label>
+                    <input
+                      required
+                      autoComplete="username"
+                      value={usernameInput}
+                      onChange={(e) => setUsernameInput(e.target.value)}
+                      className={inputCls}
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1.5">
+                      {copy.password}
+                    </label>
+                    <div className="relative">
+                      <input
+                        required
+                        type={showPassword ? 'text' : 'password'}
+                        autoComplete="current-password"
+                        value={passwordInput}
+                        onChange={(e) => setPasswordInput(e.target.value)}
+                        className={`${inputCls} pe-10`}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((p) => !p)}
+                        aria-label="Toggle password visibility"
+                        className="absolute end-3 top-1/2 -translate-y-1/2 text-[rgb(var(--muted))] cursor-pointer"
+                      >
+                        {showPassword ? (
+                          <EyeOff className="w-4 h-4" aria-hidden />
+                        ) : (
+                          <Eye className="w-4 h-4" aria-hidden />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={submittingLogin}
+                    className="w-full bg-gradient-to-r from-indigo-600 to-violet-600 text-white py-3 rounded-xl text-sm font-black transition cursor-pointer flex items-center justify-center gap-2 disabled:opacity-60"
+                  >
+                    {submittingLogin && (
+                      <Loader2 className="w-4 h-4 animate-spin" aria-hidden />
+                    )}
+                    <span>{copy.signIn}</span>
+                  </button>
+                </form>
+              </div>
+            ) : loadingPortal ? (
+              <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-10 flex items-center justify-center gap-3 text-sm font-bold text-[rgb(var(--muted))]">
+                <Loader2
+                  className="w-5 h-5 animate-spin text-indigo-500"
+                  aria-hidden
+                />
+                <span>{copy.myAttendanceTitle}</span>
+              </div>
+            ) : (
+              <div className="space-y-4 sm:space-y-5">
+                {/* MEMBER & TODAY SUMMARY */}
+                <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-5 space-y-4">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="px-2.5 py-0.5 rounded-lg bg-indigo-500/15 text-indigo-500 text-[11px] font-black">
+                          {formatRoleLabel(staffMember.role)}
+                        </span>
+                        <span className="inline-flex items-center gap-1 text-xs font-bold text-[rgb(var(--muted))]">
+                          <Store className="w-3.5 h-3.5" aria-hidden />
+                          <span>{displayStoreName}</span>
+                        </span>
+                      </div>
+                      <h2 className="text-lg sm:text-xl font-black truncate">
+                        {staffMember.full_name}
+                      </h2>
+                    </div>
+
+                    {facePhotoUrl && (
+                      <div className="inline-flex items-center gap-3.5 px-4 py-2.5 rounded-2xl bg-[rgb(var(--panel-2))] border border-emerald-500/30 shrink-0 self-start sm:self-auto">
+                        <img
+                          src={facePhotoUrl}
+                          alt={staffMember.full_name}
+                          className="w-14 h-14 sm:w-20 sm:h-20 rounded-2xl object-cover border-2 border-emerald-500/60 shadow-md"
                         />
-                        <span>{copy.thisWeekSchedule}</span>
+                        <span className="text-xs sm:text-sm font-black text-emerald-400">
+                          {copy.faceSaved}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <div className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)] p-3.5">
+                      <div className="text-[11px] font-bold text-[rgb(var(--muted))]">
+                        {copy.currentStatusLabel}
+                      </div>
+                      <div className="mt-1">
+                        <span
+                          className={`inline-flex px-2.5 py-1 rounded-lg text-xs font-black ${
+                            todayCurrentStatus === 'present'
+                              ? 'bg-emerald-500/15 text-emerald-400'
+                              : todayCurrentStatus === 'vacation'
+                              ? 'bg-indigo-500/15 text-indigo-400'
+                              : 'bg-rose-500/15 text-rose-400'
+                          }`}
+                        >
+                          {formatCurrentStatusLabel(todayCurrentStatus)}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)] p-3.5">
+                      <div className="text-[11px] font-bold text-[rgb(var(--muted))]">
+                        {copy.workedDurationLabel}
+                      </div>
+                      <div className="text-sm font-mono font-black text-indigo-400 tabular-nums mt-1">
+                        {formatDurationHoursMinutes(todayWorkedMinutes, lang)}
+                      </div>
+                    </div>
+
+                    <div className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)] p-3.5">
+                      <div className="text-[11px] font-bold text-[rgb(var(--muted))]">
+                        {copy.breakCol}
+                      </div>
+                      <div className="text-sm font-mono font-black text-amber-400 tabular-nums mt-1">
+                        {formatDurationHoursMinutes(todayBreakMinutes, lang)}
+                      </div>
+                    </div>
+                  </div>
+                </section>
+
+                {/* GPS & PUNCH BUTTONS */}
+                <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-5 space-y-3.5">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                    <div className="space-y-0.5 min-w-0">
+                      <h3 className="text-sm font-black flex items-center gap-2">
+                        <MapPin className="w-4 h-4 text-indigo-500" aria-hidden />
+                        <span>{copy.locationTitle}</span>
                       </h3>
-                      <p className="text-[11px] font-mono text-[rgb(var(--muted))] tabular-nums">
-                        {displayedWeek.label}
+                      <p className="text-xs text-[rgb(var(--muted))] break-words">
+                        {restaurantCoords && distanceMeters !== null ? (
+                          <span
+                            className={
+                              isAtRestaurantSite
+                                ? 'text-emerald-500 font-bold'
+                                : 'text-rose-500 font-bold'
+                            }
+                          >
+                            {distanceMeters}m / {allowedRangeMeters}m
+                            {typeof userCoords?.accuracy === 'number'
+                              ? ` (±${userCoords.accuracy}m)`
+                              : ''}
+                          </span>
+                        ) : resolvingCoords ? (
+                          copy.resolvingCoords
+                        ) : (
+                          gpsMessage || copy.gpsPending
+                        )}
                       </p>
                     </div>
 
-                    <div className="flex items-center gap-2 self-start sm:self-auto">
-                      {weekOffset === 1 ? (
-                        <button
-                          type="button"
-                          onClick={() => setWeekOffset(0)}
-                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] hover:border-indigo-500/40 text-xs font-black cursor-pointer"
-                        >
-                          <ChevronLeft
-                            className={`w-4 h-4 ${rtl ? 'rotate-180' : ''}`}
-                            aria-hidden
-                          />
-                          <span>{copy.currentWeekBtn}</span>
-                        </button>
+                    <button
+                      type="button"
+                      onClick={requestDevicePermissions}
+                      disabled={gpsStatus === 'locating' || isPunchBusy}
+                      className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-xs font-bold cursor-pointer shrink-0 disabled:opacity-60 w-full sm:w-auto"
+                    >
+                      {gpsStatus === 'locating' ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden />
                       ) : (
-                        <button
-                          type="button"
-                          aria-disabled={!isWeekendForNextWeek}
-                          onClick={() => {
-                            if (!isWeekendForNextWeek) {
-                              notify('error', copy.nextWeekWeekendOnlyMsg);
-                              return;
-                            }
-                            setWeekOffset(1);
-                          }}
-                          className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-black transition ${
-                            isWeekendForNextWeek
-                              ? 'bg-indigo-600 hover:bg-indigo-500 text-white cursor-pointer'
-                              : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] border border-[rgb(var(--line)/0.12)] opacity-60 cursor-not-allowed'
-                          }`}
-                        >
-                          <span>{copy.nextWeekBtn}</span>
-                          <ChevronRight
-                            className={`w-4 h-4 ${rtl ? 'rotate-180' : ''}`}
-                            aria-hidden
-                          />
-                        </button>
+                        <Navigation
+                          className="w-3.5 h-3.5 text-indigo-500"
+                          aria-hidden
+                        />
                       )}
-                    </div>
+                      <span>{copy.refreshGps}</span>
+                    </button>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-2.5 sm:gap-3">
-                    {displayedWeek.cards.map(({ iso, meta, row }) => {
-                      const isToday = iso === todayStr;
-                      const isOff = Boolean(row?.is_day_off_or_leave);
-                      const hasShift =
-                        !isOff && Boolean(row?.start_time && row?.end_time);
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                    <button
+                      type="button"
+                      disabled={!canCheckInNow}
+                      onClick={() => handleAttendancePunch('check_in')}
+                      className="py-3 px-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black flex items-center justify-center gap-2 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                    >
+                      {activePunchType === 'check_in' ? (
+                        <Loader2 className="w-4 h-4 animate-spin" aria-hidden />
+                      ) : (
+                        <ScanFace className="w-4 h-4" aria-hidden />
+                      )}
+                      <span className="truncate">
+                        {hasOpenShift
+                          ? `${copy.workingHoursLabel}: ${formatDurationHoursMinutes(
+                              todayWorkedMinutes,
+                              lang
+                            )}`
+                          : !isWithinShiftWindow
+                          ? copy.outsideShiftWindow
+                          : copy.checkIn}
+                      </span>
+                    </button>
 
-                      return (
-                        <div
-                          key={iso}
-                          className={`rounded-2xl p-3.5 border flex flex-col justify-between gap-2 min-w-0 ${
-                            isToday
-                              ? 'bg-indigo-500/10 border-indigo-500/45'
-                              : 'bg-[rgb(var(--panel-2))] border-[rgb(var(--line)/0.08)]'
-                          }`}
-                        >
-                          <div className="space-y-1 border-b border-[rgb(var(--line)/0.08)] pb-2">
-                            <div className="text-xs font-black flex items-center justify-between gap-1">
-                              <span>{formatDayMetaLabel(meta)}</span>
-                              {isToday && (
-                                <span className="text-[10px] px-1.5 py-0.5 rounded bg-indigo-600 text-white font-bold">
-                                  {copy.today}
-                                </span>
-                              )}
-                            </div>
-                            <div className="text-[11px] font-mono text-[rgb(var(--muted))] tabular-nums">
-                              {iso}
-                            </div>
-                          </div>
+                    <button
+                      type="button"
+                      disabled={
+                        !isAtRestaurantSite ||
+                        isPunchBusy ||
+                        (!hasOpenShift && !hasOpenBreak)
+                      }
+                      onClick={() => handleAttendancePunch('break_toggle')}
+                      className="py-3 px-3.5 rounded-2xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-black flex items-center justify-center gap-2 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                    >
+                      {activePunchType === 'break_toggle' ? (
+                        <Loader2 className="w-4 h-4 animate-spin" aria-hidden />
+                      ) : (
+                        <Coffee className="w-4 h-4" aria-hidden />
+                      )}
+                      <span className="truncate">
+                        {hasOpenBreak
+                          ? `${copy.breakOut} (${formatDurationHoursMinutes(
+                              todayBreakMinutes,
+                              lang
+                            )})`
+                          : todayBreakMinutes > 0
+                          ? `${copy.breakIn} (${formatDurationHoursMinutes(
+                              todayBreakMinutes,
+                              lang
+                            )})`
+                          : copy.breakIn}
+                      </span>
+                    </button>
 
-                          <div className="py-1 space-y-1.5">
-                            {isOff ? (
-                              <span className="inline-block px-2 py-0.5 rounded text-[10px] font-bold bg-rose-500/15 text-rose-400">
-                                {row?.day_note_type === 'vacation'
-                                  ? copy.vacation
-                                  : copy.off}
-                              </span>
-                            ) : hasShift ? (
-                              <div className="rounded-xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.08)] p-2 space-y-0.5">
-                                <div className="text-[10px] text-[rgb(var(--muted))] flex items-center justify-between gap-1">
-                                  <span>{copy.inCol}</span>
-                                  <span className="font-mono font-black text-emerald-400 tabular-nums">
-                                    {formatTimeHhMm(row?.start_time)}
-                                  </span>
-                                </div>
-                                <div className="text-[10px] text-[rgb(var(--muted))] flex items-center justify-between gap-1">
-                                  <span>{copy.outCol}</span>
-                                  <span className="font-mono font-black text-rose-400 tabular-nums">
-                                    {formatTimeHhMm(row?.end_time)}
-                                  </span>
-                                </div>
-                              </div>
-                            ) : (
-                              <div className="text-[11px] text-[rgb(var(--muted))] py-2 text-center">
-                                {copy.notSet}
-                              </div>
-                            )}
-                            {row?.owner_note && (
-                              <p className="text-[10px] text-[rgb(var(--muted))] break-words">
-                                {row.owner_note}
-                              </p>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })}
+                    <button
+                      type="button"
+                      disabled={!isAtRestaurantSite || isPunchBusy || !hasOpenShift}
+                      onClick={() => handleAttendancePunch('check_out')}
+                      className="py-3 px-3.5 rounded-2xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-black flex items-center justify-center gap-2 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                    >
+                      {activePunchType === 'check_out' ? (
+                        <Loader2 className="w-4 h-4 animate-spin" aria-hidden />
+                      ) : (
+                        <ScanFace className="w-4 h-4" aria-hidden />
+                      )}
+                      <span className="truncate">
+                        {hasOpenShift
+                          ? copy.checkOut
+                          : hasCompletedShiftToday
+                          ? `${copy.checkedOut} (${formatDurationHoursMinutes(
+                              todayWorkedMinutes,
+                              lang
+                            )})`
+                          : copy.checkOut}
+                      </span>
+                    </button>
                   </div>
                 </section>
-              )}
 
-              {/* TAB: MY ATTENDANCE (FULL MONTH) */}
-              {activeTab === 'attendance' && (
-                <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-4">
-                  <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <h3 className="text-sm sm:text-base font-black flex items-center gap-2 flex-wrap">
-                      <Clock className="w-4 h-4 text-indigo-500" aria-hidden />
-                      <span>{copy.myAttendanceTitle}</span>
-                    </h3>
-                    <span className="text-xs font-mono text-[rgb(var(--muted))] tabular-nums">
-                      {monthStartIso} → {monthEndIso}
-                    </span>
-                  </div>
+                {/* STATS: HOLIDAYS REQUEST & TODAY DELAY / ABSENT / OVERTIME */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('vacation')}
+                    className="text-start bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] hover:border-indigo-500/40 rounded-2xl p-4 transition cursor-pointer flex flex-col justify-between gap-2"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-[rgb(var(--muted))]">
+                        {copy.holidaysRequestCard}
+                      </span>
+                      <span className="text-lg font-black text-amber-400 tabular-nums">
+                        {pendingLeaves.length}
+                      </span>
+                    </div>
+                    {pendingLeaves[0] ? (
+                      <div className="flex items-center justify-between gap-2 flex-wrap text-xs">
+                        <span className="font-mono text-[11px] text-[rgb(var(--muted))]">
+                          {formatLeaveTypeLabel(pendingLeaves[0].leave_type)}:{' '}
+                          {pendingLeaves[0].date_from} → {pendingLeaves[0].date_to}
+                        </span>
+                        <span className="px-2 py-0.5 rounded-lg text-[10px] font-black border bg-amber-500/15 text-amber-400 border-amber-500/25">
+                          {formatApprovalStatusLabel(
+                            pendingLeaves[0].approval_status
+                          )}
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="text-xs text-[rgb(var(--muted))]">
+                        {copy.noRequests}
+                      </div>
+                    )}
+                  </button>
 
-                  <div className="overflow-x-auto rounded-2xl border border-[rgb(var(--line)/0.12)]">
-                    <table className="w-full border-collapse text-xs min-w-[680px]">
-                      <thead>
-                        <tr className="bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))]">
-                          <th className="px-3 py-2.5 text-start font-black border-b border-[rgb(var(--line)/0.1)]">
-                            {copy.dateCol}
-                          </th>
-                          <th className="px-3 py-2.5 text-center font-black border-b border-[rgb(var(--line)/0.1)]">
-                            {copy.scheduledCol}
-                          </th>
-                          <th className="px-3 py-2.5 text-center font-black border-b border-[rgb(var(--line)/0.1)]">
-                            {copy.inCol}
-                          </th>
-                          <th className="px-3 py-2.5 text-center font-black border-b border-[rgb(var(--line)/0.1)]">
-                            {copy.breakCol}
-                          </th>
-                          <th className="px-3 py-2.5 text-center font-black border-b border-[rgb(var(--line)/0.1)]">
-                            {copy.outCol}
-                          </th>
-                          <th className="px-3 py-2.5 text-center font-black border-b border-[rgb(var(--line)/0.1)]">
-                            {copy.punctualityCol}
-                          </th>
-                          <th className="px-3 py-2.5 text-center font-black border-b border-[rgb(var(--line)/0.1)]">
-                            {copy.durationCol}
-                          </th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[rgb(var(--line)/0.08)]">
-                        {monthlyAttendanceRows.length === 0 ? (
-                          <tr>
-                            <td
-                              colSpan={7}
-                              className="px-4 py-8 text-center text-xs text-[rgb(var(--muted))]"
-                            >
-                              {copy.notSet}
-                            </td>
-                          </tr>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('attendance')}
+                    className="text-start bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] hover:border-indigo-500/40 rounded-2xl p-4 transition cursor-pointer space-y-2.5"
+                  >
+                    <div className="text-xs font-bold text-[rgb(var(--muted))]">
+                      {copy.delayAbsentOvertimeStatus}
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-2">
+                      <div className="rounded-xl bg-amber-500/10 border border-amber-500/25 p-2.5 text-center">
+                        <div className="text-[10px] font-bold text-amber-400">
+                          {copy.late}
+                        </div>
+                        <div className="text-xs sm:text-sm font-black text-amber-300 tabular-nums mt-0.5">
+                          {formatDurationHoursMinutes(todayMetrics.lateMinutes, lang)}
+                        </div>
+                      </div>
+
+                      <div className="rounded-xl bg-rose-500/10 border border-rose-500/25 p-2.5 text-center">
+                        <div className="text-[10px] font-bold text-rose-400">
+                          {copy.absent}
+                        </div>
+                        <div className="text-xs sm:text-sm font-black text-rose-300 tabular-nums mt-0.5">
+                          {todayMetrics.isAbsent ? '1' : '0'}
+                        </div>
+                      </div>
+
+                      <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/25 p-2.5 text-center">
+                        <div className="text-[10px] font-bold text-emerald-400">
+                          {copy.overtime}
+                        </div>
+                        <div className="text-xs sm:text-sm font-black text-emerald-300 tabular-nums mt-0.5">
+                          {formatDurationHoursMinutes(
+                            todayMetrics.overtimeMinutes,
+                            lang
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  </button>
+                </div>
+
+                {/* NAVIGATION TABS */}
+                <nav className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-1.5 grid grid-cols-3 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('schedule')}
+                    className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-2.5 rounded-xl text-[11px] sm:text-xs font-black transition cursor-pointer ${
+                      activeTab === 'schedule'
+                        ? 'bg-indigo-600 text-white'
+                        : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))]'
+                    }`}
+                  >
+                    <CalendarDays className="w-4 h-4 shrink-0" aria-hidden />
+                    <span className="truncate">{copy.scheduleTab}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('attendance')}
+                    className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-2.5 rounded-xl text-[11px] sm:text-xs font-black transition cursor-pointer ${
+                      activeTab === 'attendance'
+                        ? 'bg-indigo-600 text-white'
+                        : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))]'
+                    }`}
+                  >
+                    <Clock className="w-4 h-4 shrink-0" aria-hidden />
+                    <span className="truncate">{copy.attendanceTab}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('vacation')}
+                    className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-2.5 rounded-xl text-[11px] sm:text-xs font-black transition cursor-pointer ${
+                      activeTab === 'vacation'
+                        ? 'bg-indigo-600 text-white'
+                        : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))]'
+                    }`}
+                  >
+                    <Palmtree className="w-4 h-4 shrink-0" aria-hidden />
+                    <span className="truncate">{copy.vacationTab}</span>
+                  </button>
+                </nav>
+
+                {/* TAB: WEEKLY SCHEDULE */}
+                {activeTab === 'schedule' && (
+                  <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-4">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="space-y-0.5">
+                        <h3 className="text-sm sm:text-base font-black flex items-center gap-2">
+                          <CalendarDays
+                            className="w-4 h-4 text-indigo-500"
+                            aria-hidden
+                          />
+                          <span>{copy.thisWeekSchedule}</span>
+                        </h3>
+                        <p className="text-[11px] font-mono text-[rgb(var(--muted))] tabular-nums">
+                          {displayedWeek.label}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-2 self-start sm:self-auto">
+                        {weekOffset === 1 ? (
+                          <button
+                            type="button"
+                            onClick={() => setWeekOffset(0)}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] hover:border-indigo-500/40 text-xs font-black cursor-pointer"
+                          >
+                            <ChevronLeft
+                              className={`w-4 h-4 ${rtl ? 'rotate-180' : ''}`}
+                              aria-hidden
+                            />
+                            <span>{copy.currentWeekBtn}</span>
+                          </button>
                         ) : (
-                          monthlyAttendanceRows.map((row) => (
-                            <tr
-                              key={row.iso}
-                              className={
-                                row.isToday ? 'bg-indigo-500/10 font-bold' : ''
+                          <button
+                            type="button"
+                            aria-disabled={!isWeekendForNextWeek}
+                            onClick={() => {
+                              if (!isWeekendForNextWeek) {
+                                notify('error', copy.nextWeekWeekendOnlyMsg);
+                                return;
                               }
-                            >
-                              <td className="px-3 py-2.5 whitespace-nowrap font-mono text-[11px]">
-                                {row.iso}
-                                {row.isToday && (
-                                  <span className="ms-2 px-1.5 py-0.5 rounded bg-indigo-600 text-white text-[10px] font-sans">
+                              setWeekOffset(1);
+                            }}
+                            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-black transition ${
+                              isWeekendForNextWeek
+                                ? 'bg-indigo-600 hover:bg-indigo-500 text-white cursor-pointer'
+                                : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] border border-[rgb(var(--line)/0.12)] opacity-60 cursor-not-allowed'
+                            }`}
+                          >
+                            <span>{copy.nextWeekBtn}</span>
+                            <ChevronRight
+                              className={`w-4 h-4 ${rtl ? 'rotate-180' : ''}`}
+                              aria-hidden
+                            />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-2.5 sm:gap-3">
+                      {displayedWeek.cards.map(({ iso, meta, row }) => {
+                        const isToday = iso === todayStr;
+                        const isOff = Boolean(row?.is_day_off_or_leave);
+                        const hasShift =
+                          !isOff && Boolean(row?.start_time && row?.end_time);
+
+                        return (
+                          <div
+                            key={iso}
+                            className={`rounded-2xl p-3.5 border flex flex-col justify-between gap-2 min-w-0 ${
+                              isToday
+                                ? 'bg-indigo-500/10 border-indigo-500/45'
+                                : 'bg-[rgb(var(--panel-2))] border-[rgb(var(--line)/0.08)]'
+                            }`}
+                          >
+                            <div className="space-y-1 border-b border-[rgb(var(--line)/0.08)] pb-2">
+                              <div className="text-xs font-black flex items-center justify-between gap-1">
+                                <span>{formatDayMetaLabel(meta)}</span>
+                                {isToday && (
+                                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-indigo-600 text-white font-bold">
                                     {copy.today}
                                   </span>
                                 )}
-                              </td>
-                              <td className="px-3 py-2.5 text-center font-mono tabular-nums whitespace-nowrap">
-                                {row.schedLabel}
-                              </td>
-                              <td className="px-3 py-2.5 text-center font-mono tabular-nums">
-                                {row.checkInLabel}
-                              </td>
-                              <td className="px-3 py-2.5 text-center font-mono tabular-nums text-amber-400">
-                                {formatDurationHoursMinutes(row.breakMins, lang)}
-                              </td>
-                              <td className="px-3 py-2.5 text-center font-mono tabular-nums">
-                                {row.checkOutLabel}
-                              </td>
-                              <td className="px-3 py-2.5 text-center whitespace-nowrap">
-                                <span
-                                  className={`px-2 py-0.5 rounded-lg text-[11px] font-black ${row.punctCls}`}
-                                >
-                                  {row.punctLabel}
-                                </span>
-                              </td>
-                              <td className="px-3 py-2.5 text-center font-mono tabular-nums text-indigo-400 font-bold">
-                                {formatDurationHoursMinutes(row.workedMins, lang)}
-                              </td>
-                            </tr>
-                          ))
-                        )}
-                      </tbody>
-                    </table>
-                  </div>
-                </section>
-              )}
-
-              {/* TAB: VACATION REQUEST */}
-              {activeTab === 'vacation' && (
-                <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-5">
-                  <div className="space-y-1">
-                    <h3 className="text-sm sm:text-base font-black flex items-center gap-2">
-                      <Palmtree className="w-4 h-4 text-indigo-500" aria-hidden />
-                      <span>{copy.vacationRequestTitle}</span>
-                    </h3>
-                    <p className="text-xs text-[rgb(var(--muted))]">
-                      {copy.vacationRequestDesc}
-                    </p>
-                  </div>
-
-                  <form
-                    onSubmit={handleSubmitLeaveRequest}
-                    className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 bg-[rgb(var(--panel-2))] p-4 rounded-2xl border border-[rgb(var(--line)/0.08)]"
-                  >
-                    <div>
-                      <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                        {copy.leaveType}
-                      </label>
-                      <select
-                        value={leaveType}
-                        onChange={(e) => setLeaveType(e.target.value as LeaveType)}
-                        className={inputCls}
-                      >
-                        <option value="vacation">{copy.vacation}</option>
-                        <option value="holiday">{copy.holiday}</option>
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                        {copy.dateFrom}
-                      </label>
-                      <input
-                        type="date"
-                        required
-                        value={dateFrom}
-                        onChange={(e) => setDateFrom(e.target.value)}
-                        className={inputCls}
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                        {copy.dateTo}
-                      </label>
-                      <input
-                        type="date"
-                        required
-                        value={dateTo}
-                        onChange={(e) => setDateTo(e.target.value)}
-                        className={inputCls}
-                      />
-                    </div>
-
-                    <div className="flex items-end">
-                      <button
-                        type="submit"
-                        disabled={submittingLeave}
-                        className="w-full py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
-                      >
-                        {submittingLeave ? (
-                          <Loader2 className="w-4 h-4 animate-spin" aria-hidden />
-                        ) : (
-                          <Send className="w-4 h-4" aria-hidden />
-                        )}
-                        <span>{copy.submitRequest}</span>
-                      </button>
-                    </div>
-
-                    <div className="sm:col-span-2 lg:col-span-4">
-                      <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                        {copy.reason}
-                      </label>
-                      <input
-                        type="text"
-                        value={leaveReason}
-                        onChange={(e) => setLeaveReason(e.target.value)}
-                        placeholder={copy.reasonPlaceholder}
-                        className={inputCls}
-                      />
-                    </div>
-                  </form>
-
-                  <div className="space-y-2.5">
-                    <h4 className="text-xs font-black text-[rgb(var(--muted))]">
-                      {copy.myRequests} ({pendingLeaves.length})
-                    </h4>
-                    {pendingLeaves.length === 0 ? (
-                      <p className="text-xs text-[rgb(var(--muted))] py-6 text-center">
-                        {copy.noRequests}
-                      </p>
-                    ) : (
-                      <div className="space-y-2">
-                        {pendingLeaves.map((lv) => (
-                          <div
-                            key={lv.id}
-                            className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)] p-3.5 flex flex-wrap items-center justify-between gap-2 text-xs"
-                          >
-                            <div className="space-y-0.5">
-                              <div className="flex items-center gap-2 flex-wrap">
-                                <span className="font-black">
-                                  {formatLeaveTypeLabel(lv.leave_type)}
-                                </span>
-                                <span className="font-mono text-[rgb(var(--muted))]">
-                                  {lv.date_from} → {lv.date_to}
-                                </span>
                               </div>
-                              {lv.reason && (
-                                <p className="text-[11px] text-[rgb(var(--muted))]">
-                                  {lv.reason}
+                              <div className="text-[11px] font-mono text-[rgb(var(--muted))] tabular-nums">
+                                {iso}
+                              </div>
+                            </div>
+
+                            <div className="py-1 space-y-1.5">
+                              {isOff ? (
+                                <span className="inline-block px-2 py-0.5 rounded text-[10px] font-bold bg-rose-500/15 text-rose-400">
+                                  {row?.day_note_type === 'vacation'
+                                    ? copy.vacation
+                                    : copy.off}
+                                </span>
+                              ) : hasShift ? (
+                                <div className="rounded-xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.08)] p-2 space-y-0.5">
+                                  <div className="text-[10px] text-[rgb(var(--muted))] flex items-center justify-between gap-1">
+                                    <span>{copy.inCol}</span>
+                                    <span className="font-mono font-black text-emerald-400 tabular-nums">
+                                      {formatTimeHhMm(row?.start_time)}
+                                    </span>
+                                  </div>
+                                  <div className="text-[10px] text-[rgb(var(--muted))] flex items-center justify-between gap-1">
+                                    <span>{copy.outCol}</span>
+                                    <span className="font-mono font-black text-rose-400 tabular-nums">
+                                      {formatTimeHhMm(row?.end_time)}
+                                    </span>
+                                  </div>
+                                </div>
+                              ) : (
+                                <div className="text-[11px] text-[rgb(var(--muted))] py-2 text-center">
+                                  {copy.notSet}
+                                </div>
+                              )}
+                              {row?.owner_note && (
+                                <p className="text-[10px] text-[rgb(var(--muted))] break-words">
+                                  {row.owner_note}
                                 </p>
                               )}
                             </div>
-
-                            <span className="px-2.5 py-1 rounded-lg border text-[11px] font-black bg-amber-500/15 text-amber-400 border-amber-500/25">
-                              {formatApprovalStatusLabel(lv.approval_status)}
-                            </span>
                           </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                </section>
-              )}
-            </div>
-          )}
-        </main>
+                        );
+                      })}
+                    </div>
+                  </section>
+                )}
 
-        {/* RESERVATIONS MODAL (HOSTESS) */}
-        {reservationsModalOpen && staffMember?.role === 'hostess' && (
+                {/* TAB: MY ATTENDANCE (FULL MONTH) */}
+                {activeTab === 'attendance' && (
+                  <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-4">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <h3 className="text-sm sm:text-base font-black flex items-center gap-2 flex-wrap">
+                        <Clock className="w-4 h-4 text-indigo-500" aria-hidden />
+                        <span>{copy.myAttendanceTitle}</span>
+                      </h3>
+                      <span className="text-xs font-mono text-[rgb(var(--muted))] tabular-nums">
+                        {monthStartIso} → {monthEndIso}
+                      </span>
+                    </div>
+
+                    <div className="overflow-x-auto rounded-2xl border border-[rgb(var(--line)/0.12)]">
+                      <table className="w-full border-collapse text-xs min-w-[680px]">
+                        <thead>
+                          <tr className="bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))]">
+                            <th className="px-3 py-2.5 text-start font-black border-b border-[rgb(var(--line)/0.1)]">
+                              {copy.dateCol}
+                            </th>
+                            <th className="px-3 py-2.5 text-center font-black border-b border-[rgb(var(--line)/0.1)]">
+                              {copy.scheduledCol}
+                            </th>
+                            <th className="px-3 py-2.5 text-center font-black border-b border-[rgb(var(--line)/0.1)]">
+                              {copy.inCol}
+                            </th>
+                            <th className="px-3 py-2.5 text-center font-black border-b border-[rgb(var(--line)/0.1)]">
+                              {copy.breakCol}
+                            </th>
+                            <th className="px-3 py-2.5 text-center font-black border-b border-[rgb(var(--line)/0.1)]">
+                              {copy.outCol}
+                            </th>
+                            <th className="px-3 py-2.5 text-center font-black border-b border-[rgb(var(--line)/0.1)]">
+                              {copy.punctualityCol}
+                            </th>
+                            <th className="px-3 py-2.5 text-center font-black border-b border-[rgb(var(--line)/0.1)]">
+                              {copy.durationCol}
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[rgb(var(--line)/0.08)]">
+                          {monthlyAttendanceRows.length === 0 ? (
+                            <tr>
+                              <td
+                                colSpan={7}
+                                className="px-4 py-8 text-center text-xs text-[rgb(var(--muted))]"
+                              >
+                                {copy.notSet}
+                              </td>
+                            </tr>
+                          ) : (
+                            monthlyAttendanceRows.map((row) => (
+                              <tr
+                                key={row.iso}
+                                className={
+                                  row.isToday ? 'bg-indigo-500/10 font-bold' : ''
+                                }
+                              >
+                                <td className="px-3 py-2.5 whitespace-nowrap font-mono text-[11px]">
+                                  {row.iso}
+                                  {row.isToday && (
+                                    <span className="ms-2 px-1.5 py-0.5 rounded bg-indigo-600 text-white text-[10px] font-sans">
+                                      {copy.today}
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="px-3 py-2.5 text-center font-mono tabular-nums whitespace-nowrap">
+                                  {row.schedLabel}
+                                </td>
+                                <td className="px-3 py-2.5 text-center font-mono tabular-nums">
+                                  {row.checkInLabel}
+                                </td>
+                                <td className="px-3 py-2.5 text-center font-mono tabular-nums text-amber-400">
+                                  {formatDurationHoursMinutes(row.breakMins, lang)}
+                                </td>
+                                <td className="px-3 py-2.5 text-center font-mono tabular-nums">
+                                  {row.checkOutLabel}
+                                </td>
+                                <td className="px-3 py-2.5 text-center whitespace-nowrap">
+                                  <span
+                                    className={`px-2 py-0.5 rounded-lg text-[11px] font-black ${row.punctCls}`}
+                                  >
+                                    {row.punctLabel}
+                                  </span>
+                                </td>
+                                <td className="px-3 py-2.5 text-center font-mono tabular-nums text-indigo-400 font-bold">
+                                  {formatDurationHoursMinutes(row.workedMins, lang)}
+                                </td>
+                              </tr>
+                            ))
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </section>
+                )}
+
+                {/* TAB: VACATION REQUEST */}
+                {activeTab === 'vacation' && (
+                  <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-5">
+                    <div className="space-y-1">
+                      <h3 className="text-sm sm:text-base font-black flex items-center gap-2">
+                        <Palmtree className="w-4 h-4 text-indigo-500" aria-hidden />
+                        <span>{copy.vacationRequestTitle}</span>
+                      </h3>
+                      <p className="text-xs text-[rgb(var(--muted))]">
+                        {copy.vacationRequestDesc}
+                      </p>
+                    </div>
+
+                    <form
+                      onSubmit={handleSubmitLeaveRequest}
+                      className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 bg-[rgb(var(--panel-2))] p-4 rounded-2xl border border-[rgb(var(--line)/0.08)]"
+                    >
+                      <div>
+                        <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                          {copy.leaveType}
+                        </label>
+                        <select
+                          value={leaveType}
+                          onChange={(e) => setLeaveType(e.target.value as LeaveType)}
+                          className={inputCls}
+                        >
+                          <option value="vacation">{copy.vacation}</option>
+                          <option value="holiday">{copy.holiday}</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                          {copy.dateFrom}
+                        </label>
+                        <input
+                          type="date"
+                          required
+                          value={dateFrom}
+                          onChange={(e) => setDateFrom(e.target.value)}
+                          className={inputCls}
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                          {copy.dateTo}
+                        </label>
+                        <input
+                          type="date"
+                          required
+                          value={dateTo}
+                          onChange={(e) => setDateTo(e.target.value)}
+                          className={inputCls}
+                        />
+                      </div>
+
+                      <div className="flex items-end">
+                        <button
+                          type="submit"
+                          disabled={submittingLeave}
+                          className="w-full py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+                        >
+                          {submittingLeave ? (
+                            <Loader2 className="w-4 h-4 animate-spin" aria-hidden />
+                          ) : (
+                            <Send className="w-4 h-4" aria-hidden />
+                          )}
+                          <span>{copy.submitRequest}</span>
+                        </button>
+                      </div>
+
+                      <div className="sm:col-span-2 lg:col-span-4">
+                        <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                          {copy.reason}
+                        </label>
+                        <input
+                          type="text"
+                          value={leaveReason}
+                          onChange={(e) => setLeaveReason(e.target.value)}
+                          placeholder={copy.reasonPlaceholder}
+                          className={inputCls}
+                        />
+                      </div>
+                    </form>
+
+                    <div className="space-y-2.5">
+                      <h4 className="text-xs font-black text-[rgb(var(--muted))]">
+                        {copy.myRequests} ({pendingLeaves.length})
+                      </h4>
+                      {pendingLeaves.length === 0 ? (
+                        <p className="text-xs text-[rgb(var(--muted))] py-6 text-center">
+                          {copy.noRequests}
+                        </p>
+                      ) : (
+                        <div className="space-y-2">
+                          {pendingLeaves.map((lv) => (
+                            <div
+                              key={lv.id}
+                              className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)] p-3.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+                            >
+                              <div className="space-y-0.5">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <span className="font-black">
+                                    {formatLeaveTypeLabel(lv.leave_type)}
+                                  </span>
+                                  <span className="font-mono text-[rgb(var(--muted))]">
+                                    {lv.date_from} → {lv.date_to}
+                                  </span>
+                                </div>
+                                {lv.reason && (
+                                  <p className="text-[11px] text-[rgb(var(--muted))]">
+                                    {lv.reason}
+                                  </p>
+                                )}
+                              </div>
+
+                              <span className="px-2.5 py-1 rounded-lg border text-[11px] font-black bg-amber-500/15 text-amber-400 border-amber-500/25">
+                                {formatApprovalStatusLabel(lv.approval_status)}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </section>
+                )}
+              </div>
+            )}
+          </>
+        )}
+      </main>
+
+      {/* RESERVATIONS MODAL (HOSTESS) */}
+      {!subscriptionLocked &&
+        reservationsModalOpen &&
+        staffMember?.role === 'hostess' && (
           <div
             className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md flex items-center justify-center p-3 sm:p-4"
             onClick={() => {
@@ -4306,405 +4383,404 @@ export default function RestaurantStaffPortalPage() {
           </div>
         )}
 
-        {/* EDIT PROFILE MODAL */}
-        {profileModalOpen && staffMember && (
+      {/* EDIT PROFILE MODAL */}
+      {!subscriptionLocked && profileModalOpen && staffMember && (
+        <div
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-center justify-center p-3 sm:p-4"
+          onClick={() => {
+            stopProfileCamera();
+            setProfileCamOpen(false);
+            setProfileModalOpen(false);
+          }}
+        >
           <div
-            className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-center justify-center p-3 sm:p-4"
-            onClick={() => {
-              stopProfileCamera();
-              setProfileCamOpen(false);
-              setProfileModalOpen(false);
-            }}
+            role="dialog"
+            aria-modal="true"
+            onClick={(e) => e.stopPropagation()}
+            className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-3xl max-w-md w-full max-h-[90dvh] overflow-y-auto p-5 sm:p-7 relative shadow-2xl"
           >
-            <div
-              role="dialog"
-              aria-modal="true"
-              onClick={(e) => e.stopPropagation()}
-              className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-3xl max-w-md w-full max-h-[90dvh] overflow-y-auto p-5 sm:p-7 relative shadow-2xl"
+            <button
+              type="button"
+              onClick={() => {
+                stopProfileCamera();
+                setProfileCamOpen(false);
+                setProfileModalOpen(false);
+              }}
+              aria-label="Close"
+              className="absolute top-4 end-4 w-8 h-8 rounded-full bg-[rgb(var(--panel-2))] flex items-center justify-center cursor-pointer"
             >
-              <button
-                type="button"
-                onClick={() => {
-                  stopProfileCamera();
-                  setProfileCamOpen(false);
-                  setProfileModalOpen(false);
-                }}
-                aria-label="Close"
-                className="absolute top-4 end-4 w-8 h-8 rounded-full bg-[rgb(var(--panel-2))] flex items-center justify-center cursor-pointer"
-              >
-                <X className="w-4 h-4" aria-hidden />
-              </button>
+              <X className="w-4 h-4" aria-hidden />
+            </button>
 
-              <h3 className="text-lg font-black mb-1">{copy.editProfileTitle}</h3>
-              <p className="text-xs text-[rgb(var(--muted))] mb-4">
-                {copy.editProfileDesc}
-              </p>
+            <h3 className="text-lg font-black mb-1">{copy.editProfileTitle}</h3>
+            <p className="text-xs text-[rgb(var(--muted))] mb-4">
+              {copy.editProfileDesc}
+            </p>
 
-              <form onSubmit={handleSaveProfile} className="space-y-3.5">
-                <div className="p-3.5 rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)] space-y-3">
-                  <div className="flex items-center gap-3.5">
-                    {profileFaceDraft ? (
-                      <img
-                        src={profileFaceDraft}
-                        alt={copy.faceIdPhoto}
-                        className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl object-cover border-2 border-indigo-500/60 shrink-0"
+            <form onSubmit={handleSaveProfile} className="space-y-3.5">
+              <div className="p-3.5 rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)] space-y-3">
+                <div className="flex items-center gap-3.5">
+                  {profileFaceDraft ? (
+                    <img
+                      src={profileFaceDraft}
+                      alt={copy.faceIdPhoto}
+                      className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl object-cover border-2 border-indigo-500/60 shrink-0"
+                    />
+                  ) : (
+                    <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-[rgb(var(--panel))] border border-dashed border-[rgb(var(--line)/0.2)] flex items-center justify-center shrink-0">
+                      <ScanFace
+                        className="w-7 h-7 text-[rgb(var(--muted))]"
+                        aria-hidden
                       />
-                    ) : (
-                      <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-[rgb(var(--panel))] border border-dashed border-[rgb(var(--line)/0.2)] flex items-center justify-center shrink-0">
-                        <ScanFace
-                          className="w-7 h-7 text-[rgb(var(--muted))]"
-                          aria-hidden
-                        />
-                      </div>
-                    )}
-
-                    <div className="flex-1 min-w-0 space-y-2">
-                      <div className="text-xs font-black">{copy.faceIdPhoto}</div>
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <button
-                          type="button"
-                          onClick={() => setProfileCamOpen((p) => !p)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-indigo-500/15 text-indigo-400 text-[11px] font-bold cursor-pointer"
-                        >
-                          <Camera className="w-3.5 h-3.5" aria-hidden />
-                          <span>{copy.camera}</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => profileFileInputRef.current?.click()}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] text-[11px] font-bold cursor-pointer"
-                        >
-                          <ImageIcon className="w-3.5 h-3.5" aria-hidden />
-                          <span>{copy.upload}</span>
-                        </button>
-                        {profileFaceDraft && (
-                          <button
-                            type="button"
-                            onClick={() => setProfileFaceDraft(null)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-rose-500/10 text-rose-500 text-[11px] font-bold cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" aria-hidden />
-                            <span>{copy.delete}</span>
-                          </button>
-                        )}
-                      </div>
                     </div>
-                  </div>
+                  )}
 
-                  <input
-                    ref={profileFileInputRef}
-                    type="file"
-                    accept="image/*"
-                    className="hidden"
-                    onChange={async (e) => {
-                      const file = e.target.files?.[0];
-                      if (!file) return;
-                      try {
-                        const dataUrl = await readFileAsPortraitDataUrl(file);
-                        setProfileFaceDraft(dataUrl);
-                      } catch {
-                        notify('error', copy.imageProcessFailed);
-                      } finally {
-                        e.target.value = '';
-                      }
-                    }}
-                  />
-
-                  {profileCamOpen && (
-                    <div className="space-y-2 pt-1">
-                      <div className="w-36 h-36 mx-auto rounded-full overflow-hidden bg-black border-2 border-indigo-500/50">
-                        <video
-                          ref={profileVideoRef}
-                          playsInline
-                          muted
-                          className="w-full h-full object-cover"
-                        />
-                      </div>
+                  <div className="flex-1 min-w-0 space-y-2">
+                    <div className="text-xs font-black">{copy.faceIdPhoto}</div>
+                    <div className="flex items-center gap-1.5 flex-wrap">
                       <button
                         type="button"
-                        onClick={handleCaptureProfileFace}
-                        className="w-full py-2 rounded-xl bg-indigo-600 text-white text-xs font-black cursor-pointer"
+                        onClick={() => setProfileCamOpen((p) => !p)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-indigo-500/15 text-indigo-400 text-[11px] font-bold cursor-pointer"
                       >
-                        {copy.captureNow}
+                        <Camera className="w-3.5 h-3.5" aria-hidden />
+                        <span>{copy.camera}</span>
                       </button>
+                      <button
+                        type="button"
+                        onClick={() => profileFileInputRef.current?.click()}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] text-[11px] font-bold cursor-pointer"
+                      >
+                        <ImageIcon className="w-3.5 h-3.5" aria-hidden />
+                        <span>{copy.upload}</span>
+                      </button>
+                      {profileFaceDraft && (
+                        <button
+                          type="button"
+                          onClick={() => setProfileFaceDraft(null)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-rose-500/10 text-rose-500 text-[11px] font-bold cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" aria-hidden />
+                          <span>{copy.delete}</span>
+                        </button>
+                      )}
                     </div>
-                  )}
+                  </div>
                 </div>
 
-                <div>
-                  <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                    {copy.fullName}
-                  </label>
-                  <input
-                    required
-                    value={profileName}
-                    onChange={(e) => setProfileName(e.target.value)}
-                    className={inputCls}
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                    {copy.phone}
-                  </label>
-                  <input
-                    type="tel"
-                    value={profilePhone}
-                    onChange={(e) => setProfilePhone(e.target.value)}
-                    className={inputCls}
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                    {copy.languageLabel}
-                  </label>
-                  <select
-                    value={profileLang}
-                    onChange={(e) =>
-                      setProfileLang(toDbStaffLanguage(e.target.value))
+                <input
+                  ref={profileFileInputRef}
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    try {
+                      const dataUrl = await readFileAsPortraitDataUrl(file);
+                      setProfileFaceDraft(dataUrl);
+                    } catch {
+                      notify('error', copy.imageProcessFailed);
+                    } finally {
+                      e.target.value = '';
                     }
-                    className={inputCls}
-                  >
-                    {I18N_SUPPORTED_LANGUAGES.map((code) => (
-                      <option key={code} value={code}>
-                        {LANG_LABELS[code]}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                  }}
+                />
 
-                <div>
-                  <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                    {copy.currentPassword}
-                  </label>
-                  <div className="relative">
-                    <input
-                      type={showCurrentPassword ? 'text' : 'password'}
-                      value={profileCurrentPassword}
-                      onChange={(e) => setProfileCurrentPassword(e.target.value)}
-                      className={`${inputCls} pe-10`}
-                    />
+                {profileCamOpen && (
+                  <div className="space-y-2 pt-1">
+                    <div className="w-36 h-36 mx-auto rounded-full overflow-hidden bg-black border-2 border-indigo-500/50">
+                      <video
+                        ref={profileVideoRef}
+                        playsInline
+                        muted
+                        className="w-full h-full object-cover"
+                      />
+                    </div>
                     <button
                       type="button"
-                      onClick={() => setShowCurrentPassword((p) => !p)}
-                      aria-label="Toggle current password visibility"
-                      className="absolute end-3 top-1/2 -translate-y-1/2 text-[rgb(var(--muted))] cursor-pointer"
+                      onClick={handleCaptureProfileFace}
+                      className="w-full py-2 rounded-xl bg-indigo-600 text-white text-xs font-black cursor-pointer"
                     >
-                      {showCurrentPassword ? (
-                        <EyeOff className="w-4 h-4" aria-hidden />
-                      ) : (
-                        <Eye className="w-4 h-4" aria-hidden />
-                      )}
+                      {copy.captureNow}
                     </button>
                   </div>
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                    {copy.newPassword}
-                  </label>
-                  <div className="relative">
-                    <input
-                      type={showProfilePassword ? 'text' : 'password'}
-                      value={profilePassword}
-                      onChange={(e) => setProfilePassword(e.target.value)}
-                      className={`${inputCls} pe-10`}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowProfilePassword((p) => !p)}
-                      aria-label="Toggle password visibility"
-                      className="absolute end-3 top-1/2 -translate-y-1/2 text-[rgb(var(--muted))] cursor-pointer"
-                    >
-                      {showProfilePassword ? (
-                        <EyeOff className="w-4 h-4" aria-hidden />
-                      ) : (
-                        <Eye className="w-4 h-4" aria-hidden />
-                      )}
-                    </button>
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                    {copy.repeatPassword}
-                  </label>
-                  <div className="relative">
-                    <input
-                      type={showProfileRepeatPassword ? 'text' : 'password'}
-                      value={profileRepeatPassword}
-                      onChange={(e) => setProfileRepeatPassword(e.target.value)}
-                      className={`${inputCls} pe-10`}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowProfileRepeatPassword((p) => !p)}
-                      aria-label="Toggle repeat password visibility"
-                      className="absolute end-3 top-1/2 -translate-y-1/2 text-[rgb(var(--muted))] cursor-pointer"
-                    >
-                      {showProfileRepeatPassword ? (
-                        <EyeOff className="w-4 h-4" aria-hidden />
-                      ) : (
-                        <Eye className="w-4 h-4" aria-hidden />
-                      )}
-                    </button>
-                  </div>
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={savingProfile}
-                  className="w-full bg-gradient-to-r from-indigo-600 to-violet-600 text-white py-3 rounded-xl text-sm font-black cursor-pointer flex items-center justify-center gap-2 disabled:opacity-60"
-                >
-                  {savingProfile && (
-                    <Loader2 className="w-4 h-4 animate-spin" aria-hidden />
-                  )}
-                  <span>{copy.saveChanges}</span>
-                </button>
-              </form>
-            </div>
-          </div>
-        )}
-
-        {/* FACE ID CAMERA MODAL */}
-        {faceModalOpen && (
-          <div
-            className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-xl flex items-center justify-center p-3 sm:p-4"
-            onClick={() => setFaceModalOpen(false)}
-          >
-            <div
-              role="dialog"
-              aria-modal="true"
-              onClick={(e) => e.stopPropagation()}
-              className="bg-gradient-to-b from-[#111526] to-[#090c16] text-white border border-indigo-500/30 rounded-3xl max-w-md w-full max-h-[92dvh] overflow-y-auto p-5 sm:p-6 relative shadow-[0_24px_80px_rgba(79,70,229,0.35)] space-y-4"
-            >
-              <button
-                type="button"
-                onClick={() => setFaceModalOpen(false)}
-                aria-label="Close"
-                className="absolute top-4 end-4 z-10 w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center cursor-pointer"
-              >
-                <X className="w-4 h-4" aria-hidden />
-              </button>
-
-              <div className="space-y-1 pe-8">
-                <h3 className="text-base sm:text-lg font-black flex items-center gap-2">
-                  <ScanFace className="w-5 h-5 text-indigo-400" aria-hidden />
-                  <span>{copy.faceIdPhoto}</span>
-                </h3>
-                <p className="text-[11px] text-slate-400">
-                  {pendingFaceAction === 'check_out'
-                    ? copy.faceAlignCheckOut
-                    : copy.faceAlignCheckIn}
-                </p>
-              </div>
-
-              <div className="relative w-48 sm:w-64 mx-auto aspect-square max-h-[45dvh] rounded-full overflow-hidden bg-black border-2 border-indigo-400/50 shadow-inner flex items-center justify-center">
-                {cameraError ? (
-                  <p className="text-xs text-rose-400 p-4 text-center">
-                    {cameraError}
-                  </p>
-                ) : (
-                  <>
-                    <video
-                      ref={videoRef}
-                      playsInline
-                      muted
-                      className="w-full h-full object-cover"
-                    />
-                    <div className="pointer-events-none absolute inset-x-0 top-0 h-16 bg-gradient-to-b from-indigo-400/35 to-transparent face-scan-line" />
-                  </>
                 )}
-                <div className="pointer-events-none absolute inset-3 rounded-full border border-indigo-300/35" />
               </div>
 
-              {faceVerifyState.status !== 'idle' && (
-                <div
-                  className={`rounded-2xl px-3.5 py-2.5 border text-xs font-bold flex items-center justify-between gap-2 ${
-                    faceVerifyState.status === 'failed'
-                      ? 'bg-rose-500/15 border-rose-400/35 text-rose-300'
-                      : 'bg-emerald-500/15 border-emerald-400/35 text-emerald-300'
-                  }`}
-                >
-                  <span className="inline-flex items-center gap-1.5">
-                    {faceVerifyState.status === 'failed' ? (
-                      <ShieldAlert className="w-4 h-4 shrink-0" aria-hidden />
-                    ) : (
-                      <ShieldCheck className="w-4 h-4 shrink-0" aria-hidden />
-                    )}
-                    <span>
-                      {faceVerifyState.status === 'verifying'
-                        ? copy.verifyingFace
-                        : faceVerifyState.status === 'failed'
-                        ? copy.faceNotConfirmed
-                        : faceVerifyState.status === 'enrolled'
-                        ? copy.faceFirstEnroll
-                        : copy.faceConfirmed}
-                    </span>
-                  </span>
-                  {faceVerifyState.score !== null && (
-                    <span className="font-mono font-black tabular-nums">
-                      {faceVerifyState.score}%
-                    </span>
-                  )}
-                </div>
-              )}
+              <div>
+                <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                  {copy.fullName}
+                </label>
+                <input
+                  required
+                  value={profileName}
+                  onChange={(e) => setProfileName(e.target.value)}
+                  className={inputCls}
+                />
+              </div>
 
-              {!facePhotoUrl && (
-                <div>
+              <div>
+                <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                  {copy.phone}
+                </label>
+                <input
+                  type="tel"
+                  value={profilePhone}
+                  onChange={(e) => setProfilePhone(e.target.value)}
+                  className={inputCls}
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                  {copy.languageLabel}
+                </label>
+                <select
+                  value={profileLang}
+                  onChange={(e) =>
+                    setProfileLang(toDbStaffLanguage(e.target.value))
+                  }
+                  className={inputCls}
+                >
+                  {I18N_SUPPORTED_LANGUAGES.map((code) => (
+                    <option key={code} value={code}>
+                      {LANG_LABELS[code]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                  {copy.currentPassword}
+                </label>
+                <div className="relative">
                   <input
-                    ref={enrollFileInputRef}
-                    type="file"
-                    accept="image/*"
-                    className="hidden"
-                    onChange={async (e) => {
-                      const file = e.target.files?.[0];
-                      if (!file || !staffMember) return;
-                      try {
-                        const dataUrl = await readFileAsPortraitDataUrl(file);
-                        setFacePhotoUrl(dataUrl);
-                        localStorage.setItem(faceStorageKey(staffMember.id), dataUrl);
-                        setFaceVerifyState({ status: 'enrolled', score: 100 });
-                      } catch {
-                        notify('error', copy.imageProcessFailed);
-                      } finally {
-                        e.target.value = '';
-                      }
-                    }}
+                    type={showCurrentPassword ? 'text' : 'password'}
+                    value={profileCurrentPassword}
+                    onChange={(e) => setProfileCurrentPassword(e.target.value)}
+                    className={`${inputCls} pe-10`}
                   />
                   <button
                     type="button"
-                    onClick={() => enrollFileInputRef.current?.click()}
-                    className="w-full py-2.5 px-3 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                    onClick={() => setShowCurrentPassword((p) => !p)}
+                    aria-label="Toggle current password visibility"
+                    className="absolute end-3 top-1/2 -translate-y-1/2 text-[rgb(var(--muted))] cursor-pointer"
                   >
-                    <ImageIcon className="w-4 h-4 text-indigo-400" aria-hidden />
-                    <span>{copy.upload}</span>
+                    {showCurrentPassword ? (
+                      <EyeOff className="w-4 h-4" aria-hidden />
+                    ) : (
+                      <Eye className="w-4 h-4" aria-hidden />
+                    )}
                   </button>
                 </div>
-              )}
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                  {copy.newPassword}
+                </label>
+                <div className="relative">
+                  <input
+                    type={showProfilePassword ? 'text' : 'password'}
+                    value={profilePassword}
+                    onChange={(e) => setProfilePassword(e.target.value)}
+                    className={`${inputCls} pe-10`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowProfilePassword((p) => !p)}
+                    aria-label="Toggle password visibility"
+                    className="absolute end-3 top-1/2 -translate-y-1/2 text-[rgb(var(--muted))] cursor-pointer"
+                  >
+                    {showProfilePassword ? (
+                      <EyeOff className="w-4 h-4" aria-hidden />
+                    ) : (
+                      <Eye className="w-4 h-4" aria-hidden />
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                  {copy.repeatPassword}
+                </label>
+                <div className="relative">
+                  <input
+                    type={showProfileRepeatPassword ? 'text' : 'password'}
+                    value={profileRepeatPassword}
+                    onChange={(e) => setProfileRepeatPassword(e.target.value)}
+                    className={`${inputCls} pe-10`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowProfileRepeatPassword((p) => !p)}
+                    aria-label="Toggle repeat password visibility"
+                    className="absolute end-3 top-1/2 -translate-y-1/2 text-[rgb(var(--muted))] cursor-pointer"
+                  >
+                    {showProfileRepeatPassword ? (
+                      <EyeOff className="w-4 h-4" aria-hidden />
+                    ) : (
+                      <Eye className="w-4 h-4" aria-hidden />
+                    )}
+                  </button>
+                </div>
+              </div>
 
               <button
-                type="button"
-                disabled={
-                  isPunchBusy ||
-                  faceVerifyState.status === 'verifying' ||
-                  Boolean(cameraError)
-                }
-                onClick={handleVerifyAndConfirmFace}
-                className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-indigo-500 to-violet-600 hover:from-indigo-400 hover:to-violet-500 text-white text-xs sm:text-sm font-black flex items-center justify-center gap-2 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                type="submit"
+                disabled={savingProfile}
+                className="w-full bg-gradient-to-r from-indigo-600 to-violet-600 text-white py-3 rounded-xl text-sm font-black cursor-pointer flex items-center justify-center gap-2 disabled:opacity-60"
               >
-                {(isPunchBusy || faceVerifyState.status === 'verifying') && (
+                {savingProfile && (
                   <Loader2 className="w-4 h-4 animate-spin" aria-hidden />
                 )}
-                <span>
-                  {facePhotoUrl ? copy.verifyAndPunch : copy.enrollAndPunch}
-                </span>
+                <span>{copy.saveChanges}</span>
               </button>
-            </div>
+            </form>
           </div>
-        )}
-      </SubscriptionGate>
+        </div>
+      )}
+
+      {/* FACE ID CAMERA MODAL */}
+      {!subscriptionLocked && faceModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-xl flex items-center justify-center p-3 sm:p-4"
+          onClick={() => setFaceModalOpen(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            onClick={(e) => e.stopPropagation()}
+            className="bg-gradient-to-b from-[#111526] to-[#090c16] text-white border border-indigo-500/30 rounded-3xl max-w-md w-full max-h-[92dvh] overflow-y-auto p-5 sm:p-6 relative shadow-[0_24px_80px_rgba(79,70,229,0.35)] space-y-4"
+          >
+            <button
+              type="button"
+              onClick={() => setFaceModalOpen(false)}
+              aria-label="Close"
+              className="absolute top-4 end-4 z-10 w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center cursor-pointer"
+            >
+              <X className="w-4 h-4" aria-hidden />
+            </button>
+
+            <div className="space-y-1 pe-8">
+              <h3 className="text-base sm:text-lg font-black flex items-center gap-2">
+                <ScanFace className="w-5 h-5 text-indigo-400" aria-hidden />
+                <span>{copy.faceIdPhoto}</span>
+              </h3>
+              <p className="text-[11px] text-slate-400">
+                {pendingFaceAction === 'check_out'
+                  ? copy.faceAlignCheckOut
+                  : copy.faceAlignCheckIn}
+              </p>
+            </div>
+
+            <div className="relative w-48 sm:w-64 mx-auto aspect-square max-h-[45dvh] rounded-full overflow-hidden bg-black border-2 border-indigo-400/50 shadow-inner flex items-center justify-center">
+              {cameraError ? (
+                <p className="text-xs text-rose-400 p-4 text-center">
+                  {cameraError}
+                </p>
+              ) : (
+                <>
+                  <video
+                    ref={videoRef}
+                    playsInline
+                    muted
+                    className="w-full h-full object-cover"
+                  />
+                  <div className="pointer-events-none absolute inset-x-0 top-0 h-16 bg-gradient-to-b from-indigo-400/35 to-transparent face-scan-line" />
+                </>
+              )}
+              <div className="pointer-events-none absolute inset-3 rounded-full border border-indigo-300/35" />
+            </div>
+
+            {faceVerifyState.status !== 'idle' && (
+              <div
+                className={`rounded-2xl px-3.5 py-2.5 border text-xs font-bold flex items-center justify-between gap-2 ${
+                  faceVerifyState.status === 'failed'
+                    ? 'bg-rose-500/15 border-rose-400/35 text-rose-300'
+                    : 'bg-emerald-500/15 border-emerald-400/35 text-emerald-300'
+                }`}
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  {faceVerifyState.status === 'failed' ? (
+                    <ShieldAlert className="w-4 h-4 shrink-0" aria-hidden />
+                  ) : (
+                    <ShieldCheck className="w-4 h-4 shrink-0" aria-hidden />
+                  )}
+                  <span>
+                    {faceVerifyState.status === 'verifying'
+                      ? copy.verifyingFace
+                      : faceVerifyState.status === 'failed'
+                      ? copy.faceNotConfirmed
+                      : faceVerifyState.status === 'enrolled'
+                      ? copy.faceFirstEnroll
+                      : copy.faceConfirmed}
+                  </span>
+                </span>
+                {faceVerifyState.score !== null && (
+                  <span className="font-mono font-black tabular-nums">
+                    {faceVerifyState.score}%
+                  </span>
+                )}
+              </div>
+            )}
+
+            {!facePhotoUrl && (
+              <div>
+                <input
+                  ref={enrollFileInputRef}
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    if (!file || !staffMember) return;
+                    try {
+                      const dataUrl = await readFileAsPortraitDataUrl(file);
+                      setFacePhotoUrl(dataUrl);
+                      localStorage.setItem(faceStorageKey(staffMember.id), dataUrl);
+                      setFaceVerifyState({ status: 'enrolled', score: 100 });
+                    } catch {
+                      notify('error', copy.imageProcessFailed);
+                    } finally {
+                      e.target.value = '';
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => enrollFileInputRef.current?.click()}
+                  className="w-full py-2.5 px-3 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <ImageIcon className="w-4 h-4 text-indigo-400" aria-hidden />
+                  <span>{copy.upload}</span>
+                </button>
+              </div>
+            )}
+
+            <button
+              type="button"
+              disabled={
+                isPunchBusy ||
+                faceVerifyState.status === 'verifying' ||
+                Boolean(cameraError)
+              }
+              onClick={handleVerifyAndConfirmFace}
+              className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-indigo-500 to-violet-600 hover:from-indigo-400 hover:to-violet-500 text-white text-xs sm:text-sm font-black flex items-center justify-center gap-2 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+            >
+              {(isPunchBusy || faceVerifyState.status === 'verifying') && (
+                <Loader2 className="w-4 h-4 animate-spin" aria-hidden />
+              )}
+              <span>
+                {facePhotoUrl ? copy.verifyAndPunch : copy.enrollAndPunch}
+              </span>
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

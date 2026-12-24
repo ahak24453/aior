@@ -10,6 +10,7 @@ import {
 } from 'react';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { useParams, usePathname, useRouter } from 'next/navigation';
+import Link from 'next/link';
 import QRCode from 'qrcode';
 import {
   ArrowLeft,
@@ -35,12 +36,13 @@ import {
   ShoppingBag,
   Lock,
   CreditCard,
+  AlertTriangle,
+  Calendar,
+  ShieldCheck,
+  ImagePlus,
+  LogOut,
 } from 'lucide-react';
 import MenuImageUploader from '@/components/MenuImageUploader';
-import {
-  SubscriptionGate,
-  type SubscriptionState,
-} from '@/components/SubscriptionGate';
 
 type LangCode = 'ar' | 'en' | 'es' | 'fr' | 'ru';
 
@@ -76,9 +78,23 @@ interface MenuItem {
   sort_order: number;
 }
 
+interface RestaurantSubscriptionRow {
+  name?: string | null;
+  logo_url?: string | null;
+  currency_code?: string | null;
+  preferred_language?: string | null;
+  timezone?: string | null;
+  is_active?: boolean | null;
+  subscription_status?: string | null;
+  subscription_expires_at?: string | null;
+  grace_period_started_at?: string | null;
+  payment_proof_url?: string | null;
+}
+
 const STORAGE_BUCKET = 'restaurant-media';
 const STORAGE_FOLDER = 'menu-images';
 const DEFAULT_PREP_MINUTES = 15;
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
 const LANGS: { code: LangCode; label: string; short: string }[] = [
   { code: 'ar', label: 'العربية', short: 'AR' },
@@ -153,9 +169,26 @@ const UI_TEXT: Record<
     itemDeleted: string;
     rlsCategoryError: string;
     rlsItemError: string;
-    subscriptionLockedTitle: string;
-    subscriptionLockedDesc: string;
-    goToPayment: string;
+    lockedPageInPrefix: string;
+    lockedPageInSuffix: string;
+    graceTitle: string;
+    graceSubtitle: string;
+    graceExpiresLabel: string;
+    graceEndsLabel: string;
+    graceDaysLeftLabel: string;
+    graceWarningNote: string;
+    continueBtn: string;
+    goToPaymentBtn: string;
+    lockedTitle: string;
+    lockedSubtitle: string;
+    lockedReasonLabel: string;
+    lockedGraceDateLabel: string;
+    lockedProofStepTitle: string;
+    lockedProofStepBody: string;
+    proofUploadedBadge: string;
+    openPaymentPageBtn: string;
+    logout: string;
+    loggingOut: string;
   }
 > = {
   en: {
@@ -219,10 +252,30 @@ const UI_TEXT: Record<
     itemDeleted: 'Menu item deleted.',
     rlsCategoryError: 'Category was not updated (check RLS policies).',
     rlsItemError: 'Menu item was not updated (check RLS policies or item ID).',
-    subscriptionLockedTitle: 'Subscription Inactive or Unpaid',
-    subscriptionLockedDesc:
-      'Menu Builder is locked until the restaurant subscription is paid and active.',
-    goToPayment: 'Go to Payment',
+    lockedPageInPrefix: 'locked page in',
+    lockedPageInSuffix: 'days',
+    graceTitle: 'Your Subscription Has Expired',
+    graceSubtitle:
+      'Your subscription expired on {expiresDate}. You can continue working until {graceDate} (grace period end).',
+    graceExpiresLabel: 'Subscription expired at',
+    graceEndsLabel: 'Grace period ends at',
+    graceDaysLeftLabel: 'Days remaining',
+    graceWarningNote:
+      'Important: If the grace period passes without renewal, customers will no longer see your restaurant and your account will be frozen.',
+    continueBtn: 'Continue',
+    goToPaymentBtn: 'Go to Payment',
+    lockedTitle: 'Account & Modules Locked',
+    lockedSubtitle:
+      'You have passed the allowed renewal date and exceeded the grace period. All modules and workspace controls are locked except Payment and Logout.',
+    lockedReasonLabel: 'Status',
+    lockedGraceDateLabel: 'Grace period ended on',
+    lockedProofStepTitle: 'How to unlock your modules',
+    lockedProofStepBody:
+      'Once you complete payment, attach your payment screenshot on the Payment page. Our team will review and verify it, then unlock all modules for your restaurant.',
+    proofUploadedBadge: 'Payment proof attached',
+    openPaymentPageBtn: 'Payment Page',
+    logout: 'Logout',
+    loggingOut: 'Logging out...',
   },
   ar: {
     menuBuilder: 'بناء المنيو',
@@ -285,10 +338,30 @@ const UI_TEXT: Record<
     itemDeleted: 'تم حذف الصنف.',
     rlsCategoryError: 'لم يتم تحديث القسم (تحقق من صلاحيات RLS).',
     rlsItemError: 'لم يتم تحديث الصنف (تحقق من صلاحيات RLS أو معرف الصنف).',
-    subscriptionLockedTitle: 'الاشتراك غير مؤدى أو متوقف',
-    subscriptionLockedDesc:
-      'تم قفل بناء المنيو لأن اشتراك المطعم غير مخلص أو غير نشط. يرجى إتمام الدفع للمتابعة.',
-    goToPayment: 'الانتقال إلى الدفع',
+    lockedPageInPrefix: 'تُقفل الصفحة خلال',
+    lockedPageInSuffix: 'أيام',
+    graceTitle: 'انتهى اشتراكك — أنت في فترة السماح',
+    graceSubtitle:
+      'نُعلمك أن اشتراكك قد انتهى بتاريخ {expiresDate}، ويمكنك الاستمرار في العمل إلى غاية {graceDate} (نهاية فترة السماح).',
+    graceExpiresLabel: 'تاريخ انتهاء الاشتراك',
+    graceEndsLabel: 'نهاية فترة السماح',
+    graceDaysLeftLabel: 'الأيام المتبقية',
+    graceWarningNote:
+      'تنبيه مهم: إذا تجاوزت فترة السماح دون تجديد، فلن يتمكن الزبناء من رؤية مطعمك وسيتم تجميد الحساب بالكامل.',
+    continueBtn: 'متابعة العمل',
+    goToPaymentBtn: 'الانتقال إلى الدفع',
+    lockedTitle: 'تم إغلاق الصفحة وتجميد الوصول',
+    lockedSubtitle:
+      'لقد تجاوزت اليوم المسموح به لاستدراك الاشتراك وتجاوزت فترة السماح. تم إغلاق جميع الوحدات والأدوات باستثناء صفحة الدفع وتسجيل الخروج.',
+    lockedReasonLabel: 'حالة الاشتراك',
+    lockedGraceDateLabel: 'انتهت فترة السماح بتاريخ',
+    lockedProofStepTitle: 'طريقة فتح الوحدات بعد الدفع',
+    lockedProofStepBody:
+      'بعد إتمام الدفع، يمكنك إرفاق لقطة الشاشة (إثبات الدفع) داخل صفحة الدفع. سيقوم فريقنا بمراجعتها وتأكيدها، وبعدها سيتم فتح جميع الوحدات لمطعمك.',
+    proofUploadedBadge: 'تم إرفاق إثبات الدفع',
+    openPaymentPageBtn: 'صفحة الدفع (Payment)',
+    logout: 'تسجيل الخروج',
+    loggingOut: 'جاري الخروج...',
   },
   fr: {
     menuBuilder: 'Créateur de menu',
@@ -351,10 +424,30 @@ const UI_TEXT: Record<
     itemDeleted: 'Plat supprimé.',
     rlsCategoryError: 'Catégorie non mise à jour (vérifiez RLS).',
     rlsItemError: 'Plat non mis à jour (vérifiez RLS ou ID).',
-    subscriptionLockedTitle: 'Abonnement inactif ou impayé',
-    subscriptionLockedDesc:
-      'Le créateur de menu est verrouillé tant que l’abonnement n’est pas réglé.',
-    goToPayment: 'Aller au paiement',
+    lockedPageInPrefix: 'verrouillage dans',
+    lockedPageInSuffix: 'jours',
+    graceTitle: 'Votre abonnement a expiré',
+    graceSubtitle:
+      'Votre abonnement a expiré le {expiresDate}. Vous pouvez continuer jusqu’au {graceDate} (fin de la période de grâce).',
+    graceExpiresLabel: 'Expiration de l’abonnement',
+    graceEndsLabel: 'Fin de la période de grâce',
+    graceDaysLeftLabel: 'Jours restants',
+    graceWarningNote:
+      'Important : si la période de grâce est dépassée sans renouvellement, les clients ne verront plus votre restaurant et le compte sera gelé.',
+    continueBtn: 'Continuer',
+    goToPaymentBtn: 'Aller au paiement',
+    lockedTitle: 'Accès et modules verrouillés',
+    lockedSubtitle:
+      'Vous avez dépassé la date autorisée et la période de grâce. Tout est verrouillé sauf Paiement et Déconnexion.',
+    lockedReasonLabel: 'Statut',
+    lockedGraceDateLabel: 'Fin de grâce le',
+    lockedProofStepTitle: 'Comment débloquer vos modules',
+    lockedProofStepBody:
+      'Après paiement, joignez la capture d’écran sur la page Paiement. Notre équipe la vérifiera puis débloquera vos modules.',
+    proofUploadedBadge: 'Preuve de paiement jointe',
+    openPaymentPageBtn: 'Page Paiement',
+    logout: 'Déconnexion',
+    loggingOut: 'Déconnexion...',
   },
   es: {
     menuBuilder: 'Editor de menú',
@@ -417,10 +510,30 @@ const UI_TEXT: Record<
     itemDeleted: 'Plato eliminado.',
     rlsCategoryError: 'Categoría no actualizada (revisa RLS).',
     rlsItemError: 'Plato no actualizado (revisa RLS o ID).',
-    subscriptionLockedTitle: 'Suscripción inactiva o pendiente',
-    subscriptionLockedDesc:
-      'El editor de menú está bloqueado hasta que se pague la suscripción.',
-    goToPayment: 'Ir a pago',
+    lockedPageInPrefix: 'bloqueo en',
+    lockedPageInSuffix: 'días',
+    graceTitle: 'Tu suscripción ha vencido',
+    graceSubtitle:
+      'Tu suscripción venció el {expiresDate}. Puedes continuar hasta el {graceDate} (fin del período de gracia).',
+    graceExpiresLabel: 'Vencimiento',
+    graceEndsLabel: 'Fin del período de gracia',
+    graceDaysLeftLabel: 'Días restantes',
+    graceWarningNote:
+      'Importante: si supera el período de gracia sin renovar, los clientes no verán tu restaurante y la cuenta se congelará.',
+    continueBtn: 'Continuar',
+    goToPaymentBtn: 'Ir a pago',
+    lockedTitle: 'Módulos bloqueados',
+    lockedSubtitle:
+      'Superaste la fecha permitida y el período de gracia. Todo está bloqueado excepto Pago y Cerrar sesión.',
+    lockedReasonLabel: 'Estado',
+    lockedGraceDateLabel: 'Gracia finalizada el',
+    lockedProofStepTitle: 'Cómo desbloquear tus módulos',
+    lockedProofStepBody:
+      'Al pagar, adjunta la captura de pantalla en la página de Pago. Nuestro equipo la revisará y abrirá los módulos.',
+    proofUploadedBadge: 'Comprobante adjunto',
+    openPaymentPageBtn: 'Página de Pago',
+    logout: 'Cerrar sesión',
+    loggingOut: 'Cerrando sesión...',
   },
   ru: {
     menuBuilder: 'Конструктор меню',
@@ -483,10 +596,30 @@ const UI_TEXT: Record<
     itemDeleted: 'Блюдо удалено.',
     rlsCategoryError: 'Раздел не обновлён (проверьте RLS).',
     rlsItemError: 'Блюдо не обновлён (проверьте RLS или ID).',
-    subscriptionLockedTitle: 'Подписка не оплачена или приостановлена',
-    subscriptionLockedDesc:
-      'Конструктор меню заблокирован до оплаты и активации подписки.',
-    goToPayment: 'Перейти к оплате',
+    lockedPageInPrefix: 'блокировка через',
+    lockedPageInSuffix: 'дн.',
+    graceTitle: 'Подписка истекла',
+    graceSubtitle:
+      'Подписка истекла {expiresDate}. Вы можете продолжить работу до {graceDate}.',
+    graceExpiresLabel: 'Дата окончания',
+    graceEndsLabel: 'Конец льготного периода',
+    graceDaysLeftLabel: 'Осталось дней',
+    graceWarningNote:
+      'Важно: если льготный период пройдёт без оплаты, клиенты не увидят ресторан и аккаунт будет заморожен.',
+    continueBtn: 'Продолжить',
+    goToPaymentBtn: 'Перейти к оплате',
+    lockedTitle: 'Модули заблокированы',
+    lockedSubtitle:
+      'Вы превысили допустимую дату и льготный период. Доступны только оплата и выход.',
+    lockedReasonLabel: 'Статус',
+    lockedGraceDateLabel: 'Период завершён',
+    lockedProofStepTitle: 'Как разблокировать модули',
+    lockedProofStepBody:
+      'После оплаты прикрепите скриншот на странице оплаты. Команда проверит его и откроет модули.',
+    proofUploadedBadge: 'Чек прикреплён',
+    openPaymentPageBtn: 'Страница оплаты',
+    logout: 'Выйти',
+    loggingOut: 'Выход...',
   },
 };
 
@@ -498,34 +631,65 @@ function parseRestaurantLang(val: unknown): LangCode | null {
     : null;
 }
 
-function startOfUtcDayMs(ms: number): number {
-  const d = new Date(ms);
-  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+function getSafeTimezone(timeZone?: string | null): string {
+  const clean = typeof timeZone === 'string' ? timeZone.trim() : '';
+  return clean || 'Africa/Casablanca';
 }
 
-function isSubscriptionBlocked(
-  row:
-    | {
-        is_active?: boolean | null;
-        subscription_status?: string | null;
-        subscription_expires_at?: string | null;
-        grace_period_started_at?: string | null;
-      }
-    | null
-    | undefined
-): boolean {
-  if (!row) return false;
-  if (row.is_active === false) return true;
-  if (row.subscription_status === 'suspended' || row.subscription_status === 'unpaid') {
-    return true;
+function getCalendarDayKeyInTimezone(
+  isoOrDate: string | Date | null | undefined,
+  timeZone?: string | null
+): string | null {
+  if (!isoOrDate) return null;
+  const raw = typeof isoOrDate === 'string' ? isoOrDate.trim() : '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
+
+  const date = typeof isoOrDate === 'string' ? new Date(raw) : isoOrDate;
+  if (Number.isNaN(date.getTime())) return null;
+
+  const safeTz = getSafeTimezone(timeZone);
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: safeTz,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(date);
+
+    const year = parts.find((p) => p.type === 'year')?.value;
+    const month = parts.find((p) => p.type === 'month')?.value;
+    const day = parts.find((p) => p.type === 'day')?.value;
+    if (year && month && day) return `${year}-${month}-${day}`;
+  } catch {
+    // fallback to UTC
   }
-  if (row.grace_period_started_at) {
-    const graceMs = Date.parse(row.grace_period_started_at);
-    if (!Number.isNaN(graceMs) && startOfUtcDayMs(Date.now()) >= startOfUtcDayMs(graceMs)) {
-      return true;
-    }
+  return date.toISOString().slice(0, 10);
+}
+
+function dayKeyToUtcMs(dayKey: string): number {
+  const [y, m, d] = dayKey.split('-').map(Number);
+  return Date.UTC(y, (m || 1) - 1, d || 1);
+}
+
+function formatDateLabel(
+  iso: string | null | undefined,
+  locale: LangCode,
+  timeZone?: string | null
+): string | null {
+  const dayKey = getCalendarDayKeyInTimezone(iso, timeZone);
+  if (!dayKey) return null;
+  const parsed = new Date(`${dayKey}T00:00:00.000Z`);
+  if (Number.isNaN(parsed.getTime())) return dayKey;
+  try {
+    return new Intl.DateTimeFormat(locale, {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+      timeZone: 'UTC',
+    }).format(parsed);
+  } catch {
+    return dayKey;
   }
-  return false;
 }
 
 const emptyTitles = (): TitleI18nMap => ({
@@ -738,11 +902,13 @@ export default function MenuBuilderPage() {
   );
 
   const [mounted, setMounted] = useState(false);
-  const [accountLang, setAccountLang] = useState<LangCode>('en');
-  const [modalLangTab, setModalLangTab] = useState<LangCode>('en');
-  const langInitializedFromDbRef = useRef(false);
+  const [accountLang, setAccountLang] = useState<LangCode>('ar');
+  const [modalLangTab, setModalLangTab] = useState<LangCode>('ar');
   const [theme, setTheme] = useState<'light' | 'dark'>('dark');
-  const [subscriptionLocked, setSubscriptionLocked] = useState<boolean>(false);
+
+  const [restoSub, setRestoSub] = useState<RestaurantSubscriptionRow | null>(null);
+  const [graceModalOpen, setGraceModalOpen] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
 
   const [menuDropdownOpen, setMenuDropdownOpen] = useState(false);
   const [qrModalOpen, setQrModalOpen] = useState(false);
@@ -791,38 +957,6 @@ export default function MenuBuilderPage() {
   const rtl = accountLang === 'ar';
   const trUi = UI_TEXT[accountLang] ?? UI_TEXT.en;
 
-  const applyPreferredLanguage = useCallback((lang: LangCode) => {
-    langInitializedFromDbRef.current = true;
-    setAccountLang(lang);
-    setModalLangTab(lang);
-  }, []);
-
-  const handleSubscriptionState = useCallback(
-    (state: SubscriptionState) => {
-      const gateLang = parseRestaurantLang(state.language);
-      if (gateLang && !langInitializedFromDbRef.current) {
-        setAccountLang(gateLang);
-        setModalLangTab(gateLang);
-      }
-      if (state.restaurantName) {
-        setRestaurantName((prev) => prev || state.restaurantName || '');
-      }
-      if (
-        state.isLocked ||
-        state.isBlocked ||
-        state.status === 'suspended' ||
-        state.status === 'unpaid'
-      ) {
-        setSubscriptionLocked(true);
-      }
-    },
-    []
-  );
-
-  useEffect(() => {
-    langInitializedFromDbRef.current = false;
-  }, [resolvedRestaurantId]);
-
   useEffect(() => {
     setMounted(true);
     try {
@@ -866,14 +1000,14 @@ export default function MenuBuilderPage() {
 
   useEffect(() => {
     const anyModalOpen =
-      qrModalOpen || ordersModalOpen || catModalOpen || itemModalOpen;
+      qrModalOpen || ordersModalOpen || catModalOpen || itemModalOpen || graceModalOpen;
     if (!anyModalOpen) return;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     return () => {
       document.body.style.overflow = prevOverflow;
     };
-  }, [qrModalOpen, ordersModalOpen, catModalOpen, itemModalOpen]);
+  }, [qrModalOpen, ordersModalOpen, catModalOpen, itemModalOpen, graceModalOpen]);
 
   useEffect(() => {
     const handleEsc = (e: KeyboardEvent) => {
@@ -883,6 +1017,7 @@ export default function MenuBuilderPage() {
       setOrdersModalOpen(false);
       setCatModalOpen(false);
       setItemModalOpen(false);
+      setGraceModalOpen(false);
     };
     document.addEventListener('keydown', handleEsc);
     return () => document.removeEventListener('keydown', handleEsc);
@@ -907,6 +1042,68 @@ export default function MenuBuilderPage() {
       setFeedback((cur) => (cur?.text === text ? null : cur));
     }, 5000);
   }, []);
+
+  const subEval = useMemo(() => {
+    const tz = getSafeTimezone(restoSub?.timezone);
+    const todayKey = getCalendarDayKeyInTimezone(new Date(), tz);
+    const expiresKey = getCalendarDayKeyInTimezone(
+      restoSub?.subscription_expires_at,
+      tz
+    );
+    const graceKey = getCalendarDayKeyInTimezone(
+      restoSub?.grace_period_started_at,
+      tz
+    );
+
+    const isLocked = Boolean(todayKey && graceKey && todayKey >= graceKey);
+    const isInGrace =
+      !isLocked && Boolean(todayKey && expiresKey && todayKey >= expiresKey);
+
+    const daysRemaining =
+      todayKey && graceKey
+        ? Math.max(
+            0,
+            Math.round(
+              (dayKeyToUtcMs(graceKey) - dayKeyToUtcMs(todayKey)) / MS_PER_DAY
+            )
+          )
+        : null;
+
+    return {
+      isLocked,
+      isInGrace,
+      daysRemaining,
+      expiresLabel: formatDateLabel(
+        restoSub?.subscription_expires_at,
+        accountLang,
+        tz
+      ),
+      graceLabel: formatDateLabel(
+        restoSub?.grace_period_started_at,
+        accountLang,
+        tz
+      ),
+      status: restoSub?.subscription_status || 'paid',
+      hasProof: Boolean(
+        restoSub?.payment_proof_url && restoSub.payment_proof_url.trim()
+      ),
+    };
+  }, [restoSub, accountLang]);
+
+  const subscriptionLocked = subEval.isLocked;
+
+  const handleLogout = useCallback(async () => {
+    setLoggingOut(true);
+    try {
+      const supabase = getSupabaseClient();
+      if (supabase) {
+        await supabase.auth.signOut();
+      }
+      router.push('/');
+    } finally {
+      setLoggingOut(false);
+    }
+  }, [router]);
 
   const getFullCustomerMenuUrl = useCallback(() => {
     if (typeof window !== 'undefined') {
@@ -1011,7 +1208,7 @@ export default function MenuBuilderPage() {
         supabase
           .from('restaurants')
           .select(
-            'name, logo_url, currency_code, preferred_language, is_active, subscription_status, subscription_expires_at, grace_period_started_at'
+            'name, logo_url, currency_code, preferred_language, timezone, is_active, subscription_status, subscription_expires_at, grace_period_started_at, payment_proof_url'
           )
           .eq('id', resolvedRestaurantId)
           .maybeSingle(),
@@ -1031,28 +1228,38 @@ export default function MenuBuilderPage() {
 
       if (restoRes.error) throw restoRes.error;
 
-      const restoLang = parseRestaurantLang(restoRes.data?.preferred_language);
+      const row = (restoRes.data ?? {}) as RestaurantSubscriptionRow;
+      setRestoSub(row);
+
+      const restoLang = parseRestaurantLang(row.preferred_language);
       if (restoLang) {
-        applyPreferredLanguage(restoLang);
+        setAccountLang(restoLang);
+        setModalLangTab(restoLang);
       }
 
-      setSubscriptionLocked(isSubscriptionBlocked(restoRes.data));
+      const tz = getSafeTimezone(row.timezone);
+      const todayKey = getCalendarDayKeyInTimezone(new Date(), tz);
+      const expiresKey = getCalendarDayKeyInTimezone(
+        row.subscription_expires_at,
+        tz
+      );
+      const graceKey = getCalendarDayKeyInTimezone(
+        row.grace_period_started_at,
+        tz
+      );
+      const isLockedNow = Boolean(todayKey && graceKey && todayKey >= graceKey);
+      const isInGraceNow =
+        !isLockedNow && Boolean(todayKey && expiresKey && todayKey >= expiresKey);
+      setGraceModalOpen(isInGraceNow);
 
-      if (restoRes.data) {
-        setRestaurantName(
-          typeof restoRes.data.name === 'string' ? restoRes.data.name : ''
-        );
-        setRestaurantLogoUrl(
-          typeof restoRes.data.logo_url === 'string' && restoRes.data.logo_url
-            ? restoRes.data.logo_url
-            : null
-        );
-        if (
-          typeof restoRes.data.currency_code === 'string' &&
-          restoRes.data.currency_code
-        ) {
-          setCurrencyCode(restoRes.data.currency_code);
-        }
+      if (typeof row.name === 'string') {
+        setRestaurantName(row.name);
+      }
+      setRestaurantLogoUrl(
+        typeof row.logo_url === 'string' && row.logo_url ? row.logo_url : null
+      );
+      if (typeof row.currency_code === 'string' && row.currency_code) {
+        setCurrencyCode(row.currency_code);
       }
 
       if (catsRes.error) throw catsRes.error;
@@ -1098,7 +1305,7 @@ export default function MenuBuilderPage() {
     } finally {
       setLoading(false);
     }
-  }, [resolvedRestaurantId, notify, applyPreferredLanguage]);
+  }, [resolvedRestaurantId, notify]);
 
   useEffect(() => {
     loadMenuData();
@@ -1536,6 +1743,9 @@ export default function MenuBuilderPage() {
   };
 
   const displayRestaurantName = restaurantName.trim() || resolvedRestaurantId;
+  const graceSubtitleText = trUi.graceSubtitle
+    .replace('{expiresDate}', subEval.expiresLabel || '—')
+    .replace('{graceDate}', subEval.graceLabel || '—');
 
   return (
     <div
@@ -1543,979 +1753,1124 @@ export default function MenuBuilderPage() {
       suppressHydrationWarning
       className="bg-[rgb(var(--bg))] text-[rgb(var(--fg))] min-h-dvh w-full max-w-full overflow-x-clip"
     >
-      <SubscriptionGate
-        restaurantId={resolvedRestaurantId}
-        paymentHref={paymentHref}
-        onStateChange={handleSubscriptionState}
-      >
-        {subscriptionLocked ? (
-          <main className="max-w-xl mx-auto px-3 sm:px-6 py-10 sm:py-14">
-            <div
-              role="alert"
-              className="rounded-3xl border border-rose-500/35 bg-[rgb(var(--panel))] p-5 sm:p-8 shadow-2xl space-y-5 text-center"
-            >
-              <div className="w-14 h-14 rounded-2xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center mx-auto">
-                <Lock className="w-7 h-7 text-rose-400" aria-hidden />
+      {subscriptionLocked ? (
+        <main className="max-w-2xl mx-auto px-3 sm:px-6 py-10 sm:py-16">
+          <section
+            role="alert"
+            className="rounded-3xl border border-rose-500/35 bg-[rgb(var(--panel))] p-6 sm:p-8 shadow-2xl space-y-6"
+          >
+            <div className="flex items-start gap-4">
+              <div className="w-12 h-12 rounded-2xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center shrink-0">
+                <Lock className="w-6 h-6 text-rose-400" aria-hidden />
               </div>
-              <div className="space-y-2">
-                <h1 className="text-base sm:text-xl font-black text-rose-400">
-                  {trUi.subscriptionLockedTitle}
+              <div className="space-y-1.5 min-w-0">
+                <h1 className="text-lg sm:text-2xl font-black text-rose-400">
+                  {trUi.lockedTitle}
                 </h1>
                 <p className="text-xs sm:text-sm text-[rgb(var(--muted))] leading-relaxed">
-                  {trUi.subscriptionLockedDesc}
+                  {trUi.lockedSubtitle}
                 </p>
               </div>
-              <div className="flex flex-col sm:flex-row gap-2.5 justify-center">
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] p-3.5">
+                <span className="block text-[rgb(var(--muted))] font-bold mb-1">
+                  {trUi.lockedReasonLabel}
+                </span>
+                <span className="font-black text-rose-400 uppercase">
+                  {subEval.status}
+                </span>
+              </div>
+              <div className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] p-3.5">
+                <span className="block text-[rgb(var(--muted))] font-bold mb-1">
+                  {trUi.lockedGraceDateLabel}
+                </span>
+                <span className="font-black tabular-nums flex items-center gap-1.5">
+                  <Calendar className="w-3.5 h-3.5 text-rose-400" aria-hidden />
+                  {subEval.graceLabel || '—'}
+                </span>
+              </div>
+            </div>
+
+            <div className="rounded-2xl bg-indigo-500/10 border border-indigo-500/25 p-4 sm:p-5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2 text-xs sm:text-sm font-black text-indigo-300">
+                  <ShieldCheck className="w-4 h-4 shrink-0" aria-hidden />
+                  <span>{trUi.lockedProofStepTitle}</span>
+                </div>
+                {subEval.hasProof && (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[11px] font-bold">
+                    <ImagePlus className="w-3.5 h-3.5" aria-hidden />
+                    {trUi.proofUploadedBadge}
+                  </span>
+                )}
+              </div>
+              <p className="text-xs sm:text-sm text-[rgb(var(--muted))] leading-relaxed">
+                {trUi.lockedProofStepBody}
+              </p>
+            </div>
+
+            <div className="pt-1 flex flex-col sm:flex-row gap-3">
+              <Link
+                href={paymentHref}
+                className="flex-1 inline-flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white font-black py-3.5 px-5 text-sm shadow-lg shadow-indigo-600/30 transition"
+              >
+                <CreditCard className="w-4 h-4 shrink-0" aria-hidden />
+                <span>{trUi.openPaymentPageBtn}</span>
+              </Link>
+
+              <button
+                type="button"
+                onClick={handleLogout}
+                disabled={loggingOut}
+                className="inline-flex items-center justify-center gap-2 rounded-2xl bg-rose-500/10 border border-rose-500/25 text-rose-400 hover:bg-rose-500/20 font-black py-3.5 px-5 text-sm transition cursor-pointer disabled:opacity-60"
+              >
+                {loggingOut ? (
+                  <Loader2 className="w-4 h-4 animate-spin" aria-hidden />
+                ) : (
+                  <LogOut className="w-4 h-4" aria-hidden />
+                )}
+                <span>{loggingOut ? trUi.loggingOut : trUi.logout}</span>
+              </button>
+            </div>
+          </section>
+        </main>
+      ) : (
+        <>
+          <header className="sticky top-0 z-30 border-b border-[rgb(var(--line)/0.08)] bg-[rgb(var(--bg)/0.92)] backdrop-blur-xl">
+            <div className="max-w-7xl mx-auto px-2.5 sm:px-6 lg:px-8 h-14 sm:h-20 flex items-center justify-between gap-2 min-w-0">
+              <div className="flex items-center gap-1.5 sm:gap-3 min-w-0">
                 <button
                   type="button"
                   onClick={() => router.push(`/admin/${resolvedRestaurantId}`)}
-                  className="inline-flex items-center justify-center gap-2 rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] font-bold py-3 px-4 text-xs cursor-pointer"
+                  className="inline-flex items-center gap-1 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 px-2.5 sm:px-3 py-2 rounded-xl text-xs font-bold transition cursor-pointer shrink-0"
                 >
-                  <ArrowLeft className="w-4 h-4 rtl:rotate-180" aria-hidden />
-                  <span>{trUi.back}</span>
+                  <ArrowLeft
+                    className="w-4 h-4 rtl:rotate-180 shrink-0"
+                    aria-hidden
+                  />
+                  <span className="hidden sm:inline">{trUi.back}</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => router.push(paymentHref)}
-                  className="inline-flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white font-black py-3 px-5 text-xs shadow-lg shadow-indigo-600/30 cursor-pointer"
-                >
-                  <CreditCard className="w-4 h-4" aria-hidden />
-                  <span>{trUi.goToPayment}</span>
-                </button>
-              </div>
-            </div>
-          </main>
-        ) : (
-          <>
-            <header className="sticky top-0 z-30 border-b border-[rgb(var(--line)/0.08)] bg-[rgb(var(--bg)/0.92)] backdrop-blur-xl">
-              <div className="max-w-7xl mx-auto px-2.5 sm:px-6 lg:px-8 h-14 sm:h-20 flex items-center justify-between gap-2 min-w-0">
-                <div className="flex items-center gap-1.5 sm:gap-3 min-w-0">
-                  <button
-                    type="button"
-                    onClick={() => router.push(`/admin/${resolvedRestaurantId}`)}
-                    className="inline-flex items-center gap-1 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 px-2.5 sm:px-3 py-2 rounded-xl text-xs font-bold transition cursor-pointer shrink-0"
-                  >
-                    <ArrowLeft
-                      className="w-4 h-4 rtl:rotate-180 shrink-0"
+
+                {restaurantLogoUrl ? (
+                  <img
+                    src={restaurantLogoUrl}
+                    alt={displayRestaurantName}
+                    className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl sm:rounded-2xl object-cover border border-[rgb(var(--line)/0.12)] shadow-sm shrink-0"
+                  />
+                ) : (
+                  <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl sm:rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] flex items-center justify-center shrink-0">
+                    <ImageIcon
+                      className="w-4 h-4 text-[rgb(var(--muted))]"
                       aria-hidden
                     />
-                    <span className="hidden sm:inline">{trUi.back}</span>
+                  </div>
+                )}
+
+                <div className="min-w-0 leading-[1.25]">
+                  <h1 className="text-xs sm:text-base font-black truncate max-w-[105px] sm:max-w-[260px]">
+                    {displayRestaurantName}
+                  </h1>
+                  <p className="text-[10px] text-[rgb(var(--muted))] font-semibold truncate">
+                    {trUi.menuBuilder}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+                {subEval.isInGrace && subEval.daysRemaining !== null && (
+                  <button
+                    type="button"
+                    onClick={() => setGraceModalOpen(true)}
+                    className="flex items-center gap-1.5 px-2 sm:px-3 py-1.5 rounded-xl bg-amber-500/15 border border-amber-400/40 text-amber-300 text-[11px] sm:text-xs font-black shrink-0 animate-pulse cursor-pointer"
+                  >
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden />
+                    <span className="tabular-nums">
+                      {trUi.lockedPageInPrefix} {subEval.daysRemaining}{' '}
+                      {trUi.lockedPageInSuffix}
+                    </span>
+                  </button>
+                )}
+
+                <div className="relative" ref={dropdownRef}>
+                  <button
+                    type="button"
+                    onClick={() => setMenuDropdownOpen((prev) => !prev)}
+                    aria-label={trUi.customerQrMenu}
+                    aria-expanded={menuDropdownOpen}
+                    className="w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] hover:border-indigo-500/40 transition cursor-pointer shrink-0"
+                  >
+                    <QrCode className="w-4 h-4" aria-hidden />
                   </button>
 
-                  {restaurantLogoUrl ? (
-                    <img
-                      src={restaurantLogoUrl}
-                      alt={displayRestaurantName}
-                      className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl sm:rounded-2xl object-cover border border-[rgb(var(--line)/0.12)] shadow-sm shrink-0"
-                    />
-                  ) : (
-                    <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl sm:rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] flex items-center justify-center shrink-0">
-                      <ImageIcon
-                        className="w-4 h-4 text-[rgb(var(--muted))]"
-                        aria-hidden
-                      />
+                  {menuDropdownOpen && (
+                    <div
+                      role="menu"
+                      className="absolute end-0 mt-2 w-60 rounded-2xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] shadow-2xl p-1.5 z-50 space-y-1"
+                    >
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          closeAllModals();
+                          setOrdersModalOpen(true);
+                        }}
+                        className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-bold text-start hover:bg-[rgb(var(--panel-2))] transition cursor-pointer"
+                      >
+                        <ShoppingBag
+                          className="w-4 h-4 text-indigo-500 shrink-0"
+                          aria-hidden
+                        />
+                        <span className="truncate">{trUi.ordersPlatforms}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          closeAllModals();
+                          setQrModalOpen(true);
+                        }}
+                        className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-bold text-start hover:bg-[rgb(var(--panel-2))] transition cursor-pointer"
+                      >
+                        <QrCode
+                          className="w-4 h-4 text-emerald-500 shrink-0"
+                          aria-hidden
+                        />
+                        <span className="truncate">{trUi.customerQrMenu}</span>
+                      </button>
                     </div>
                   )}
-
-                  <div className="min-w-0 leading-[1.25]">
-                    <h1 className="text-xs sm:text-base font-black truncate max-w-[105px] sm:max-w-[260px]">
-                      {displayRestaurantName}
-                    </h1>
-                    <p className="text-[10px] text-[rgb(var(--muted))] font-semibold truncate">
-                      {trUi.menuBuilder}
-                    </p>
-                  </div>
                 </div>
 
-                <div className="flex items-center gap-1 sm:gap-2 shrink-0">
-                  <div className="relative" ref={dropdownRef}>
-                    <button
-                      type="button"
-                      onClick={() => setMenuDropdownOpen((prev) => !prev)}
-                      aria-label={trUi.customerQrMenu}
-                      aria-expanded={menuDropdownOpen}
-                      className="w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] hover:border-indigo-500/40 transition cursor-pointer shrink-0"
-                    >
-                      <QrCode className="w-4 h-4" aria-hidden />
-                    </button>
+                <button
+                  type="button"
+                  onClick={toggleTheme}
+                  aria-label={trUi.toggleTheme}
+                  className="w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] transition cursor-pointer shrink-0"
+                >
+                  {theme === 'dark' ? (
+                    <Sun className="w-4 h-4" aria-hidden />
+                  ) : (
+                    <Moon className="w-4 h-4" aria-hidden />
+                  )}
+                </button>
 
-                    {menuDropdownOpen && (
-                      <div
-                        role="menu"
-                        className="absolute end-0 mt-2 w-60 rounded-2xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] shadow-2xl p-1.5 z-50 space-y-1"
-                      >
-                        <button
-                          type="button"
-                          role="menuitem"
-                          onClick={() => {
-                            closeAllModals();
-                            setOrdersModalOpen(true);
-                          }}
-                          className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-bold text-start hover:bg-[rgb(var(--panel-2))] transition cursor-pointer"
-                        >
-                          <ShoppingBag
-                            className="w-4 h-4 text-indigo-500 shrink-0"
-                            aria-hidden
-                          />
-                          <span className="truncate">{trUi.ordersPlatforms}</span>
-                        </button>
-
-                        <button
-                          type="button"
-                          role="menuitem"
-                          onClick={() => {
-                            closeAllModals();
-                            setQrModalOpen(true);
-                          }}
-                          className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-bold text-start hover:bg-[rgb(var(--panel-2))] transition cursor-pointer"
-                        >
-                          <QrCode
-                            className="w-4 h-4 text-emerald-500 shrink-0"
-                            aria-hidden
-                          />
-                          <span className="truncate">{trUi.customerQrMenu}</span>
-                        </button>
-                      </div>
-                    )}
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={toggleTheme}
-                    aria-label={trUi.toggleTheme}
-                    className="w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] transition cursor-pointer shrink-0"
-                  >
-                    {theme === 'dark' ? (
-                      <Sun className="w-4 h-4" aria-hidden />
-                    ) : (
-                      <Moon className="w-4 h-4" aria-hidden />
-                    )}
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={openNewCategoryModal}
-                    className="hidden sm:inline-flex items-center gap-1.5 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 px-3.5 py-2.5 rounded-xl text-xs font-bold transition cursor-pointer shrink-0"
-                  >
-                    <Layers className="w-4 h-4 text-indigo-500" aria-hidden />
-                    <span>{trUi.addCategory}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={openNewItemModal}
-                    className="inline-flex items-center gap-1 bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white px-2.5 sm:px-3.5 py-2 sm:py-2.5 rounded-xl text-xs font-black shadow-lg shadow-indigo-600/25 transition cursor-pointer shrink-0"
-                  >
-                    <Plus className="w-4 h-4 shrink-0" aria-hidden />
-                    <span>{trUi.addItem}</span>
-                  </button>
-                </div>
-              </div>
-            </header>
-
-            <main className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6 space-y-4 sm:space-y-5">
-              {!itemModalOpen && !catModalOpen && (
-                <FeedbackBanner feedback={feedback} />
-              )}
-
-              <div className="grid grid-cols-3 gap-2.5 sm:gap-3">
-                <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-3 sm:p-3.5 min-w-0">
-                  <div className="text-[10px] sm:text-[11px] font-bold text-[rgb(var(--muted))] truncate">
-                    {trUi.categories}
-                  </div>
-                  <div className="text-lg sm:text-2xl font-black mt-0.5 tabular-nums">
-                    {categories.length}
-                  </div>
-                </div>
-                <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-3 sm:p-3.5 min-w-0">
-                  <div className="text-[10px] sm:text-[11px] font-bold text-[rgb(var(--muted))] truncate">
-                    {trUi.totalItems}
-                  </div>
-                  <div className="text-lg sm:text-2xl font-black mt-0.5 tabular-nums">
-                    {items.length}
-                  </div>
-                </div>
-                <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-3 sm:p-3.5 min-w-0">
-                  <div className="text-[10px] sm:text-[11px] font-bold text-[rgb(var(--muted))] truncate">
-                    {trUi.availableCount}
-                  </div>
-                  <div className="text-lg sm:text-2xl font-black text-emerald-500 mt-0.5 tabular-nums">
-                    {items.filter((i) => i.is_available).length}
-                  </div>
-                </div>
-              </div>
-
-              <div className="flex sm:hidden gap-2">
                 <button
                   type="button"
                   onClick={openNewCategoryModal}
-                  className="flex-1 inline-flex items-center justify-center gap-1.5 bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] py-2.5 rounded-xl text-xs font-bold cursor-pointer"
+                  className="hidden sm:inline-flex items-center gap-1.5 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 px-3.5 py-2.5 rounded-xl text-xs font-bold transition cursor-pointer shrink-0"
                 >
-                  <Layers
-                    className="w-4 h-4 text-indigo-500 shrink-0"
-                    aria-hidden
-                  />
+                  <Layers className="w-4 h-4 text-indigo-500" aria-hidden />
                   <span>{trUi.addCategory}</span>
                 </button>
-              </div>
 
-              {loading ? (
-                <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-12 flex items-center justify-center gap-3 text-sm font-bold text-[rgb(var(--muted))]">
-                  <Loader2
-                    className="w-5 h-5 animate-spin text-indigo-500"
-                    aria-hidden
-                  />
-                  <span>{trUi.loadingMenu}</span>
+                <button
+                  type="button"
+                  onClick={openNewItemModal}
+                  className="inline-flex items-center gap-1 bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white px-2.5 sm:px-3.5 py-2 sm:py-2.5 rounded-xl text-xs font-black shadow-lg shadow-indigo-600/25 transition cursor-pointer shrink-0"
+                >
+                  <Plus className="w-4 h-4 shrink-0" aria-hidden />
+                  <span>{trUi.addItem}</span>
+                </button>
+              </div>
+            </div>
+          </header>
+
+          <main className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6 space-y-4 sm:space-y-5">
+            {!itemModalOpen && !catModalOpen && (
+              <FeedbackBanner feedback={feedback} />
+            )}
+
+            <div className="grid grid-cols-3 gap-2.5 sm:gap-3">
+              <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-3 sm:p-3.5 min-w-0">
+                <div className="text-[10px] sm:text-[11px] font-bold text-[rgb(var(--muted))] truncate">
+                  {trUi.categories}
                 </div>
-              ) : (
-                <div className="space-y-4 sm:space-y-5">
-                  <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-3.5 sm:p-4 space-y-3">
-                    <h2 className="text-xs sm:text-sm font-black flex items-center gap-2">
-                      <Layers
-                        className="w-4 h-4 text-indigo-500 shrink-0"
+                <div className="text-lg sm:text-2xl font-black mt-0.5 tabular-nums">
+                  {categories.length}
+                </div>
+              </div>
+              <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-3 sm:p-3.5 min-w-0">
+                <div className="text-[10px] sm:text-[11px] font-bold text-[rgb(var(--muted))] truncate">
+                  {trUi.totalItems}
+                </div>
+                <div className="text-lg sm:text-2xl font-black mt-0.5 tabular-nums">
+                  {items.length}
+                </div>
+              </div>
+              <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-3 sm:p-3.5 min-w-0">
+                <div className="text-[10px] sm:text-[11px] font-bold text-[rgb(var(--muted))] truncate">
+                  {trUi.availableCount}
+                </div>
+                <div className="text-lg sm:text-2xl font-black text-emerald-500 mt-0.5 tabular-nums">
+                  {items.filter((i) => i.is_available).length}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex sm:hidden gap-2">
+              <button
+                type="button"
+                onClick={openNewCategoryModal}
+                className="flex-1 inline-flex items-center justify-center gap-1.5 bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] py-2.5 rounded-xl text-xs font-bold cursor-pointer"
+              >
+                <Layers
+                  className="w-4 h-4 text-indigo-500 shrink-0"
+                  aria-hidden
+                />
+                <span>{trUi.addCategory}</span>
+              </button>
+            </div>
+
+            {loading ? (
+              <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-12 flex items-center justify-center gap-3 text-sm font-bold text-[rgb(var(--muted))]">
+                <Loader2
+                  className="w-5 h-5 animate-spin text-indigo-500"
+                  aria-hidden
+                />
+                <span>{trUi.loadingMenu}</span>
+              </div>
+            ) : (
+              <div className="space-y-4 sm:space-y-5">
+                <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-3.5 sm:p-4 space-y-3">
+                  <h2 className="text-xs sm:text-sm font-black flex items-center gap-2">
+                    <Layers
+                      className="w-4 h-4 text-indigo-500 shrink-0"
+                      aria-hidden
+                    />
+                    <span>{trUi.categories}</span>
+                  </h2>
+
+                  {categories.length === 0 ? (
+                    <p className="text-xs text-[rgb(var(--muted))] py-3 text-center">
+                      {trUi.noCategories}
+                    </p>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                      {categories.map((cat, idx) => {
+                        const count = items.filter(
+                          (i) => i.category_id === cat.id
+                        ).length;
+                        const active = selectedCategoryId === cat.id;
+                        return (
+                          <div
+                            key={cat.id}
+                            className={`rounded-2xl border p-2.5 transition flex flex-col justify-between gap-2 min-w-0 ${
+                              active
+                                ? 'bg-indigo-500/10 border-indigo-500/40'
+                                : 'bg-[rgb(var(--panel-2))] border-[rgb(var(--line)/0.08)]'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2 min-w-0">
+                              <button
+                                type="button"
+                                onClick={() => setSelectedCategoryId(cat.id)}
+                                className="flex-1 text-start min-w-0 cursor-pointer"
+                              >
+                                <div className="text-xs font-black truncate">
+                                  {getCategoryTitle(cat, accountLang)}
+                                </div>
+                                <div className="text-[10px] text-[rgb(var(--muted))] truncate">
+                                  {count} {trUi.itemsLabel}
+                                </div>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => toggleCategoryActive(cat)}
+                                className={`px-2 py-0.5 rounded-lg text-[10px] font-bold cursor-pointer shrink-0 ${
+                                  cat.is_active
+                                    ? 'bg-emerald-500/15 text-emerald-500'
+                                    : 'bg-[rgb(var(--panel))] text-[rgb(var(--muted))]'
+                                }`}
+                              >
+                                {cat.is_active ? trUi.active : trUi.hidden}
+                              </button>
+                            </div>
+
+                            <div className="flex items-center justify-end gap-1 pt-1.5 border-t border-[rgb(var(--line)/0.06)]">
+                              <button
+                                type="button"
+                                disabled={idx === 0}
+                                onClick={() => moveCategory(idx, -1)}
+                                aria-label="Move category up"
+                                className="p-1 rounded-lg hover:bg-[rgb(var(--panel))] disabled:opacity-30 cursor-pointer"
+                              >
+                                <ArrowUp className="w-3.5 h-3.5" aria-hidden />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={idx === categories.length - 1}
+                                onClick={() => moveCategory(idx, 1)}
+                                aria-label="Move category down"
+                                className="p-1 rounded-lg hover:bg-[rgb(var(--panel))] disabled:opacity-30 cursor-pointer"
+                              >
+                                <ArrowDown
+                                  className="w-3.5 h-3.5"
+                                  aria-hidden
+                                />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openEditCategoryModal(cat)}
+                                aria-label="Edit category"
+                                className="p-1 rounded-lg hover:bg-[rgb(var(--panel))] text-indigo-500 cursor-pointer"
+                              >
+                                <Pencil className="w-3.5 h-3.5" aria-hidden />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => deleteCategory(cat)}
+                                aria-label="Delete category"
+                                className="p-1 rounded-lg hover:bg-[rgb(var(--panel))] text-rose-500 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" aria-hidden />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </section>
+
+                <section className="space-y-3 min-w-0">
+                  <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-2.5 sm:p-3 flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+                    <div className="relative flex-1 min-w-0">
+                      <Search
+                        className="w-4 h-4 opacity-50 absolute start-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
                         aria-hidden
                       />
-                      <span>{trUi.categories}</span>
-                    </h2>
+                      <input
+                        type="search"
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        placeholder={trUi.searchPlaceholder}
+                        className={`${inputCls} ps-10`}
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={openNewItemModal}
+                      className="inline-flex items-center justify-center gap-1.5 bg-indigo-600 hover:bg-indigo-500 text-white px-4 py-2.5 rounded-xl text-xs font-black transition cursor-pointer shrink-0"
+                    >
+                      <Plus className="w-4 h-4 shrink-0" aria-hidden />
+                      <span>{trUi.addItem}</span>
+                    </button>
+                  </div>
 
-                    {categories.length === 0 ? (
-                      <p className="text-xs text-[rgb(var(--muted))] py-3 text-center">
-                        {trUi.noCategories}
+                  {filteredItems.length === 0 ? (
+                    <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-10 text-center space-y-2.5">
+                      <UtensilsCrossed
+                        className="w-8 h-8 text-indigo-500 mx-auto"
+                        aria-hidden
+                      />
+                      <p className="text-sm font-bold text-[rgb(var(--muted))]">
+                        {trUi.noItemsInView}
                       </p>
-                    ) : (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-                        {categories.map((cat, idx) => {
-                          const count = items.filter(
-                            (i) => i.category_id === cat.id
-                          ).length;
-                          const active = selectedCategoryId === cat.id;
-                          return (
-                            <div
-                              key={cat.id}
-                              className={`rounded-2xl border p-2.5 transition flex flex-col justify-between gap-2 min-w-0 ${
-                                active
-                                  ? 'bg-indigo-500/10 border-indigo-500/40'
-                                  : 'bg-[rgb(var(--panel-2))] border-[rgb(var(--line)/0.08)]'
-                              }`}
-                            >
-                              <div className="flex items-center justify-between gap-2 min-w-0">
-                                <button
-                                  type="button"
-                                  onClick={() => setSelectedCategoryId(cat.id)}
-                                  className="flex-1 text-start min-w-0 cursor-pointer"
-                                >
-                                  <div className="text-xs font-black truncate">
-                                    {getCategoryTitle(cat, accountLang)}
-                                  </div>
-                                  <div className="text-[10px] text-[rgb(var(--muted))] truncate">
-                                    {count} {trUi.itemsLabel}
-                                  </div>
-                                </button>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                      {filteredItems.map((item) => {
+                        const tr = getItemTranslation(item, accountLang);
+                        const catObj = categories.find(
+                          (c) => c.id === item.category_id
+                        );
+                        const catLabel = catObj
+                          ? getCategoryTitle(catObj, accountLang)
+                          : item.category_key;
+                        const prepMins = normalizePrepMinutes(
+                          item.preparation_time_minutes
+                        );
 
-                                <button
-                                  type="button"
-                                  onClick={() => toggleCategoryActive(cat)}
-                                  className={`px-2 py-0.5 rounded-lg text-[10px] font-bold cursor-pointer shrink-0 ${
-                                    cat.is_active
-                                      ? 'bg-emerald-500/15 text-emerald-500'
-                                      : 'bg-[rgb(var(--panel))] text-[rgb(var(--muted))]'
-                                  }`}
-                                >
-                                  {cat.is_active ? trUi.active : trUi.hidden}
-                                </button>
+                        return (
+                          <article
+                            key={item.id}
+                            className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-3 flex flex-col justify-between gap-2.5 min-w-0"
+                          >
+                            <div className="flex items-start gap-2.5 min-w-0">
+                              {item.image_url ? (
+                                <img
+                                  src={item.image_url}
+                                  alt={tr.name}
+                                  className="w-12 h-12 sm:w-14 sm:h-14 rounded-xl object-cover border border-[rgb(var(--line)/0.1)] shrink-0"
+                                />
+                              ) : (
+                                <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] flex items-center justify-center shrink-0">
+                                  <ImageIcon
+                                    className="w-5 h-5 text-[rgb(var(--muted))]"
+                                    aria-hidden
+                                  />
+                                </div>
+                              )}
+
+                              <div className="flex-1 min-w-0">
+                                <h3 className="text-xs sm:text-sm font-black truncate">
+                                  {tr.name}
+                                </h3>
+                                <div className="flex items-center gap-1.5 flex-wrap text-[10px] text-[rgb(var(--muted))] mt-0.5">
+                                  <span className="truncate">{catLabel}</span>
+                                  <span className="inline-flex items-center gap-0.5 font-bold text-amber-500 tabular-nums shrink-0">
+                                    <Clock className="w-3 h-3" aria-hidden />
+                                    {prepMins} {trUi.minutesShort}
+                                  </span>
+                                </div>
+                                {tr.description && (
+                                  <p className="text-[11px] text-[rgb(var(--muted))] mt-1 line-clamp-2 leading-[1.45]">
+                                    {tr.description}
+                                  </p>
+                                )}
+                              </div>
+                            </div>
+
+                            <div className="flex items-center justify-between gap-1.5 pt-2 border-t border-[rgb(var(--line)/0.08)] min-w-0">
+                              <div className="flex items-baseline gap-1 min-w-0">
+                                <span className="text-xs sm:text-sm font-black text-indigo-500 tabular-nums shrink-0">
+                                  {Number(item.price).toFixed(2)}{' '}
+                                  {currencyCode}
+                                </span>
+                                {item.price_label && (
+                                  <span className="text-[10px] font-bold text-[rgb(var(--muted))] truncate">
+                                    ({item.price_label})
+                                  </span>
+                                )}
                               </div>
 
-                              <div className="flex items-center justify-end gap-1 pt-1.5 border-t border-[rgb(var(--line)/0.06)]">
+                              <div className="flex items-center gap-1 shrink-0">
                                 <button
                                   type="button"
-                                  disabled={idx === 0}
-                                  onClick={() => moveCategory(idx, -1)}
-                                  aria-label="Move category up"
-                                  className="p-1 rounded-lg hover:bg-[rgb(var(--panel))] disabled:opacity-30 cursor-pointer"
+                                  onClick={() => toggleItemAvailable(item)}
+                                  className={`px-2 py-1 rounded-lg text-[10px] font-bold transition cursor-pointer ${
+                                    item.is_available
+                                      ? 'bg-emerald-500/15 text-emerald-500'
+                                      : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))]'
+                                  }`}
                                 >
-                                  <ArrowUp className="w-3.5 h-3.5" aria-hidden />
+                                  {item.is_available
+                                    ? trUi.available
+                                    : trUi.unavailable}
                                 </button>
+
                                 <button
                                   type="button"
-                                  disabled={idx === categories.length - 1}
-                                  onClick={() => moveCategory(idx, 1)}
-                                  aria-label="Move category down"
-                                  className="p-1 rounded-lg hover:bg-[rgb(var(--panel))] disabled:opacity-30 cursor-pointer"
+                                  onClick={() => openEditItemModal(item)}
+                                  aria-label="Edit item"
+                                  className="p-1.5 rounded-lg bg-[rgb(var(--panel-2))] hover:text-indigo-500 transition cursor-pointer"
                                 >
-                                  <ArrowDown
+                                  <Pencil
                                     className="w-3.5 h-3.5"
                                     aria-hidden
                                   />
                                 </button>
+
                                 <button
                                   type="button"
-                                  onClick={() => openEditCategoryModal(cat)}
-                                  aria-label="Edit category"
-                                  className="p-1 rounded-lg hover:bg-[rgb(var(--panel))] text-indigo-500 cursor-pointer"
+                                  onClick={() => deleteItem(item)}
+                                  aria-label="Delete item"
+                                  className="p-1.5 rounded-lg bg-[rgb(var(--panel-2))] hover:text-rose-500 transition cursor-pointer"
                                 >
-                                  <Pencil className="w-3.5 h-3.5" aria-hidden />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => deleteCategory(cat)}
-                                  aria-label="Delete category"
-                                  className="p-1 rounded-lg hover:bg-[rgb(var(--panel))] text-rose-500 cursor-pointer"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" aria-hidden />
+                                  <Trash2
+                                    className="w-3.5 h-3.5"
+                                    aria-hidden
+                                  />
                                 </button>
                               </div>
                             </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </section>
-
-                  <section className="space-y-3 min-w-0">
-                    <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-2.5 sm:p-3 flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
-                      <div className="relative flex-1 min-w-0">
-                        <Search
-                          className="w-4 h-4 opacity-50 absolute start-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
-                          aria-hidden
-                        />
-                        <input
-                          type="search"
-                          value={searchQuery}
-                          onChange={(e) => setSearchQuery(e.target.value)}
-                          placeholder={trUi.searchPlaceholder}
-                          className={`${inputCls} ps-10`}
-                        />
-                      </div>
-                      <button
-                        type="button"
-                        onClick={openNewItemModal}
-                        className="inline-flex items-center justify-center gap-1.5 bg-indigo-600 hover:bg-indigo-500 text-white px-4 py-2.5 rounded-xl text-xs font-black transition cursor-pointer shrink-0"
-                      >
-                        <Plus className="w-4 h-4 shrink-0" aria-hidden />
-                        <span>{trUi.addItem}</span>
-                      </button>
+                          </article>
+                        );
+                      })}
                     </div>
-
-                    {filteredItems.length === 0 ? (
-                      <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-10 text-center space-y-2.5">
-                        <UtensilsCrossed
-                          className="w-8 h-8 text-indigo-500 mx-auto"
-                          aria-hidden
-                        />
-                        <p className="text-sm font-bold text-[rgb(var(--muted))]">
-                          {trUi.noItemsInView}
-                        </p>
-                      </div>
-                    ) : (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                        {filteredItems.map((item) => {
-                          const tr = getItemTranslation(item, accountLang);
-                          const catObj = categories.find(
-                            (c) => c.id === item.category_id
-                          );
-                          const catLabel = catObj
-                            ? getCategoryTitle(catObj, accountLang)
-                            : item.category_key;
-                          const prepMins = normalizePrepMinutes(
-                            item.preparation_time_minutes
-                          );
-
-                          return (
-                            <article
-                              key={item.id}
-                              className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-3 flex flex-col justify-between gap-2.5 min-w-0"
-                            >
-                              <div className="flex items-start gap-2.5 min-w-0">
-                                {item.image_url ? (
-                                  <img
-                                    src={item.image_url}
-                                    alt={tr.name}
-                                    className="w-12 h-12 sm:w-14 sm:h-14 rounded-xl object-cover border border-[rgb(var(--line)/0.1)] shrink-0"
-                                  />
-                                ) : (
-                                  <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] flex items-center justify-center shrink-0">
-                                    <ImageIcon
-                                      className="w-5 h-5 text-[rgb(var(--muted))]"
-                                      aria-hidden
-                                    />
-                                  </div>
-                                )}
-
-                                <div className="flex-1 min-w-0">
-                                  <h3 className="text-xs sm:text-sm font-black truncate">
-                                    {tr.name}
-                                  </h3>
-                                  <div className="flex items-center gap-1.5 flex-wrap text-[10px] text-[rgb(var(--muted))] mt-0.5">
-                                    <span className="truncate">{catLabel}</span>
-                                    <span className="inline-flex items-center gap-0.5 font-bold text-amber-500 tabular-nums shrink-0">
-                                      <Clock className="w-3 h-3" aria-hidden />
-                                      {prepMins} {trUi.minutesShort}
-                                    </span>
-                                  </div>
-                                  {tr.description && (
-                                    <p className="text-[11px] text-[rgb(var(--muted))] mt-1 line-clamp-2 leading-[1.45]">
-                                      {tr.description}
-                                    </p>
-                                  )}
-                                </div>
-                              </div>
-
-                              <div className="flex items-center justify-between gap-1.5 pt-2 border-t border-[rgb(var(--line)/0.08)] min-w-0">
-                                <div className="flex items-baseline gap-1 min-w-0">
-                                  <span className="text-xs sm:text-sm font-black text-indigo-500 tabular-nums shrink-0">
-                                    {Number(item.price).toFixed(2)}{' '}
-                                    {currencyCode}
-                                  </span>
-                                  {item.price_label && (
-                                    <span className="text-[10px] font-bold text-[rgb(var(--muted))] truncate">
-                                      ({item.price_label})
-                                    </span>
-                                  )}
-                                </div>
-
-                                <div className="flex items-center gap-1 shrink-0">
-                                  <button
-                                    type="button"
-                                    onClick={() => toggleItemAvailable(item)}
-                                    className={`px-2 py-1 rounded-lg text-[10px] font-bold transition cursor-pointer ${
-                                      item.is_available
-                                        ? 'bg-emerald-500/15 text-emerald-500'
-                                        : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))]'
-                                    }`}
-                                  >
-                                    {item.is_available
-                                      ? trUi.available
-                                      : trUi.unavailable}
-                                  </button>
-
-                                  <button
-                                    type="button"
-                                    onClick={() => openEditItemModal(item)}
-                                    aria-label="Edit item"
-                                    className="p-1.5 rounded-lg bg-[rgb(var(--panel-2))] hover:text-indigo-500 transition cursor-pointer"
-                                  >
-                                    <Pencil
-                                      className="w-3.5 h-3.5"
-                                      aria-hidden
-                                    />
-                                  </button>
-
-                                  <button
-                                    type="button"
-                                    onClick={() => deleteItem(item)}
-                                    aria-label="Delete item"
-                                    className="p-1.5 rounded-lg bg-[rgb(var(--panel-2))] hover:text-rose-500 transition cursor-pointer"
-                                  >
-                                    <Trash2
-                                      className="w-3.5 h-3.5"
-                                      aria-hidden
-                                    />
-                                  </button>
-                                </div>
-                              </div>
-                            </article>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </section>
-                </div>
-              )}
-            </main>
-
-            {ordersModalOpen && (
-              <div
-                className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-center justify-center p-3 sm:p-4"
-                onClick={() => setOrdersModalOpen(false)}
-              >
-                <div
-                  role="dialog"
-                  aria-modal="true"
-                  onClick={(e) => e.stopPropagation()}
-                  className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-3xl max-w-sm w-full p-5 sm:p-6 relative shadow-2xl space-y-4 max-h-[90dvh] overflow-y-auto"
-                >
-                  <button
-                    type="button"
-                    onClick={() => setOrdersModalOpen(false)}
-                    aria-label={trUi.close}
-                    className="absolute top-4 end-4 w-8 h-8 rounded-full bg-[rgb(var(--panel-2))] flex items-center justify-center cursor-pointer"
-                  >
-                    <X className="w-4 h-4" aria-hidden />
-                  </button>
-
-                  <div className="space-y-1 pe-8">
-                    <h3 className="text-base font-black">
-                      {trUi.ordersPlatforms}
-                    </h3>
-                    <p className="text-[11px] text-[rgb(var(--muted))] font-mono break-all">
-                      {getFullOrdersPlatformsUrl()}
-                    </p>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-2.5 pt-1">
-                    <button
-                      type="button"
-                      onClick={handleCopyOrdersPlatformsLink}
-                      className="inline-flex items-center justify-center gap-1.5 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 py-2.5 rounded-xl text-xs font-bold transition cursor-pointer"
-                    >
-                      <Copy
-                        className="w-3.5 h-3.5 text-indigo-500 shrink-0"
-                        aria-hidden
-                      />
-                      <span className="truncate">{trUi.copyLink}</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setOrdersModalOpen(false);
-                        router.push(ordersPlatformsPath);
-                      }}
-                      className="inline-flex items-center justify-center gap-1.5 bg-gradient-to-r from-indigo-600 to-violet-600 text-white py-2.5 rounded-xl text-xs font-black transition cursor-pointer"
-                    >
-                      <ExternalLink
-                        className="w-3.5 h-3.5 shrink-0"
-                        aria-hidden
-                      />
-                      <span className="truncate">{trUi.openPlatform}</span>
-                    </button>
-                  </div>
-                </div>
+                  )}
+                </section>
               </div>
             )}
+          </main>
 
-            {qrModalOpen && (
+          {/* GRACE PERIOD MODAL */}
+          {graceModalOpen && (
+            <div
+              role="dialog"
+              aria-modal="true"
+              onClick={() => setGraceModalOpen(false)}
+              className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+            >
               <div
-                className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-center justify-center p-3 sm:p-4"
-                onClick={() => setQrModalOpen(false)}
+                onClick={(e) => e.stopPropagation()}
+                className="w-full max-w-md rounded-3xl border border-amber-400/35 bg-[rgb(var(--panel))] p-5 sm:p-6 shadow-2xl space-y-4"
               >
-                <div
-                  role="dialog"
-                  aria-modal="true"
-                  onClick={(e) => e.stopPropagation()}
-                  className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-3xl max-w-sm w-full p-5 sm:p-7 relative shadow-2xl text-center space-y-4 max-h-[90dvh] overflow-y-auto"
-                >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-10 h-10 rounded-2xl bg-amber-500/15 border border-amber-400/35 flex items-center justify-center shrink-0">
+                      <AlertTriangle
+                        className="w-5 h-5 text-amber-300"
+                        aria-hidden
+                      />
+                    </div>
+                    <h2 className="text-base font-black text-amber-300">
+                      {trUi.graceTitle}
+                    </h2>
+                  </div>
                   <button
                     type="button"
-                    onClick={() => setQrModalOpen(false)}
                     aria-label={trUi.close}
-                    className="absolute top-4 end-4 w-8 h-8 rounded-full bg-[rgb(var(--panel-2))] flex items-center justify-center cursor-pointer"
+                    onClick={() => setGraceModalOpen(false)}
+                    className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/15 flex items-center justify-center cursor-pointer shrink-0"
                   >
-                    <X className="w-4 h-4" aria-hidden />
+                    <X className="w-4 h-4" />
                   </button>
+                </div>
 
-                  <div className="space-y-1 pe-6">
-                    <h3 className="text-base sm:text-lg font-black">
-                      {trUi.customerMenu}
-                    </h3>
-                    <p className="text-[11px] text-[rgb(var(--muted))] font-mono break-all">
-                      {getFullCustomerMenuUrl()}
-                    </p>
-                  </div>
+                <p className="text-xs sm:text-sm text-[rgb(var(--muted))] leading-relaxed">
+                  {graceSubtitleText}
+                </p>
 
-                  <div className="flex justify-center">
-                    <RealQrCodeBox value={getFullCustomerMenuUrl()} />
-                  </div>
+                <div className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] p-3.5 space-y-2 text-xs">
+                  {subEval.expiresLabel && (
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[rgb(var(--muted))] font-bold">
+                        {trUi.graceExpiresLabel}
+                      </span>
+                      <span className="font-black tabular-nums">
+                        {subEval.expiresLabel}
+                      </span>
+                    </div>
+                  )}
+                  {subEval.graceLabel && (
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-amber-300 font-bold">
+                        {trUi.graceEndsLabel}
+                      </span>
+                      <span className="font-black text-amber-300 tabular-nums">
+                        {subEval.graceLabel}
+                      </span>
+                    </div>
+                  )}
+                  {subEval.daysRemaining !== null && (
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[rgb(var(--muted))] font-bold">
+                        {trUi.graceDaysLeftLabel}
+                      </span>
+                      <span className="font-black tabular-nums">
+                        {subEval.daysRemaining} {trUi.lockedPageInSuffix}
+                      </span>
+                    </div>
+                  )}
+                </div>
 
-                  <div className="grid grid-cols-2 gap-2.5 pt-1">
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        try {
-                          await navigator.clipboard.writeText(
-                            getFullCustomerMenuUrl()
-                          );
-                          notify('success', trUi.linkCopiedMenu);
-                        } catch {
-                          notify('error', trUi.copyFailed);
-                        }
-                      }}
-                      className="inline-flex items-center justify-center gap-1.5 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 py-2.5 rounded-xl text-xs font-bold transition cursor-pointer"
-                    >
-                      <Copy
-                        className="w-3.5 h-3.5 text-indigo-500 shrink-0"
-                        aria-hidden
-                      />
-                      <span className="truncate">{trUi.copyLink}</span>
-                    </button>
+                <div className="rounded-2xl bg-rose-500/10 border border-rose-500/25 p-3 text-xs text-rose-300 leading-relaxed font-semibold">
+                  {trUi.graceWarningNote}
+                </div>
 
-                    <button
-                      type="button"
-                      onClick={() =>
-                        window.open(
-                          customerMenuPath,
-                          '_blank',
-                          'noopener,noreferrer'
-                        )
-                      }
-                      className="inline-flex items-center justify-center gap-1.5 bg-gradient-to-r from-indigo-600 to-violet-600 text-white py-2.5 rounded-xl text-xs font-black transition cursor-pointer"
-                    >
-                      <ExternalLink
-                        className="w-3.5 h-3.5 shrink-0"
-                        aria-hidden
-                      />
-                      <span className="truncate">{trUi.openMenu}</span>
-                    </button>
-                  </div>
+                <div className="flex flex-col sm:flex-row gap-2 pt-1">
+                  <Link
+                    href={paymentHref}
+                    className="flex-1 inline-flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white font-black py-3 px-4 text-xs sm:text-sm transition"
+                  >
+                    <CreditCard className="w-4 h-4 shrink-0" aria-hidden />
+                    <span>{trUi.goToPaymentBtn}</span>
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={() => setGraceModalOpen(false)}
+                    className="rounded-2xl bg-white/10 hover:bg-white/15 font-bold py-3 px-4 text-xs sm:text-sm transition cursor-pointer"
+                  >
+                    {trUi.continueBtn}
+                  </button>
                 </div>
               </div>
-            )}
+            </div>
+          )}
 
-            {catModalOpen && (
+          {ordersModalOpen && (
+            <div
+              className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-center justify-center p-3 sm:p-4"
+              onClick={() => setOrdersModalOpen(false)}
+            >
               <div
-                className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-center justify-center p-3 sm:p-4"
-                onClick={() => setCatModalOpen(false)}
+                role="dialog"
+                aria-modal="true"
+                onClick={(e) => e.stopPropagation()}
+                className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-3xl max-w-sm w-full p-5 sm:p-6 relative shadow-2xl space-y-4 max-h-[90dvh] overflow-y-auto"
               >
-                <div
-                  role="dialog"
-                  aria-modal="true"
-                  onClick={(e) => e.stopPropagation()}
-                  className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-3xl max-w-lg w-full p-5 sm:p-7 relative shadow-2xl max-h-[90dvh] overflow-y-auto"
+                <button
+                  type="button"
+                  onClick={() => setOrdersModalOpen(false)}
+                  aria-label={trUi.close}
+                  className="absolute top-4 end-4 w-8 h-8 rounded-full bg-[rgb(var(--panel-2))] flex items-center justify-center cursor-pointer"
                 >
-                  <button
-                    type="button"
-                    onClick={() => setCatModalOpen(false)}
-                    aria-label={trUi.close}
-                    className="absolute top-4 end-4 w-8 h-8 rounded-full bg-[rgb(var(--panel-2))] flex items-center justify-center cursor-pointer"
-                  >
-                    <X className="w-4 h-4" aria-hidden />
-                  </button>
+                  <X className="w-4 h-4" aria-hidden />
+                </button>
 
-                  <h3 className="text-base sm:text-lg font-black mb-4 pe-8">
-                    {editingCat ? trUi.editCategory : trUi.newCategory}
+                <div className="space-y-1 pe-8">
+                  <h3 className="text-base font-black">
+                    {trUi.ordersPlatforms}
                   </h3>
+                  <p className="text-[11px] text-[rgb(var(--muted))] font-mono break-all">
+                    {getFullOrdersPlatformsUrl()}
+                  </p>
+                </div>
 
-                  <FeedbackBanner feedback={feedback} className="mb-4" />
-
-                  <form
-                    onSubmit={saveCategory}
-                    noValidate
-                    className="space-y-4"
+                <div className="grid grid-cols-2 gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={handleCopyOrdersPlatformsLink}
+                    className="inline-flex items-center justify-center gap-1.5 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 py-2.5 rounded-xl text-xs font-bold transition cursor-pointer"
                   >
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded-2xl bg-[rgb(var(--panel-2)/0.5)] border border-[rgb(var(--line)/0.08)]">
-                      <div className="min-w-0">
-                        <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                          {trUi.restaurantName}
-                        </label>
+                    <Copy
+                      className="w-3.5 h-3.5 text-indigo-500 shrink-0"
+                      aria-hidden
+                    />
+                    <span className="truncate">{trUi.copyLink}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOrdersModalOpen(false);
+                      router.push(ordersPlatformsPath);
+                    }}
+                    className="inline-flex items-center justify-center gap-1.5 bg-gradient-to-r from-indigo-600 to-violet-600 text-white py-2.5 rounded-xl text-xs font-black transition cursor-pointer"
+                  >
+                    <ExternalLink
+                      className="w-3.5 h-3.5 shrink-0"
+                      aria-hidden
+                    />
+                    <span className="truncate">{trUi.openPlatform}</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {qrModalOpen && (
+            <div
+              className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-center justify-center p-3 sm:p-4"
+              onClick={() => setQrModalOpen(false)}
+            >
+              <div
+                role="dialog"
+                aria-modal="true"
+                onClick={(e) => e.stopPropagation()}
+                className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-3xl max-w-sm w-full p-5 sm:p-7 relative shadow-2xl text-center space-y-4 max-h-[90dvh] overflow-y-auto"
+              >
+                <button
+                  type="button"
+                  onClick={() => setQrModalOpen(false)}
+                  aria-label={trUi.close}
+                  className="absolute top-4 end-4 w-8 h-8 rounded-full bg-[rgb(var(--panel-2))] flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-4 h-4" aria-hidden />
+                </button>
+
+                <div className="space-y-1 pe-6">
+                  <h3 className="text-base sm:text-lg font-black">
+                    {trUi.customerMenu}
+                  </h3>
+                  <p className="text-[11px] text-[rgb(var(--muted))] font-mono break-all">
+                    {getFullCustomerMenuUrl()}
+                  </p>
+                </div>
+
+                <div className="flex justify-center">
+                  <RealQrCodeBox value={getFullCustomerMenuUrl()} />
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(
+                          getFullCustomerMenuUrl()
+                        );
+                        notify('success', trUi.linkCopiedMenu);
+                      } catch {
+                        notify('error', trUi.copyFailed);
+                      }
+                    }}
+                    className="inline-flex items-center justify-center gap-1.5 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 py-2.5 rounded-xl text-xs font-bold transition cursor-pointer"
+                  >
+                    <Copy
+                      className="w-3.5 h-3.5 text-indigo-500 shrink-0"
+                      aria-hidden
+                    />
+                    <span className="truncate">{trUi.copyLink}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      window.open(
+                        customerMenuPath,
+                        '_blank',
+                        'noopener,noreferrer'
+                      )
+                    }
+                    className="inline-flex items-center justify-center gap-1.5 bg-gradient-to-r from-indigo-600 to-violet-600 text-white py-2.5 rounded-xl text-xs font-black transition cursor-pointer"
+                  >
+                    <ExternalLink
+                      className="w-3.5 h-3.5 shrink-0"
+                      aria-hidden
+                    />
+                    <span className="truncate">{trUi.openMenu}</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {catModalOpen && (
+            <div
+              className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-center justify-center p-3 sm:p-4"
+              onClick={() => setCatModalOpen(false)}
+            >
+              <div
+                role="dialog"
+                aria-modal="true"
+                onClick={(e) => e.stopPropagation()}
+                className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-3xl max-w-lg w-full p-5 sm:p-7 relative shadow-2xl max-h-[90dvh] overflow-y-auto"
+              >
+                <button
+                  type="button"
+                  onClick={() => setCatModalOpen(false)}
+                  aria-label={trUi.close}
+                  className="absolute top-4 end-4 w-8 h-8 rounded-full bg-[rgb(var(--panel-2))] flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-4 h-4" aria-hidden />
+                </button>
+
+                <h3 className="text-base sm:text-lg font-black mb-4 pe-8">
+                  {editingCat ? trUi.editCategory : trUi.newCategory}
+                </h3>
+
+                <FeedbackBanner feedback={feedback} className="mb-4" />
+
+                <form onSubmit={saveCategory} noValidate className="space-y-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded-2xl bg-[rgb(var(--panel-2)/0.5)] border border-[rgb(var(--line)/0.08)]">
+                    <div className="min-w-0">
+                      <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                        {trUi.restaurantName}
+                      </label>
+                      <input
+                        type="text"
+                        readOnly
+                        value={displayRestaurantName}
+                        className={readOnlyInputCls}
+                      />
+                    </div>
+                    <div className="min-w-0">
+                      <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                        Restaurant ID
+                      </label>
+                      <input
+                        type="text"
+                        readOnly
+                        value={resolvedRestaurantId}
+                        className={readOnlyInputCls}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-2.5">
+                    <label className="block text-[11px] font-bold text-[rgb(var(--muted))]">
+                      {trUi.categoryTitles}
+                    </label>
+
+                    {LANGS.map((l) => (
+                      <div
+                        key={l.code}
+                        className="flex items-center gap-2 min-w-0"
+                      >
+                        <span className="w-9 text-center text-[11px] font-black bg-[rgb(var(--panel-2))] py-2 rounded-lg shrink-0">
+                          {l.short}
+                        </span>
                         <input
-                          type="text"
-                          readOnly
-                          value={displayRestaurantName}
-                          className={readOnlyInputCls}
+                          value={catTitles[l.code]}
+                          onChange={(e) =>
+                            setCatTitles((prev) => ({
+                              ...prev,
+                              [l.code]: e.target.value,
+                            }))
+                          }
+                          placeholder={l.label}
+                          className={inputCls}
                         />
                       </div>
-                      <div className="min-w-0">
-                        <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                          Restaurant ID
-                        </label>
-                        <input
-                          type="text"
-                          readOnly
-                          value={resolvedRestaurantId}
-                          className={readOnlyInputCls}
-                        />
-                      </div>
+                    ))}
+                  </div>
+
+                  <label className="flex items-center gap-2 text-xs font-bold cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={catActive}
+                      onChange={(e) => setCatActive(e.target.checked)}
+                      className="accent-indigo-600"
+                    />
+                    <span>{trUi.categoryActive}</span>
+                  </label>
+
+                  <button
+                    type="submit"
+                    disabled={saving}
+                    className="w-full bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white py-3 rounded-xl text-sm font-black transition cursor-pointer flex items-center justify-center gap-2 disabled:opacity-60"
+                  >
+                    {saving && (
+                      <Loader2 className="w-4 h-4 animate-spin" aria-hidden />
+                    )}
+                    <span>{trUi.saveCategory}</span>
+                  </button>
+                </form>
+              </div>
+            </div>
+          )}
+
+          {itemModalOpen && (
+            <div
+              className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-center justify-center p-3 sm:p-4"
+              onClick={() => setItemModalOpen(false)}
+            >
+              <div
+                role="dialog"
+                aria-modal="true"
+                onClick={(e) => e.stopPropagation()}
+                className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-3xl max-w-xl w-full p-5 sm:p-7 relative shadow-2xl max-h-[90dvh] overflow-y-auto"
+              >
+                <button
+                  type="button"
+                  onClick={() => setItemModalOpen(false)}
+                  aria-label={trUi.close}
+                  className="absolute top-4 end-4 w-8 h-8 rounded-full bg-[rgb(var(--panel-2))] flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-4 h-4" aria-hidden />
+                </button>
+
+                <h3 className="text-base sm:text-lg font-black mb-4 pe-8">
+                  {editingItem ? trUi.editItem : trUi.newItem}
+                </h3>
+
+                <FeedbackBanner feedback={feedback} className="mb-4" />
+
+                <form onSubmit={saveItem} noValidate className="space-y-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded-2xl bg-[rgb(var(--panel-2)/0.5)] border border-[rgb(var(--line)/0.08)]">
+                    <div className="min-w-0">
+                      <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                        {trUi.restaurantName}
+                      </label>
+                      <input
+                        type="text"
+                        readOnly
+                        value={displayRestaurantName}
+                        className={readOnlyInputCls}
+                      />
+                    </div>
+                    <div className="min-w-0">
+                      <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                        Restaurant ID
+                      </label>
+                      <input
+                        type="text"
+                        readOnly
+                        value={
+                          editingItem?.restaurant_id || resolvedRestaurantId
+                        }
+                        className={readOnlyInputCls}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="min-w-0">
+                      <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1.5">
+                        {trUi.category}
+                      </label>
+                      <select
+                        value={itemCategoryId}
+                        onChange={(e) => setItemCategoryId(e.target.value)}
+                        className={inputCls}
+                      >
+                        <option value="">{trUi.noCategory}</option>
+                        {categories.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {getCategoryTitle(c, accountLang)}
+                          </option>
+                        ))}
+                      </select>
                     </div>
 
-                    <div className="space-y-2.5">
-                      <label className="block text-[11px] font-bold text-[rgb(var(--muted))]">
-                        {trUi.categoryTitles}
+                    <div className="min-w-0">
+                      <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1.5">
+                        {trUi.price} ({currencyCode})
                       </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={itemPrice}
+                        onChange={(e) => setItemPrice(e.target.value)}
+                        className={inputCls}
+                      />
+                    </div>
+                  </div>
 
-                      {LANGS.map((l) => (
-                        <div
-                          key={l.code}
-                          className="flex items-center gap-2 min-w-0"
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="min-w-0">
+                      <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1.5">
+                        {trUi.priceLabel}
+                      </label>
+                      <input
+                        value={itemPriceLabel}
+                        onChange={(e) => setItemPriceLabel(e.target.value)}
+                        className={inputCls}
+                      />
+                    </div>
+
+                    <div className="min-w-0">
+                      <label className="flex items-center gap-1.5 text-[11px] font-bold text-[rgb(var(--muted))] mb-1.5">
+                        <Clock
+                          className="w-3.5 h-3.5 text-amber-500 shrink-0"
+                          aria-hidden
+                        />
+                        <span>{trUi.prepTime}</span>
+                      </label>
+                      <div className="relative flex items-center">
+                        <input
+                          type="number"
+                          step="1"
+                          min="0"
+                          max="1440"
+                          value={itemPrepMinutes}
+                          onChange={(e) => setItemPrepMinutes(e.target.value)}
+                          className={`${inputCls} pe-14 tabular-nums`}
+                        />
+                        <span className="pointer-events-none absolute end-3 text-[11px] font-black text-[rgb(var(--muted))]">
+                          {trUi.minutesFull}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1.5">
+                      {trUi.itemPhoto}
+                    </label>
+                    <div className="flex items-center gap-3 flex-wrap">
+                      <MenuImageUploader
+                        restaurantId={
+                          editingItem?.restaurant_id || resolvedRestaurantId
+                        }
+                        currentImageUrl={itemImageUrl}
+                        onImageChange={setItemImageUrl}
+                        rtl={rtl}
+                        bucket={STORAGE_BUCKET}
+                        folder={STORAGE_FOLDER}
+                      />
+                      {itemImageUrl && (
+                        <button
+                          type="button"
+                          disabled={deletingImage}
+                          onClick={handleDeleteCurrentItemImage}
+                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold text-rose-500 bg-rose-500/10 hover:bg-rose-500/15 transition cursor-pointer disabled:opacity-60"
                         >
-                          <span className="w-9 text-center text-[11px] font-black bg-[rgb(var(--panel-2))] py-2 rounded-lg shrink-0">
-                            {l.short}
-                          </span>
-                          <input
-                            value={catTitles[l.code]}
-                            onChange={(e) =>
-                              setCatTitles((prev) => ({
-                                ...prev,
-                                [l.code]: e.target.value,
-                              }))
-                            }
-                            placeholder={l.label}
-                            className={inputCls}
-                          />
-                        </div>
+                          {deletingImage ? (
+                            <Loader2
+                              className="w-3.5 h-3.5 animate-spin"
+                              aria-hidden
+                            />
+                          ) : (
+                            <Trash2 className="w-3.5 h-3.5" aria-hidden />
+                          )}
+                          <span>{trUi.deletePhoto}</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="space-y-3 pt-2 border-t border-[rgb(var(--line)/0.08)]">
+                    <div className="flex items-center justify-end gap-1 flex-wrap">
+                      {LANGS.map((l) => (
+                        <button
+                          key={l.code}
+                          type="button"
+                          onClick={() => setModalLangTab(l.code)}
+                          className={`px-2.5 py-1 rounded-lg text-[10px] font-black cursor-pointer ${
+                            modalLangTab === l.code
+                              ? 'bg-indigo-600 text-white'
+                              : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))]'
+                          }`}
+                        >
+                          {l.short}
+                        </button>
                       ))}
                     </div>
 
-                    <label className="flex items-center gap-2 text-xs font-bold cursor-pointer">
+                    <div>
+                      <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                        {trUi.name} ({modalLangTab.toUpperCase()})
+                      </label>
                       <input
-                        type="checkbox"
-                        checked={catActive}
-                        onChange={(e) => setCatActive(e.target.checked)}
-                        className="accent-indigo-600"
+                        value={itemTranslations[modalLangTab].name}
+                        onChange={(e) =>
+                          setItemTranslations((prev) => ({
+                            ...prev,
+                            [modalLangTab]: {
+                              ...prev[modalLangTab],
+                              name: e.target.value,
+                            },
+                          }))
+                        }
+                        className={inputCls}
                       />
-                      <span>{trUi.categoryActive}</span>
-                    </label>
-
-                    <button
-                      type="submit"
-                      disabled={saving}
-                      className="w-full bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white py-3 rounded-xl text-sm font-black transition cursor-pointer flex items-center justify-center gap-2 disabled:opacity-60"
-                    >
-                      {saving && (
-                        <Loader2 className="w-4 h-4 animate-spin" aria-hidden />
-                      )}
-                      <span>{trUi.saveCategory}</span>
-                    </button>
-                  </form>
-                </div>
-              </div>
-            )}
-
-            {itemModalOpen && (
-              <div
-                className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-center justify-center p-3 sm:p-4"
-                onClick={() => setItemModalOpen(false)}
-              >
-                <div
-                  role="dialog"
-                  aria-modal="true"
-                  onClick={(e) => e.stopPropagation()}
-                  className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-3xl max-w-xl w-full p-5 sm:p-7 relative shadow-2xl max-h-[90dvh] overflow-y-auto"
-                >
-                  <button
-                    type="button"
-                    onClick={() => setItemModalOpen(false)}
-                    aria-label={trUi.close}
-                    className="absolute top-4 end-4 w-8 h-8 rounded-full bg-[rgb(var(--panel-2))] flex items-center justify-center cursor-pointer"
-                  >
-                    <X className="w-4 h-4" aria-hidden />
-                  </button>
-
-                  <h3 className="text-base sm:text-lg font-black mb-4 pe-8">
-                    {editingItem ? trUi.editItem : trUi.newItem}
-                  </h3>
-
-                  <FeedbackBanner feedback={feedback} className="mb-4" />
-
-                  <form onSubmit={saveItem} noValidate className="space-y-4">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded-2xl bg-[rgb(var(--panel-2)/0.5)] border border-[rgb(var(--line)/0.08)]">
-                      <div className="min-w-0">
-                        <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                          {trUi.restaurantName}
-                        </label>
-                        <input
-                          type="text"
-                          readOnly
-                          value={displayRestaurantName}
-                          className={readOnlyInputCls}
-                        />
-                      </div>
-                      <div className="min-w-0">
-                        <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                          Restaurant ID
-                        </label>
-                        <input
-                          type="text"
-                          readOnly
-                          value={
-                            editingItem?.restaurant_id || resolvedRestaurantId
-                          }
-                          className={readOnlyInputCls}
-                        />
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div className="min-w-0">
-                        <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1.5">
-                          {trUi.category}
-                        </label>
-                        <select
-                          value={itemCategoryId}
-                          onChange={(e) => setItemCategoryId(e.target.value)}
-                          className={inputCls}
-                        >
-                          <option value="">{trUi.noCategory}</option>
-                          {categories.map((c) => (
-                            <option key={c.id} value={c.id}>
-                              {getCategoryTitle(c, accountLang)}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-
-                      <div className="min-w-0">
-                        <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1.5">
-                          {trUi.price} ({currencyCode})
-                        </label>
-                        <input
-                          type="number"
-                          step="0.01"
-                          min="0"
-                          value={itemPrice}
-                          onChange={(e) => setItemPrice(e.target.value)}
-                          className={inputCls}
-                        />
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div className="min-w-0">
-                        <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1.5">
-                          {trUi.priceLabel}
-                        </label>
-                        <input
-                          value={itemPriceLabel}
-                          onChange={(e) => setItemPriceLabel(e.target.value)}
-                          className={inputCls}
-                        />
-                      </div>
-
-                      <div className="min-w-0">
-                        <label className="flex items-center gap-1.5 text-[11px] font-bold text-[rgb(var(--muted))] mb-1.5">
-                          <Clock
-                            className="w-3.5 h-3.5 text-amber-500 shrink-0"
-                            aria-hidden
-                          />
-                          <span>{trUi.prepTime}</span>
-                        </label>
-                        <div className="relative flex items-center">
-                          <input
-                            type="number"
-                            step="1"
-                            min="0"
-                            max="1440"
-                            value={itemPrepMinutes}
-                            onChange={(e) => setItemPrepMinutes(e.target.value)}
-                            className={`${inputCls} pe-14 tabular-nums`}
-                          />
-                          <span className="pointer-events-none absolute end-3 text-[11px] font-black text-[rgb(var(--muted))]">
-                            {trUi.minutesFull}
-                          </span>
-                        </div>
-                      </div>
                     </div>
 
                     <div>
-                      <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1.5">
-                        {trUi.itemPhoto}
+                      <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                        {trUi.description} ({modalLangTab.toUpperCase()})
                       </label>
-                      <div className="flex items-center gap-3 flex-wrap">
-                        <MenuImageUploader
-                          restaurantId={
-                            editingItem?.restaurant_id || resolvedRestaurantId
-                          }
-                          currentImageUrl={itemImageUrl}
-                          onImageChange={setItemImageUrl}
-                          rtl={rtl}
-                          bucket={STORAGE_BUCKET}
-                          folder={STORAGE_FOLDER}
-                        />
-                        {itemImageUrl && (
-                          <button
-                            type="button"
-                            disabled={deletingImage}
-                            onClick={handleDeleteCurrentItemImage}
-                            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold text-rose-500 bg-rose-500/10 hover:bg-rose-500/15 transition cursor-pointer disabled:opacity-60"
-                          >
-                            {deletingImage ? (
-                              <Loader2
-                                className="w-3.5 h-3.5 animate-spin"
-                                aria-hidden
-                              />
-                            ) : (
-                              <Trash2 className="w-3.5 h-3.5" aria-hidden />
-                            )}
-                            <span>{trUi.deletePhoto}</span>
-                          </button>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="space-y-3 pt-2 border-t border-[rgb(var(--line)/0.08)]">
-                      <div className="flex items-center justify-end gap-1 flex-wrap">
-                        {LANGS.map((l) => (
-                          <button
-                            key={l.code}
-                            type="button"
-                            onClick={() => setModalLangTab(l.code)}
-                            className={`px-2.5 py-1 rounded-lg text-[10px] font-black cursor-pointer ${
-                              modalLangTab === l.code
-                                ? 'bg-indigo-600 text-white'
-                                : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))]'
-                            }`}
-                          >
-                            {l.short}
-                          </button>
-                        ))}
-                      </div>
-
-                      <div>
-                        <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                          {trUi.name} ({modalLangTab.toUpperCase()})
-                        </label>
-                        <input
-                          value={itemTranslations[modalLangTab].name}
-                          onChange={(e) =>
-                            setItemTranslations((prev) => ({
-                              ...prev,
-                              [modalLangTab]: {
-                                ...prev[modalLangTab],
-                                name: e.target.value,
-                              },
-                            }))
-                          }
-                          className={inputCls}
-                        />
-                      </div>
-
-                      <div>
-                        <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                          {trUi.description} ({modalLangTab.toUpperCase()})
-                        </label>
-                        <textarea
-                          rows={2}
-                          value={itemTranslations[modalLangTab].description}
-                          onChange={(e) =>
-                            setItemTranslations((prev) => ({
-                              ...prev,
-                              [modalLangTab]: {
-                                ...prev[modalLangTab],
-                                description: e.target.value,
-                              },
-                            }))
-                          }
-                          className={inputCls}
-                        />
-                      </div>
-                    </div>
-
-                    <label className="flex items-center gap-2 text-xs font-bold cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={itemAvailable}
-                        onChange={(e) => setItemAvailable(e.target.checked)}
-                        className="accent-indigo-600"
+                      <textarea
+                        rows={2}
+                        value={itemTranslations[modalLangTab].description}
+                        onChange={(e) =>
+                          setItemTranslations((prev) => ({
+                            ...prev,
+                            [modalLangTab]: {
+                              ...prev[modalLangTab],
+                              description: e.target.value,
+                            },
+                          }))
+                        }
+                        className={inputCls}
                       />
-                      <span>{trUi.itemAvailable}</span>
-                    </label>
+                    </div>
+                  </div>
 
-                    <button
-                      type="submit"
-                      disabled={saving}
-                      className="w-full bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white py-3 rounded-xl text-sm font-black transition cursor-pointer flex items-center justify-center gap-2 disabled:opacity-60"
-                    >
-                      {saving && (
-                        <Loader2 className="w-4 h-4 animate-spin" aria-hidden />
-                      )}
-                      <span>{trUi.saveItem}</span>
-                    </button>
-                  </form>
-                </div>
+                  <label className="flex items-center gap-2 text-xs font-bold cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={itemAvailable}
+                      onChange={(e) => setItemAvailable(e.target.checked)}
+                      className="accent-indigo-600"
+                    />
+                    <span>{trUi.itemAvailable}</span>
+                  </label>
+
+                  <button
+                    type="submit"
+                    disabled={saving}
+                    className="w-full bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white py-3 rounded-xl text-sm font-black transition cursor-pointer flex items-center justify-center gap-2 disabled:opacity-60"
+                  >
+                    {saving && (
+                      <Loader2 className="w-4 h-4 animate-spin" aria-hidden />
+                    )}
+                    <span>{trUi.saveItem}</span>
+                  </button>
+                </form>
               </div>
-            )}
-          </>
-        )}
-      </SubscriptionGate>
+            </div>
+          )}
+        </>
+      )}
     </div>
   );
 }

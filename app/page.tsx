@@ -90,15 +90,14 @@ function getSupabaseClient(): SupabaseClient | null {
 }
 
 /* ============================================================
-   CONSTANTS & TRIAL HELPERS
+   CONSTANTS & REGISTRATION DATE HELPERS
    ============================================================ */
-const TRIAL_DAYS = 14;
 const PLATFORM_OWNER_PROFILE_ID = '2d23d212-3f06-4a6a-828e-dcd7a1f56948';
 const FALLBACK_OWNER_WHATSAPP =
   process.env.NEXT_PUBLIC_OWNER_WHATSAPP?.trim() || '212600000000';
 
-function getTrialEndIso(days = TRIAL_DAYS): string {
-  return new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString();
+function getRegistrationDateIso(): string {
+  return new Date().toISOString();
 }
 
 function normalizeWhatsappDigits(raw: string): string {
@@ -213,7 +212,8 @@ interface PendingSignupDraft {
   currencyCode: string;
   timezone: string;
   preferredLang: AppLanguage;
-  trialEndsAt?: string;
+  subscriptionExpiresAt?: string;
+  gracePeriodStartedAt?: string;
 }
 
 const DRAFT_STORAGE_KEY = 'aior_pending_signup_draft';
@@ -958,7 +958,10 @@ function AuthModal({
 
     if (payload.accountType === 'restaurant') {
       const cleanName = payload.restaurantName.trim() || 'My Restaurant';
-      const trialEndIso = payload.trialEndsAt || getTrialEndIso(TRIAL_DAYS);
+      const registrationIso =
+        payload.subscriptionExpiresAt || getRegistrationDateIso();
+      const graceStartIso =
+        payload.gracePeriodStartedAt || registrationIso;
 
       const { data: existingResto, error: fetchErr } = await supabase
         .from('restaurants')
@@ -1003,9 +1006,8 @@ function AuthModal({
           whatsapp_phone: cleanPhone,
           preferred_language: validLang,
           subscription_status: 'paid',
-          subscription_expires_at: trialEndIso,
-          grace_period_started_at: trialEndIso,
-          last_paid_at: trialEndIso,
+          subscription_expires_at: registrationIso,
+          grace_period_started_at: graceStartIso,
         })
         .select('id')
         .single();
@@ -1061,7 +1063,7 @@ function AuthModal({
         const finalCurrency = resolveCurrencyValue();
         const finalTimezone = resolveTimezoneValue();
         const cleanRestoName = restaurantName.trim() || 'My Restaurant';
-        const trialEndIso = getTrialEndIso(TRIAL_DAYS);
+        const registrationIso = getRegistrationDateIso();
 
         const draft: PendingSignupDraft = {
           email: trimmedEmail,
@@ -1073,7 +1075,10 @@ function AuthModal({
           currencyCode: finalCurrency,
           timezone: finalTimezone,
           preferredLang: lang,
-          trialEndsAt: trialEndIso,
+          subscriptionExpiresAt:
+            accountType === 'restaurant' ? registrationIso : undefined,
+          gracePeriodStartedAt:
+            accountType === 'restaurant' ? registrationIso : undefined,
         };
 
         const { data, error } = await supabase.auth.signUp({
@@ -1090,7 +1095,12 @@ function AuthModal({
               country_code: draft.countryCode,
               currency_code: draft.currencyCode,
               timezone: draft.timezone,
-              trial_ends_at: trialEndIso,
+              subscription_status:
+                draft.accountType === 'restaurant' ? 'paid' : undefined,
+              subscription_expires_at:
+                draft.accountType === 'restaurant' ? registrationIso : undefined,
+              grace_period_started_at:
+                draft.accountType === 'restaurant' ? registrationIso : undefined,
             },
           },
         });
@@ -1134,6 +1144,18 @@ function AuthModal({
               : savedDraft?.accountType ??
                 (normalizedMetaType === 'client' ? 'client' : 'restaurant');
 
+          const fallbackRegistrationIso = getRegistrationDateIso();
+          const metaExpiresIso =
+            typeof meta.subscription_expires_at === 'string' &&
+            meta.subscription_expires_at.trim()
+              ? meta.subscription_expires_at.trim()
+              : fallbackRegistrationIso;
+          const metaGraceIso =
+            typeof meta.grace_period_started_at === 'string' &&
+            meta.grace_period_started_at.trim()
+              ? meta.grace_period_started_at.trim()
+              : metaExpiresIso;
+
           const draftToSync: PendingSignupDraft = savedDraft ?? {
             email: profile?.email ?? data.user.email ?? trimmedEmail,
             accountType: resolvedType,
@@ -1165,10 +1187,8 @@ function AuthModal({
               : isSupportedLang(meta.preferred_language)
               ? meta.preferred_language
               : lang,
-            trialEndsAt:
-              typeof meta.trial_ends_at === 'string'
-                ? meta.trial_ends_at
-                : getTrialEndIso(TRIAL_DAYS),
+            subscriptionExpiresAt: metaExpiresIso,
+            gracePeriodStartedAt: metaGraceIso,
           };
 
           setSuccessKey('success_login');
