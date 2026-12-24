@@ -33,7 +33,6 @@ import {
 } from 'lucide-react';
 
 type LangCode = 'ar' | 'en' | 'es' | 'fr' | 'ru';
-type SubscriptionStatus = 'paid' | 'unpaid' | 'suspended';
 
 interface DayWorkingHour {
   open?: string;
@@ -49,8 +48,6 @@ interface RestaurantRow {
   logo_url: string | null;
   currency_code: string;
   is_active: boolean;
-  subscription_status?: SubscriptionStatus | null;
-  subscription_expires_at?: string | null;
   grace_period_started_at?: string | null;
   working_hours: Record<string, DayWorkingHour> | null;
   country_code: string;
@@ -69,11 +66,20 @@ interface ItemTranslation {
 interface MenuItemSearchRow {
   id: string;
   restaurant_id: string;
+  category_id: string | null;
   category_key: string;
   price: number | string;
   price_label: string | null;
   is_available: boolean;
   translations: Partial<Record<LangCode, ItemTranslation>> | null;
+}
+
+interface MenuCategoryRow {
+  id: string;
+  restaurant_id: string;
+  category_key: string;
+  title_i18n: Partial<Record<LangCode, string>> | null;
+  is_active: boolean;
 }
 
 interface LatLngPoint {
@@ -466,24 +472,90 @@ function getSupabaseClient(): SupabaseClient | null {
 function normalizeLangCode(val: unknown): LangCode | null {
   if (typeof val !== 'string') return null;
   const base = val.trim().toLowerCase().split(/[-_]/)[0];
-  if (base === 'ar' || base === 'en' || base === 'es' || base === 'fr' || base === 'ru') {
+  if (
+    base === 'ar' ||
+    base === 'en' ||
+    base === 'es' ||
+    base === 'fr' ||
+    base === 'ru'
+  ) {
     return base;
   }
   return null;
 }
 
-function isRestaurantVisibleToCustomer(rest: RestaurantRow): boolean {
-  if (rest.owner_id === PLATFORM_OWNER_ID) return false;
-  if (rest.is_active !== true) return false;
-  if (rest.subscription_status !== 'paid') return false;
+function detectBrowserLang(): LangCode {
+  if (typeof navigator === 'undefined') return 'en';
+  const candidates = [
+    ...(Array.isArray(navigator.languages) ? navigator.languages : []),
+    navigator.language,
+  ];
+  for (const c of candidates) {
+    const normalized = normalizeLangCode(c);
+    if (normalized) return normalized;
+  }
+  return 'en';
+}
 
-  if (rest.subscription_expires_at) {
-    const expiresMs = Date.parse(rest.subscription_expires_at);
-    if (!Number.isNaN(expiresMs) && Date.now() >= expiresMs) {
-      return false;
-    }
+function getCalendarDayKeyInTimezone(
+  dateInput: Date | string,
+  timeZone?: string | null
+): string | null {
+  const date = typeof dateInput === 'string' ? new Date(dateInput) : dateInput;
+  if (Number.isNaN(date.getTime())) return null;
+
+  const safeTz =
+    typeof timeZone === 'string' && timeZone.trim().length > 0
+      ? timeZone.trim()
+      : 'UTC';
+
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: safeTz,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(date);
+
+    const year = parts.find((p) => p.type === 'year')?.value;
+    const month = parts.find((p) => p.type === 'month')?.value;
+    const day = parts.find((p) => p.type === 'day')?.value;
+    if (year && month && day) return `${year}-${month}-${day}`;
+  } catch {
+    // fallback to UTC if invalid timezone string
   }
 
+  return date.toISOString().slice(0, 10);
+}
+
+/**
+ * الظهور والإخفاء مرتبط حصراً بـ grace_period_started_at:
+ * إذا كان اليوم الحالي >= يوم grace_period_started_at (حسب timezone المطعم) يختفي المطعم تماماً.
+ */
+function hasReachedGracePeriodDay(
+  gracePeriodStartedAt: string | null | undefined,
+  timeZone?: string | null,
+  nowDate: Date = new Date()
+): boolean {
+  if (!gracePeriodStartedAt) return false;
+  const graceDayKey = getCalendarDayKeyInTimezone(
+    gracePeriodStartedAt,
+    timeZone
+  );
+  const todayDayKey = getCalendarDayKeyInTimezone(nowDate, timeZone);
+  if (!graceDayKey || !todayDayKey) return false;
+  return todayDayKey >= graceDayKey;
+}
+
+function isRestaurantVisibleToCustomer(
+  rest: RestaurantRow,
+  nowDate: Date = new Date()
+): boolean {
+  if (rest.owner_id === PLATFORM_OWNER_ID) return false;
+  if (rest.is_active !== true) return false;
+  if (hasReachedGracePeriodDay(rest.grace_period_started_at, rest.timezone, nowDate)) {
+    return false;
+  }
   return true;
 }
 
@@ -497,6 +569,20 @@ function pickDishName(
   for (const code of order) {
     const name = translations[code]?.name?.trim();
     if (name) return name;
+  }
+  return fallback;
+}
+
+function pickCategoryTitle(
+  titleI18n: Partial<Record<LangCode, string>> | null,
+  lang: LangCode,
+  fallback: string
+): string {
+  if (!titleI18n) return fallback;
+  const order = [lang, ...FALLBACK_LANG_ORDER.filter((c) => c !== lang)];
+  for (const code of order) {
+    const title = titleI18n[code]?.trim();
+    if (title) return title;
   }
   return fallback;
 }
@@ -583,6 +669,7 @@ export default function CustomerRestaurantsPage() {
 
   const [restaurants, setRestaurants] = useState<RestaurantRow[]>([]);
   const [menuItems, setMenuItems] = useState<MenuItemSearchRow[]>([]);
+  const [menuCategories, setMenuCategories] = useState<MenuCategoryRow[]>([]);
   const [loadingRestaurants, setLoadingRestaurants] = useState<boolean>(false);
 
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -708,13 +795,49 @@ export default function CustomerRestaurantsPage() {
     document.body.appendChild(script);
   }, []);
 
+  const fetchClientPreferredLanguage = useCallback(
+    async (supabase: SupabaseClient, userId: string): Promise<LangCode | null> => {
+      const { data: clientRow, error } = await supabase
+        .from('clients')
+        .select('id, user_id, full_name, mobile_number, preferred_language')
+        .eq('user_id', userId)
+        .maybeSingle();
+
+      if (error || !clientRow) return null;
+
+      setClientRecordId(String(clientRow.id));
+      if (clientRow.full_name) setCustomerName(String(clientRow.full_name));
+      if (clientRow.mobile_number) {
+        setCustomerPhone(String(clientRow.mobile_number));
+      }
+
+      const dbLang = normalizeLangCode(clientRow.preferred_language);
+      if (dbLang) {
+        setLang(dbLang);
+        persistLangLocal(dbLang);
+      }
+      return dbLang;
+    },
+    [persistLangLocal]
+  );
+
   useEffect(() => {
     let active = true;
 
-    try {
-      const savedLang = normalizeLangCode(localStorage.getItem(STORAGE_LANG_KEY));
-      if (savedLang) setLang(savedLang);
+    const initialFallbackLang = (() => {
+      try {
+        const savedLang = normalizeLangCode(
+          localStorage.getItem(STORAGE_LANG_KEY)
+        );
+        if (savedLang) return savedLang;
+      } catch {
+        // ignore
+      }
+      return detectBrowserLang();
+    })();
+    setLang(initialFallbackLang);
 
+    try {
       const savedTheme = localStorage.getItem('theme');
       if (savedTheme === 'light' || savedTheme === 'dark') setTheme(savedTheme);
 
@@ -735,26 +858,9 @@ export default function CustomerRestaurantsPage() {
     if (!supabase) return;
 
     const hydrateClientProfile = async (userId: string) => {
+      if (!active) return;
       setClientUserId(userId);
-      const { data: clientRow } = await supabase
-        .from('clients')
-        .select('id, user_id, full_name, mobile_number, preferred_language')
-        .eq('user_id', userId)
-        .maybeSingle();
-
-      if (!active || !clientRow) return;
-
-      setClientRecordId(String(clientRow.id));
-      if (clientRow.full_name) setCustomerName(String(clientRow.full_name));
-      if (clientRow.mobile_number) {
-        setCustomerPhone(String(clientRow.mobile_number));
-      }
-
-      const dbLang = normalizeLangCode(clientRow.preferred_language);
-      if (dbLang) {
-        setLang(dbLang);
-        persistLangLocal(dbLang);
-      }
+      await fetchClientPreferredLanguage(supabase, userId);
     };
 
     (async () => {
@@ -783,7 +889,7 @@ export default function CustomerRestaurantsPage() {
       active = false;
       authListener.subscription.unsubscribe();
     };
-  }, [persistLangLocal]);
+  }, [fetchClientPreferredLanguage]);
 
   const handleToggleTheme = () => {
     setTheme((prev) => {
@@ -806,29 +912,41 @@ export default function CustomerRestaurantsPage() {
   };
 
   const fetchVisibleCatalog = useCallback(async (supabase: SupabaseClient) => {
-    const [restRes, itemsRes] = await Promise.all([
+    const now = new Date();
+    const utcTodayStartIso = new Date(
+      Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())
+    ).toISOString();
+
+    const [restRes, itemsRes, catsRes] = await Promise.all([
       supabase
         .from('restaurants')
         .select(
-          'id, owner_id, name, slug, logo_url, currency_code, is_active, subscription_status, subscription_expires_at, grace_period_started_at, working_hours, country_code, timezone, google_maps_url, latitude, longitude'
+          'id, owner_id, name, slug, logo_url, currency_code, is_active, grace_period_started_at, working_hours, country_code, timezone, google_maps_url, latitude, longitude'
         )
         .eq('is_active', true)
-        .eq('subscription_status', 'paid')
         .neq('owner_id', PLATFORM_OWNER_ID)
+        .or(
+          `grace_period_started_at.is.null,grace_period_started_at.gt.${utcTodayStartIso}`
+        )
         .order('name', { ascending: true }),
       supabase
         .from('menu_items')
         .select(
-          'id, restaurant_id, category_key, price, price_label, is_available, translations'
+          'id, restaurant_id, category_id, category_key, price, price_label, is_available, translations'
         )
         .eq('is_available', true)
+        .order('sort_order', { ascending: true }),
+      supabase
+        .from('menu_categories')
+        .select('id, restaurant_id, category_key, title_i18n, is_active')
+        .eq('is_active', true)
         .order('sort_order', { ascending: true }),
     ]);
 
     if (restRes.error) throw restRes.error;
 
     const visibleRestaurants = ((restRes.data ?? []) as RestaurantRow[]).filter(
-      isRestaurantVisibleToCustomer
+      (r) => isRestaurantVisibleToCustomer(r, now)
     );
     const visibleIds = new Set(visibleRestaurants.map((r) => r.id));
 
@@ -839,7 +957,14 @@ export default function CustomerRestaurantsPage() {
           )
         : [];
 
-    return { visibleRestaurants, visibleItems };
+    const visibleCategories =
+      !catsRes.error && catsRes.data
+        ? (catsRes.data as MenuCategoryRow[]).filter((cat) =>
+            visibleIds.has(cat.restaurant_id)
+          )
+        : [];
+
+    return { visibleRestaurants, visibleItems, visibleCategories };
   }, []);
 
   const loadRestaurantsAndItems = useCallback(async () => {
@@ -848,10 +973,18 @@ export default function CustomerRestaurantsPage() {
 
     setLoadingRestaurants(true);
     try {
-      const { visibleRestaurants, visibleItems } =
+      const { data: authData } = await supabase.auth.getUser().catch(() => ({
+        data: { user: null },
+      }));
+      if (authData?.user?.id) {
+        await fetchClientPreferredLanguage(supabase, authData.user.id);
+      }
+
+      const { visibleRestaurants, visibleItems, visibleCategories } =
         await fetchVisibleCatalog(supabase);
       setRestaurants(visibleRestaurants);
       setMenuItems(visibleItems);
+      setMenuCategories(visibleCategories);
 
       const firstCoord = visibleRestaurants
         .map((r) =>
@@ -873,10 +1006,10 @@ export default function CustomerRestaurantsPage() {
     } finally {
       setLoadingRestaurants(false);
     }
-  }, [fetchVisibleCatalog, notify, t.gpsRequiredError]);
+  }, [fetchClientPreferredLanguage, fetchVisibleCatalog, notify, t.gpsRequiredError]);
 
   useEffect(() => {
-    loadRestaurantsAndItems();
+    void loadRestaurantsAndItems();
   }, [loadRestaurantsAndItems]);
 
   const handleNearMeClick = useCallback(() => {
@@ -887,11 +1020,29 @@ export default function CustomerRestaurantsPage() {
 
     setLocatingGps(true);
     navigator.geolocation.getCurrentPosition(
-      (pos) => {
+      async (pos) => {
         const coords = {
           lat: pos.coords.latitude,
           lng: pos.coords.longitude,
         };
+
+        const supabase = getSupabaseClient();
+        if (supabase) {
+          try {
+            const { data: authData } = await supabase.auth.getUser();
+            if (authData?.user?.id) {
+              await fetchClientPreferredLanguage(supabase, authData.user.id);
+            }
+            const { visibleRestaurants, visibleItems, visibleCategories } =
+              await fetchVisibleCatalog(supabase);
+            setRestaurants(visibleRestaurants);
+            setMenuItems(visibleItems);
+            setMenuCategories(visibleCategories);
+          } catch {
+            // keep existing verified state if transient error
+          }
+        }
+
         setGpsEnabled(true);
         setShowGpsNotice(false);
         setSearchCenter(coords);
@@ -921,6 +1072,8 @@ export default function CustomerRestaurantsPage() {
     t.gpsRequiredError,
     searchRadiusMeters,
     searchQuery,
+    fetchClientPreferredLanguage,
+    fetchVisibleCatalog,
   ]);
 
   const handleSearchClick = async () => {
@@ -929,10 +1082,18 @@ export default function CustomerRestaurantsPage() {
     setSearchFocused(false);
     try {
       if (supabase) {
-        const { visibleRestaurants, visibleItems } =
+        const { data: authData } = await supabase.auth.getUser().catch(() => ({
+          data: { user: null },
+        }));
+        if (authData?.user?.id) {
+          await fetchClientPreferredLanguage(supabase, authData.user.id);
+        }
+
+        const { visibleRestaurants, visibleItems, visibleCategories } =
           await fetchVisibleCatalog(supabase);
         setRestaurants(visibleRestaurants);
         setMenuItems(visibleItems);
+        setMenuCategories(visibleCategories);
       }
 
       setAppliedCenter(searchCenter);
@@ -950,14 +1111,25 @@ export default function CustomerRestaurantsPage() {
   };
 
   const restaurantMap = useMemo(() => {
+    const now = new Date();
     const map = new Map<string, RestaurantRow>();
     for (const r of restaurants) {
-      if (isRestaurantVisibleToCustomer(r)) {
+      if (isRestaurantVisibleToCustomer(r, now)) {
         map.set(r.id, r);
       }
     }
     return map;
   }, [restaurants]);
+
+  const categoryMap = useMemo(() => {
+    const map = new Map<string, MenuCategoryRow>();
+    for (const c of menuCategories) {
+      if (restaurantMap.has(c.restaurant_id)) {
+        map.set(c.id, c);
+      }
+    }
+    return map;
+  }, [menuCategories, restaurantMap]);
 
   const searchSuggestions = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -972,10 +1144,11 @@ export default function CustomerRestaurantsPage() {
       };
     }
 
+    const now = new Date();
     const matchedRestaurants = restaurants
       .filter(
         (r) =>
-          isRestaurantVisibleToCustomer(r) &&
+          isRestaurantVisibleToCustomer(r, now) &&
           (r.name.toLowerCase().includes(q) ||
             (r.slug || '').toLowerCase().includes(q))
       )
@@ -991,8 +1164,14 @@ export default function CustomerRestaurantsPage() {
       const rest = restaurantMap.get(item.restaurant_id);
       if (!rest) continue;
       const dishName = pickDishName(item.translations, lang, item.category_key);
+      const cat = item.category_id ? categoryMap.get(item.category_id) : null;
+      const catTitle = cat
+        ? pickCategoryTitle(cat.title_i18n, lang, cat.category_key)
+        : '';
+
       const matches =
         dishName.toLowerCase().includes(q) ||
+        catTitle.toLowerCase().includes(q) ||
         Object.values(item.translations ?? {}).some((tr) =>
           tr?.name?.toLowerCase().includes(q)
         );
@@ -1003,7 +1182,7 @@ export default function CustomerRestaurantsPage() {
     }
 
     return { matchedRestaurants, matchedDishes };
-  }, [searchQuery, restaurants, menuItems, restaurantMap, lang]);
+  }, [searchQuery, restaurants, menuItems, restaurantMap, categoryMap, lang]);
 
   const restaurantsMatchingDishQuery = useMemo(() => {
     const q = (radiusFilterApplied ? appliedQuery : searchQuery)
@@ -1013,24 +1192,32 @@ export default function CustomerRestaurantsPage() {
     const ids = new Set<string>();
     for (const item of menuItems) {
       if (!restaurantMap.has(item.restaurant_id)) continue;
-      const matches = Object.values(item.translations ?? {}).some((tr) =>
+      const cat = item.category_id ? categoryMap.get(item.category_id) : null;
+      const catMatch = cat
+        ? Object.values(cat.title_i18n ?? {}).some((val) =>
+            val?.toLowerCase().includes(q)
+          )
+        : false;
+      const dishMatch = Object.values(item.translations ?? {}).some((tr) =>
         tr?.name?.toLowerCase().includes(q)
       );
-      if (matches) ids.add(item.restaurant_id);
+      if (dishMatch || catMatch) ids.add(item.restaurant_id);
     }
     return ids;
   }, [
     menuItems,
     restaurantMap,
+    categoryMap,
     radiusFilterApplied,
     appliedQuery,
     searchQuery,
   ]);
 
   const restaurantsWithMetrics = useMemo(() => {
+    const now = new Date();
     const refPoint = radiusFilterApplied ? appliedCenter : searchCenter;
     return restaurants
-      .filter(isRestaurantVisibleToCustomer)
+      .filter((r) => isRestaurantVisibleToCustomer(r, now))
       .map((r) => {
         const coords =
           typeof r.latitude === 'number' && typeof r.longitude === 'number'
@@ -1169,6 +1356,22 @@ export default function CustomerRestaurantsPage() {
     formatDistance,
   ]);
 
+  const handleOpenProfileModal = async () => {
+    setProfileModalOpen(true);
+    const supabase = getSupabaseClient();
+    if (!supabase) return;
+    try {
+      const { data: authData } = await supabase.auth.getUser();
+      const uid = authData?.user?.id ?? clientUserId;
+      if (uid) {
+        setClientUserId(uid);
+        await fetchClientPreferredLanguage(supabase, uid);
+      }
+    } catch {
+      // ignore
+    }
+  };
+
   const handleSaveProfile = async (e: FormEvent) => {
     e.preventDefault();
     setSavingProfile(true);
@@ -1187,26 +1390,42 @@ export default function CustomerRestaurantsPage() {
       }
 
       const supabase = getSupabaseClient();
-      if (supabase && clientUserId) {
-        const { data } = await supabase
-          .from('clients')
-          .upsert(
-            {
-              user_id: clientUserId,
-              full_name: customerName.trim() || null,
-              mobile_number: customerPhone.trim() || null,
-              preferred_language: lang,
-            },
-            { onConflict: 'user_id' }
-          )
-          .select('id')
-          .maybeSingle();
+      if (supabase) {
+        const { data: authData } = await supabase.auth.getUser();
+        const uid = authData?.user?.id ?? clientUserId;
+        if (uid) {
+          setClientUserId(uid);
+          const { data, error } = await supabase
+            .from('clients')
+            .upsert(
+              {
+                user_id: uid,
+                full_name: customerName.trim() || null,
+                mobile_number: customerPhone.trim() || null,
+                preferred_language: lang,
+              },
+              { onConflict: 'user_id' }
+            )
+            .select('id, preferred_language')
+            .maybeSingle();
 
-        if (data?.id) setClientRecordId(String(data.id));
+          if (error) throw error;
+          if (data?.id) setClientRecordId(String(data.id));
+          const verifiedLang = normalizeLangCode(data?.preferred_language);
+          if (verifiedLang) {
+            setLang(verifiedLang);
+            persistLangLocal(verifiedLang);
+          }
+        }
       }
 
       setProfileModalOpen(false);
       notify('success', t.profileSaved);
+    } catch (err) {
+      notify(
+        'error',
+        (err as { message?: string })?.message || t.fillRequiredFields
+      );
     } finally {
       setSavingProfile(false);
     }
@@ -1214,7 +1433,10 @@ export default function CustomerRestaurantsPage() {
 
   const handleConfirmBooking = async (e: FormEvent) => {
     e.preventDefault();
-    if (!bookingRestaurant || !isRestaurantVisibleToCustomer(bookingRestaurant)) {
+    if (
+      !bookingRestaurant ||
+      !isRestaurantVisibleToCustomer(bookingRestaurant, new Date())
+    ) {
       setBookingRestaurant(null);
       return;
     }
@@ -1234,6 +1456,24 @@ export default function CustomerRestaurantsPage() {
 
     setSubmittingBooking(true);
     try {
+      const { data: freshRest, error: freshErr } = await supabase
+        .from('restaurants')
+        .select(
+          'id, owner_id, name, slug, logo_url, currency_code, is_active, grace_period_started_at, working_hours, country_code, timezone, google_maps_url, latitude, longitude'
+        )
+        .eq('id', bookingRestaurant.id)
+        .maybeSingle();
+
+      if (
+        freshErr ||
+        !freshRest ||
+        !isRestaurantVisibleToCustomer(freshRest as RestaurantRow, new Date())
+      ) {
+        setBookingRestaurant(null);
+        await loadRestaurantsAndItems();
+        return;
+      }
+
       const reservedAtIso = new Date(
         `${bookingDate}T${bookingTime}:00`
       ).toISOString();
@@ -1308,7 +1548,7 @@ export default function CustomerRestaurantsPage() {
             <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
-                onClick={() => setProfileModalOpen(true)}
+                onClick={handleOpenProfileModal}
                 aria-label={t.profileModalTitle}
                 title={t.profileModalTitle}
                 className="w-8 h-8 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] flex items-center justify-center text-[rgb(var(--fg))] hover:border-indigo-500/50 transition cursor-pointer"

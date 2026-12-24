@@ -40,6 +40,7 @@ import {
   EyeOff,
   Lock,
   CreditCard,
+  Languages,
 } from 'lucide-react';
 import MenuImageUploader from '@/components/MenuImageUploader';
 import type { ParsedCoords } from '@/lib/googleMaps';
@@ -50,10 +51,9 @@ import {
 import { useI18n } from '@/i18n/provider';
 import { normalizeLanguage } from '@/i18n/detect';
 import type { AppLanguage } from '@/i18n/types';
-import { LanguageSwitcher } from '@/components/LanguageSwitcher';
 
 type DbLangCode = AppLanguage;
-type RestaurantLangCode = DbLangCode | 'pe';
+type RestaurantLangCode = DbLangCode;
 
 type WeekDayKey =
   | 'monday'
@@ -136,9 +136,27 @@ const ORDERED_DAYS: WeekDayKey[] = [
   'sunday',
 ];
 
-function toDbLanguage(lang: RestaurantLangCode): DbLangCode {
-  if (lang === 'pe') return 'es';
-  return lang;
+const LANGUAGE_OPTIONS: { code: DbLangCode; label: string }[] = [
+  { code: 'ar', label: 'العربية (AR)' },
+  { code: 'en', label: 'English (EN)' },
+  { code: 'fr', label: 'Français (FR)' },
+  { code: 'es', label: 'Español (ES)' },
+  { code: 'ru', label: 'Русский (RU)' },
+];
+
+function toDbLanguage(lang: string | null | undefined): DbLangCode {
+  const normalized = (lang || '').toLowerCase().trim();
+  if (
+    normalized === 'en' ||
+    normalized === 'fr' ||
+    normalized === 'es' ||
+    normalized === 'ru' ||
+    normalized === 'ar'
+  ) {
+    return normalized;
+  }
+  if (normalized === 'pe' || normalized === 'es-pe') return 'es';
+  return normalizeLanguage(normalized) ?? 'ar';
 }
 
 const SETTINGS_EXTRA_TEXT: Record<
@@ -152,6 +170,7 @@ const SETTINGS_EXTRA_TEXT: Record<
     restaurantIdentity: string;
     restaurantName: string;
     restaurantNamePlaceholder: string;
+    preferredLanguage: string;
     logo: string;
     removeLogo: string;
     logoNotice: string;
@@ -220,6 +239,7 @@ const SETTINGS_EXTRA_TEXT: Record<
     restaurantIdentity: 'Restaurant Identity',
     restaurantName: 'Restaurant Name',
     restaurantNamePlaceholder: 'Enter restaurant name',
+    preferredLanguage: 'Preferred Language',
     logo: 'Logo',
     removeLogo: 'Remove Logo',
     logoNotice:
@@ -292,6 +312,7 @@ const SETTINGS_EXTRA_TEXT: Record<
     restaurantIdentity: 'Identité du restaurant',
     restaurantName: 'Nom du restaurant',
     restaurantNamePlaceholder: 'Entrez le nom du restaurant',
+    preferredLanguage: 'Langue préférée',
     logo: 'Logo',
     removeLogo: 'Supprimer le logo',
     logoNotice:
@@ -368,6 +389,7 @@ const SETTINGS_EXTRA_TEXT: Record<
     restaurantIdentity: 'Identidad del restaurante',
     restaurantName: 'Nombre del restaurante',
     restaurantNamePlaceholder: 'Introduce el nombre del restaurante',
+    preferredLanguage: 'Idioma preferido',
     logo: 'Logo',
     removeLogo: 'Quitar logo',
     logoNotice:
@@ -441,6 +463,7 @@ const SETTINGS_EXTRA_TEXT: Record<
     restaurantIdentity: 'Данные ресторана',
     restaurantName: 'Название ресторана',
     restaurantNamePlaceholder: 'Введите название ресторана',
+    preferredLanguage: 'Предпочитаемый язык',
     logo: 'Логотип',
     removeLogo: 'Удалить логотип',
     logoNotice:
@@ -513,6 +536,7 @@ const SETTINGS_EXTRA_TEXT: Record<
     restaurantIdentity: 'هوية المطعم',
     restaurantName: 'اسم المطعم',
     restaurantNamePlaceholder: 'أدخل اسم المطعم',
+    preferredLanguage: 'اللغة المفضلة',
     logo: 'اللوغو',
     removeLogo: 'إزالة اللوغو',
     logoNotice:
@@ -869,19 +893,9 @@ function parseDeliveryPlatforms(
   return [];
 }
 
-function parseRestaurantPreferredLang(
-  raw?: string | null
-): RestaurantLangCode | null {
-  if (!raw) return null;
-  const normalized = raw.toLowerCase().trim();
-  if (normalized === 'pe' || normalized === 'es-pe') return 'pe';
-  return normalizeLanguage(normalized);
-}
-
 function isSubscriptionBlocked(
   row:
     | {
-        is_active?: boolean | null;
         subscription_status?: string | null;
         subscription_expires_at?: string | null;
         grace_period_started_at?: string | null;
@@ -890,7 +904,6 @@ function isSubscriptionBlocked(
     | undefined
 ): boolean {
   if (!row) return false;
-  if (row.is_active === false) return true;
   if (row.subscription_status === 'suspended') return true;
   if (row.subscription_status === 'unpaid') {
     const msPerDay = 24 * 60 * 60 * 1000;
@@ -1090,8 +1103,7 @@ export default function RestaurantSettingsPage() {
   );
 
   const [mounted, setMounted] = useState(false);
-  const [restaurantLang, setRestaurantLang] =
-    useState<RestaurantLangCode>('ar');
+  const [restaurantLang, setRestaurantLang] = useState<RestaurantLangCode>('ar');
   const langInitializedFromDbRef = useRef(false);
   const [subscriptionLocked, setSubscriptionLocked] = useState(false);
   const [theme, setTheme] = useState<'light' | 'dark'>('dark');
@@ -1157,19 +1169,20 @@ export default function RestaurantSettingsPage() {
   const handleSubscriptionState = useCallback(
     (state: SubscriptionState) => {
       if (!langInitializedFromDbRef.current && state.language) {
-        setRestaurantLang(state.language);
-        syncRestaurantLanguage(state.language, false);
+        langInitializedFromDbRef.current = true;
+        const nextLang = toDbLanguage(state.language);
+        setRestaurantLang(nextLang);
+        syncRestaurantLanguage(nextLang, false);
       }
       if (state.restaurantName) {
         setName((prev) => prev || state.restaurantName);
       }
-      if (
-        state.isLocked ||
+      const blocked =
+        Boolean(state.isLocked) ||
+        Boolean(state.isBlocked) ||
         state.status === 'suspended' ||
-        state.status === 'unpaid'
-      ) {
-        setSubscriptionLocked(true);
-      }
+        state.status === 'unpaid';
+      setSubscriptionLocked(blocked);
     },
     [syncRestaurantLanguage]
   );
@@ -1215,6 +1228,13 @@ export default function RestaurantSettingsPage() {
       document.documentElement.classList.toggle('dark', next === 'dark');
       return next;
     });
+  };
+
+  const handlePreferredLanguageChange = (nextRaw: string) => {
+    const nextLang = toDbLanguage(nextRaw);
+    langInitializedFromDbRef.current = true;
+    setRestaurantLang(nextLang);
+    syncRestaurantLanguage(nextLang, false);
   };
 
   const deleteStorageLogoIfExists = useCallback(
@@ -1338,12 +1358,10 @@ export default function RestaurantSettingsPage() {
       setRestaurantUuid(String(row.id));
       setSubscriptionLocked(isSubscriptionBlocked(row));
 
-      const dbLang = parseRestaurantPreferredLang(row.preferred_language);
-      if (dbLang) {
-        langInitializedFromDbRef.current = true;
-        setRestaurantLang(dbLang);
-        syncRestaurantLanguage(toDbLanguage(dbLang), false);
-      }
+      const dbLang = toDbLanguage(row.preferred_language);
+      langInitializedFromDbRef.current = true;
+      setRestaurantLang(dbLang);
+      syncRestaurantLanguage(dbLang, false);
 
       setName(typeof row.name === 'string' ? row.name : '');
       const currentLogo =
@@ -1705,13 +1723,12 @@ export default function RestaurantSettingsPage() {
                 </div>
               )}
 
-              <h1 className="text-xs sm:text-base font-black truncate max-w-[180px] sm:max-w-[320px]">
+              <h1 className="text-xs sm:text-base font-black truncate max-w-[200px] sm:max-w-[360px]">
                 {t.pageTitle}
               </h1>
             </div>
 
             <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-              <LanguageSwitcher />
               <button
                 type="button"
                 onClick={toggleTheme}
@@ -1801,17 +1818,42 @@ export default function RestaurantSettingsPage() {
                 <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-4 min-w-0">
                   <h2 className="text-sm font-black">{t.restaurantIdentity}</h2>
 
-                  <div>
-                    <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1.5">
-                      {t.restaurantName}
-                    </label>
-                    <input
-                      required
-                      value={name}
-                      onChange={(e) => setName(e.target.value)}
-                      placeholder={t.restaurantNamePlaceholder}
-                      className={inputCls}
-                    />
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
+                    <div className="min-w-0">
+                      <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1.5">
+                        {t.restaurantName}
+                      </label>
+                      <input
+                        required
+                        value={name}
+                        onChange={(e) => setName(e.target.value)}
+                        placeholder={t.restaurantNamePlaceholder}
+                        className={inputCls}
+                      />
+                    </div>
+
+                    <div className="min-w-0">
+                      <label className="flex items-center gap-1.5 text-xs font-bold text-[rgb(var(--muted))] mb-1.5">
+                        <Languages
+                          className="w-3.5 h-3.5 text-indigo-500 shrink-0"
+                          aria-hidden
+                        />
+                        <span>{t.preferredLanguage}</span>
+                      </label>
+                      <select
+                        value={restaurantLang}
+                        onChange={(e) =>
+                          handlePreferredLanguageChange(e.target.value)
+                        }
+                        className={inputCls}
+                      >
+                        {LANGUAGE_OPTIONS.map((opt) => (
+                          <option key={opt.code} value={opt.code}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
                   </div>
 
                   <div className="space-y-2">

@@ -470,7 +470,7 @@ function ProfileModal({
                 type="email"
                 readOnly
                 value={email || txt.notProvided}
-                className="w-full bg-[rgb(var(--panel-2))/0.6] border border-[rgb(var(--line)/0.08)] rounded-xl py-2.5 ps-10 pe-3.5 text-sm text-[rgb(var(--muted))] cursor-not-allowed"
+                className="w-full bg-[rgb(var(--panel-2)/0.6)] border border-[rgb(var(--line)/0.08)] rounded-xl py-2.5 ps-10 pe-3.5 text-sm text-[rgb(var(--muted))] cursor-not-allowed"
               />
             </div>
           </div>
@@ -577,8 +577,16 @@ export default function AdminRestaurantDashboardPage() {
 
   useEffect(() => {
     if (!mounted) return;
+    const prevLang = document.documentElement.lang;
+    const prevDir = document.documentElement.dir;
+
     document.documentElement.lang = lang;
     document.documentElement.dir = rtl ? 'rtl' : 'ltr';
+
+    return () => {
+      if (prevLang) document.documentElement.lang = prevLang;
+      if (prevDir) document.documentElement.dir = prevDir;
+    };
   }, [mounted, lang, rtl]);
 
   useEffect(() => {
@@ -883,6 +891,8 @@ export default function AdminRestaurantDashboardPage() {
           <SubscriptionGate
             restaurantId={restaurantId}
             paymentHref={paymentHref}
+            showLogout
+            onLogout={handleLogout}
             onStateChange={handleSubscriptionStateChange}
           >
             <div className="rounded-3xl border border-[rgb(var(--line)/0.1)] bg-[rgb(var(--panel))] p-5 sm:p-6">

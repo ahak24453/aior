@@ -89,7 +89,7 @@ const GATE_TEXT: Record<
     dueModalBodyNoGrace:
       'Your payment due date has arrived. Please complete your payment to avoid locking your pages and hiding your restaurant from customers.',
     dueDateLabel: 'Subscription expires at',
-    graceDateLabel: 'Lock date (Grace period started)',
+    graceDateLabel: 'Lock date',
     continueToPage: 'Continue',
     close: 'Close',
     lockedTitle: 'Notice: Subscription locked!',
@@ -288,17 +288,12 @@ export function evaluateRestaurantSubscription(row: {
   const dueDateLabel = formatDateLabel(row.subscription_expires_at, language);
   const graceDateLabel = formatDateLabel(row.grace_period_started_at, language);
 
-  // 1) إغلاق فوري إذا كانت الحالة unpaid أو suspended
   const isUnpaidOrSuspended = status === 'unpaid' || status === 'suspended';
-
-  // 2) إغلاق إذا وصل يوم grace_period_started_at أو فاتو
   const isGraceReached = hasValidGrace
     ? todayStartMs >= startOfUtcDayMs(graceMs)
     : false;
-
   const isLocked = isUnpaidOrSuspended || isGraceReached;
 
-  // 3) نافذة منبثقة فقط إذا وصل يوم subscription_expires_at (أو فاتو) ولم يُغلق بعد
   const isExpiryReached = hasValidExpiry
     ? todayStartMs >= startOfUtcDayMs(expiresMs)
     : false;
@@ -330,6 +325,7 @@ interface SubscriptionGateProps {
   showLogout?: boolean;
   onLogout?: () => Promise<void> | void;
   onStateChange?: (state: SubscriptionState) => void;
+  overrideLang?: SupportedLanguage | null;
 }
 
 export function SubscriptionGate({
@@ -339,6 +335,7 @@ export function SubscriptionGate({
   showLogout = false,
   onLogout,
   onStateChange,
+  overrideLang = null,
 }: SubscriptionGateProps) {
   const [loading, setLoading] = useState(true);
   const [loggingOut, setLoggingOut] = useState(false);
@@ -409,13 +406,6 @@ export function SubscriptionGate({
         setSubState(evaluated);
         setDueModalOpen(evaluated.showDueModal);
         onStateChangeRef.current?.(evaluated);
-
-        if (evaluated.isLocked && restoRes.data.is_active !== false) {
-          await supabase
-            .from('restaurants')
-            .update({ is_active: false })
-            .eq('id', restaurantId);
-        }
       }
 
       setLoading(false);
@@ -457,8 +447,12 @@ export function SubscriptionGate({
     );
   }
 
-  const txt = GATE_TEXT[subState.language];
-  const isRtl = subState.language === 'ar';
+  const effectiveLang: SupportedLanguage =
+    overrideLang && SUPPORTED_LANGS.has(overrideLang)
+      ? overrideLang
+      : subState.language;
+  const txt = GATE_TEXT[effectiveLang];
+  const isRtl = effectiveLang === 'ar';
   const whatsappDigits = normalizeWhatsappDigits(teamContact.whatsapp);
   const whatsappHref = whatsappDigits
     ? `https://wa.me/${whatsappDigits}`

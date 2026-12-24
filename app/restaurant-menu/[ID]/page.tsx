@@ -21,7 +21,6 @@ import {
 } from 'lucide-react';
 
 type LangCode = 'ar' | 'en' | 'es' | 'fr' | 'ru';
-type SubscriptionStatus = 'paid' | 'unpaid' | 'suspended';
 
 interface DayWorkingHour {
   open?: string;
@@ -36,10 +35,7 @@ interface RestaurantRow {
   logo_url: string | null;
   currency_code: string;
   is_active: boolean;
-  subscription_status?: SubscriptionStatus | null;
-  subscription_expires_at?: string | null;
   grace_period_started_at?: string | null;
-  last_paid_at?: string | null;
   working_hours: Record<string, DayWorkingHour> | null;
   country_code: string;
   timezone: string;
@@ -372,38 +368,72 @@ function normalizeLocaleMap<T>(
   return Object.keys(out).length > 0 ? out : null;
 }
 
-function normalizeSubscriptionStatus(raw: unknown): SubscriptionStatus {
-  const val = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
-  if (val === 'unpaid' || val === 'suspended' || val === 'paid') {
-    return val;
+function getCalendarDayKeyInTimezone(
+  dateInput: Date | string,
+  timeZone?: string | null
+): string | null {
+  const date = typeof dateInput === 'string' ? new Date(dateInput) : dateInput;
+  if (Number.isNaN(date.getTime())) return null;
+
+  const safeTz =
+    typeof timeZone === 'string' && timeZone.trim().length > 0
+      ? timeZone.trim()
+      : 'UTC';
+
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: safeTz,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(date);
+
+    const year = parts.find((p) => p.type === 'year')?.value;
+    const month = parts.find((p) => p.type === 'month')?.value;
+    const day = parts.find((p) => p.type === 'day')?.value;
+    if (year && month && day) return `${year}-${month}-${day}`;
+  } catch {
+    // fallback to UTC if invalid timezone string
   }
-  return 'paid';
+
+  return date.toISOString().slice(0, 10);
+}
+
+/**
+ * إغلاق الصفحة مرتبط حصراً بـ grace_period_started_at (بالإضافة إلى is_active):
+ * إذا كان اليوم الحالي >= يوم grace_period_started_at حسب timezone المطعم، تُغلق الصفحة.
+ */
+function hasReachedGracePeriodDay(
+  gracePeriodStartedAt: string | null | undefined,
+  timeZone?: string | null,
+  nowDate: Date = new Date()
+): boolean {
+  if (!gracePeriodStartedAt) return false;
+  const graceDayKey = getCalendarDayKeyInTimezone(
+    gracePeriodStartedAt,
+    timeZone
+  );
+  const todayDayKey = getCalendarDayKeyInTimezone(nowDate, timeZone);
+  if (!graceDayKey || !todayDayKey) return false;
+  return todayDayKey >= graceDayKey;
 }
 
 function isRestaurantUnavailable(row: {
   is_active?: unknown;
-  subscription_status?: unknown;
-  subscription_expires_at?: unknown;
+  grace_period_started_at?: unknown;
+  timezone?: unknown;
 }): boolean {
   const isActive = typeof row.is_active === 'boolean' ? row.is_active : true;
   if (!isActive) return true;
 
-  const status = normalizeSubscriptionStatus(row.subscription_status);
-  if (status === 'unpaid' || status === 'suspended') {
-    return true;
-  }
+  const graceStartedAt =
+    typeof row.grace_period_started_at === 'string' &&
+    row.grace_period_started_at.trim()
+      ? row.grace_period_started_at.trim()
+      : null;
+  const tz = typeof row.timezone === 'string' ? row.timezone : null;
 
-  if (
-    typeof row.subscription_expires_at === 'string' &&
-    row.subscription_expires_at.trim()
-  ) {
-    const expiresMs = Date.parse(row.subscription_expires_at);
-    if (!Number.isNaN(expiresMs) && Date.now() >= expiresMs) {
-      return true;
-    }
-  }
-
-  return false;
+  return hasReachedGracePeriodDay(graceStartedAt, tz, new Date());
 }
 
 function resolveMediaUrl(
@@ -1386,17 +1416,14 @@ export default function RestaurantMenuPage() {
       let restQuery = supabase
         .from('restaurants')
         .select(
-          'id, slug, name, logo_url, currency_code, is_active, subscription_status, subscription_expires_at, grace_period_started_at, last_paid_at, working_hours, country_code, timezone, google_maps_url, latitude, longitude'
+          'id, slug, name, logo_url, currency_code, is_active, grace_period_started_at, working_hours, country_code, timezone, google_maps_url, latitude, longitude'
         );
 
       if (rawParam) {
         const filterColumn = isUuid(rawParam) ? 'id' : 'slug';
         restQuery = restQuery.eq(filterColumn, rawParam);
       } else {
-        restQuery = restQuery
-          .eq('is_active', true)
-          .eq('subscription_status', 'paid')
-          .limit(1);
+        restQuery = restQuery.eq('is_active', true).limit(1);
       }
 
       const { data: restData, error: restError } = await restQuery.maybeSingle();
@@ -1433,10 +1460,6 @@ export default function RestaurantMenuPage() {
         return;
       }
 
-      const normalizedStatus = normalizeSubscriptionStatus(
-        row.subscription_status
-      );
-
       const normalizedRestaurant: RestaurantRow = {
         id: String(row.id),
         slug: typeof row.slug === 'string' ? row.slug : null,
@@ -1447,17 +1470,10 @@ export default function RestaurantMenuPage() {
             ? row.currency_code
             : 'USD',
         is_active: true,
-        subscription_status: normalizedStatus,
-        subscription_expires_at:
-          typeof row.subscription_expires_at === 'string'
-            ? row.subscription_expires_at
-            : null,
         grace_period_started_at:
           typeof row.grace_period_started_at === 'string'
             ? row.grace_period_started_at
             : null,
-        last_paid_at:
-          typeof row.last_paid_at === 'string' ? row.last_paid_at : null,
         working_hours: parseWorkingHours(row.working_hours),
         country_code:
           typeof row.country_code === 'string' ? row.country_code : 'US',

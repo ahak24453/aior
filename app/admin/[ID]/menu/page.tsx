@@ -79,7 +79,6 @@ interface MenuItem {
 const STORAGE_BUCKET = 'restaurant-media';
 const STORAGE_FOLDER = 'menu-images';
 const DEFAULT_PREP_MINUTES = 15;
-const GRACE_PERIOD_DAYS = 15;
 
 const LANGS: { code: LangCode; label: string; short: string }[] = [
   { code: 'ar', label: 'العربية', short: 'AR' },
@@ -483,7 +482,7 @@ const UI_TEXT: Record<
     itemSaved: 'Блюдо сохранено.',
     itemDeleted: 'Блюдо удалено.',
     rlsCategoryError: 'Раздел не обновлён (проверьте RLS).',
-    rlsItemError: 'Блюдо не обновлено (проверьте RLS или ID).',
+    rlsItemError: 'Блюдо не обновлён (проверьте RLS или ID).',
     subscriptionLockedTitle: 'Подписка не оплачена или приостановлена',
     subscriptionLockedDesc:
       'Конструктор меню заблокирован до оплаты и активации подписки.',
@@ -499,6 +498,11 @@ function parseRestaurantLang(val: unknown): LangCode | null {
     : null;
 }
 
+function startOfUtcDayMs(ms: number): number {
+  const d = new Date(ms);
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+}
+
 function isSubscriptionBlocked(
   row:
     | {
@@ -512,21 +516,12 @@ function isSubscriptionBlocked(
 ): boolean {
   if (!row) return false;
   if (row.is_active === false) return true;
-  if (row.subscription_status === 'suspended') return true;
-  if (row.subscription_status === 'unpaid') {
-    const msPerDay = 24 * 60 * 60 * 1000;
-    if (row.subscription_expires_at) {
-      const exp = Date.parse(row.subscription_expires_at);
-      if (!Number.isNaN(exp) && exp <= Date.now()) return true;
-    } else if (row.grace_period_started_at) {
-      const start = Date.parse(row.grace_period_started_at);
-      if (
-        !Number.isNaN(start) &&
-        start + GRACE_PERIOD_DAYS * msPerDay <= Date.now()
-      ) {
-        return true;
-      }
-    } else {
+  if (row.subscription_status === 'suspended' || row.subscription_status === 'unpaid') {
+    return true;
+  }
+  if (row.grace_period_started_at) {
+    const graceMs = Date.parse(row.grace_period_started_at);
+    if (!Number.isNaN(graceMs) && startOfUtcDayMs(Date.now()) >= startOfUtcDayMs(graceMs)) {
       return true;
     }
   }
@@ -814,6 +809,7 @@ export default function MenuBuilderPage() {
       }
       if (
         state.isLocked ||
+        state.isBlocked ||
         state.status === 'suspended' ||
         state.status === 'unpaid'
       ) {
@@ -1553,16 +1549,16 @@ export default function MenuBuilderPage() {
         onStateChange={handleSubscriptionState}
       >
         {subscriptionLocked ? (
-          <main className="max-w-xl mx-auto px-4 py-14">
+          <main className="max-w-xl mx-auto px-3 sm:px-6 py-10 sm:py-14">
             <div
               role="alert"
-              className="rounded-3xl border border-rose-500/35 bg-[rgb(var(--panel))] p-6 sm:p-8 shadow-2xl space-y-5 text-center"
+              className="rounded-3xl border border-rose-500/35 bg-[rgb(var(--panel))] p-5 sm:p-8 shadow-2xl space-y-5 text-center"
             >
               <div className="w-14 h-14 rounded-2xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center mx-auto">
                 <Lock className="w-7 h-7 text-rose-400" aria-hidden />
               </div>
               <div className="space-y-2">
-                <h1 className="text-lg sm:text-xl font-black text-rose-400">
+                <h1 className="text-base sm:text-xl font-black text-rose-400">
                   {trUi.subscriptionLockedTitle}
                 </h1>
                 <p className="text-xs sm:text-sm text-[rgb(var(--muted))] leading-relaxed">
@@ -2036,7 +2032,7 @@ export default function MenuBuilderPage() {
                   role="dialog"
                   aria-modal="true"
                   onClick={(e) => e.stopPropagation()}
-                  className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-3xl max-w-sm w-full p-5 sm:p-6 relative shadow-2xl space-y-4"
+                  className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-3xl max-w-sm w-full p-5 sm:p-6 relative shadow-2xl space-y-4 max-h-[90dvh] overflow-y-auto"
                 >
                   <button
                     type="button"
