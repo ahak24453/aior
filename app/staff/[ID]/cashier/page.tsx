@@ -56,6 +56,7 @@ import {
   updateLanguageInDatabase,
   writeCachedLanguage,
   type AppLanguage,
+  type LanguageTarget,
 } from '@/components/language';
 
 type PreferredLanguage = AppLanguage;
@@ -254,7 +255,110 @@ interface QueuedOrder {
   createdAt: string;
 }
 
-const I18N = {
+interface I18nStrings {
+  activeOrders: string;
+  allOrders: string;
+  newOrder: string;
+  noActiveOrders: string;
+  noOrders: string;
+  chooseType: string;
+  dineIn: string;
+  takeaway: string;
+  delivery: string;
+  tableNumber: string;
+  guestsCount: string;
+  customerName: string;
+  customerPhone: string;
+  deliveryPlatform: string;
+  start: string;
+  back: string;
+  categoriesTitle: string;
+  searchPlaceholder: string;
+  quantity: string;
+  itemNotePlaceholder: string;
+  confirmOrder: string;
+  currentOrder: string;
+  emptyCart: string;
+  sendToProcess: string;
+  guests: string;
+  table: string;
+  sync: string;
+  offline: string;
+  orderSent: string;
+  queuedOffline: string;
+  staffAuthTitle: string;
+  staffPasswordPlaceholder: string;
+  wrongPassword: string;
+  unlockStaff: string;
+  viewDetails: string;
+  orderDetails: string;
+  sortByUpdated: string;
+  sortByTable: string;
+  cashierOnly: string;
+  pay: string;
+  edit: string;
+  editPasswordTitle: string;
+  editOrderModalTitle: string;
+  saveEdit: string;
+  orderUpdated: string;
+  removeItem: string;
+  clearPayment: string;
+  clearTips: string;
+  paymentStatusLabel: string;
+  paymentMethodLabel: string;
+  unpaid: string;
+  paid: string;
+  refunded: string;
+  paymentTitle: string;
+  cash: string;
+  card: string;
+  other: string;
+  addPayment: string;
+  splitPaymentsTitle: string;
+  remainingDue: string;
+  totalPaid: string;
+  tipPrompt: string;
+  tipAmount: string;
+  cashReceived: string;
+  changeDue: string;
+  insufficientCash: string;
+  discountScope: string;
+  noDiscount: string;
+  discountWholeBill: string;
+  discountSelectedItems: string;
+  discountPercentLabel: string;
+  exclusiveDiscountNote: string;
+  closeBill: string;
+  startDay: string;
+  startDayTitle: string;
+  openingCash: string;
+  closingCash: string;
+  closeRestaurant: string;
+  closeRestaurantTitle: string;
+  editAuditLog: string;
+  noEditsRecorded: string;
+  cannotCloseUnpaidTitle: string;
+  cannotCloseUnpaidDesc: string;
+  printReport: string;
+  downloadReport: string;
+  confirmCloseRestaurant: string;
+  revenue: string;
+  discounts: string;
+  tips: string;
+  expectedDrawer: string;
+  shiftClosed: string;
+  shiftOpened: string;
+  billClosed: string;
+  tableRequired: string;
+  customerRequired: string;
+  subtotal: string;
+  total: string;
+  errorGeneric: string;
+  orderItemsCount: string;
+  whatsappNoPhone: string;
+}
+
+const I18N: Record<PreferredLanguage, I18nStrings> = {
   ar: {
     activeOrders: 'الطلبات النشطة',
     allOrders: 'جميع الطلبات',
@@ -765,7 +869,7 @@ const I18N = {
     orderItemsCount: 'Позиции',
     whatsappNoPhone: 'Телефон WhatsApp владельца не задан',
   },
-} as const;
+};
 
 type GlobalWithSupabase = typeof globalThis & {
   __allinone_supabase__?: SupabaseClient;
@@ -808,6 +912,12 @@ function writeTranslationCache(cache: Record<string, string>) {
   } catch {
     // ignore
   }
+}
+
+function buildStaffTarget(recordId?: string | null): LanguageTarget {
+  return recordId
+    ? { scope: 'staff', recordId }
+    : { scope: 'staff' };
 }
 
 function resolveItemName(item: MenuItemRow, lang: PreferredLanguage): string {
@@ -1033,12 +1143,12 @@ export default function CashierPosPage() {
     if (typeof window === 'undefined') return DEFAULT_LANGUAGE;
     return (
       readGoogleTranslateCookie() ||
-      readCachedLanguage('staff') ||
+      readCachedLanguage('staff', buildStaffTarget()) ||
       DEFAULT_LANGUAGE
     );
   });
 
-  const t = I18N[lang];
+  const t: I18nStrings = I18N[lang] ?? I18N.en;
   const dir = lang === 'ar' ? 'rtl' : 'ltr';
 
   // Smart Translation Cache + API fallback
@@ -1053,20 +1163,23 @@ export default function CashierPosPage() {
     ) => {
       const norm = normalizeAppLanguage(nextLang);
       setLang(norm);
-      const target = {
-        scope: 'staff' as const,
-        recordId: options?.staffId || selectedStaffIdRef.current || undefined,
-      };
+      const staffId = options?.staffId || selectedStaffIdRef.current || null;
+      const target = buildStaffTarget(staffId);
       writeCachedLanguage(norm, 'staff', target);
       applyDocumentLanguage(norm, {
         syncGoogleTranslateCookie: true,
         forceReload: Boolean(options?.forceReload),
       });
 
-      if (options?.persistDb && target.recordId) {
+      if (options?.persistDb && staffId) {
         const supabase = getSupabaseClient();
         if (supabase) {
-          void updateLanguageInDatabase(supabase, target, norm);
+          const persistLanguage = updateLanguageInDatabase as unknown as (
+            client: SupabaseClient,
+            target: LanguageTarget,
+            language: PreferredLanguage
+          ) => unknown;
+          void persistLanguage(supabase, target, norm);
         }
       }
     },
@@ -1219,6 +1332,11 @@ export default function CashierPosPage() {
   }, [selectedStaffId]);
 
   useEffect(() => {
+    if (typeof document === 'undefined') return;
+    document.documentElement.classList.toggle('dark', theme === 'dark');
+  }, [theme]);
+
+  useEffect(() => {
     if (typeof window === 'undefined') return;
     setIsOnline(navigator.onLine);
     const onUp = () => setIsOnline(true);
@@ -1258,7 +1376,7 @@ export default function CashierPosPage() {
 
   const loadData = useCallback(async () => {
     if (!restaurantId) return;
-    const supabase = getSupabaseClient();
+    const supabase: SupabaseClient | null = getSupabaseClient();
     if (!supabase) {
       setLoading(false);
       return;
@@ -1312,13 +1430,13 @@ export default function CashierPosPage() {
           .maybeSingle(),
       ]);
 
-      if (restRes.data) {
-        const r = restRes.data as RestaurantRow;
-        setRestaurant(r);
-        setDeliveryPlatform(r.delivery_platform_name?.trim() || '');
+      const restData = (restRes.data as RestaurantRow | null) || null;
+      if (restData) {
+        setRestaurant(restData);
+        setDeliveryPlatform(restData.delivery_platform_name?.trim() || '');
         const methods =
-          Array.isArray(r.payment_types) && r.payment_types.length > 0
-            ? r.payment_types
+          Array.isArray(restData.payment_types) && restData.payment_types.length > 0
+            ? restData.payment_types
             : (['cash', 'card', 'other'] as PaymentMethod[]);
         setPaymentMethod(methods[0]);
       }
@@ -1343,18 +1461,18 @@ export default function CashierPosPage() {
         const cookieLang = readGoogleTranslateCookie();
         const staffLang = normalizeAppLanguage(
           activeCashier.preferred_language ||
-            restRes.data?.preferred_language ||
+            restData?.preferred_language ||
             DEFAULT_LANGUAGE
         );
         const resolvedLang = cookieLang ?? staffLang;
         setLang(resolvedLang);
-        writeCachedLanguage(staffLang, 'staff', { recordId: activeCashier.id });
+        writeCachedLanguage(staffLang, 'staff', buildStaffTarget(activeCashier.id));
         applyDocumentLanguage(resolvedLang, {
           syncGoogleTranslateCookie: false,
           forceReload: false,
         });
-      } else if (restRes.data?.preferred_language) {
-        const restLang = normalizeAppLanguage(restRes.data.preferred_language);
+      } else if (restData?.preferred_language) {
+        const restLang = normalizeAppLanguage(restData.preferred_language);
         const resolvedLang = readGoogleTranslateCookie() ?? restLang;
         setLang(resolvedLang);
         applyDocumentLanguage(resolvedLang, {
@@ -1366,13 +1484,11 @@ export default function CashierPosPage() {
       const promoRows = (promoRes.data ?? []) as PromotionRow[];
       setPromotions(promoRows);
       if (promoRows.length > 0) {
+        const promoIds = promoRows.map((p) => p.id);
         const { data: piRows } = await supabase
           .from('restaurant_promotion_items')
           .select('promotion_id, menu_item_id')
-          .in(
-            'promotion_id',
-            promoRows.map((p) => p.id)
-          );
+          .in('promotion_id', promoIds);
         setPromoItems((piRows ?? []) as PromotionItemRow[]);
       } else {
         setPromoItems([]);
