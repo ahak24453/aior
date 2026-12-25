@@ -93,6 +93,9 @@ interface RestaurantInfo {
   name: string;
   logo_url: string | null;
   preferred_language: string | null;
+  timezone?: string | null;
+  is_active?: boolean | null;
+  grace_period_started_at?: string | null;
 }
 
 interface EditWarningEntry {
@@ -116,6 +119,9 @@ type ConfirmActionState =
       orderItems: OrderItemEntry[];
     }
   | null;
+
+const SUPPORTED_LANGS: readonly LangCode[] = ['en', 'ar', 'fr', 'es', 'ru'];
+const DEFAULT_LANGUAGE: LangCode = 'en';
 
 const LANG_OPTIONS: Array<{ code: LangCode; label: string; native: string }> = [
   { code: 'en', label: 'English', native: 'English' },
@@ -166,6 +172,7 @@ const I18N: Record<
     confirmAllBody: string;
     confirmBtn: string;
     cancelBtn: string;
+    pageUnavailable: string;
   }
 > = {
   en: {
@@ -207,6 +214,7 @@ const I18N: Record<
     confirmAllBody: 'Mark all items and this order as Ready in the database?',
     confirmBtn: 'Confirm',
     cancelBtn: 'Cancel',
+    pageUnavailable: 'Kitchen display is currently unavailable. Please try again later.',
   },
   ar: {
     kitchenDisplay: 'شاشة المطبخ',
@@ -247,6 +255,7 @@ const I18N: Record<
     confirmAllBody: 'هل تريد اعتماد جميع المنتجات وتحديث حالة الطلب إلى جاهز؟',
     confirmBtn: 'تأكيد',
     cancelBtn: 'إلغاء',
+    pageUnavailable: 'شاشة المطبخ غير متاحة حالياً. يرجى المحاولة لاحقاً.',
   },
   fr: {
     kitchenDisplay: 'Affichage Cuisine',
@@ -287,6 +296,7 @@ const I18N: Record<
     confirmAllBody: 'Marquer tous les articles et la commande comme Prêts ?',
     confirmBtn: 'Confirmer',
     cancelBtn: 'Annuler',
+    pageUnavailable: 'L’affichage cuisine est actuellement indisponible.',
   },
   es: {
     kitchenDisplay: 'Pantalla de Cocina',
@@ -327,6 +337,7 @@ const I18N: Record<
     confirmAllBody: '¿Marcar todos los artículos y el pedido como Listos?',
     confirmBtn: 'Confirmar',
     cancelBtn: 'Cancelar',
+    pageUnavailable: 'La pantalla de cocina no está disponible actualmente.',
   },
   ru: {
     kitchenDisplay: 'Экран кухни',
@@ -367,6 +378,7 @@ const I18N: Record<
     confirmAllBody: 'Отметить все позиции и заказ как готовые?',
     confirmBtn: 'Подтвердить',
     cancelBtn: 'Отмена',
+    pageUnavailable: 'Экран кухни сейчас недоступен.',
   },
 };
 
@@ -379,7 +391,7 @@ const UUID_REGEX =
 
 const ACCEPTED_ORDERS_STORAGE_PREFIX = 'kitchen_accepted_orders_';
 const ITEM_READY_STORAGE_PREFIX = 'kitchen_item_ready_';
-const LANG_STORAGE_KEY = 'kitchen_lang';
+const KITCHEN_LANG_STORAGE_PREFIX = 'kitchen_lang_';
 
 /* ============================================================
    HELPERS
@@ -387,6 +399,44 @@ const LANG_STORAGE_KEY = 'kitchen_lang';
 type GlobalWithSupabase = typeof globalThis & {
   __allinone_supabase__?: SupabaseClient;
 };
+
+type GoogleTranslateWindow = Window & {
+  __allinone_gt_script_injected__?: boolean;
+  googleTranslateElementInit?: () => void;
+  google?: {
+    translate?: {
+      TranslateElement?: {
+        new (
+          opts: {
+            pageLanguage: string;
+            includedLanguages?: string;
+            autoDisplay?: boolean;
+          },
+          elementId: string
+        ): unknown;
+      };
+    };
+  };
+};
+
+function normalizeLangCode(val: unknown): LangCode | null {
+  if (typeof val !== 'string') return null;
+  const base = val.trim().toLowerCase().split('-')[0] as LangCode;
+  return SUPPORTED_LANGS.includes(base) ? base : null;
+}
+
+function applyDocumentLanguage(lang: LangCode) {
+  if (typeof document === 'undefined') return;
+  const isRtl = lang === 'ar';
+  document.documentElement.lang = lang;
+  document.documentElement.dir = isRtl ? 'rtl' : 'ltr';
+  try {
+    const cookieVal = `/${DEFAULT_LANGUAGE}/${lang}`;
+    document.cookie = `googtrans=${cookieVal};path=/;max-age=31536000`;
+  } catch {
+    // ignore
+  }
+}
 
 function getSupabaseClient(): SupabaseClient | null {
   if (typeof window === 'undefined') return null;
@@ -406,6 +456,88 @@ function getSupabaseClient(): SupabaseClient | null {
   });
   g.__allinone_supabase__ = client;
   return client;
+}
+
+function ensureGoogleTranslateScriptLoaded() {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  const win = window as GoogleTranslateWindow;
+
+  win.googleTranslateElementInit = () => {
+    try {
+      const TranslateElement = win.google?.translate?.TranslateElement;
+      if (TranslateElement) {
+        new TranslateElement(
+          {
+            pageLanguage: DEFAULT_LANGUAGE,
+            includedLanguages: 'en,fr,es,ru,ar',
+            autoDisplay: false,
+          },
+          'google_translate_element'
+        );
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  if (
+    win.__allinone_gt_script_injected__ ||
+    document.getElementById('google-translate-script')
+  ) {
+    return;
+  }
+
+  win.__allinone_gt_script_injected__ = true;
+  const script = document.createElement('script');
+  script.id = 'google-translate-script';
+  script.src =
+    'https://translate.google.com/translate_a/element.js?cb=googleTranslateElementInit';
+  script.async = true;
+  document.head.appendChild(script);
+}
+
+function safeTimeZone(tz: string | null | undefined): string {
+  const candidate = (tz || 'Africa/Casablanca').trim();
+  try {
+    Intl.DateTimeFormat(undefined, { timeZone: candidate });
+    return candidate;
+  } catch {
+    return 'UTC';
+  }
+}
+
+function getDateKeyInTimeZone(isoOrDate: string | Date, timeZone: string): string {
+  const d = typeof isoOrDate === 'string' ? new Date(isoOrDate) : isoOrDate;
+  if (Number.isNaN(d.getTime())) return '';
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: safeTimeZone(timeZone),
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(d);
+  const y = parts.find((p) => p.type === 'year')?.value || '';
+  const m = parts.find((p) => p.type === 'month')?.value || '';
+  const day = parts.find((p) => p.type === 'day')?.value || '';
+  return `${y}-${m}-${day}`;
+}
+
+function isDateOnOrAfterGraceStart(
+  graceStartedAt: string | null | undefined,
+  timeZone: string
+): boolean {
+  if (!graceStartedAt || typeof graceStartedAt !== 'string') return false;
+  const trimmed = graceStartedAt.trim();
+  if (!trimmed) return false;
+
+  const todayIso = getDateKeyInTimeZone(new Date(), timeZone);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    return todayIso >= trimmed;
+  }
+
+  const parsedDate = new Date(trimmed);
+  if (Number.isNaN(parsedDate.getTime())) return false;
+  const graceDateIso = getDateKeyInTimeZone(parsedDate, timeZone);
+  return todayIso >= graceDateIso;
 }
 
 function resolveMenuItemName(
@@ -609,28 +741,23 @@ function escapeHtml(str: string): string {
     .replace(/"/g, '&quot;');
 }
 
-function isValidLang(v: string | null): v is LangCode {
-  return v === 'en' || v === 'ar' || v === 'fr' || v === 'es' || v === 'ru';
-}
-
 /* ============================================================
    COMPONENT
    ============================================================ */
 export default function KitchenOrdersPage() {
   const router = useRouter();
-  const params = useParams<{ id: string }>();
+  const params = useParams<{ ID?: string; id?: string }>();
   const pathname = usePathname();
 
   const routeParamId = useMemo(() => {
-    if (typeof params?.id === 'string' && params.id.trim()) {
-      return params.id.trim();
+    const raw = params?.ID ?? params?.id;
+    if (typeof raw === 'string' && raw.trim()) {
+      return decodeURIComponent(raw.trim());
     }
     const match = pathname?.match(/\/staff\/([^/]+)\/kitchen/i);
     return match?.[1] ? decodeURIComponent(match[1]) : '';
-  }, [params?.id, pathname]);
+  }, [params?.ID, params?.id, pathname]);
 
-  // Default language is English ('en'), persisted in localStorage only
-  const [lang, setLang] = useState<LangCode>('en');
   const [langSidebarOpen, setLangSidebarOpen] = useState<boolean>(false);
 
   const [restaurantId, setRestaurantId] = useState<string>(
@@ -647,6 +774,66 @@ export default function KitchenOrdersPage() {
     Record<string, MenuItemCatalogRow>
   >({});
 
+  const [lang, setLang] = useState<LangCode>(DEFAULT_LANGUAGE);
+  const userSelectedLangRef = useRef<boolean>(false);
+
+  const t = I18N[lang] ?? I18N.en;
+  const isRtl = lang === 'ar';
+
+  useEffect(() => {
+    ensureGoogleTranslateScriptLoaded();
+  }, []);
+
+  useEffect(() => {
+    applyDocumentLanguage(lang);
+  }, [lang]);
+
+  // Restore saved kitchen language
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      const key = restaurantId
+        ? `${KITCHEN_LANG_STORAGE_PREFIX}${restaurantId}`
+        : `${KITCHEN_LANG_STORAGE_PREFIX}default`;
+      const saved = normalizeLangCode(localStorage.getItem(key));
+      if (saved && !userSelectedLangRef.current) {
+        setLang(saved);
+      }
+    } catch {
+      // ignore
+    }
+  }, [restaurantId]);
+
+  const handleSelectLanguage = useCallback(
+    (nextLang: LangCode) => {
+      const norm = normalizeLangCode(nextLang) ?? DEFAULT_LANGUAGE;
+      userSelectedLangRef.current = true;
+      setLang(norm);
+      applyDocumentLanguage(norm);
+      setLangSidebarOpen(false);
+
+      try {
+        const key = restaurantId
+          ? `${KITCHEN_LANG_STORAGE_PREFIX}${restaurantId}`
+          : `${KITCHEN_LANG_STORAGE_PREFIX}default`;
+        localStorage.setItem(key, norm);
+      } catch {
+        // ignore
+      }
+
+      if (restaurantId) {
+        const supabase = getSupabaseClient();
+        if (supabase) {
+          void supabase
+            .from('restaurants')
+            .update({ preferred_language: norm })
+            .eq('id', restaurantId);
+        }
+      }
+    },
+    [restaurantId]
+  );
+
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
   const [orders, setOrders] = useState<KitchenOrderRow[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
@@ -654,12 +841,11 @@ export default function KitchenOrdersPage() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [pageUnavailable, setPageUnavailable] = useState<boolean>(false);
 
-  // Warning popup for edit / delete / void in orders.edit_items
   const [editWarnings, setEditWarnings] = useState<EditWarningEntry[]>([]);
   const seenEditKeysRef = useRef<Set<string>>(new Set());
 
-  // Confirmation modal for marking item Ready or All Ready in DB
   const [confirmAction, setConfirmAction] = useState<ConfirmActionState>(null);
 
   const [acceptedOrderIds, setAcceptedOrderIds] = useState<Set<string>>(
@@ -682,32 +868,8 @@ export default function KitchenOrdersPage() {
   const initialFetchDoneRef = useRef<boolean>(false);
   const fetchingRef = useRef<boolean>(false);
 
-  const t = I18N[lang];
-  const isRtl = lang === 'ar';
   const activeAlertOrder = alertQueue[0] ?? null;
   const activeEditWarning = editWarnings[0] ?? null;
-
-  // Restore saved language from localStorage (defaults to 'en')
-  useEffect(() => {
-    try {
-      const savedLang = localStorage.getItem(LANG_STORAGE_KEY);
-      if (isValidLang(savedLang)) {
-        setLang(savedLang);
-      }
-    } catch {
-      // ignore
-    }
-  }, []);
-
-  const handleSelectLanguage = (nextLang: LangCode) => {
-    setLang(nextLang);
-    try {
-      localStorage.setItem(LANG_STORAGE_KEY, nextLang);
-    } catch {
-      // ignore
-    }
-    setLangSidebarOpen(false);
-  };
 
   // Theme init
   useEffect(() => {
@@ -737,6 +899,25 @@ export default function KitchenOrdersPage() {
     return () => window.clearInterval(id);
   }, []);
 
+  const computeAvailability = useCallback((info: RestaurantInfo | null): boolean => {
+    if (!info) return false;
+    const tz = safeTimeZone(info.timezone);
+    return (
+      info.is_active === false ||
+      isDateOnOrAfterGraceStart(info.grace_period_started_at, tz)
+    );
+  }, []);
+
+  useEffect(() => {
+    if (!restaurantInfo) return;
+    const checkNow = () => {
+      setPageUnavailable(computeAvailability(restaurantInfo));
+    };
+    checkNow();
+    const interval = window.setInterval(checkNow, 60_000);
+    return () => window.clearInterval(interval);
+  }, [restaurantInfo, computeAvailability]);
+
   // Load restaurant info
   useEffect(() => {
     if (!routeParamId) return;
@@ -748,7 +929,9 @@ export default function KitchenOrdersPage() {
       try {
         const query = supabase
           .from('restaurants')
-          .select('id, name, logo_url, preferred_language');
+          .select(
+            'id, name, logo_url, preferred_language, timezone, is_active, grace_period_started_at'
+          );
         const { data } = UUID_REGEX.test(routeParamId)
           ? await query.eq('id', routeParamId).maybeSingle()
           : await query.eq('slug', routeParamId).maybeSingle();
@@ -757,6 +940,22 @@ export default function KitchenOrdersPage() {
           const info = data as RestaurantInfo;
           setRestaurantId(String(info.id));
           setRestaurantInfo(info);
+          setPageUnavailable(computeAvailability(info));
+
+          if (!userSelectedLangRef.current) {
+            const localSaved = (() => {
+              try {
+                return normalizeLangCode(
+                  localStorage.getItem(`${KITCHEN_LANG_STORAGE_PREFIX}${info.id}`)
+                );
+              } catch {
+                return null;
+              }
+            })();
+            const dbLang = normalizeLangCode(info.preferred_language);
+            if (localSaved) setLang(localSaved);
+            else if (dbLang) setLang(dbLang);
+          }
         }
       } catch {
         // ignore
@@ -765,7 +964,7 @@ export default function KitchenOrdersPage() {
     return () => {
       cancelled = true;
     };
-  }, [routeParamId]);
+  }, [routeParamId, computeAvailability]);
 
   // Load menu catalog translations
   useEffect(() => {
@@ -862,7 +1061,7 @@ export default function KitchenOrdersPage() {
 
   // Audio loop controller
   useEffect(() => {
-    if (!activeAlertOrder) {
+    if (!activeAlertOrder || pageUnavailable) {
       if (audioRef.current) {
         audioRef.current.pause();
         audioRef.current.currentTime = 0;
@@ -893,7 +1092,7 @@ export default function KitchenOrdersPage() {
     return () => {
       cancelled = true;
     };
-  }, [activeAlertOrder]);
+  }, [activeAlertOrder, pageUnavailable]);
 
   const unlockAndReplaySound = useCallback(async () => {
     try {
@@ -907,7 +1106,6 @@ export default function KitchenOrdersPage() {
     }
   }, []);
 
-  // Detect edit / delete / void changes inside orders.edit_items
   const detectEditItemWarnings = useCallback((rows: KitchenOrderRow[]) => {
     const newWarnings: EditWarningEntry[] = [];
 
@@ -939,7 +1137,7 @@ export default function KitchenOrdersPage() {
 
   // Fetch orders + order_items + staff full_name every 5s
   const fetchOrders = useCallback(async () => {
-    if (!restaurantId || fetchingRef.current) return;
+    if (!restaurantId || fetchingRef.current || pageUnavailable) return;
     const supabase = getSupabaseClient();
     if (!supabase) {
       setErrorMsg('Supabase configuration is missing.');
@@ -1056,18 +1254,17 @@ export default function KitchenOrdersPage() {
       fetchingRef.current = false;
       setLoading(false);
     }
-  }, [restaurantId, detectEditItemWarnings]);
+  }, [restaurantId, pageUnavailable, detectEditItemWarnings]);
 
   useEffect(() => {
-    if (!restaurantId) return;
+    if (!restaurantId || pageUnavailable) return;
     void fetchOrders();
     const id = window.setInterval(() => {
       void fetchOrders();
     }, POLL_INTERVAL_MS);
     return () => window.clearInterval(id);
-  }, [restaurantId, fetchOrders]);
+  }, [restaurantId, pageUnavailable, fetchOrders]);
 
-  // Accept order -> stops sound, closes modal, updates status to 'preparing'
   const handleAcceptOrder = async (order: KitchenOrderRow) => {
     const supabase = getSupabaseClient();
     if (!supabase) return;
@@ -1108,7 +1305,6 @@ export default function KitchenOrdersPage() {
     }
   };
 
-  // Update order status to 'ready' in Supabase
   const setOrderStatusReady = useCallback(
     async (orderId: string) => {
       const supabase = getSupabaseClient();
@@ -1129,7 +1325,6 @@ export default function KitchenOrdersPage() {
     [restaurantId]
   );
 
-  // Execute confirmed Ready action in DB
   const executeConfirmedAction = async () => {
     if (!confirmAction) return;
     const supabase = getSupabaseClient();
@@ -1184,7 +1379,6 @@ export default function KitchenOrdersPage() {
     return staffNameMap[order.staff_id] || t.unassigned;
   };
 
-  // Print kitchen ticket
   const handlePrintOrder = (
     order: KitchenOrderRow,
     items: OrderItemEntry[]
@@ -1286,7 +1480,6 @@ export default function KitchenOrdersPage() {
     printWin.document.close();
   };
 
-  // Only preparing & ready orders are displayed on the kitchen board
   const kitchenOrders = useMemo(
     () =>
       orders.filter((o) => o.status === 'preparing' || o.status === 'ready'),
@@ -1331,9 +1524,20 @@ export default function KitchenOrdersPage() {
         theme === 'dark' ? 'dark' : ''
       } bg-[rgb(var(--bg))] text-[rgb(var(--fg))] min-h-dvh w-full max-w-full overflow-x-clip`}
     >
+      <div id="google_translate_element" className="hidden" aria-hidden="true" />
+
       <style>{`
         :root { --bg:247 248 250; --panel:255 255 255; --panel-2:243 244 247; --fg:10 12 20; --muted:92 100 112; --line:0 0 0; }
         .dark { --bg:5 6 10; --panel:11 13 20; --panel-2:16 19 28; --fg:243 244 246; --muted:156 163 175; --line:255 255 255; }
+        .goog-te-banner-frame.skiptranslate,
+        .goog-te-gadget-icon,
+        #goog-gt-tt,
+        .goog-te-balloon-frame {
+          display: none !important;
+        }
+        body {
+          top: 0 !important;
+        }
       `}</style>
 
       {/* TOP BAR */}
@@ -1453,265 +1657,279 @@ export default function KitchenOrdersPage() {
       )}
 
       <main className="max-w-[1600px] mx-auto px-3 sm:px-5 py-3 sm:py-4 space-y-3.5">
-        {errorMsg && (
-          <div
-            role="alert"
-            className="flex items-center gap-2 rounded-xl px-3.5 py-2.5 text-xs font-bold bg-rose-500/10 border border-rose-500/25 text-rose-400"
-          >
-            <AlertCircle className="w-4 h-4 shrink-0" aria-hidden />
-            <span>{errorMsg}</span>
-          </div>
-        )}
-
-        {/* STATUS FILTER BAR: ONLY PREPARING & READY */}
-        <div className="grid grid-cols-2 gap-2 max-w-md">
-          {(
-            [
-              { key: 'preparing', label: t.preparing, count: counts.preparing },
-              { key: 'ready', label: t.ready, count: counts.ready },
-            ] as const
-          ).map((tab) => (
-            <button
-              key={tab.key}
-              type="button"
-              onClick={() => setStatusFilter(tab.key)}
-              className={`px-3.5 py-2 rounded-xl border text-xs font-black flex items-center justify-between cursor-pointer transition ${
-                statusFilter === tab.key
-                  ? 'bg-indigo-600 border-indigo-500 text-white'
-                  : 'bg-[rgb(var(--panel))] border-[rgb(var(--line)/0.1)] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))]'
-              }`}
-            >
-              <span>{tab.label}</span>
-              <span className="px-2 py-0.5 rounded-md bg-black/20 tabular-nums">
-                {tab.count}
-              </span>
-            </button>
-          ))}
-        </div>
-
-        {/* COMPACT ORDERS GRID */}
-        {loading ? (
-          <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-10 flex items-center justify-center gap-2.5 text-xs font-bold text-[rgb(var(--muted))]">
-            <Loader2
-              className="w-4 h-4 animate-spin text-indigo-500"
-              aria-hidden
-            />
-            <span>{t.loadingOrders}</span>
-          </div>
-        ) : filteredOrders.length === 0 ? (
-          <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-10 text-center space-y-1">
-            <p className="text-sm font-black">{t.noActiveOrders}</p>
-            <p className="text-xs text-[rgb(var(--muted))]">
-              {t.noActiveOrdersHint}
-            </p>
+        {pageUnavailable ? (
+          <div className="bg-[rgb(var(--panel))] border border-amber-500/30 rounded-2xl p-10 text-center space-y-3 max-w-lg mx-auto my-8">
+            <div className="w-12 h-12 rounded-2xl bg-amber-500/15 border border-amber-500/30 mx-auto flex items-center justify-center">
+              <AlertCircle className="w-6 h-6 text-amber-400" aria-hidden />
+            </div>
+            <p className="text-sm font-black">{t.pageUnavailable}</p>
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
-            {filteredOrders.map((order) => {
-              const items = buildOrderItems(
-                order,
-                orderItemsByOrder[order.id],
-                catalogMap,
-                itemReadyMap,
-                lang
-              );
-              const readyCount = items.filter((item) => item.ready).length;
-              const isBusy = busyOrderId === order.id;
-              const staffFullName = getStaffFullName(order);
+          <>
+            {errorMsg && (
+              <div
+                role="alert"
+                className="flex items-center gap-2 rounded-xl px-3.5 py-2.5 text-xs font-bold bg-rose-500/10 border border-rose-500/25 text-rose-400"
+              >
+                <AlertCircle className="w-4 h-4 shrink-0" aria-hidden />
+                <span>{errorMsg}</span>
+              </div>
+            )}
 
-              const statusBadgeCls =
-                order.status === 'preparing'
-                  ? 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30'
-                  : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30';
-
-              const TypeIcon =
-                order.order_type === 'delivery'
-                  ? Bike
-                  : order.order_type === 'takeaway'
-                  ? ShoppingBag
-                  : Utensils;
-
-              return (
-                <article
-                  key={order.id}
-                  className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-2xl p-3.5 flex flex-col justify-between gap-2.5"
+            {/* STATUS FILTER BAR: ONLY PREPARING & READY */}
+            <div className="grid grid-cols-2 gap-2 max-w-md">
+              {(
+                [
+                  { key: 'preparing', label: t.preparing, count: counts.preparing },
+                  { key: 'ready', label: t.ready, count: counts.ready },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.key}
+                  type="button"
+                  onClick={() => setStatusFilter(tab.key)}
+                  className={`px-3.5 py-2 rounded-xl border text-xs font-black flex items-center justify-between cursor-pointer transition ${
+                    statusFilter === tab.key
+                      ? 'bg-indigo-600 border-indigo-500 text-white'
+                      : 'bg-[rgb(var(--panel))] border-[rgb(var(--line)/0.1)] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))]'
+                  }`}
                 >
-                  <div className="space-y-2">
-                    {/* COMPACT ORDER HEADER */}
-                    <div className="flex items-center justify-between gap-2 border-b border-[rgb(var(--line)/0.08)] pb-2">
-                      <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
-                        <span className="text-base font-black tabular-nums">
-                          #{order.order_number}
-                        </span>
-                        <span
-                          className={`px-2 py-0.5 rounded-md border text-[10px] font-black uppercase ${statusBadgeCls}`}
-                        >
-                          {order.status === 'ready' ? t.ready : t.preparing}
-                        </span>
-                      </div>
+                  <span>{tab.label}</span>
+                  <span className="px-2 py-0.5 rounded-md bg-black/20 tabular-nums">
+                    {tab.count}
+                  </span>
+                </button>
+              ))}
+            </div>
 
-                      <div className="flex items-center gap-1 shrink-0">
-                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-[rgb(var(--panel-2))] text-[10px] font-mono font-bold tabular-nums text-[rgb(var(--muted))]">
-                          <Clock className="w-3 h-3" aria-hidden />
-                          {formatElapsedTime(order.created_at, nowMs)}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => handlePrintOrder(order, items)}
-                          aria-label={t.printOrder}
-                          title={t.printOrder}
-                          className="w-7 h-7 rounded-lg bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 flex items-center justify-center cursor-pointer"
-                        >
-                          <Printer className="w-3.5 h-3.5" aria-hidden />
-                        </button>
-                      </div>
-                    </div>
+            {/* COMPACT ORDERS GRID */}
+            {loading ? (
+              <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-10 flex items-center justify-center gap-2.5 text-xs font-bold text-[rgb(var(--muted))]">
+                <Loader2
+                  className="w-4 h-4 animate-spin text-indigo-500"
+                  aria-hidden
+                />
+                <span>{t.loadingOrders}</span>
+              </div>
+            ) : filteredOrders.length === 0 ? (
+              <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-10 text-center space-y-1">
+                <p className="text-sm font-black">{t.noActiveOrders}</p>
+                <p className="text-xs text-[rgb(var(--muted))]">
+                  {t.noActiveOrdersHint}
+                </p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+                {filteredOrders.map((order) => {
+                  const items = buildOrderItems(
+                    order,
+                    orderItemsByOrder[order.id],
+                    catalogMap,
+                    itemReadyMap,
+                    lang
+                  );
+                  const readyCount = items.filter((item) => item.ready).length;
+                  const isBusy = busyOrderId === order.id;
+                  const staffFullName = getStaffFullName(order);
 
-                    {/* META LINE */}
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] font-bold text-[rgb(var(--muted))]">
-                      <span className="inline-flex items-center gap-1 text-[rgb(var(--fg))]">
-                        <TypeIcon className="w-3 h-3" aria-hidden />
-                        {getOrderTypeLabel(order.order_type)}
-                      </span>
-                      {order.table_number && (
-                        <span>
-                          • {t.table} {order.table_number}
-                        </span>
-                      )}
-                      {order.delivery_platform && (
-                        <span>• {order.delivery_platform}</span>
-                      )}
-                      {order.guests_count && (
-                        <span>
-                          • {order.guests_count} {t.guests}
-                        </span>
-                      )}
-                    </div>
+                  const statusBadgeCls =
+                    order.status === 'preparing'
+                      ? 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30'
+                      : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30';
 
-                    <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] bg-[rgb(var(--panel-2))] rounded-lg px-2.5 py-1.5">
-                      <span className="inline-flex items-center gap-1 font-bold text-indigo-300 truncate">
-                        <User className="w-3 h-3 shrink-0" aria-hidden />
-                        {staffFullName}
-                      </span>
-                      {order.customer_name && (
-                        <span className="font-semibold text-[rgb(var(--muted))] truncate">
-                          {order.customer_name}
-                        </span>
-                      )}
-                    </div>
+                  const TypeIcon =
+                    order.order_type === 'delivery'
+                      ? Bike
+                      : order.order_type === 'takeaway'
+                      ? ShoppingBag
+                      : Utensils;
 
-                    {order.notes && (
-                      <div className="text-[11px] text-amber-300 font-semibold bg-amber-500/10 border border-amber-500/20 rounded-lg px-2.5 py-1">
-                        {t.note}: {order.notes}
-                      </div>
-                    )}
+                  return (
+                    <article
+                      key={order.id}
+                      className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-2xl p-3.5 flex flex-col justify-between gap-2.5"
+                    >
+                      <div className="space-y-2">
+                        {/* COMPACT ORDER HEADER */}
+                        <div className="flex items-center justify-between gap-2 border-b border-[rgb(var(--line)/0.08)] pb-2">
+                          <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+                            <span className="text-base font-black tabular-nums">
+                              #{order.order_number}
+                            </span>
+                            <span
+                              className={`px-2 py-0.5 rounded-md border text-[10px] font-black uppercase ${statusBadgeCls}`}
+                            >
+                              {order.status === 'ready' ? t.ready : t.preparing}
+                            </span>
+                          </div>
 
-                    {/* TEXT-ONLY COMPACT ITEMS */}
-                    <div className="space-y-1.5">
-                      {items.length === 0 ? (
-                        <div className="text-[11px] text-[rgb(var(--muted))] py-2 text-center rounded-lg bg-[rgb(var(--panel-2))]">
-                          {t.noItemsListed}
-                        </div>
-                      ) : (
-                        items.map((item) => (
-                          <div
-                            key={item.id}
-                            className={`rounded-xl border px-2.5 py-1.5 flex items-center justify-between gap-2 ${
-                              item.ready
-                                ? 'bg-emerald-500/10 border-emerald-500/30'
-                                : 'bg-[rgb(var(--panel-2))] border-[rgb(var(--line)/0.08)]'
-                            }`}
-                          >
-                            <div className="min-w-0 flex-1">
-                              <div className="text-xs font-black flex items-center gap-1.5">
-                                <span className="px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-300 font-mono text-[11px] tabular-nums shrink-0">
-                                  {item.quantity}x
-                                </span>
-                                <span
-                                  className={
-                                    item.ready
-                                      ? 'line-through opacity-70 truncate'
-                                      : 'truncate'
-                                  }
-                                >
-                                  {item.name}
-                                </span>
-                              </div>
-                              {item.notes && (
-                                <div className="text-[10px] text-amber-400 font-semibold truncate mt-0.5">
-                                  {item.notes}
-                                </div>
-                              )}
-                            </div>
-
+                          <div className="flex items-center gap-1 shrink-0">
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-[rgb(var(--panel-2))] text-[10px] font-mono font-bold tabular-nums text-[rgb(var(--muted))]">
+                              <Clock className="w-3 h-3" aria-hidden />
+                              {formatElapsedTime(order.created_at, nowMs)}
+                            </span>
                             <button
                               type="button"
-                              disabled={isBusy || item.lockedReady}
-                              onClick={() =>
-                                setConfirmAction({
-                                  kind: 'single_item',
-                                  order,
-                                  orderItems: items,
-                                  item,
-                                })
-                              }
-                              className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[10px] font-black shrink-0 transition ${
-                                item.lockedReady
-                                  ? 'bg-emerald-600/80 border-emerald-500/60 text-white opacity-75 cursor-not-allowed'
-                                  : 'bg-[rgb(var(--panel))] border-[rgb(var(--line)/0.14)] text-[rgb(var(--muted))] hover:text-emerald-400 cursor-pointer disabled:opacity-50'
-                              }`}
+                              onClick={() => handlePrintOrder(order, items)}
+                              aria-label={t.printOrder}
+                              title={t.printOrder}
+                              className="w-7 h-7 rounded-lg bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 flex items-center justify-center cursor-pointer"
                             >
-                              <CheckCircle2 className="w-3 h-3" aria-hidden />
-                              <span>{t.ready}</span>
+                              <Printer className="w-3.5 h-3.5" aria-hidden />
                             </button>
                           </div>
-                        ))
-                      )}
-                    </div>
-                  </div>
+                        </div>
 
-                  {/* FOOTER ACTION */}
-                  {order.status === 'ready' ? (
-                    <button
-                      type="button"
-                      disabled
-                      className="w-full py-2 px-3 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[11px] font-black flex items-center justify-center gap-1.5 opacity-80 cursor-not-allowed"
-                    >
-                      <PackageCheck className="w-3.5 h-3.5" aria-hidden />
-                      <span>{t.readyToPickUp}</span>
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled={isBusy || items.length === 0}
-                      onClick={() =>
-                        setConfirmAction({
-                          kind: 'all_items',
-                          order,
-                          orderItems: items,
-                        })
-                      }
-                      className="w-full py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-black flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40 transition"
-                    >
-                      {isBusy ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden />
+                        {/* META LINE */}
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] font-bold text-[rgb(var(--muted))]">
+                          <span className="inline-flex items-center gap-1 text-[rgb(var(--fg))]">
+                            <TypeIcon className="w-3 h-3" aria-hidden />
+                            {getOrderTypeLabel(order.order_type)}
+                          </span>
+                          {order.table_number && (
+                            <span>
+                              • {t.table} {order.table_number}
+                            </span>
+                          )}
+                          {order.delivery_platform && (
+                            <span>• {order.delivery_platform}</span>
+                          )}
+                          {order.guests_count && (
+                            <span>
+                              • {order.guests_count} {t.guests}
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] bg-[rgb(var(--panel-2))] rounded-lg px-2.5 py-1.5">
+                          <span className="inline-flex items-center gap-1 font-bold text-indigo-300 truncate">
+                            <User className="w-3 h-3 shrink-0" aria-hidden />
+                            {staffFullName}
+                          </span>
+                          {order.customer_name && (
+                            <span className="font-semibold text-[rgb(var(--muted))] truncate">
+                              {order.customer_name}
+                            </span>
+                          )}
+                        </div>
+
+                        {order.notes && (
+                          <div className="text-[11px] text-amber-300 font-semibold bg-amber-500/10 border border-amber-500/20 rounded-lg px-2.5 py-1">
+                            {t.note}: {order.notes}
+                          </div>
+                        )}
+
+                        {/* TEXT-ONLY COMPACT ITEMS */}
+                        <div className="space-y-1.5">
+                          {items.length === 0 ? (
+                            <div className="text-[11px] text-[rgb(var(--muted))] py-2 text-center rounded-lg bg-[rgb(var(--panel-2))]">
+                              {t.noItemsListed}
+                            </div>
+                          ) : (
+                            items.map((item) => (
+                              <div
+                                key={item.id}
+                                className={`rounded-xl border px-2.5 py-1.5 flex items-center justify-between gap-2 ${
+                                  item.ready
+                                    ? 'bg-emerald-500/10 border-emerald-500/30'
+                                    : 'bg-[rgb(var(--panel-2))] border-[rgb(var(--line)/0.08)]'
+                                }`}
+                              >
+                                <div className="min-w-0 flex-1">
+                                  <div className="text-xs font-black flex items-center gap-1.5">
+                                    <span className="px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-300 font-mono text-[11px] tabular-nums shrink-0">
+                                      {item.quantity}x
+                                    </span>
+                                    <span
+                                      className={
+                                        item.ready
+                                          ? 'line-through opacity-70 truncate'
+                                          : 'truncate'
+                                      }
+                                    >
+                                      {item.name}
+                                    </span>
+                                  </div>
+                                  {item.notes && (
+                                    <div className="text-[10px] text-amber-400 font-semibold truncate mt-0.5">
+                                      {item.notes}
+                                    </div>
+                                  )}
+                                </div>
+
+                                <button
+                                  type="button"
+                                  disabled={isBusy || item.lockedReady}
+                                  onClick={() =>
+                                    setConfirmAction({
+                                      kind: 'single_item',
+                                      order,
+                                      orderItems: items,
+                                      item,
+                                    })
+                                  }
+                                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[10px] font-black shrink-0 transition ${
+                                    item.lockedReady
+                                      ? 'bg-emerald-600/80 border-emerald-500/60 text-white opacity-75 cursor-not-allowed'
+                                      : 'bg-[rgb(var(--panel))] border-[rgb(var(--line)/0.14)] text-[rgb(var(--muted))] hover:text-emerald-400 cursor-pointer disabled:opacity-50'
+                                  }`}
+                                >
+                                  <CheckCircle2 className="w-3 h-3" aria-hidden />
+                                  <span>{t.ready}</span>
+                                </button>
+                              </div>
+                            ))
+                          )}
+                        </div>
+                      </div>
+
+                      {/* FOOTER ACTION */}
+                      {order.status === 'ready' ? (
+                        <button
+                          type="button"
+                          disabled
+                          className="w-full py-2 px-3 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[11px] font-black flex items-center justify-center gap-1.5 opacity-80 cursor-not-allowed"
+                        >
+                          <PackageCheck className="w-3.5 h-3.5" aria-hidden />
+                          <span>{t.readyToPickUp}</span>
+                        </button>
                       ) : (
-                        <CheckCheck className="w-3.5 h-3.5" aria-hidden />
+                        <button
+                          type="button"
+                          disabled={isBusy || items.length === 0}
+                          onClick={() =>
+                            setConfirmAction({
+                              kind: 'all_items',
+                              order,
+                              orderItems: items,
+                            })
+                          }
+                          className="w-full py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-black flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40 transition"
+                        >
+                          {isBusy ? (
+                            <Loader2
+                              className="w-3.5 h-3.5 animate-spin"
+                              aria-hidden
+                            />
+                          ) : (
+                            <CheckCheck className="w-3.5 h-3.5" aria-hidden />
+                          )}
+                          <span>
+                            {t.markAllReady} ({readyCount}/{items.length})
+                          </span>
+                        </button>
                       )}
-                      <span>
-                        {t.markAllReady} ({readyCount}/{items.length})
-                      </span>
-                    </button>
-                  )}
-                </article>
-              );
-            })}
-          </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </>
         )}
       </main>
 
       {/* EDIT / DELETE / VOID WARNING POPUP */}
-      {activeEditWarning && (
+      {!pageUnavailable && activeEditWarning && (
         <div
           role="dialog"
           aria-modal="true"
@@ -1771,7 +1989,7 @@ export default function KitchenOrdersPage() {
       )}
 
       {/* CONFIRM READY POPUP (DB UPDATE) */}
-      {confirmAction && (
+      {!pageUnavailable && confirmAction && (
         <div
           role="dialog"
           aria-modal="true"
@@ -1808,7 +2026,7 @@ export default function KitchenOrdersPage() {
       )}
 
       {/* NEW ORDER ALERT MODAL (TEXT-ONLY COMPACT) */}
-      {activeAlertOrder && (
+      {!pageUnavailable && activeAlertOrder && (
         <div
           role="dialog"
           aria-modal="true"

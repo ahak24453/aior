@@ -23,6 +23,7 @@ export const SUPPORTED_LANGUAGES: readonly LanguageOption[] = [
 ] as const;
 
 export const DEFAULT_LANGUAGE: AppLanguage = 'en';
+export const GOOGTRANS_COOKIE = 'googtrans';
 
 export interface SupabaseLikeClient {
   from: (table: string) => {
@@ -106,10 +107,51 @@ function getPromptSessionKey(target?: LanguageTarget): string {
   return `admin_lang_prompt_shown_${idPart}`;
 }
 
-export function applyDocumentLanguage(lang: AppLanguage): void {
+export function writeGoogleTranslateCookie(lang: AppLanguage): void {
+  if (typeof document === 'undefined' || typeof window === 'undefined') return;
+  try {
+    const normalized = normalizeAppLanguage(lang);
+    const host = window.location.hostname;
+    const isDomainHost = Boolean(
+      host && host !== 'localhost' && !/^\d+\.\d+\.\d+\.\d+$/.test(host)
+    );
+
+    if (normalized === DEFAULT_LANGUAGE) {
+      document.cookie = `${GOOGTRANS_COOKIE}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/`;
+      if (isDomainHost) {
+        document.cookie = `${GOOGTRANS_COOKIE}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; domain=.${host}; path=/`;
+      }
+    } else {
+      const cookieVal = `/${DEFAULT_LANGUAGE}/${normalized}`;
+      const maxAge = 60 * 60 * 24 * 365;
+      document.cookie = `${GOOGTRANS_COOKIE}=${cookieVal}; max-age=${maxAge}; path=/; SameSite=Lax`;
+      if (isDomainHost) {
+        document.cookie = `${GOOGTRANS_COOKIE}=${cookieVal}; max-age=${maxAge}; domain=.${host}; path=/; SameSite=Lax`;
+      }
+    }
+
+    const selectEl = document.querySelector<HTMLSelectElement>('.goog-te-combo');
+    if (selectEl && selectEl.value !== normalized) {
+      selectEl.value = normalized;
+      selectEl.dispatchEvent(new Event('change'));
+    }
+  } catch {
+    // ignore cookie / DOM errors
+  }
+}
+
+export function applyDocumentLanguage(
+  lang: AppLanguage,
+  options?: { syncGoogleTranslateCookie?: boolean }
+): void {
   if (typeof document === 'undefined') return;
-  document.documentElement.lang = lang;
-  document.documentElement.dir = getLanguageDirection(lang);
+  const normalized = normalizeAppLanguage(lang);
+  document.documentElement.lang = normalized;
+  document.documentElement.dir = getLanguageDirection(normalized);
+
+  if (options?.syncGoogleTranslateCookie !== false) {
+    writeGoogleTranslateCookie(normalized);
+  }
 }
 
 export function readCachedLanguage(
@@ -316,12 +358,14 @@ export function useManagedLanguage({
   initialDbLanguage,
   askAdminOnOpen = false,
   syncDocument = true,
+  syncGoogleTranslateCookie = true,
 }: {
   supabase?: SupabaseLikeClient | null;
   target: LanguageTarget;
   initialDbLanguage?: string | null;
   askAdminOnOpen?: boolean;
   syncDocument?: boolean;
+  syncGoogleTranslateCookie?: boolean;
 }) {
   const deviceLang = useMemo(() => detectDeviceLanguage(), []);
   const userChoseRef = useRef(false);
@@ -349,9 +393,9 @@ export function useManagedLanguage({
 
   useEffect(() => {
     if (syncDocument) {
-      applyDocumentLanguage(language);
+      applyDocumentLanguage(language, { syncGoogleTranslateCookie });
     }
-  }, [language, syncDocument]);
+  }, [language, syncDocument, syncGoogleTranslateCookie]);
 
   useEffect(() => {
     let active = true;
@@ -395,7 +439,9 @@ export function useManagedLanguage({
       setLanguage(normalized);
       writeCachedLanguage(normalized, target.scope, target);
       if (syncDocument) {
-        applyDocumentLanguage(normalized);
+        applyDocumentLanguage(normalized, { syncGoogleTranslateCookie });
+      } else if (syncGoogleTranslateCookie) {
+        writeGoogleTranslateCookie(normalized);
       }
 
       if (!supabase) return { ok: true };
@@ -416,6 +462,7 @@ export function useManagedLanguage({
       target.username,
       target.userId,
       syncDocument,
+      syncGoogleTranslateCookie,
     ]
   );
 
@@ -434,10 +481,12 @@ export function LanguageSwitcher({
   value,
   onChange,
   disabled = false,
+  syncGoogleTranslateCookie = true,
 }: {
   value: AppLanguage;
   onChange: (lang: AppLanguage) => void;
   disabled?: boolean;
+  syncGoogleTranslateCookie?: boolean;
 }) {
   return (
     <div className="inline-flex items-center gap-1.5 rounded-xl bg-white/5 border border-white/10 px-2 py-1">
@@ -446,7 +495,13 @@ export function LanguageSwitcher({
         aria-label="Language"
         value={value}
         disabled={disabled}
-        onChange={(e) => onChange(normalizeAppLanguage(e.target.value))}
+        onChange={(e) => {
+          const next = normalizeAppLanguage(e.target.value);
+          if (syncGoogleTranslateCookie) {
+            writeGoogleTranslateCookie(next);
+          }
+          onChange(next);
+        }}
         className="bg-transparent text-xs font-bold text-[#f4f6fa] focus:outline-none cursor-pointer disabled:opacity-60"
       >
         {SUPPORTED_LANGUAGES.map((opt) => (
@@ -519,7 +574,7 @@ export function AdminLanguagePromptModal({
 
         <div className="rounded-xl bg-white/5 border border-white/10 px-3 py-2 text-[11px] text-[#98a1b2] flex items-center justify-between">
           <span>{copy.deviceDetected}</span>
-          <span className="font-black uppercase text-indigo-300">
+          <span className="font-black uppercase text-indigo-300 notranslate" translate="no">
             {deviceLanguage}
           </span>
         </div>
@@ -540,7 +595,9 @@ export function AdminLanguagePromptModal({
               >
                 <span>
                   {opt.nativeLabel}{' '}
-                  <span className="text-xs opacity-70">({opt.code.toUpperCase()})</span>
+                  <span className="text-xs opacity-70 notranslate" translate="no">
+                    ({opt.code.toUpperCase()})
+                  </span>
                 </span>
                 {active && <Check className="w-4 h-4 text-indigo-300" aria-hidden />}
               </button>

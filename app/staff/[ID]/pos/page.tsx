@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { useParams, usePathname, useRouter } from 'next/navigation';
 import {
@@ -33,9 +33,16 @@ import {
   LayoutGrid,
 } from 'lucide-react';
 
-import type { AppLanguage } from '@/i18n/types';
-import { SUPPORTED_LANGUAGES } from '@/i18n/dictionaries';
-import { useI18n } from '@/i18n/provider';
+import {
+  applyDocumentLanguage,
+  DEFAULT_LANGUAGE,
+  getLanguageDirection,
+  normalizeAppLanguage,
+  useManagedLanguage,
+  type AppLanguage,
+  type LanguageTarget,
+  type SupabaseLikeClient,
+} from '@/components/language';
 
 type OrderType = 'dine_in' | 'takeaway' | 'delivery';
 type OrdersSortMode = 'updated_at' | 'table_number';
@@ -52,6 +59,7 @@ interface RestaurantRow {
   delivery_platform_name: string | null;
   accepts_whatsapp_orders: boolean;
   is_active: boolean;
+  grace_period_started_at?: string | null;
 }
 
 interface MenuCategoryRow {
@@ -184,6 +192,25 @@ interface QueuedOrder {
   createdAt: string;
 }
 
+type GoogleTranslateWindow = Window & {
+  __allinone_gt_script_injected__?: boolean;
+  googleTranslateElementInit?: () => void;
+  google?: {
+    translate?: {
+      TranslateElement?: {
+        new (
+          opts: {
+            pageLanguage: string;
+            includedLanguages?: string;
+            autoDisplay?: boolean;
+          },
+          elementId: string
+        ): unknown;
+      };
+    };
+  };
+};
+
 const POS_LABELS = {
   ar: {
     activeOrders: 'الطلبات النشطة',
@@ -235,6 +262,7 @@ const POS_LABELS = {
     selectedTablesHint: 'اختر الطاولات ثم اضغط Confirmed لعرض طلباتها فقط.',
     allUnpaidFilter: 'كل غير المدفوعة',
     showAllTablesFilter: 'عرض الكل',
+    pageUnavailable: 'هذه الصفحة غير متاحة حالياً. يرجى المحاولة لاحقاً.',
   },
   en: {
     activeOrders: 'Active Orders',
@@ -286,6 +314,7 @@ const POS_LABELS = {
     selectedTablesHint: 'Pick tables then click Confirmed to show only those tables.',
     allUnpaidFilter: 'All unpaid',
     showAllTablesFilter: 'Show all',
+    pageUnavailable: 'This page is currently unavailable. Please try again later.',
   },
   fr: {
     activeOrders: 'Commandes actives',
@@ -337,6 +366,7 @@ const POS_LABELS = {
     selectedTablesHint: 'Sélectionnez des tables puis cliquez sur Confirmed.',
     allUnpaidFilter: 'Toutes non payées',
     showAllTablesFilter: 'Tout afficher',
+    pageUnavailable: 'Cette page est actuellement indisponible. Veuillez réessayer plus tard.',
   },
   es: {
     activeOrders: 'Pedidos activos',
@@ -388,6 +418,7 @@ const POS_LABELS = {
     selectedTablesHint: 'Elige mesas y pulsa Confirmed para mostrarlas.',
     allUnpaidFilter: 'Todos sin pagar',
     showAllTablesFilter: 'Mostrar todo',
+    pageUnavailable: 'Esta página no está disponible actualmente. Inténtalo más tarde.',
   },
   ru: {
     activeOrders: 'Активные заказы',
@@ -439,6 +470,7 @@ const POS_LABELS = {
     selectedTablesHint: 'Выберите столы и нажмите Confirmed.',
     allUnpaidFilter: 'Все неоплаченные',
     showAllTablesFilter: 'Показать все',
+    pageUnavailable: 'Эта страница сейчас недоступна. Повторите попытку позже.',
   },
 } as const;
 
@@ -460,26 +492,42 @@ function getSupabaseClient(): SupabaseClient | null {
   return client;
 }
 
-function detectBrowserLanguage(): AppLanguage {
-  if (typeof navigator !== 'undefined') {
-    const candidates = [...(navigator.languages || []), navigator.language].filter(Boolean);
-    for (const c of candidates) {
-      const base = c.toLowerCase().split('-')[0];
-      if ((SUPPORTED_LANGUAGES as readonly string[]).includes(base)) {
-        return base as AppLanguage;
-      }
-    }
-  }
-  return (SUPPORTED_LANGUAGES as readonly string[]).includes('en')
-    ? ('en' as AppLanguage)
-    : (SUPPORTED_LANGUAGES[0] as AppLanguage);
-}
+function ensureGoogleTranslateScriptLoaded() {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  const win = window as GoogleTranslateWindow;
 
-function normalizeLang(v: unknown): AppLanguage {
-  if (typeof v === 'string' && (SUPPORTED_LANGUAGES as readonly string[]).includes(v)) {
-    return v as AppLanguage;
+  win.googleTranslateElementInit = () => {
+    try {
+      const TranslateElement = win.google?.translate?.TranslateElement;
+      if (TranslateElement) {
+        new TranslateElement(
+          {
+            pageLanguage: DEFAULT_LANGUAGE,
+            includedLanguages: 'en,fr,es,ru,ar',
+            autoDisplay: false,
+          },
+          'google_translate_element'
+        );
+      }
+    } catch {
+      // ignore widget init errors
+    }
+  };
+
+  if (
+    win.__allinone_gt_script_injected__ ||
+    document.getElementById('google-translate-script')
+  ) {
+    return;
   }
-  return detectBrowserLanguage();
+
+  win.__allinone_gt_script_injected__ = true;
+  const script = document.createElement('script');
+  script.id = 'google-translate-script';
+  script.src =
+    'https://translate.google.com/translate_a/element.js?cb=googleTranslateElementInit';
+  script.async = true;
+  document.head.appendChild(script);
 }
 
 function isUuid(v: string): boolean {
@@ -511,6 +559,25 @@ function getDateKeyInTimeZone(isoOrDate: string | Date, timeZone: string): strin
   const m = parts.find((p) => p.type === 'month')?.value || '';
   const day = parts.find((p) => p.type === 'day')?.value || '';
   return `${y}-${m}-${day}`;
+}
+
+function isDateOnOrAfterGraceStart(
+  graceStartedAt: string | null | undefined,
+  timeZone: string
+): boolean {
+  if (!graceStartedAt || typeof graceStartedAt !== 'string') return false;
+  const trimmed = graceStartedAt.trim();
+  if (!trimmed) return false;
+
+  const todayIso = getDateKeyInTimeZone(new Date(), timeZone);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    return todayIso >= trimmed;
+  }
+
+  const parsedDate = new Date(trimmed);
+  if (Number.isNaN(parsedDate.getTime())) return false;
+  const graceDateIso = getDateKeyInTimeZone(parsedDate, timeZone);
+  return todayIso >= graceDateIso;
 }
 
 function getTimePartsInTimeZone(date: Date, timeZone: string): { dayKey: string; hhmm: string } {
@@ -594,11 +661,6 @@ export default function StaffPosPage() {
   const pathname = usePathname();
   const router = useRouter();
 
-  const providerI18n = useI18n() as { lang?: AppLanguage };
-  const [lang, setLang] = useState<AppLanguage>(() => normalizeLang(providerI18n?.lang));
-  const dir: 'rtl' | 'ltr' = lang === 'ar' ? 'rtl' : 'ltr';
-  const t = POS_LABELS[lang] ?? POS_LABELS.en;
-
   const routeParam = useMemo(() => {
     const raw = params?.ID ?? params?.id;
     if (typeof raw === 'string' && raw.trim()) return decodeURIComponent(raw.trim());
@@ -609,6 +671,64 @@ export default function StaffPosPage() {
   const [restaurant, setRestaurant] = useState<RestaurantRow | null>(null);
   const restaurantId = restaurant?.id || (isUuid(routeParam) ? routeParam : '');
 
+  const [staffList, setStaffList] = useState<StaffOption[]>([]);
+  const [selectedStaffId, setSelectedStaffId] = useState<string>('');
+  const activeStaff = useMemo(
+    () => staffList.find((s) => s.id === selectedStaffId) || null,
+    [staffList, selectedStaffId]
+  );
+
+  const supabaseClient = useMemo(
+    () => getSupabaseClient() as unknown as SupabaseLikeClient | null,
+    []
+  );
+
+  const staffLanguageTarget = useMemo<LanguageTarget>(() => {
+    if (activeStaff) {
+      return {
+        scope: 'staff',
+        recordId: activeStaff.id,
+        username: activeStaff.username,
+      };
+    }
+    return {
+      scope: 'restaurant',
+      recordId: restaurantId || routeParam || null,
+    };
+  }, [activeStaff, restaurantId, routeParam]);
+
+  const initialManagedDbLanguage = useMemo<AppLanguage | null>(() => {
+    if (activeStaff?.preferred_language) {
+      return normalizeAppLanguage(activeStaff.preferred_language);
+    }
+    if (restaurant?.preferred_language) {
+      return normalizeAppLanguage(restaurant.preferred_language);
+    }
+    return null;
+  }, [activeStaff?.preferred_language, restaurant?.preferred_language]);
+
+  const { language: lang, changeLanguage: changeManagedLanguage } = useManagedLanguage({
+    supabase: supabaseClient,
+    target: staffLanguageTarget,
+    initialDbLanguage: initialManagedDbLanguage,
+    askAdminOnOpen: false,
+    syncDocument: true,
+    syncGoogleTranslateCookie: true,
+  });
+
+  const dir = getLanguageDirection(lang);
+  const t = POS_LABELS[lang] ?? POS_LABELS.en;
+
+  useEffect(() => {
+    ensureGoogleTranslateScriptLoaded();
+  }, []);
+
+  useEffect(() => {
+    applyDocumentLanguage(lang, { syncGoogleTranslateCookie: true });
+  }, [lang]);
+
+  const [pageUnavailable, setPageUnavailable] = useState<boolean>(false);
+
   const [theme, setTheme] = useState<'dark' | 'morning'>('dark');
 
   const [viewMode, setViewMode] = useState<'orders' | 'categories' | 'items'>('orders');
@@ -616,16 +736,12 @@ export default function StaffPosPage() {
   const [ordersSortMode, setOrdersSortMode] = useState<OrdersSortMode>('updated_at');
   const [newOrderModalOpen, setNewOrderModalOpen] = useState(false);
 
-  // Assigned tables state + Confirmed filter toggle
   const [assignedTables, setAssignedTables] = useState<string[]>([]);
   const [filterByAssignedTables, setFilterByAssignedTables] = useState<boolean>(false);
   const [tablesModalOpen, setTablesModalOpen] = useState(false);
   const [rangeFrom, setRangeFrom] = useState('1');
   const [rangeTo, setRangeTo] = useState('5');
   const [extraTableInput, setExtraTableInput] = useState('');
-
-  const [staffList, setStaffList] = useState<StaffOption[]>([]);
-  const [selectedStaffId, setSelectedStaffId] = useState<string>('');
 
   const [pendingStaffSwitch, setPendingStaffSwitch] = useState<StaffOption | null>(null);
   const [staffPasswordInput, setStaffPasswordInput] = useState('');
@@ -672,12 +788,58 @@ export default function StaffPosPage() {
   const queueStorageKey = `pos_offline_queue_${restaurantId || routeParam}`;
   const tablesStorageKey = `pos_assigned_tables_${restaurantId || routeParam}_${selectedStaffId || 'default'}`;
 
+  const feedbackTimerRef = useRef<number | null>(null);
+
   const notify = useCallback((type: 'success' | 'error', text: string) => {
     setFeedback({ type, text });
-    window.setTimeout(() => {
+    if (feedbackTimerRef.current) {
+      window.clearTimeout(feedbackTimerRef.current);
+    }
+    feedbackTimerRef.current = window.setTimeout(() => {
       setFeedback((cur) => (cur?.text === text ? null : cur));
     }, 4500);
   }, []);
+
+  useEffect(() => {
+    return () => {
+      if (feedbackTimerRef.current) {
+        window.clearTimeout(feedbackTimerRef.current);
+      }
+    };
+  }, []);
+
+  const restaurantTimeZone = useMemo(
+    () => safeTimeZone(restaurant?.timezone),
+    [restaurant?.timezone]
+  );
+
+  const computeAvailability = useCallback((rest: RestaurantRow | null): boolean => {
+    if (!rest) return true;
+    const tz = safeTimeZone(rest.timezone);
+    return (
+      rest.is_active === false ||
+      isDateOnOrAfterGraceStart(rest.grace_period_started_at, tz)
+    );
+  }, []);
+
+  useEffect(() => {
+    if (!restaurant) return;
+    const checkNow = () => {
+      const nextUnavailable = computeAvailability(restaurant);
+      setPageUnavailable(nextUnavailable);
+      if (nextUnavailable) {
+        setTablesModalOpen(false);
+        setPendingStaffSwitch(null);
+        setNewOrderModalOpen(false);
+        setItemModal(null);
+        setCurrentOrderModalOpen(false);
+        setDetailOrder(null);
+      }
+    };
+    checkNow();
+    const interval = window.setInterval(checkNow, 60_000);
+    return () => window.clearInterval(interval);
+  }, [restaurant, computeAvailability]);
 
   useEffect(() => {
     if (!restaurantId || typeof window === 'undefined') return;
@@ -777,7 +939,10 @@ export default function StaffPosPage() {
   );
 
   const loadData = useCallback(async () => {
-    if (!routeParam) return;
+    if (!routeParam) {
+      setLoading(false);
+      return;
+    }
     const supabase = getSupabaseClient();
     if (!supabase) {
       setLoading(false);
@@ -789,7 +954,7 @@ export default function StaffPosPage() {
       const restQuery = supabase
         .from('restaurants')
         .select(
-          'id, slug, name, logo_url, currency_code, preferred_language, timezone, has_company_delivery, delivery_platform_name, accepts_whatsapp_orders, is_active'
+          'id, slug, name, logo_url, currency_code, preferred_language, timezone, has_company_delivery, delivery_platform_name, accepts_whatsapp_orders, is_active, grace_period_started_at'
         );
 
       const restRes = isUuid(routeParam)
@@ -799,13 +964,22 @@ export default function StaffPosPage() {
       const restRow = (restRes.data as RestaurantRow | null) ?? null;
       if (!restRow) {
         setRestaurant(null);
+        setPageUnavailable(true);
         setLoading(false);
         return;
       }
 
+      const unavailable = computeAvailability(restRow);
+      setPageUnavailable(unavailable);
+
       const resolvedId = restRow.id;
       setRestaurant(restRow);
       setDeliveryPlatform(restRow.delivery_platform_name?.trim() || '');
+
+      if (unavailable) {
+        setLoading(false);
+        return;
+      }
 
       const [catRes, itemRes, staffRes, promoRes, ordersRes] = await Promise.all([
         supabase
@@ -848,14 +1022,16 @@ export default function StaffPosPage() {
       );
       setStaffList(staffRows);
 
-      const activeStaff = staffRows.find((s) => s.id === selectedStaffId) || staffRows[0];
-      if (activeStaff) {
-        if (!selectedStaffId) setSelectedStaffId(activeStaff.id);
-        setLang(normalizeLang(activeStaff.preferred_language || restRow.preferred_language));
-      } else {
-        setSelectedStaffId('');
-        setLang(normalizeLang(restRow.preferred_language));
+      const currentStaff =
+        staffRows.find((s) => s.id === selectedStaffId) || staffRows[0] || null;
+      if (currentStaff && !selectedStaffId) {
+        setSelectedStaffId(currentStaff.id);
       }
+
+      const effectiveLang = normalizeAppLanguage(
+        currentStaff?.preferred_language || restRow.preferred_language
+      );
+      applyDocumentLanguage(effectiveLang, { syncGoogleTranslateCookie: true });
 
       const promoRows = (promoRes.data ?? []) as PromotionRow[];
       setPromotions(promoRows);
@@ -888,10 +1064,10 @@ export default function StaffPosPage() {
     } finally {
       setLoading(false);
     }
-  }, [routeParam, selectedStaffId, notify]);
+  }, [routeParam, selectedStaffId, notify, computeAvailability]);
 
   useEffect(() => {
-    loadData();
+    void loadData();
   }, [loadData]);
 
   const handleStaffSelectChange = (nextStaffId: string) => {
@@ -903,25 +1079,22 @@ export default function StaffPosPage() {
     setStaffAuthError('');
   };
 
-  const confirmStaffSwitch = () => {
+  const confirmStaffSwitch = async () => {
     if (!pendingStaffSwitch) return;
     if (staffPasswordInput !== pendingStaffSwitch.password_plain) {
       setStaffAuthError(t.wrongPassword);
       return;
     }
-    setSelectedStaffId(pendingStaffSwitch.id);
-    setLang(
-      normalizeLang(pendingStaffSwitch.preferred_language || restaurant?.preferred_language)
+    const nextLang = normalizeAppLanguage(
+      pendingStaffSwitch.preferred_language || restaurant?.preferred_language
     );
+    setSelectedStaffId(pendingStaffSwitch.id);
+    await changeManagedLanguage(nextLang);
+    applyDocumentLanguage(nextLang, { syncGoogleTranslateCookie: true });
     setPendingStaffSwitch(null);
     setStaffPasswordInput('');
     setStaffAuthError('');
   };
-
-  const restaurantTimeZone = useMemo(
-    () => safeTimeZone(restaurant?.timezone),
-    [restaurant?.timezone]
-  );
 
   const getItemDiscountPercent = useCallback(
     (menuItemId: string): number => {
@@ -955,7 +1128,6 @@ export default function StaffPosPage() {
     [assignedTables]
   );
 
-  // Ready orders strictly restricted to today's orders in assigned tables
   const readyAssignedOrders = useMemo(() => {
     if (assignedTableSet.size === 0) return [];
     return unpaidOrders.filter(
@@ -968,7 +1140,6 @@ export default function StaffPosPage() {
 
   const readyAssignedCount = readyAssignedOrders.length;
 
-  // Active orders filtered by Confirmed assigned tables when active
   const scopedOrders = useMemo(() => {
     if (!filterByAssignedTables) return unpaidOrders;
     if (assignedTableSet.size === 0) return [];
@@ -1223,11 +1394,11 @@ export default function StaffPosPage() {
   }, [offlineQueue, persistQueue, notify, loadData, t.sync]);
 
   useEffect(() => {
-    if (isOnline && offlineQueue.length > 0) syncOfflineQueue();
+    if (isOnline && offlineQueue.length > 0) void syncOfflineQueue();
   }, [isOnline, offlineQueue.length, syncOfflineQueue]);
 
   const handleSendToProcessOrder = async () => {
-    if (cart.length === 0 || !restaurantId) return;
+    if (cart.length === 0 || !restaurantId || pageUnavailable) return;
     if (editingOrder?.payment_status === 'paid') return;
 
     const rawSubtotal = cart.reduce((s, c) => s + Number(c.menuItem.price || 0) * c.quantity, 0);
@@ -1299,9 +1470,20 @@ export default function StaffPosPage() {
       dir={dir}
       className={`${theme === 'dark' ? 'dark' : 'morning'} min-h-dvh bg-[rgb(var(--bg))] text-[rgb(var(--fg))] transition-colors`}
     >
+      <div id="google_translate_element" className="hidden" aria-hidden="true" />
+
       <style>{`
         .morning { --bg:248 247 242; --panel:255 255 255; --panel-2:241 239 232; --fg:18 20 26; --muted:95 102 115; --line:18 20 26; }
         .dark { --bg:6 7 11; --panel:13 15 23; --panel-2:20 23 34; --fg:243 244 246; --muted:156 163 175; --line:255 255 255; }
+        .goog-te-banner-frame.skiptranslate,
+        .goog-te-gadget-icon,
+        #goog-gt-tt,
+        .goog-te-balloon-frame {
+          display: none !important;
+        }
+        body {
+          top: 0 !important;
+        }
       `}</style>
 
       {/* Top Bar */}
@@ -1363,67 +1545,68 @@ export default function StaffPosPage() {
               </button>
             )}
 
-            {/* Assigned Tables Button (Top Bar Only) */}
-            <button
-              type="button"
-              onClick={() => setTablesModalOpen(true)}
-              className={`inline-flex items-center gap-1.5 px-2.5 h-8 rounded-xl border text-xs font-black cursor-pointer ${
-                filterByAssignedTables && assignedTables.length > 0
-                  ? 'bg-indigo-600 text-white border-indigo-500'
-                  : 'bg-[rgb(var(--panel-2))] border-[rgb(var(--line)/0.14)] hover:border-indigo-500/50'
-              }`}
-            >
-              <LayoutGrid className="w-3.5 h-3.5" />
-              <span>{t.assignedTablesBtn}</span>
-              {assignedTables.length > 0 && (
-                <span className="px-1.5 py-0.5 rounded-md bg-black/25 text-[10px] tabular-nums leading-none">
-                  {assignedTables.length}
-                </span>
-              )}
-            </button>
+            {!pageUnavailable && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setTablesModalOpen(true)}
+                  className={`inline-flex items-center gap-1.5 px-2.5 h-8 rounded-xl border text-xs font-black cursor-pointer ${
+                    filterByAssignedTables && assignedTables.length > 0
+                      ? 'bg-indigo-600 text-white border-indigo-500'
+                      : 'bg-[rgb(var(--panel-2))] border-[rgb(var(--line)/0.14)] hover:border-indigo-500/50'
+                  }`}
+                >
+                  <LayoutGrid className="w-3.5 h-3.5" />
+                  <span>{t.assignedTablesBtn}</span>
+                  {assignedTables.length > 0 && (
+                    <span className="px-1.5 py-0.5 rounded-md bg-black/25 text-[10px] tabular-nums leading-none">
+                      {assignedTables.length}
+                    </span>
+                  )}
+                </button>
 
-            {/* Ready Button (only assigned tables) */}
-            <button
-              type="button"
-              onClick={() => {
-                setViewMode('orders');
-                setOnlyReadyMode((prev) => !prev);
-              }}
-              className={`inline-flex items-center gap-1.5 px-2.5 h-8 rounded-xl border text-xs font-black cursor-pointer transition ${
-                readyAssignedCount > 0
-                  ? 'bg-emerald-600/20 border-emerald-500 text-emerald-300 animate-pulse'
-                  : onlyReadyMode
-                    ? 'bg-emerald-600 border-emerald-500 text-white'
-                    : 'bg-[rgb(var(--panel-2))] border-[rgb(var(--line)/0.14)]'
-              }`}
-            >
-              <BellRing className="w-3.5 h-3.5" />
-              <span>{t.readyOrders}</span>
-              <span className="px-1.5 py-0.5 rounded-md bg-black/25 text-[10px] tabular-nums leading-none">
-                {readyAssignedCount}
-              </span>
-            </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setViewMode('orders');
+                    setOnlyReadyMode((prev) => !prev);
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-2.5 h-8 rounded-xl border text-xs font-black cursor-pointer transition ${
+                    readyAssignedCount > 0
+                      ? 'bg-emerald-600/20 border-emerald-500 text-emerald-300 animate-pulse'
+                      : onlyReadyMode
+                        ? 'bg-emerald-600 border-emerald-500 text-white'
+                        : 'bg-[rgb(var(--panel-2))] border-[rgb(var(--line)/0.14)]'
+                  }`}
+                >
+                  <BellRing className="w-3.5 h-3.5" />
+                  <span>{t.readyOrders}</span>
+                  <span className="px-1.5 py-0.5 rounded-md bg-black/25 text-[10px] tabular-nums leading-none">
+                    {readyAssignedCount}
+                  </span>
+                </button>
 
-            {(viewMode === 'categories' || viewMode === 'items') && (
-              <button
-                type="button"
-                onClick={() => setCurrentOrderModalOpen(true)}
-                className="inline-flex items-center gap-1 px-2.5 h-8 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black cursor-pointer"
-              >
-                <ShoppingBag className="w-3.5 h-3.5" />
-                <span className="tabular-nums">{totalCount}</span>
-              </button>
+                {(viewMode === 'categories' || viewMode === 'items') && (
+                  <button
+                    type="button"
+                    onClick={() => setCurrentOrderModalOpen(true)}
+                    className="inline-flex items-center gap-1 px-2.5 h-8 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black cursor-pointer"
+                  >
+                    <ShoppingBag className="w-3.5 h-3.5" />
+                    <span className="tabular-nums">{totalCount}</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={openNewOrderModal}
+                  className="inline-flex items-center gap-1 px-2.5 sm:px-3 h-8 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>{t.newOrder}</span>
+                </button>
+              </>
             )}
-
-            {/* New Order Button (Top Bar Only) */}
-            <button
-              type="button"
-              onClick={openNewOrderModal}
-              className="inline-flex items-center gap-1 px-2.5 sm:px-3 h-8 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>{t.newOrder}</span>
-            </button>
 
             <button
               type="button"
@@ -1459,299 +1642,309 @@ export default function StaffPosPage() {
           </div>
         )}
 
-        {editingOrder && (viewMode === 'categories' || viewMode === 'items') && (
-          <div className="rounded-xl px-3 py-2 text-xs font-black bg-indigo-500/10 border border-indigo-500/30 text-indigo-400 flex items-center justify-between flex-wrap gap-2">
-            <span>
-              #{editingOrder.order_number} ({editingOrder.status}) — {t.unpaidAddAllowed}
-            </span>
-            {existingOrderItems.length > 0 && (
-              <span className="inline-flex items-center gap-1 text-[11px] opacity-90">
-                <Lock className="w-3.5 h-3.5" /> {existingOrderItems.length} {t.sentItemsLocked}
-              </span>
-            )}
-          </div>
-        )}
-
-        {loading ? (
-          <div className="bg-[rgb(var(--panel))] rounded-2xl p-12 flex items-center justify-center">
-            <Loader2 className="w-6 h-6 animate-spin text-indigo-500" />
-          </div>
-        ) : viewMode === 'orders' ? (
-          <section className="space-y-2.5">
-            {/* Compact Toolbar */}
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <h2 className="text-xs sm:text-sm font-black flex items-center gap-1.5">
-                  <Sparkles className="w-3.5 h-3.5 text-indigo-500" />
-                  <span>
-                    {onlyReadyMode ? t.readyOrders : t.activeOrders} ({displayedOrders.length})
-                  </span>
-                </h2>
-                {onlyReadyMode && (
-                  <button
-                    type="button"
-                    onClick={() => setOnlyReadyMode(false)}
-                    className="px-2 py-0.5 rounded-lg bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-[11px] font-bold cursor-pointer"
-                  >
-                    {t.allUnpaidFilter}
-                  </button>
-                )}
-                {filterByAssignedTables && (
-                  <button
-                    type="button"
-                    onClick={() => setFilterByAssignedTables(false)}
-                    className="px-2 py-0.5 rounded-lg bg-indigo-500/10 border border-indigo-500/30 text-[11px] font-bold text-indigo-400 cursor-pointer"
-                  >
-                    {t.showAllTablesFilter}
-                  </button>
-                )}
-              </div>
-
-              <div className="flex items-center gap-1.5 flex-wrap">
-                {assignedTables.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setTablesModalOpen(true)}
-                    className="px-2 py-1 rounded-lg bg-indigo-500/10 border border-indigo-500/30 text-[11px] font-black text-indigo-400 cursor-pointer"
-                  >
-                    {assignedTables.join(', ')}
-                  </button>
-                )}
-                <div className="inline-flex items-center gap-1 bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-lg px-2 py-1 text-[11px] font-bold">
-                  <ArrowUpDown className="w-3 h-3 text-indigo-400" />
-                  <select
-                    value={ordersSortMode}
-                    onChange={(e) => setOrdersSortMode(e.target.value as OrdersSortMode)}
-                    className="bg-transparent focus:outline-none"
-                  >
-                    <option value="updated_at" className="bg-[rgb(var(--panel))]">
-                      {t.sortByUpdated}
-                    </option>
-                    <option value="table_number" className="bg-[rgb(var(--panel))]">
-                      {t.sortByTable}
-                    </option>
-                  </select>
-                </div>
-              </div>
+        {pageUnavailable ? (
+          <div className="max-w-md mx-auto mt-8 bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-3xl p-7 text-center space-y-4 shadow-xl">
+            <div className="w-12 h-12 rounded-2xl bg-amber-500/15 border border-amber-500/30 mx-auto flex items-center justify-center">
+              <AlertCircle className="w-6 h-6 text-amber-400" />
             </div>
-
-            {displayedOrders.length === 0 ? (
-              <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-2xl p-8 text-center">
-                <p className="text-xs sm:text-sm text-[rgb(var(--muted))]">
-                  {t.noActiveOrders}
-                </p>
-              </div>
-            ) : (
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-2">
-                {displayedOrders.map((ord) => {
-                  const isReady = ord.status === 'ready';
-                  return (
-                    <div
-                      key={ord.id}
-                      className={`rounded-xl bg-[rgb(var(--panel))] border p-2.5 flex flex-col gap-1.5 transition ${
-                        isReady
-                          ? 'border-emerald-500/70 bg-emerald-500/5'
-                          : 'border-[rgb(var(--line)/0.12)]'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-1">
-                        <div className="flex items-center gap-1 min-w-0">
-                          <span className="text-xs font-black tabular-nums">
-                            #{ord.order_number}
-                          </span>
-                          <span
-                            className={`px-1.5 py-0.5 rounded text-[9px] font-black uppercase truncate ${
-                              isReady
-                                ? 'bg-emerald-500/20 text-emerald-300 animate-pulse'
-                                : 'bg-amber-500/15 text-amber-400'
-                            }`}
-                          >
-                            {ord.status}
-                          </span>
-                        </div>
-
-                        <button
-                          type="button"
-                          onClick={() => openOrderDetailsModal(ord)}
-                          aria-label={t.orderDetails}
-                          title={t.orderDetails}
-                          className="w-6 h-6 rounded-md bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500 flex items-center justify-center cursor-pointer shrink-0"
-                        >
-                          <Eye className="w-3.5 h-3.5 text-indigo-400" />
-                        </button>
-                      </div>
-
-                      <div className="flex items-center justify-between gap-1 text-[11px] font-bold">
-                        <span className="inline-flex items-center gap-1 truncate">
-                          {ord.order_type === 'dine_in' && (
-                            <>
-                              <Utensils className="w-3 h-3 text-indigo-400 shrink-0" />
-                              {t.table} {ord.table_number}
-                              {ord.guests_count ? ` • ${ord.guests_count}` : ''}
-                            </>
-                          )}
-                          {ord.order_type === 'takeaway' && (
-                            <>
-                              <Package className="w-3 h-3 text-emerald-400 shrink-0" />
-                              {ord.customer_name || t.takeaway}
-                            </>
-                          )}
-                          {ord.order_type === 'delivery' && (
-                            <>
-                              <Truck className="w-3 h-3 text-sky-400 shrink-0" />
-                              {ord.delivery_platform || deliveryPlatformName || t.delivery}
-                            </>
-                          )}
-                        </span>
-
-                        <span className="font-black text-indigo-400 tabular-nums shrink-0">
-                          {Number(ord.total_amount).toFixed(2)} {currency}
-                        </span>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </section>
+            <h2 className="text-base sm:text-lg font-black">{t.pageUnavailable}</h2>
+          </div>
         ) : (
-          <section className="space-y-3">
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setCart([]);
-                  setEditingOrder(null);
-                  setExistingOrderItems([]);
-                  setViewMode('orders');
-                }}
-                className="px-3 py-2 rounded-xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] text-xs font-black cursor-pointer shrink-0"
-              >
-                {t.activeOrders}
-              </button>
-              <div className="relative flex-1">
-                <Search className="w-4 h-4 text-[rgb(var(--muted))] absolute start-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="search"
-                  value={searchQuery}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setSearchQuery(val);
-                    if (val.trim()) setViewMode('items');
-                    else if (!selectedCategory) setViewMode('categories');
-                  }}
-                  placeholder={t.searchPlaceholder}
-                  className="w-full bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] rounded-xl ps-9 pe-3 py-2 text-xs sm:text-sm"
-                />
+          <>
+            {editingOrder && (viewMode === 'categories' || viewMode === 'items') && (
+              <div className="rounded-xl px-3 py-2 text-xs font-black bg-indigo-500/10 border border-indigo-500/30 text-indigo-400 flex items-center justify-between flex-wrap gap-2">
+                <span>
+                  #{editingOrder.order_number} ({editingOrder.status}) — {t.unpaidAddAllowed}
+                </span>
+                {existingOrderItems.length > 0 && (
+                  <span className="inline-flex items-center gap-1 text-[11px] opacity-90">
+                    <Lock className="w-3.5 h-3.5" /> {existingOrderItems.length} {t.sentItemsLocked}
+                  </span>
+                )}
               </div>
-            </div>
+            )}
 
-            {viewMode === 'categories' && !searchQuery.trim() ? (
-              <div className="space-y-2.5">
-                <h2 className="text-sm font-black flex items-center gap-1.5">
-                  <FolderOpen className="w-4 h-4 text-indigo-500" />
-                  <span>{t.categoriesTitle}</span>
-                </h2>
-                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
-                  {categories.map((cat) => {
-                    const count = items.filter(
-                      (it) =>
-                        it.is_available &&
-                        (it.category_id === cat.id || it.category_key === cat.category_key)
-                    ).length;
-                    return (
+            {loading ? (
+              <div className="bg-[rgb(var(--panel))] rounded-2xl p-12 flex items-center justify-center">
+                <Loader2 className="w-6 h-6 animate-spin text-indigo-500" />
+              </div>
+            ) : viewMode === 'orders' ? (
+              <section className="space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <h2 className="text-xs sm:text-sm font-black flex items-center gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5 text-indigo-500" />
+                      <span>
+                        {onlyReadyMode ? t.readyOrders : t.activeOrders} ({displayedOrders.length})
+                      </span>
+                    </h2>
+                    {onlyReadyMode && (
                       <button
-                        key={cat.id}
                         type="button"
-                        onClick={() => {
-                          setSelectedCategory(cat);
-                          setViewMode('items');
-                        }}
-                        className="rounded-xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500 p-3 text-start flex items-center justify-between gap-2 transition cursor-pointer"
+                        onClick={() => setOnlyReadyMode(false)}
+                        className="px-2 py-0.5 rounded-lg bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-[11px] font-bold cursor-pointer"
                       >
-                        <span className="text-xs font-black truncate">
-                          {resolveCategoryTitle(cat, lang)}
-                        </span>
-                        <span className="text-[11px] font-bold text-[rgb(var(--muted))] tabular-nums">
-                          {count}
-                        </span>
+                        {t.allUnpaidFilter}
                       </button>
-                    );
-                  })}
-                </div>
-              </div>
-            ) : (
-              <div className="space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-sm font-black">
-                    {searchQuery.trim()
-                      ? `${t.searchPlaceholder} (${visibleItems.length})`
-                      : selectedCategory
-                        ? resolveCategoryTitle(selectedCategory, lang)
-                        : t.categoriesTitle}
-                  </h2>
-                  {!searchQuery.trim() && (
-                    <button
-                      type="button"
-                      onClick={() => setViewMode('categories')}
-                      className="text-xs font-black text-indigo-400 hover:underline cursor-pointer"
-                    >
-                      {t.categoriesTitle}
-                    </button>
-                  )}
-                </div>
-
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2">
-                  {visibleItems.map((item) => {
-                    const name = resolveItemName(item, lang);
-                    const discountPct = getItemDiscountPercent(item.id);
-                    const finalPrice = Number(
-                      (Number(item.price) * (1 - discountPct / 100)).toFixed(2)
-                    );
-
-                    return (
+                    )}
+                    {filterByAssignedTables && (
                       <button
-                        key={item.id}
                         type="button"
-                        onClick={() => handleOpenItemModal(item)}
-                        className="group text-start rounded-xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500 p-2 flex items-center gap-2 transition cursor-pointer relative"
+                        onClick={() => setFilterByAssignedTables(false)}
+                        className="px-2 py-0.5 rounded-lg bg-indigo-500/10 border border-indigo-500/30 text-[11px] font-bold text-indigo-400 cursor-pointer"
                       >
-                        {discountPct > 0 && (
-                          <span className="absolute -top-1.5 start-2 z-10 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-emerald-600 text-white text-[9px] font-black">
-                            <Tag className="w-2 h-2" /> -{discountPct}%
-                          </span>
-                        )}
-                        <div className="w-10 h-10 rounded-lg bg-[rgb(var(--panel-2))] overflow-hidden shrink-0">
-                          {item.image_url ? (
-                            <img
-                              src={item.image_url}
-                              alt={name}
-                              className="w-full h-full object-cover"
-                            />
-                          ) : (
-                            <div className="w-full h-full flex items-center justify-center text-[rgb(var(--muted))]">
-                              <Utensils className="w-4 h-4 opacity-40" />
+                        {t.showAllTablesFilter}
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {assignedTables.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setTablesModalOpen(true)}
+                        className="px-2 py-1 rounded-lg bg-indigo-500/10 border border-indigo-500/30 text-[11px] font-black text-indigo-400 cursor-pointer"
+                      >
+                        {assignedTables.join(', ')}
+                      </button>
+                    )}
+                    <div className="inline-flex items-center gap-1 bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-lg px-2 py-1 text-[11px] font-bold">
+                      <ArrowUpDown className="w-3 h-3 text-indigo-400" />
+                      <select
+                        value={ordersSortMode}
+                        onChange={(e) => setOrdersSortMode(e.target.value as OrdersSortMode)}
+                        className="bg-transparent focus:outline-none"
+                      >
+                        <option value="updated_at" className="bg-[rgb(var(--panel))]">
+                          {t.sortByUpdated}
+                        </option>
+                        <option value="table_number" className="bg-[rgb(var(--panel))]">
+                          {t.sortByTable}
+                        </option>
+                      </select>
+                    </div>
+                  </div>
+                </div>
+
+                {displayedOrders.length === 0 ? (
+                  <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-2xl p-8 text-center">
+                    <p className="text-xs sm:text-sm text-[rgb(var(--muted))]">
+                      {t.noActiveOrders}
+                    </p>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-2">
+                    {displayedOrders.map((ord) => {
+                      const isReady = ord.status === 'ready';
+                      return (
+                        <div
+                          key={ord.id}
+                          className={`rounded-xl bg-[rgb(var(--panel))] border p-2.5 flex flex-col gap-1.5 transition ${
+                            isReady
+                              ? 'border-emerald-500/70 bg-emerald-500/5'
+                              : 'border-[rgb(var(--line)/0.12)]'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-1">
+                            <div className="flex items-center gap-1 min-w-0">
+                              <span className="text-xs font-black tabular-nums">
+                                #{ord.order_number}
+                              </span>
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[9px] font-black uppercase truncate ${
+                                  isReady
+                                    ? 'bg-emerald-500/20 text-emerald-300 animate-pulse'
+                                    : 'bg-amber-500/15 text-amber-400'
+                                }`}
+                              >
+                                {ord.status}
+                              </span>
                             </div>
-                          )}
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <div className="text-xs font-black truncate">{name}</div>
-                          <div className="text-[11px] font-black text-indigo-500 tabular-nums">
-                            {finalPrice.toFixed(2)} {currency}
+
+                            <button
+                              type="button"
+                              onClick={() => openOrderDetailsModal(ord)}
+                              aria-label={t.orderDetails}
+                              title={t.orderDetails}
+                              className="w-6 h-6 rounded-md bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500 flex items-center justify-center cursor-pointer shrink-0"
+                            >
+                              <Eye className="w-3.5 h-3.5 text-indigo-400" />
+                            </button>
+                          </div>
+
+                          <div className="flex items-center justify-between gap-1 text-[11px] font-bold">
+                            <span className="inline-flex items-center gap-1 truncate">
+                              {ord.order_type === 'dine_in' && (
+                                <>
+                                  <Utensils className="w-3 h-3 text-indigo-400 shrink-0" />
+                                  {t.table} {ord.table_number}
+                                  {ord.guests_count ? ` • ${ord.guests_count}` : ''}
+                                </>
+                              )}
+                              {ord.order_type === 'takeaway' && (
+                                <>
+                                  <Package className="w-3 h-3 text-emerald-400 shrink-0" />
+                                  {ord.customer_name || t.takeaway}
+                                </>
+                              )}
+                              {ord.order_type === 'delivery' && (
+                                <>
+                                  <Truck className="w-3 h-3 text-sky-400 shrink-0" />
+                                  {ord.delivery_platform || deliveryPlatformName || t.delivery}
+                                </>
+                              )}
+                            </span>
+
+                            <span className="font-black text-indigo-400 tabular-nums shrink-0">
+                              {Number(ord.total_amount).toFixed(2)} {currency}
+                            </span>
                           </div>
                         </div>
-                      </button>
-                    );
-                  })}
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            ) : (
+              <section className="space-y-3">
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCart([]);
+                      setEditingOrder(null);
+                      setExistingOrderItems([]);
+                      setViewMode('orders');
+                    }}
+                    className="px-3 py-2 rounded-xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] text-xs font-black cursor-pointer shrink-0"
+                  >
+                    {t.activeOrders}
+                  </button>
+                  <div className="relative flex-1">
+                    <Search className="w-4 h-4 text-[rgb(var(--muted))] absolute start-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="search"
+                      value={searchQuery}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setSearchQuery(val);
+                        if (val.trim()) setViewMode('items');
+                        else if (!selectedCategory) setViewMode('categories');
+                      }}
+                      placeholder={t.searchPlaceholder}
+                      className="w-full bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] rounded-xl ps-9 pe-3 py-2 text-xs sm:text-sm"
+                    />
+                  </div>
                 </div>
-              </div>
+
+                {viewMode === 'categories' && !searchQuery.trim() ? (
+                  <div className="space-y-2.5">
+                    <h2 className="text-sm font-black flex items-center gap-1.5">
+                      <FolderOpen className="w-4 h-4 text-indigo-500" />
+                      <span>{t.categoriesTitle}</span>
+                    </h2>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
+                      {categories.map((cat) => {
+                        const count = items.filter(
+                          (it) =>
+                            it.is_available &&
+                            (it.category_id === cat.id || it.category_key === cat.category_key)
+                        ).length;
+                        return (
+                          <button
+                            key={cat.id}
+                            type="button"
+                            onClick={() => {
+                              setSelectedCategory(cat);
+                              setViewMode('items');
+                            }}
+                            className="rounded-xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500 p-3 text-start flex items-center justify-between gap-2 transition cursor-pointer"
+                          >
+                            <span className="text-xs font-black truncate">
+                              {resolveCategoryTitle(cat, lang)}
+                            </span>
+                            <span className="text-[11px] font-bold text-[rgb(var(--muted))] tabular-nums">
+                              {count}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <h2 className="text-sm font-black">
+                        {searchQuery.trim()
+                          ? `${t.searchPlaceholder} (${visibleItems.length})`
+                          : selectedCategory
+                            ? resolveCategoryTitle(selectedCategory, lang)
+                            : t.categoriesTitle}
+                      </h2>
+                      {!searchQuery.trim() && (
+                        <button
+                          type="button"
+                          onClick={() => setViewMode('categories')}
+                          className="text-xs font-black text-indigo-400 hover:underline cursor-pointer"
+                        >
+                          {t.categoriesTitle}
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2">
+                      {visibleItems.map((item) => {
+                        const name = resolveItemName(item, lang);
+                        const discountPct = getItemDiscountPercent(item.id);
+                        const finalPrice = Number(
+                          (Number(item.price) * (1 - discountPct / 100)).toFixed(2)
+                        );
+
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => handleOpenItemModal(item)}
+                            className="group text-start rounded-xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500 p-2 flex items-center gap-2 transition cursor-pointer relative"
+                          >
+                            {discountPct > 0 && (
+                              <span className="absolute -top-1.5 start-2 z-10 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-emerald-600 text-white text-[9px] font-black">
+                                <Tag className="w-2 h-2" /> -{discountPct}%
+                              </span>
+                            )}
+                            <div className="w-10 h-10 rounded-lg bg-[rgb(var(--panel-2))] overflow-hidden shrink-0">
+                              {item.image_url ? (
+                                <img
+                                  src={item.image_url}
+                                  alt={name}
+                                  className="w-full h-full object-cover"
+                                />
+                              ) : (
+                                <div className="w-full h-full flex items-center justify-center text-[rgb(var(--muted))]">
+                                  <Utensils className="w-4 h-4 opacity-40" />
+                                </div>
+                              )}
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <div className="text-xs font-black truncate">{name}</div>
+                              <div className="text-[11px] font-black text-indigo-500 tabular-nums">
+                                {finalPrice.toFixed(2)} {currency}
+                              </div>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </section>
             )}
-          </section>
+          </>
         )}
       </main>
 
       {/* Floating Current Order Bar */}
-      {(viewMode === 'categories' || viewMode === 'items') && (
+      {!pageUnavailable && (viewMode === 'categories' || viewMode === 'items') && (
         <div className="fixed bottom-0 inset-x-0 z-30 p-2.5 bg-[rgb(var(--bg)/0.95)] backdrop-blur-xl border-t border-[rgb(var(--line)/0.12)]">
           <div className="max-w-[1440px] mx-auto">
             <button
@@ -1770,7 +1963,7 @@ export default function StaffPosPage() {
       )}
 
       {/* Assigned Table Modal */}
-      {tablesModalOpen && (
+      {!pageUnavailable && tablesModalOpen && (
         <div
           className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
           onClick={() => setTablesModalOpen(false)}
@@ -1889,7 +2082,7 @@ export default function StaffPosPage() {
       )}
 
       {/* Staff Password Modal */}
-      {pendingStaffSwitch && (
+      {!pageUnavailable && pendingStaffSwitch && (
         <div
           className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
           onClick={() => setPendingStaffSwitch(null)}
@@ -1921,7 +2114,7 @@ export default function StaffPosPage() {
                 setStaffPasswordInput(e.target.value);
                 setStaffAuthError('');
               }}
-              onKeyDown={(e) => e.key === 'Enter' && confirmStaffSwitch()}
+              onKeyDown={(e) => e.key === 'Enter' && void confirmStaffSwitch()}
               placeholder={t.staffPasswordPlaceholder}
               autoFocus
               className="w-full bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] rounded-xl px-3 py-2 text-sm"
@@ -1931,7 +2124,7 @@ export default function StaffPosPage() {
             )}
             <button
               type="button"
-              onClick={confirmStaffSwitch}
+              onClick={() => void confirmStaffSwitch()}
               className="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black cursor-pointer"
             >
               {t.unlockStaff}
@@ -1941,7 +2134,7 @@ export default function StaffPosPage() {
       )}
 
       {/* New Order Modal */}
-      {newOrderModalOpen && (
+      {!pageUnavailable && newOrderModalOpen && (
         <div
           className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
           onClick={() => setNewOrderModalOpen(false)}
@@ -2053,7 +2246,7 @@ export default function StaffPosPage() {
       )}
 
       {/* Item Quantity + Note Modal */}
-      {itemModal && (
+      {!pageUnavailable && itemModal && (
         <div
           className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
           onClick={() => setItemModal(null)}
@@ -2120,7 +2313,7 @@ export default function StaffPosPage() {
       )}
 
       {/* Current Order Modal */}
-      {currentOrderModalOpen && (
+      {!pageUnavailable && currentOrderModalOpen && (
         <div
           className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
           onClick={() => setCurrentOrderModalOpen(false)}
@@ -2233,7 +2426,7 @@ export default function StaffPosPage() {
       )}
 
       {/* Order Details Modal */}
-      {detailOrder && (
+      {!pageUnavailable && detailOrder && (
         <div
           className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
           onClick={() => setDetailOrder(null)}

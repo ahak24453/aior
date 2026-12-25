@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { useParams, usePathname, useRouter } from 'next/navigation';
 import {
@@ -44,6 +44,7 @@ import {
   Percent,
   History,
   Send,
+  Languages,
 } from 'lucide-react';
 
 type PreferredLanguage = 'ar' | 'en' | 'fr' | 'es' | 'ru';
@@ -53,7 +54,13 @@ type PaymentMethod = 'cash' | 'card' | 'other';
 type PaymentStatus = 'unpaid' | 'paid' | 'refunded';
 
 interface OrderEditLogEntry {
-  action: 'qty_changed' | 'item_removed' | 'payment_reset' | 'tips_cleared' | 'discount_changed' | 'status_changed';
+  action:
+    | 'qty_changed'
+    | 'item_removed'
+    | 'payment_reset'
+    | 'tips_cleared'
+    | 'discount_changed'
+    | 'status_changed';
   order_id: string;
   order_number: number;
   item_name?: string;
@@ -235,6 +242,8 @@ interface QueuedOrder {
   }[];
   createdAt: string;
 }
+
+const SUPPORTED_LANGS: readonly PreferredLanguage[] = ['ar', 'en', 'fr', 'es', 'ru'];
 
 const I18N = {
   ar: {
@@ -485,7 +494,7 @@ const I18N = {
     edit: 'Modifier',
     editPasswordTitle: 'Mot de passe modification / annulation',
     editOrderModalTitle: 'Modifier la commande',
-    saveEdit: 'Save Edit',
+    saveEdit: 'Enregistrer',
     orderUpdated: 'Commande mise à jour',
     removeItem: 'Supprimer',
     clearPayment: 'Annuler paiement (Unpaid)',
@@ -514,12 +523,12 @@ const I18N = {
     discountSelectedItems: 'Articles sélectionnés (%)',
     discountPercentLabel: 'Remise %',
     exclusiveDiscountNote: 'Remise globale et remise par article sont exclusives',
-    closeBill: 'Close Bill',
-    startDay: 'Start Day',
-    startDayTitle: 'Start Day — Fond de caisse',
+    closeBill: 'Clôturer facture',
+    startDay: 'Démarrer journée',
+    startDayTitle: 'Démarrer journée — Fond de caisse',
     openingCash: 'Fond de caisse initial',
     closingCash: 'Comptage de clôture',
-    closeRestaurant: 'Close Restaurant',
+    closeRestaurant: 'Fermer restaurant',
     closeRestaurantTitle: 'Clôture journalière',
     editAuditLog: 'Journal modifications / suppressions',
     noEditsRecorded: 'Aucune modification enregistrée',
@@ -587,7 +596,7 @@ const I18N = {
     edit: 'Editar',
     editPasswordTitle: 'Contraseña de edición / anulación',
     editOrderModalTitle: 'Editar pedido',
-    saveEdit: 'Save Edit',
+    saveEdit: 'Guardar',
     orderUpdated: 'Pedido actualizado',
     removeItem: 'Eliminar',
     clearPayment: 'Quitar pago (Unpaid)',
@@ -616,12 +625,12 @@ const I18N = {
     discountSelectedItems: 'Productos seleccionados (%)',
     discountPercentLabel: 'Descuento %',
     exclusiveDiscountNote: 'No se puede combinar descuento global y por producto',
-    closeBill: 'Close Bill',
-    startDay: 'Start Day',
-    startDayTitle: 'Start Day — Caja inicial',
+    closeBill: 'Cerrar cuenta',
+    startDay: 'Iniciar día',
+    startDayTitle: 'Iniciar día — Caja inicial',
     openingCash: 'Efectivo inicial',
     closingCash: 'Cierre de caja',
-    closeRestaurant: 'Close Restaurant',
+    closeRestaurant: 'Cerrar restaurante',
     closeRestaurantTitle: 'Cierre del día',
     editAuditLog: 'Registro de ediciones / eliminaciones',
     noEditsRecorded: 'Sin ediciones registradas',
@@ -689,7 +698,7 @@ const I18N = {
     edit: 'Изменить',
     editPasswordTitle: 'Пароль редактирования / отмены',
     editOrderModalTitle: 'Редактирование заказа',
-    saveEdit: 'Save Edit',
+    saveEdit: 'Сохранить',
     orderUpdated: 'Заказ обновлён',
     removeItem: 'Удалить',
     clearPayment: 'Сбросить оплату (Unpaid)',
@@ -718,12 +727,12 @@ const I18N = {
     discountSelectedItems: 'Выбранные позиции (%)',
     discountPercentLabel: 'Скидка %',
     exclusiveDiscountNote: 'Нельзя совмещать скидку на весь чек и на позиции',
-    closeBill: 'Close Bill',
-    startDay: 'Start Day',
-    startDayTitle: 'Start Day — Касса на начало дня',
+    closeBill: 'Закрыть чек',
+    startDay: 'Начать день',
+    startDayTitle: 'Начать день — Касса на начало дня',
     openingCash: 'Наличные в кассе',
     closingCash: 'Наличные при закрытии',
-    closeRestaurant: 'Close Restaurant',
+    closeRestaurant: 'Закрыть ресторан',
     closeRestaurantTitle: 'Закрытие смены',
     editAuditLog: 'Журнал правок / удалений',
     noEditsRecorded: 'Правок не зафиксировано',
@@ -768,16 +777,54 @@ function getSupabaseClient(): SupabaseClient | null {
 }
 
 function normalizeLang(v: unknown): PreferredLanguage {
-  if (v === 'en' || v === 'fr' || v === 'es' || v === 'ru' || v === 'ar') return v;
-  return 'ar';
+  if (typeof v !== 'string') return 'ar';
+  const base = v.toLowerCase().split('-')[0] as PreferredLanguage;
+  return SUPPORTED_LANGS.includes(base) ? base : 'ar';
+}
+
+function detectBrowserOrStoredLang(): PreferredLanguage {
+  if (typeof window === 'undefined') return 'ar';
+  try {
+    const saved = localStorage.getItem('pos_smart_lang');
+    if (saved) return normalizeLang(saved);
+  } catch {
+    // ignore
+  }
+  const navLang = navigator.languages?.[0] || navigator.language || 'ar';
+  return normalizeLang(navLang);
+}
+
+const SMART_CACHE_KEY = 'pos_smart_translations_v1';
+
+function readTranslationCache(): Record<string, string> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = localStorage.getItem(SMART_CACHE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, string>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeTranslationCache(cache: Record<string, string>) {
+  if (typeof window === 'undefined') return;
+  try {
+    const entries = Object.entries(cache);
+    const trimmed = entries.length > 600 ? Object.fromEntries(entries.slice(-600)) : cache;
+    localStorage.setItem(SMART_CACHE_KEY, JSON.stringify(trimmed));
+  } catch {
+    // ignore
+  }
 }
 
 function resolveItemName(item: MenuItemRow, lang: PreferredLanguage): string {
   const tr = item.translations || {};
   return (
     tr[lang]?.name?.trim() ||
-    tr.ar?.name?.trim() ||
     tr.en?.name?.trim() ||
+    tr.ar?.name?.trim() ||
     item.category_key ||
     'Item'
   );
@@ -785,7 +832,7 @@ function resolveItemName(item: MenuItemRow, lang: PreferredLanguage): string {
 
 function resolveCategoryTitle(cat: MenuCategoryRow, lang: PreferredLanguage): string {
   const tMap = cat.title_i18n || {};
-  return tMap[lang]?.trim() || tMap.ar?.trim() || tMap.en?.trim() || cat.category_key;
+  return tMap[lang]?.trim() || tMap.en?.trim() || tMap.ar?.trim() || cat.category_key;
 }
 
 function isPromotionActiveNow(promo: PromotionRow, now: Date): boolean {
@@ -991,9 +1038,60 @@ export default function CashierPosPage() {
   }, [params?.ID, params?.id, pathname]);
 
   const [theme, setTheme] = useState<'dark' | 'morning'>('dark');
-  const [lang, setLang] = useState<PreferredLanguage>('ar');
+  const [lang, setLang] = useState<PreferredLanguage>(() => detectBrowserOrStoredLang());
   const t = I18N[lang];
   const dir = lang === 'ar' ? 'rtl' : 'ltr';
+
+  // Smart Translation Cache + API fallback
+  const [smartCache, setSmartCache] = useState<Record<string, string>>(() => readTranslationCache());
+  const inflightTranslationsRef = useRef<Set<string>>(new Set());
+
+  const applyLang = useCallback((nextLang: PreferredLanguage) => {
+    const norm = normalizeLang(nextLang);
+    setLang(norm);
+    try {
+      localStorage.setItem('pos_smart_lang', norm);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const smartTranslate = useCallback(
+    (text: string | null | undefined): string => {
+      const raw = (text || '').trim();
+      if (!raw) return '';
+      const key = `${lang}:${raw}`;
+      if (smartCache[key]) return smartCache[key];
+
+      if (!inflightTranslationsRef.current.has(key) && typeof window !== 'undefined' && navigator.onLine) {
+        inflightTranslationsRef.current.add(key);
+        fetch('/api/translate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text: raw, targetLang: lang }),
+        })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((data) => {
+            const translated = typeof data?.translatedText === 'string' ? data.translatedText.trim() : '';
+            if (translated) {
+              setSmartCache((prev) => {
+                const updated = { ...prev, [key]: translated };
+                writeTranslationCache(updated);
+                return updated;
+              });
+            }
+          })
+          .catch(() => {
+            // silent fallback to raw text
+          })
+          .finally(() => {
+            inflightTranslationsRef.current.delete(key);
+          });
+      }
+      return raw;
+    },
+    [lang, smartCache]
+  );
 
   const [viewMode, setViewMode] = useState<'active_orders' | 'all_orders' | 'categories' | 'items'>('active_orders');
   const [ordersSortMode, setOrdersSortMode] = useState<OrdersSortMode>('updated_at');
@@ -1145,7 +1243,9 @@ export default function CashierPosPage() {
       const [restRes, catRes, itemRes, staffRes, promoRes, ordersRes, shiftRes] = await Promise.all([
         supabase
           .from('restaurants')
-          .select('id, name, logo_url, currency_code, preferred_language, timezone, whatsapp_phone, has_company_delivery, delivery_platform_name, accepts_whatsapp_orders, payment_types, tips_collection_enabled, edit_void_password')
+          .select(
+            'id, name, logo_url, currency_code, preferred_language, timezone, whatsapp_phone, has_company_delivery, delivery_platform_name, accepts_whatsapp_orders, payment_types, tips_collection_enabled, edit_void_password'
+          )
           .eq('id', restaurantId)
           .maybeSingle(),
         supabase
@@ -1208,9 +1308,9 @@ export default function CashierPosPage() {
       const activeCashier = cashiersOnly.find((s) => s.id === selectedStaffId) || cashiersOnly[0];
       if (activeCashier) {
         if (!selectedStaffId) setSelectedStaffId(activeCashier.id);
-        setLang(normalizeLang(activeCashier.preferred_language || restRes.data?.preferred_language));
+        applyLang(normalizeLang(activeCashier.preferred_language || restRes.data?.preferred_language || lang));
       } else if (restRes.data?.preferred_language) {
-        setLang(normalizeLang(restRes.data.preferred_language));
+        applyLang(normalizeLang(restRes.data.preferred_language));
       }
 
       const promoRows = (promoRes.data ?? []) as PromotionRow[];
@@ -1219,7 +1319,10 @@ export default function CashierPosPage() {
         const { data: piRows } = await supabase
           .from('restaurant_promotion_items')
           .select('promotion_id, menu_item_id')
-          .in('promotion_id', promoRows.map((p) => p.id));
+          .in(
+            'promotion_id',
+            promoRows.map((p) => p.id)
+          );
         setPromoItems((piRows ?? []) as PromotionItemRow[]);
       } else {
         setPromoItems([]);
@@ -1239,7 +1342,7 @@ export default function CashierPosPage() {
     } finally {
       setLoading(false);
     }
-  }, [restaurantId, selectedStaffId, notify, t.errorGeneric]);
+  }, [restaurantId, selectedStaffId, applyLang, lang, notify, t.errorGeneric]);
 
   useEffect(() => {
     loadData();
@@ -1286,7 +1389,7 @@ export default function CashierPosPage() {
     }
     setSelectedStaffId(pendingStaffSwitch.id);
     if (pendingStaffSwitch.preferred_language) {
-      setLang(normalizeLang(pendingStaffSwitch.preferred_language));
+      applyLang(normalizeLang(pendingStaffSwitch.preferred_language));
     }
     setPendingStaffSwitch(null);
     setStaffPasswordInput('');
@@ -1440,8 +1543,9 @@ export default function CashierPosPage() {
         })
         .filter((x): x is OrderItemRow => x !== null);
 
-      const removed =
-        nextItems.some((i) => i.id === itemId) ? prev.removedItemIds : [...prev.removedItemIds, itemId];
+      const removed = nextItems.some((i) => i.id === itemId)
+        ? prev.removedItemIds
+        : [...prev.removedItemIds, itemId];
       return {
         ...prev,
         items: nextItems,
@@ -1461,10 +1565,7 @@ export default function CashierPosPage() {
       const { order, items: nextItems, removedItemIds, pendingLogs } = editOrderModal;
 
       if (removedItemIds.length > 0) {
-        const { error: delErr } = await supabase
-          .from('order_items')
-          .delete()
-          .in('id', removedItemIds);
+        const { error: delErr } = await supabase.from('order_items').delete().in('id', removedItemIds);
         if (delErr) throw delErr;
       }
 
@@ -1533,7 +1634,8 @@ export default function CashierPosPage() {
           cash_received: editOrderModal.paymentStatus === 'unpaid' ? null : cashReceived,
           change_due: editOrderModal.paymentStatus === 'unpaid' ? null : changeDue,
           edit_items: mergedEditItems,
-          closed_at: editOrderModal.paymentStatus === 'paid' ? order.closed_at || new Date().toISOString() : null,
+          closed_at:
+            editOrderModal.paymentStatus === 'paid' ? order.closed_at || new Date().toISOString() : null,
         })
         .eq('id', order.id);
 
@@ -1561,9 +1663,7 @@ export default function CashierPosPage() {
     setPayOrderModal({ order: ord, items: orderItems });
     setPaymentMethod(defaultMethod);
     setSplitMode(false);
-    setSplitPayments([
-      { id: 'sp-1', method: 'cash', amount: Number(initialTotal.toFixed(2)) },
-    ]);
+    setSplitPayments([{ id: 'sp-1', method: 'cash', amount: Number(initialTotal.toFixed(2)) }]);
     setHasTip(false);
     setTipInput('0');
     setCashReceivedInput(initialTotal.toFixed(2));
@@ -1677,9 +1777,7 @@ export default function CashierPosPage() {
 
   const addSplitPaymentRow = () => {
     const remaining = payCalculation.remainingDue;
-    const nextMethod: PaymentMethod = splitPayments.some((p) => p.method === 'cash')
-      ? 'card'
-      : 'cash';
+    const nextMethod: PaymentMethod = splitPayments.some((p) => p.method === 'cash') ? 'card' : 'cash';
     setSplitPayments((prev) => [
       ...prev,
       {
@@ -2059,7 +2157,10 @@ export default function CashierPosPage() {
         copy[idx] = { ...copy[idx], quantity: copy[idx].quantity + quantity };
         return copy;
       }
-      return [...prev, { menuItem: item, name, quantity, notes: cleanNote, effectiveUnitPrice, discountPercent }];
+      return [
+        ...prev,
+        { menuItem: item, name, quantity, notes: cleanNote, effectiveUnitPrice, discountPercent },
+      ];
     });
     setItemModal(null);
   };
@@ -2172,7 +2273,8 @@ export default function CashierPosPage() {
       order_type: orderType,
       table_number: orderType === 'dine_in' ? tableNumber.trim() : null,
       guests_count: orderType === 'dine_in' ? guestsCount : null,
-      delivery_platform: orderType === 'delivery' ? deliveryPlatform || deliveryPlatformName || null : null,
+      delivery_platform:
+        orderType === 'delivery' ? deliveryPlatform || deliveryPlatformName || null : null,
       customer_name: orderType === 'takeaway' ? customerName.trim() || null : null,
       customer_phone: orderType === 'takeaway' ? customerPhone.trim() || null : null,
       subtotal: Number(rawSubtotal.toFixed(2)),
@@ -2218,7 +2320,9 @@ export default function CashierPosPage() {
       return copy.sort((a, b) => compareTableNumbers(a.table_number, b.table_number));
     }
     return copy.sort(
-      (a, b) => new Date(b.updated_at || b.created_at).getTime() - new Date(a.updated_at || a.created_at).getTime()
+      (a, b) =>
+        new Date(b.updated_at || b.created_at).getTime() -
+        new Date(a.updated_at || a.created_at).getTime()
     );
   }, [activeOrders, ordersSortMode]);
 
@@ -2228,7 +2332,9 @@ export default function CashierPosPage() {
       return copy.sort((a, b) => compareTableNumbers(a.table_number, b.table_number));
     }
     return copy.sort(
-      (a, b) => new Date(b.updated_at || b.created_at).getTime() - new Date(a.updated_at || a.created_at).getTime()
+      (a, b) =>
+        new Date(b.updated_at || b.created_at).getTime() -
+        new Date(a.updated_at || a.created_at).getTime()
     );
   }, [allOrders, ordersSortMode]);
 
@@ -2317,7 +2423,9 @@ export default function CashierPosPage() {
                 className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-500/15 text-amber-500 border border-amber-500/30 text-xs font-black cursor-pointer"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
-                <span>{t.sync} ({offlineQueue.length})</span>
+                <span>
+                  {t.sync} ({offlineQueue.length})
+                </span>
               </button>
             )}
 
@@ -2348,7 +2456,9 @@ export default function CashierPosPage() {
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black cursor-pointer"
               >
                 <ShoppingBag className="w-4 h-4" />
-                <span>{t.currentOrder} ({totalCount})</span>
+                <span>
+                  {t.currentOrder} ({totalCount})
+                </span>
               </button>
             )}
 
@@ -2375,6 +2485,23 @@ export default function CashierPosPage() {
               <ListOrdered className="w-4 h-4" />
               <span>{t.allOrders}</span>
             </button>
+
+            {/* Smart Language Selector */}
+            <div className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] text-xs font-black">
+              <Languages className="w-4 h-4 text-indigo-400" />
+              <select
+                aria-label="Language"
+                value={lang}
+                onChange={(e) => applyLang(normalizeLang(e.target.value))}
+                className="bg-transparent uppercase focus:outline-none cursor-pointer"
+              >
+                {SUPPORTED_LANGS.map((l) => (
+                  <option key={l} value={l} className="bg-[rgb(var(--panel))]">
+                    {l.toUpperCase()}
+                  </option>
+                ))}
+              </select>
+            </div>
 
             <button
               type="button"
@@ -2426,7 +2553,9 @@ export default function CashierPosPage() {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-base font-black flex items-center gap-2">
                 <Sparkles className="w-4 h-4 text-indigo-500" />
-                <span>{t.activeOrders} ({sortedActiveOrders.length})</span>
+                <span>
+                  {t.activeOrders} ({sortedActiveOrders.length})
+                </span>
               </h2>
               <div className="inline-flex items-center gap-1.5 bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-xl px-2.5 py-1.5 text-xs font-bold">
                 <ArrowUpDown className="w-3.5 h-3.5 text-indigo-400" />
@@ -2435,8 +2564,12 @@ export default function CashierPosPage() {
                   onChange={(e) => setOrdersSortMode(e.target.value as OrdersSortMode)}
                   className="bg-transparent focus:outline-none"
                 >
-                  <option value="updated_at" className="bg-[rgb(var(--panel))]">{t.sortByUpdated}</option>
-                  <option value="table_number" className="bg-[rgb(var(--panel))]">{t.sortByTable}</option>
+                  <option value="updated_at" className="bg-[rgb(var(--panel))]">
+                    {t.sortByUpdated}
+                  </option>
+                  <option value="table_number" className="bg-[rgb(var(--panel))]">
+                    {t.sortByTable}
+                  </option>
                 </select>
               </div>
             </div>
@@ -2464,7 +2597,7 @@ export default function CashierPosPage() {
                       <span className="text-base font-black tabular-nums">#{ord.order_number}</span>
                       <div className="flex items-center gap-1.5">
                         <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-indigo-500/15 text-indigo-400">
-                          {ord.status}
+                          {smartTranslate(ord.status)}
                         </span>
                         <span
                           className={`px-2 py-0.5 rounded-full text-[10px] font-black border ${paymentBadgeClass(
@@ -2487,13 +2620,13 @@ export default function CashierPosPage() {
                       {ord.order_type === 'takeaway' && (
                         <span className="inline-flex items-center gap-1 text-[rgb(var(--fg))]">
                           <Package className="w-3.5 h-3.5 text-emerald-500" />
-                          {ord.customer_name || t.takeaway}
+                          {smartTranslate(ord.customer_name) || t.takeaway}
                         </span>
                       )}
                       {ord.order_type === 'delivery' && (
                         <span className="inline-flex items-center gap-1 text-[rgb(var(--fg))]">
                           <Truck className="w-3.5 h-3.5 text-sky-500" />
-                          {ord.delivery_platform || deliveryPlatformName || t.delivery}
+                          {smartTranslate(ord.delivery_platform || deliveryPlatformName) || t.delivery}
                         </span>
                       )}
                       <span className="text-sm font-black text-indigo-500 tabular-nums">
@@ -2536,7 +2669,9 @@ export default function CashierPosPage() {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-base font-black flex items-center gap-2">
                 <ListOrdered className="w-4 h-4 text-amber-500" />
-                <span>{t.allOrders} ({sortedAllOrders.length})</span>
+                <span>
+                  {t.allOrders} ({sortedAllOrders.length})
+                </span>
               </h2>
               <div className="inline-flex items-center gap-1.5 bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-xl px-2.5 py-1.5 text-xs font-bold">
                 <ArrowUpDown className="w-3.5 h-3.5 text-indigo-400" />
@@ -2545,8 +2680,12 @@ export default function CashierPosPage() {
                   onChange={(e) => setOrdersSortMode(e.target.value as OrdersSortMode)}
                   className="bg-transparent focus:outline-none"
                 >
-                  <option value="updated_at" className="bg-[rgb(var(--panel))]">{t.sortByUpdated}</option>
-                  <option value="table_number" className="bg-[rgb(var(--panel))]">{t.sortByTable}</option>
+                  <option value="updated_at" className="bg-[rgb(var(--panel))]">
+                    {t.sortByUpdated}
+                  </option>
+                  <option value="table_number" className="bg-[rgb(var(--panel))]">
+                    {t.sortByTable}
+                  </option>
                 </select>
               </div>
             </div>
@@ -2566,7 +2705,7 @@ export default function CashierPosPage() {
                       <span className="text-base font-black tabular-nums">#{ord.order_number}</span>
                       <div className="flex items-center gap-1.5">
                         <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-indigo-500/15 text-indigo-400">
-                          {ord.status}
+                          {smartTranslate(ord.status)}
                         </span>
                         <span
                           className={`px-2 py-0.5 rounded-full text-[10px] font-black border ${paymentBadgeClass(
@@ -2583,8 +2722,8 @@ export default function CashierPosPage() {
                         {ord.order_type === 'dine_in'
                           ? `${t.table} ${ord.table_number || '-'}`
                           : ord.order_type === 'takeaway'
-                            ? ord.customer_name || t.takeaway
-                            : ord.delivery_platform || deliveryPlatformName || t.delivery}
+                            ? smartTranslate(ord.customer_name) || t.takeaway
+                            : smartTranslate(ord.delivery_platform || deliveryPlatformName) || t.delivery}
                       </span>
                       <span className="font-black text-[rgb(var(--fg))] tabular-nums">
                         {Number(ord.total_amount).toFixed(2)} {currency}
@@ -2652,6 +2791,7 @@ export default function CashierPosPage() {
                         it.is_available &&
                         (it.category_id === cat.id || it.category_key === cat.category_key)
                     ).length;
+                    const title = smartTranslate(resolveCategoryTitle(cat, lang));
                     return (
                       <button
                         key={cat.id}
@@ -2666,7 +2806,7 @@ export default function CashierPosPage() {
                           <Utensils className="w-4 h-4" />
                         </div>
                         <div>
-                          <div className="text-sm font-black">{resolveCategoryTitle(cat, lang)}</div>
+                          <div className="text-sm font-black">{title}</div>
                           <div className="text-[11px] text-[rgb(var(--muted))]">{count}</div>
                         </div>
                       </button>
@@ -2681,7 +2821,7 @@ export default function CashierPosPage() {
                     {searchQuery.trim()
                       ? `${t.searchPlaceholder} (${visibleItems.length})`
                       : selectedCategory
-                        ? resolveCategoryTitle(selectedCategory, lang)
+                        ? smartTranslate(resolveCategoryTitle(selectedCategory, lang))
                         : t.categoriesTitle}
                   </h2>
                   {!searchQuery.trim() && (
@@ -2697,7 +2837,7 @@ export default function CashierPosPage() {
 
                 <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2">
                   {visibleItems.map((item) => {
-                    const name = resolveItemName(item, lang);
+                    const name = smartTranslate(resolveItemName(item, lang));
                     const discountPct = getItemDiscountPercent(item.id);
                     const finalPrice = Number((Number(item.price) * (1 - discountPct / 100)).toFixed(2));
                     return (
@@ -2772,11 +2912,13 @@ export default function CashierPosPage() {
                     <span className="text-[rgb(var(--muted))] mx-2">
                       {o.order_type === 'dine_in'
                         ? `${t.table} ${o.table_number || '-'}`
-                        : o.customer_name || o.delivery_platform || o.order_type}
+                        : smartTranslate(o.customer_name || o.delivery_platform) || o.order_type}
                     </span>
                   </div>
                   <div className="flex items-center gap-2">
-                    <span className="tabular-nums">{Number(o.total_amount).toFixed(2)} {currency}</span>
+                    <span className="tabular-nums">
+                      {Number(o.total_amount).toFixed(2)} {currency}
+                    </span>
                     <button
                       type="button"
                       onClick={() => {
@@ -2819,7 +2961,6 @@ export default function CashierPosPage() {
             </div>
 
             <div className="p-4 overflow-y-auto space-y-4 text-xs">
-              {/* Payment Method */}
               <div className="space-y-1.5">
                 <label className="font-black text-[rgb(var(--muted))]">{t.paymentMethodLabel}</label>
                 <div className="grid grid-cols-3 gap-2">
@@ -2861,7 +3002,6 @@ export default function CashierPosPage() {
                 </div>
               </div>
 
-              {/* Split Payments Rows */}
               {splitMode && (
                 <div className="rounded-2xl bg-[rgb(var(--panel-2))] p-3 space-y-2.5">
                   <div className="flex items-center justify-between">
@@ -2925,8 +3065,12 @@ export default function CashierPosPage() {
                   ))}
 
                   <div className="flex items-center justify-between text-[11px] font-black pt-1 border-t border-[rgb(var(--line)/0.1)]">
-                    <span>{t.totalPaid}: {payCalculation.totalPaid.toFixed(2)} {currency}</span>
-                    <span className={payCalculation.remainingDue > 0 ? 'text-amber-400' : 'text-emerald-500'}>
+                    <span>
+                      {t.totalPaid}: {payCalculation.totalPaid.toFixed(2)} {currency}
+                    </span>
+                    <span
+                      className={payCalculation.remainingDue > 0 ? 'text-amber-400' : 'text-emerald-500'}
+                    >
                       {t.remainingDue}: {payCalculation.remainingDue.toFixed(2)} {currency}
                     </span>
                   </div>
@@ -3018,7 +3162,7 @@ export default function CashierPosPage() {
                             className="w-4 h-4 accent-amber-500"
                           />
                           <span className="font-black truncate">
-                            {oi.item_name} x{oi.quantity}
+                            {smartTranslate(oi.item_name)} x{oi.quantity}
                           </span>
                         </span>
                         <span className="font-black tabular-nums shrink-0">
@@ -3030,7 +3174,6 @@ export default function CashierPosPage() {
                 </div>
               </div>
 
-              {/* Tips */}
               {tipsEnabled && (
                 <div className="rounded-2xl bg-[rgb(var(--panel-2))] p-3 space-y-2">
                   <label className="flex items-center justify-between font-black cursor-pointer">
@@ -3056,7 +3199,6 @@ export default function CashierPosPage() {
                 </div>
               )}
 
-              {/* Single Cash Received */}
               {!splitMode && paymentMethod === 'cash' && (
                 <div className="rounded-2xl bg-[rgb(var(--panel-2))] p-3 space-y-2">
                   <label className="font-black block">{t.cashReceived}</label>
@@ -3070,28 +3212,39 @@ export default function CashierPosPage() {
                   />
                   <div className="flex items-center justify-between pt-1 text-emerald-500 font-black">
                     <span>{t.changeDue}</span>
-                    <span className="tabular-nums">{payCalculation.changeDue.toFixed(2)} {currency}</span>
+                    <span className="tabular-nums">
+                      {payCalculation.changeDue.toFixed(2)} {currency}
+                    </span>
                   </div>
                 </div>
               )}
 
-              {/* Totals */}
               <div className="rounded-2xl border border-[rgb(var(--line)/0.12)] p-3 space-y-1.5 font-black">
                 <div className="flex justify-between text-[rgb(var(--muted))]">
                   <span>{t.subtotal}</span>
-                  <span className="tabular-nums">{payCalculation.subtotal.toFixed(2)} {currency}</span>
+                  <span className="tabular-nums">
+                    {payCalculation.subtotal.toFixed(2)} {currency}
+                  </span>
                 </div>
                 <div className="flex justify-between text-amber-500">
-                  <span>{t.discounts} ({payCalculation.discountPercent}%)</span>
-                  <span className="tabular-nums">-{payCalculation.manualDiscount.toFixed(2)} {currency}</span>
+                  <span>
+                    {t.discounts} ({payCalculation.discountPercent}%)
+                  </span>
+                  <span className="tabular-nums">
+                    -{payCalculation.manualDiscount.toFixed(2)} {currency}
+                  </span>
                 </div>
                 <div className="flex justify-between text-sky-400">
                   <span>{t.tips}</span>
-                  <span className="tabular-nums">+{payCalculation.tip.toFixed(2)} {currency}</span>
+                  <span className="tabular-nums">
+                    +{payCalculation.tip.toFixed(2)} {currency}
+                  </span>
                 </div>
                 <div className="flex justify-between text-sm pt-1.5 border-t border-[rgb(var(--line)/0.12)]">
                   <span>{t.total}</span>
-                  <span className="tabular-nums">{payCalculation.grandTotal.toFixed(2)} {currency}</span>
+                  <span className="tabular-nums">
+                    {payCalculation.grandTotal.toFixed(2)} {currency}
+                  </span>
                 </div>
               </div>
             </div>
@@ -3148,7 +3301,7 @@ export default function CashierPosPage() {
                       className="rounded-2xl bg-[rgb(var(--panel-2))] p-3 flex items-center justify-between gap-2"
                     >
                       <div className="min-w-0">
-                        <div className="font-black truncate">{oi.item_name}</div>
+                        <div className="font-black truncate">{smartTranslate(oi.item_name)}</div>
                         <div className="text-[11px] text-[rgb(var(--muted))] tabular-nums">
                           {Number(oi.unit_price).toFixed(2)} {currency}
                         </div>
@@ -3230,7 +3383,9 @@ export default function CashierPosPage() {
                     step="0.01"
                     value={editOrderModal.tipAmount}
                     onChange={(e) =>
-                      setEditOrderModal((prev) => (prev ? { ...prev, tipAmount: e.target.value } : null))
+                      setEditOrderModal((prev) =>
+                        prev ? { ...prev, tipAmount: e.target.value } : null
+                      )
                     }
                     className="w-full rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] px-3 py-2.5 font-black tabular-nums"
                   />
@@ -3340,7 +3495,9 @@ export default function CashierPosPage() {
               autoFocus
               className="w-full bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] rounded-xl px-3.5 py-2.5 text-sm"
             />
-            {editPasswordError && <p className="text-xs font-bold text-rose-500">{editPasswordError}</p>}
+            {editPasswordError && (
+              <p className="text-xs font-bold text-rose-500">{editPasswordError}</p>
+            )}
             <button
               type="button"
               onClick={confirmEditOrderPassword}
@@ -3400,7 +3557,7 @@ export default function CashierPosPage() {
         </div>
       )}
 
-      {/* Close Restaurant Report Modal (with Edit/Delete Audit Log + 80mm Print/Download + WhatsApp) */}
+      {/* Close Restaurant Report Modal */}
       {closeRestaurantModalOpen && (
         <div
           className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
@@ -3425,38 +3582,53 @@ export default function CashierPosPage() {
               <div className="grid grid-cols-2 gap-2.5">
                 <div className="rounded-2xl bg-[rgb(var(--panel-2))] p-3">
                   <div className="text-[rgb(var(--muted))]">{t.revenue}</div>
-                  <div className="text-base tabular-nums">{shiftSummary.totalRevenue.toFixed(2)} {currency}</div>
+                  <div className="text-base tabular-nums">
+                    {shiftSummary.totalRevenue.toFixed(2)} {currency}
+                  </div>
                 </div>
                 <div className="rounded-2xl bg-[rgb(var(--panel-2))] p-3">
                   <div className="text-[rgb(var(--muted))]">{t.discounts}</div>
-                  <div className="text-base text-amber-500 tabular-nums">{shiftSummary.totalDiscounts.toFixed(2)} {currency}</div>
+                  <div className="text-base text-amber-500 tabular-nums">
+                    {shiftSummary.totalDiscounts.toFixed(2)} {currency}
+                  </div>
                 </div>
                 <div className="rounded-2xl bg-[rgb(var(--panel-2))] p-3">
                   <div className="text-[rgb(var(--muted))]">{t.cash}</div>
-                  <div className="text-base text-emerald-500 tabular-nums">{shiftSummary.cashRevenue.toFixed(2)} {currency}</div>
+                  <div className="text-base text-emerald-500 tabular-nums">
+                    {shiftSummary.cashRevenue.toFixed(2)} {currency}
+                  </div>
                 </div>
                 <div className="rounded-2xl bg-[rgb(var(--panel-2))] p-3">
                   <div className="text-[rgb(var(--muted))]">{t.card}</div>
-                  <div className="text-base text-indigo-400 tabular-nums">{shiftSummary.cardRevenue.toFixed(2)} {currency}</div>
+                  <div className="text-base text-indigo-400 tabular-nums">
+                    {shiftSummary.cardRevenue.toFixed(2)} {currency}
+                  </div>
                 </div>
                 <div className="rounded-2xl bg-[rgb(var(--panel-2))] p-3">
                   <div className="text-[rgb(var(--muted))]">{t.tips}</div>
-                  <div className="text-base text-sky-400 tabular-nums">{shiftSummary.totalTips.toFixed(2)} {currency}</div>
+                  <div className="text-base text-sky-400 tabular-nums">
+                    {shiftSummary.totalTips.toFixed(2)} {currency}
+                  </div>
                 </div>
                 <div className="rounded-2xl bg-[rgb(var(--panel-2))] p-3">
                   <div className="text-[rgb(var(--muted))]">{t.expectedDrawer}</div>
-                  <div className="text-base tabular-nums">{shiftSummary.expectedCash.toFixed(2)} {currency}</div>
+                  <div className="text-base tabular-nums">
+                    {shiftSummary.expectedCash.toFixed(2)} {currency}
+                  </div>
                 </div>
               </div>
 
-              {/* Edit / Delete / Void Audit Log */}
               <div className="rounded-2xl bg-[rgb(var(--panel-2))] p-3 space-y-2">
                 <div className="flex items-center gap-1.5 text-[rgb(var(--muted))]">
                   <History className="w-3.5 h-3.5 text-amber-500" />
-                  <span>{t.editAuditLog} ({shiftSummary.editLogs.length})</span>
+                  <span>
+                    {t.editAuditLog} ({shiftSummary.editLogs.length})
+                  </span>
                 </div>
                 {shiftSummary.editLogs.length === 0 ? (
-                  <p className="text-[11px] text-[rgb(var(--muted))] font-normal">{t.noEditsRecorded}</p>
+                  <p className="text-[11px] text-[rgb(var(--muted))] font-normal">
+                    {t.noEditsRecorded}
+                  </p>
                 ) : (
                   <div className="space-y-1 max-h-32 overflow-y-auto text-[11px]">
                     {shiftSummary.editLogs.map((log, i) => (
@@ -3466,11 +3638,16 @@ export default function CashierPosPage() {
                       >
                         <span className="truncate">
                           #{log.order_number} • {log.action}
-                          {log.item_name ? ` (${log.item_name} ${log.from_qty ?? ''}→${log.to_qty ?? ''})` : ''}
+                          {log.item_name
+                            ? ` (${smartTranslate(log.item_name)} ${log.from_qty ?? ''}→${log.to_qty ?? ''})`
+                            : ''}
                           {log.details ? ` [${log.details}]` : ''}
                         </span>
                         <span className="text-[rgb(var(--muted))] shrink-0">
-                          {new Date(log.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                          {new Date(log.at).toLocaleTimeString([], {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
                         </span>
                       </div>
                     ))}
@@ -3560,7 +3737,9 @@ export default function CashierPosPage() {
               autoFocus
               className="w-full bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] rounded-xl px-3.5 py-2.5 text-sm"
             />
-            {staffAuthError && <p className="text-xs font-bold text-rose-500">{staffAuthError}</p>}
+            {staffAuthError && (
+              <p className="text-xs font-bold text-rose-500">{staffAuthError}</p>
+            )}
             <button
               type="button"
               onClick={confirmStaffSwitch}
@@ -3666,9 +3845,11 @@ export default function CashierPosPage() {
 
             {orderType === 'delivery' && (
               <div className="space-y-1.5">
-                <label className="text-xs font-bold text-[rgb(var(--muted))]">{t.deliveryPlatform}</label>
+                <label className="text-xs font-bold text-[rgb(var(--muted))]">
+                  {t.deliveryPlatform}
+                </label>
                 <div className="rounded-xl bg-[rgb(var(--panel-2))] border border-sky-500/40 px-3.5 py-2.5 text-xs font-black text-sky-400">
-                  {deliveryPlatformName || '-'}
+                  {smartTranslate(deliveryPlatformName) || '-'}
                 </div>
               </div>
             )}
@@ -3695,7 +3876,9 @@ export default function CashierPosPage() {
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between">
-              <h3 className="text-base font-black">{resolveItemName(itemModal.item, lang)}</h3>
+              <h3 className="text-base font-black">
+                {smartTranslate(resolveItemName(itemModal.item, lang))}
+              </h3>
               <button
                 type="button"
                 onClick={() => setItemModal(null)}
@@ -3717,7 +3900,9 @@ export default function CashierPosPage() {
                 >
                   <Minus className="w-4 h-4" />
                 </button>
-                <span className="w-8 text-center text-base font-black tabular-nums">{itemModal.quantity}</span>
+                <span className="w-8 text-center text-base font-black tabular-nums">
+                  {itemModal.quantity}
+                </span>
                 <button
                   type="button"
                   onClick={() =>
@@ -3775,9 +3960,12 @@ export default function CashierPosPage() {
                 <div className="py-8 text-center text-sm text-[rgb(var(--muted))]">{t.emptyCart}</div>
               ) : (
                 cart.map((c, idx) => (
-                  <div key={`${c.menuItem.id}-${idx}`} className="rounded-2xl bg-[rgb(var(--panel-2))] p-3.5 space-y-2">
+                  <div
+                    key={`${c.menuItem.id}-${idx}`}
+                    className="rounded-2xl bg-[rgb(var(--panel-2))] p-3.5 space-y-2"
+                  >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-sm font-black">{c.name}</span>
+                      <span className="text-sm font-black">{smartTranslate(c.name)}</span>
                       <div className="flex items-center gap-2">
                         <div className="inline-flex items-center gap-1.5 bg-[rgb(var(--panel))] rounded-xl p-1">
                           <button
@@ -3787,7 +3975,9 @@ export default function CashierPosPage() {
                           >
                             <Minus className="w-3.5 h-3.5" />
                           </button>
-                          <span className="w-6 text-center text-xs font-black tabular-nums">{c.quantity}</span>
+                          <span className="w-6 text-center text-xs font-black tabular-nums">
+                            {c.quantity}
+                          </span>
                           <button
                             type="button"
                             onClick={() => updateCartQty(idx, 1)}
@@ -3857,7 +4047,7 @@ export default function CashierPosPage() {
 
             <div className="flex items-center gap-2 text-xs font-black">
               <span className="px-2.5 py-1 rounded-full bg-indigo-500/15 text-indigo-400 uppercase">
-                {detailOrder.order.status}
+                {smartTranslate(detailOrder.order.status)}
               </span>
               <span
                 className={`px-2.5 py-1 rounded-full border ${paymentBadgeClass(
@@ -3887,8 +4077,12 @@ export default function CashierPosPage() {
                         )}
                       </div>
                       <div className="min-w-0">
-                        <div className="font-black truncate">{oi.item_name}</div>
-                        {oi.notes && <div className="text-[rgb(var(--muted))] truncate">{oi.notes}</div>}
+                        <div className="font-black truncate">{smartTranslate(oi.item_name)}</div>
+                        {oi.notes && (
+                          <div className="text-[rgb(var(--muted))] truncate">
+                            {smartTranslate(oi.notes)}
+                          </div>
+                        )}
                       </div>
                     </div>
                     <span className="font-black tabular-nums shrink-0">

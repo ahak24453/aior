@@ -25,9 +25,17 @@ import {
   ShieldCheck,
   Sun,
 } from 'lucide-react';
-import type { AppLanguage } from '@/i18n/types';
-import { normalizeLanguage as normalizeI18nLanguage } from '@/i18n/detect';
-import { useI18n } from '@/i18n/provider';
+
+import {
+  applyDocumentLanguage,
+  DEFAULT_LANGUAGE,
+  getLanguageDirection,
+  normalizeAppLanguage,
+  useManagedLanguage,
+  type AppLanguage,
+  type LanguageTarget,
+  type SupabaseLikeClient,
+} from '@/components/language';
 
 interface RestaurantSummary {
   id: string;
@@ -35,7 +43,10 @@ interface RestaurantSummary {
   slug: string | null;
   name: string;
   logo_url: string | null;
+  preferred_language?: AppLanguage | null;
+  timezone?: string | null;
   is_active: boolean;
+  grace_period_started_at?: string | null;
 }
 
 const UUID_REGEX =
@@ -68,6 +79,7 @@ const PAGE_COPY: Record<
     errAccountType: string;
     errLoginFailed: string;
     successRedirect: string;
+    pageUnavailable: string;
   }
 > = {
   ar: {
@@ -93,6 +105,7 @@ const PAGE_COPY: Record<
     errAccountType: 'نوع الحساب غير مسموح له بالدخول إلى لوحة المطعم.',
     errLoginFailed: 'حدث خطأ أثناء تسجيل الدخول.',
     successRedirect: 'تم التحقق من صاحب المطعم، جاري التوجيه...',
+    pageUnavailable: 'هذه الصفحة غير متاحة حالياً. يرجى المحاولة لاحقاً.',
   },
   en: {
     backToStaff: 'Back to Staff Portal',
@@ -117,6 +130,7 @@ const PAGE_COPY: Record<
     errAccountType: 'This account type is not allowed into the dashboard.',
     errLoginFailed: 'An error occurred while signing in.',
     successRedirect: 'Owner verified, redirecting...',
+    pageUnavailable: 'This page is currently unavailable. Please try again later.',
   },
   fr: {
     backToStaff: 'Retour au portail équipe',
@@ -141,6 +155,7 @@ const PAGE_COPY: Record<
     errAccountType: 'Ce type de compte n’est pas autorisé.',
     errLoginFailed: 'Une erreur est survenue lors de la connexion.',
     successRedirect: 'Propriétaire vérifié, redirection...',
+    pageUnavailable: 'Cette page est actuellement indisponible. Veuillez réessayer plus tard.',
   },
   es: {
     backToStaff: 'Volver al portal del personal',
@@ -165,6 +180,7 @@ const PAGE_COPY: Record<
     errAccountType: 'Este tipo de cuenta no tiene acceso al panel.',
     errLoginFailed: 'Ocurrió un error al iniciar sesión.',
     successRedirect: 'Propietario verificado, redirigiendo...',
+    pageUnavailable: 'Esta página no está disponible actualmente. Inténtalo más tarde.',
   },
   ru: {
     backToStaff: 'Назад к порталу персонала',
@@ -189,11 +205,31 @@ const PAGE_COPY: Record<
     errAccountType: 'Этот тип аккаунта не допущен к панели.',
     errLoginFailed: 'Ошибка при входе в систему.',
     successRedirect: 'Владелец подтверждён, перенаправление...',
+    pageUnavailable: 'Эта страница сейчас недоступна. Повторите попытку позже.',
   },
 };
 
 type GlobalWithSupabase = typeof globalThis & {
   __allinone_supabase__?: SupabaseClient;
+};
+
+type GoogleTranslateWindow = Window & {
+  __allinone_gt_script_injected__?: boolean;
+  googleTranslateElementInit?: () => void;
+  google?: {
+    translate?: {
+      TranslateElement?: {
+        new (
+          opts: {
+            pageLanguage: string;
+            includedLanguages?: string;
+            autoDisplay?: boolean;
+          },
+          elementId: string
+        ): unknown;
+      };
+    };
+  };
 };
 
 function getSupabaseClient(): SupabaseClient | null {
@@ -216,11 +252,92 @@ function getSupabaseClient(): SupabaseClient | null {
   return client;
 }
 
+function ensureGoogleTranslateScriptLoaded() {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  const win = window as GoogleTranslateWindow;
+
+  win.googleTranslateElementInit = () => {
+    try {
+      const TranslateElement = win.google?.translate?.TranslateElement;
+      if (TranslateElement) {
+        new TranslateElement(
+          {
+            pageLanguage: DEFAULT_LANGUAGE,
+            includedLanguages: 'en,fr,es,ru,ar',
+            autoDisplay: false,
+          },
+          'google_translate_element'
+        );
+      }
+    } catch {
+      // ignore widget init errors
+    }
+  };
+
+  if (
+    win.__allinone_gt_script_injected__ ||
+    document.getElementById('google-translate-script')
+  ) {
+    return;
+  }
+
+  win.__allinone_gt_script_injected__ = true;
+  const script = document.createElement('script');
+  script.id = 'google-translate-script';
+  script.src =
+    'https://translate.google.com/translate_a/element.js?cb=googleTranslateElementInit';
+  script.async = true;
+  document.head.appendChild(script);
+}
+
+function safeTimeZone(tz: string | null | undefined): string {
+  const candidate = (tz || 'Africa/Casablanca').trim();
+  try {
+    Intl.DateTimeFormat(undefined, { timeZone: candidate });
+    return candidate;
+  } catch {
+    return 'UTC';
+  }
+}
+
+function getDateKeyInTimeZone(isoOrDate: string | Date, timeZone: string): string {
+  const d = typeof isoOrDate === 'string' ? new Date(isoOrDate) : isoOrDate;
+  if (Number.isNaN(d.getTime())) return '';
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: safeTimeZone(timeZone),
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(d);
+  const y = parts.find((p) => p.type === 'year')?.value || '';
+  const m = parts.find((p) => p.type === 'month')?.value || '';
+  const day = parts.find((p) => p.type === 'day')?.value || '';
+  return `${y}-${m}-${day}`;
+}
+
+function isDateOnOrAfterGraceStart(
+  graceStartedAt: string | null | undefined,
+  timeZone: string
+): boolean {
+  if (!graceStartedAt || typeof graceStartedAt !== 'string') return false;
+  const trimmed = graceStartedAt.trim();
+  if (!trimmed) return false;
+
+  const todayIso = getDateKeyInTimeZone(new Date(), timeZone);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    return todayIso >= trimmed;
+  }
+
+  const parsedDate = new Date(trimmed);
+  if (Number.isNaN(parsedDate.getTime())) return false;
+  const graceDateIso = getDateKeyInTimeZone(parsedDate, timeZone);
+  return todayIso >= graceDateIso;
+}
+
 export default function StaffManagerOwnerLoginPage() {
   const router = useRouter();
   const params = useParams<{ id: string }>();
   const pathname = usePathname();
-  const { syncRestaurantLanguage } = useI18n();
 
   const routeParamId = useMemo(() => {
     if (typeof params?.id === 'string' && params.id.trim()) {
@@ -230,9 +347,71 @@ export default function StaffManagerOwnerLoginPage() {
     return match?.[1] ? decodeURIComponent(match[1]) : '';
   }, [params?.id, pathname]);
 
-  const [staffLang, setStaffLang] = useState<AppLanguage>('ar');
-  const dir = staffLang === 'ar' ? 'rtl' : 'ltr';
-  const copy = PAGE_COPY[staffLang];
+  const [loadingRestaurant, setLoadingRestaurant] = useState(true);
+  const [restaurant, setRestaurant] = useState<RestaurantSummary | null>(null);
+  const [staffTargetInfo, setStaffTargetInfo] = useState<{
+    id: string | null;
+    username: string | null;
+    preferred_language: AppLanguage | null;
+  }>({
+    id: null,
+    username: null,
+    preferred_language: null,
+  });
+
+  const supabaseClient = useMemo(
+    () => getSupabaseClient() as unknown as SupabaseLikeClient | null,
+    []
+  );
+
+  const staffLanguageTarget = useMemo<LanguageTarget>(() => {
+    if (staffTargetInfo.id || staffTargetInfo.username) {
+      return {
+        scope: 'staff',
+        recordId: staffTargetInfo.id,
+        username: staffTargetInfo.username,
+      };
+    }
+    return {
+      scope: 'restaurant',
+      recordId: restaurant?.id || routeParamId || null,
+    };
+  }, [
+    staffTargetInfo.id,
+    staffTargetInfo.username,
+    restaurant?.id,
+    routeParamId,
+  ]);
+
+  const initialManagedDbLanguage = useMemo<AppLanguage | null>(() => {
+    if (staffTargetInfo.preferred_language) {
+      return normalizeAppLanguage(staffTargetInfo.preferred_language);
+    }
+    if (restaurant?.preferred_language) {
+      return normalizeAppLanguage(restaurant.preferred_language);
+    }
+    return null;
+  }, [staffTargetInfo.preferred_language, restaurant?.preferred_language]);
+
+  const { language: staffLang } = useManagedLanguage({
+    supabase: supabaseClient,
+    target: staffLanguageTarget,
+    initialDbLanguage: initialManagedDbLanguage,
+    askAdminOnOpen: false,
+    syncDocument: true,
+    syncGoogleTranslateCookie: true,
+  });
+
+  const dir = getLanguageDirection(staffLang);
+  const copy = PAGE_COPY[staffLang] ?? PAGE_COPY.en;
+
+  useEffect(() => {
+    ensureGoogleTranslateScriptLoaded();
+  }, []);
+
+  useEffect(() => {
+    applyDocumentLanguage(staffLang, { syncGoogleTranslateCookie: true });
+  }, [staffLang]);
 
   const [theme, setTheme] = useState<'light' | 'dark'>('dark');
   const [mounted, setMounted] = useState(false);
@@ -262,8 +441,26 @@ export default function StaffManagerOwnerLoginPage() {
     });
   }, []);
 
-  const [loadingRestaurant, setLoadingRestaurant] = useState(true);
-  const [restaurant, setRestaurant] = useState<RestaurantSummary | null>(null);
+  const [pageUnavailable, setPageUnavailable] = useState(false);
+
+  const computeAvailability = useCallback((rest: RestaurantSummary | null): boolean => {
+    if (!rest) return false;
+    const tz = safeTimeZone(rest.timezone);
+    return (
+      rest.is_active === false ||
+      isDateOnOrAfterGraceStart(rest.grace_period_started_at, tz)
+    );
+  }, []);
+
+  useEffect(() => {
+    if (!restaurant) return;
+    const checkNow = () => {
+      setPageUnavailable(computeAvailability(restaurant));
+    };
+    checkNow();
+    const interval = window.setInterval(checkNow, 60_000);
+    return () => window.clearInterval(interval);
+  }, [restaurant, computeAvailability]);
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -289,7 +486,9 @@ export default function StaffManagerOwnerLoginPage() {
       try {
         const query = supabase
           .from('restaurants')
-          .select('id, owner_id, slug, name, logo_url, is_active');
+          .select(
+            'id, owner_id, slug, name, logo_url, preferred_language, timezone, is_active, grace_period_started_at'
+          );
 
         const { data, error } = UUID_REGEX.test(routeParamId)
           ? await query.eq('id', routeParamId).maybeSingle()
@@ -300,16 +499,21 @@ export default function StaffManagerOwnerLoginPage() {
 
         if (!data) {
           setRestaurant(null);
+          setPageUnavailable(true);
           setErrorMsg(PAGE_COPY.ar.errRestaurantNotFound);
           return;
         }
 
         const rest = data as RestaurantSummary;
         setRestaurant(rest);
+        setPageUnavailable(computeAvailability(rest));
 
-        // 1) محاولة قراءة لغة الموظف من sessionStorage أولاً
-        let resolvedLang: AppLanguage | null = null;
+        // 1) محاولة قراءة بيانات الموظف من sessionStorage أولاً
+        let resolvedLang: AppLanguage | null = normalizeAppLanguage(
+          rest.preferred_language
+        );
         let storedStaffId: string | null = null;
+        let storedUsername: string | null = null;
 
         try {
           for (const key of [
@@ -320,14 +524,15 @@ export default function StaffManagerOwnerLoginPage() {
             if (!raw) continue;
             const parsed = JSON.parse(raw) as {
               id?: string;
+              username?: string;
               preferred_language?: string;
             };
             if (parsed?.id) storedStaffId = String(parsed.id);
-            const normalized = normalizeI18nLanguage(parsed?.preferred_language);
-            if (normalized) {
-              resolvedLang = normalized;
-              break;
+            if (parsed?.username) storedUsername = String(parsed.username);
+            if (parsed?.preferred_language) {
+              resolvedLang = normalizeAppLanguage(parsed.preferred_language);
             }
+            break;
           }
         } catch {
           // ignore
@@ -337,17 +542,21 @@ export default function StaffManagerOwnerLoginPage() {
         if (storedStaffId) {
           const { data: staffRow } = await supabase
             .from('restaurant_staff')
-            .select('preferred_language')
+            .select('id, username, preferred_language')
             .eq('id', storedStaffId)
             .eq('restaurant_id', rest.id)
             .maybeSingle();
 
-          const dbLang = normalizeI18nLanguage(staffRow?.preferred_language);
-          if (dbLang) resolvedLang = dbLang;
+          if (staffRow) {
+            storedUsername = staffRow.username ?? storedUsername;
+            if (staffRow.preferred_language) {
+              resolvedLang = normalizeAppLanguage(staffRow.preferred_language);
+            }
+          }
         } else {
           const { data: managerRow } = await supabase
             .from('restaurant_staff')
-            .select('preferred_language')
+            .select('id, username, preferred_language')
             .eq('restaurant_id', rest.id)
             .eq('role', 'manager')
             .eq('is_active', true)
@@ -355,13 +564,24 @@ export default function StaffManagerOwnerLoginPage() {
             .limit(1)
             .maybeSingle();
 
-          const dbLang = normalizeI18nLanguage(managerRow?.preferred_language);
-          if (dbLang) resolvedLang = dbLang;
+          if (managerRow) {
+            storedStaffId = managerRow.id ?? null;
+            storedUsername = managerRow.username ?? null;
+            if (managerRow.preferred_language) {
+              resolvedLang = normalizeAppLanguage(managerRow.preferred_language);
+            }
+          }
         }
 
-        if (!cancelled && resolvedLang) {
-          setStaffLang(resolvedLang);
-          syncRestaurantLanguage(resolvedLang, true);
+        if (!cancelled) {
+          setStaffTargetInfo({
+            id: storedStaffId,
+            username: storedUsername,
+            preferred_language: resolvedLang,
+          });
+          if (resolvedLang) {
+            applyDocumentLanguage(resolvedLang, { syncGoogleTranslateCookie: true });
+          }
         }
       } catch {
         if (!cancelled) {
@@ -377,7 +597,7 @@ export default function StaffManagerOwnerLoginPage() {
     return () => {
       cancelled = true;
     };
-  }, [routeParamId, syncRestaurantLanguage]);
+  }, [routeParamId, computeAvailability]);
 
   const handleOwnerLogin = async (e: FormEvent) => {
     e.preventDefault();
@@ -395,7 +615,7 @@ export default function StaffManagerOwnerLoginPage() {
       return;
     }
 
-    if (!restaurant.is_active) {
+    if (pageUnavailable || !restaurant.is_active) {
       setErrorMsg(copy.errRestaurantInactive);
       return;
     }
@@ -457,9 +677,20 @@ export default function StaffManagerOwnerLoginPage() {
       dir={dir}
       className="min-h-dvh bg-[rgb(var(--bg))] text-[rgb(var(--fg))] flex flex-col"
     >
+      <div id="google_translate_element" className="hidden" aria-hidden="true" />
+
       <style>{`
         :root { --bg:247 248 250; --panel:255 255 255; --panel-2:244 245 248; --fg:10 12 20; --muted:92 100 112; --line:0 0 0; }
         .dark { --bg:5 6 10; --panel:11 13 20; --panel-2:15 17 25; --fg:243 244 246; --muted:156 163 175; --line:255 255 255; }
+        .goog-te-banner-frame.skiptranslate,
+        .goog-te-gadget-icon,
+        #goog-gt-tt,
+        .goog-te-balloon-frame {
+          display: none !important;
+        }
+        body {
+          top: 0 !important;
+        }
       `}</style>
 
       {/* Header */}
@@ -506,6 +737,13 @@ export default function StaffManagerOwnerLoginPage() {
             <div className="py-10 flex items-center justify-center gap-2 text-xs font-bold text-[rgb(var(--muted))]">
               <Loader2 className="w-5 h-5 animate-spin text-indigo-500" />
               <span>{copy.loadingRestaurant}</span>
+            </div>
+          ) : pageUnavailable ? (
+            <div className="py-8 text-center space-y-3">
+              <div className="w-12 h-12 rounded-2xl bg-amber-500/15 border border-amber-500/30 mx-auto flex items-center justify-center">
+                <AlertCircle className="w-6 h-6 text-amber-400" />
+              </div>
+              <p className="text-sm font-black">{copy.pageUnavailable}</p>
             </div>
           ) : (
             <>
