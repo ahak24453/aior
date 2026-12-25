@@ -29,6 +29,7 @@ import {
   Receipt,
   ShieldCheck,
   ChevronDown,
+  ChevronLeft,
   Eye,
   EyeOff,
   Users,
@@ -124,6 +125,708 @@ function formatCurrentDateTimeDisplay(iso: string): string {
 function normalizeWhatsappDigits(raw: string): string {
   return raw.replace(/\D/g, '');
 }
+
+/* ============================================================
+   LOCALIZED LANDING COPY (INSTANT LANGUAGE SWITCHING)
+   ============================================================ */
+interface LandingCopy {
+  nav: {
+    features: string;
+    platform: string;
+    pricing: string;
+    faq: string;
+    signIn: string;
+    getStarted: string;
+  };
+  hero: {
+    titleTop: string;
+    titleAccent: string;
+    subtitle: string;
+    ctaPrimary: string;
+    ctaSecondary: string;
+    dashboard: string;
+    synced: string;
+    live: string;
+    revenue: string;
+    orders: string;
+    foodCost: string;
+    revenueChart: string;
+    trustedTitle: string;
+    trustedEmpty: string;
+    prev: string;
+    next: string;
+  };
+  stats: Array<{ label: string }>;
+  featuresTitle: string;
+  features: Array<{ title: string; desc: string }>;
+  platformTitle: string;
+  platformSubtitle: string;
+  workspaces: Array<{ title: string; items: string[] }>;
+  howTitle: string;
+  howSubtitle: string;
+  steps: Array<{ title: string; desc: string }>;
+  compareTitle: string;
+  compareCap: string;
+  compareAior: string;
+  compareLegacy: string;
+  compareRows: string[];
+  pricingTitle: string;
+  pricingSubtitle: string;
+  popularBadge: string;
+  planName: string;
+  planPrice: string;
+  planPeriod: string;
+  planTrial: string;
+  planDesc: string;
+  planFeatures: string[];
+  selectPlan: string;
+  customTitle: string;
+  customDesc: string;
+  whatsappCta: string;
+  faqTitle: string;
+  faqs: Array<{ q: string; a: string }>;
+  footerDesc: string;
+  rights: string;
+}
+
+const PAGE_COPY: Record<AppLanguage, LandingCopy> = {
+  en: {
+    nav: {
+      features: 'Features',
+      platform: 'Platform',
+      pricing: 'Pricing',
+      faq: 'FAQ',
+      signIn: 'Sign In',
+      getStarted: 'Get Started',
+    },
+    hero: {
+      titleTop: 'One Operating System',
+      titleAccent: 'For Modern Restaurants',
+      subtitle:
+        'Synchronize order flow, recipe-level stock, margins, staff shifts, vendor billing, and guest loyalty—engineered as one living operational core.',
+      ctaPrimary: 'Start 14-Day Free Trial',
+      ctaSecondary: 'Explore Features',
+      dashboard: 'Dashboard',
+      synced: 'Synced across all registers',
+      live: 'Live',
+      revenue: 'Revenue',
+      orders: 'Orders',
+      foodCost: 'Food Cost',
+      revenueChart: 'Revenue',
+      trustedTitle: 'Trusted by restaurants worldwide',
+      trustedEmpty: 'Active restaurants will appear here soon.',
+      prev: 'Previous',
+      next: 'Next',
+    },
+    stats: [
+      { label: 'Active Restaurants' },
+      { label: 'Faster Table Turnaround' },
+      { label: 'System Uptime' },
+      { label: 'Live Operations Support' },
+    ],
+    featuresTitle: 'Everything Your Restaurant Needs',
+    features: [
+      {
+        title: 'Smart POS & Ordering',
+        desc: 'Process dine-in, takeout, and QR table orders with instant kitchen routing.',
+      },
+      {
+        title: 'Real-Time Inventory',
+        desc: 'Track ingredients, automated low-stock alerts, and recipe-level deductions.',
+      },
+      {
+        title: 'Financial Intelligence',
+        desc: 'Monitor daily revenue, food cost ratios, margins, and multi-branch cash flow.',
+      },
+      {
+        title: 'Staff & Shifts',
+        desc: 'Manage role permissions, attendance, tip splits, and shift schedules.',
+      },
+      {
+        title: 'Suppliers & Invoices',
+        desc: 'Centralize purchase orders, vendor bills, and delivery reconciliations.',
+      },
+      {
+        title: 'Digital Menus & Loyalty',
+        desc: 'Publish instant menu updates, promotions, and repeat-guest rewards.',
+      },
+    ],
+    platformTitle: 'Three Workspaces, One System',
+    platformSubtitle:
+      'Tailored experiences for owners, floor and kitchen staff, and guests.',
+    workspaces: [
+      {
+        title: 'Restaurant Admin',
+        items: [
+          'Multi-branch analytics and profit tracking',
+          'Menu, pricing, and inventory control',
+          'Supplier bills and subscription management',
+        ],
+      },
+      {
+        title: 'Staff Operations',
+        items: [
+          'Fast order entry and kitchen display sync',
+          'Shift check-ins and permission guardrails',
+          'Table status and bill splitting',
+        ],
+      },
+      {
+        title: 'Guest Experience',
+        items: [
+          'Instant QR menus and ordering',
+          'Loyalty points and order history',
+          'Seamless checkout and receipts',
+        ],
+      },
+    ],
+    howTitle: 'How It Works',
+    howSubtitle: 'Go from registration to live service in three simple steps.',
+    steps: [
+      {
+        title: 'Create Your Workspace',
+        desc: 'Set your restaurant name, country, currency, and timezone.',
+      },
+      {
+        title: 'Configure Menu & Staff',
+        desc: 'Add dishes, stock items, and invite your team.',
+      },
+      {
+        title: 'Scale Operations',
+        desc: 'Track live revenue, margins, and guest retention.',
+      },
+    ],
+    compareTitle: 'Why AIOR vs Fragmented Tools',
+    compareCap: 'Capability',
+    compareAior: 'AIOR',
+    compareLegacy: 'Legacy Tools',
+    compareRows: [
+      'Unified POS, stock, and accounting in one database',
+      'Real-time recipe-level inventory deductions',
+      'Role-based staff and kitchen workspaces',
+      'Instant QR menus and client loyalty profiles',
+      'Multi-currency and timezone support',
+    ],
+    pricingTitle: 'Simple, Transparent Pricing',
+    pricingSubtitle:
+      'Start with a 14-day free trial and scale with one unified restaurant operating system.',
+    popularBadge: 'Most Popular',
+    planName: 'All-in-One Restaurant Plan',
+    planPrice: '$99',
+    planPeriod: 'per month',
+    planTrial: 'Includes a 14-day free trial',
+    planDesc:
+      'Full access to admin dashboard, staff terminals, inventory, suppliers, and guest ordering.',
+    planFeatures: [
+      '14-day free trial before billing starts',
+      'Unlimited POS orders & QR menus',
+      'Real-time inventory & supplier invoices',
+      'Staff accounts & shift permissions',
+      'Financial reports & margin insights',
+    ],
+    selectPlan: 'Start 14-Day Free Trial',
+    customTitle: 'Need a custom setup or multi-branch onboarding?',
+    customDesc:
+      'Message our team directly on WhatsApp to activate custom services.',
+    whatsappCta: 'Chat on WhatsApp',
+    faqTitle: 'Frequently Asked Questions',
+    faqs: [
+      {
+        q: 'How does the 14-day free trial work?',
+        a: 'Every new restaurant workspace starts with 14 days of full platform access so your owner, kitchen, and floor teams can test real orders, stock deductions, and reporting before recurring billing at $99/month.',
+      },
+      {
+        q: 'Why are Admin, Staff, and Guests separated into three workspaces?',
+        a: 'Each role has a focused interface and strict boundaries: owners see margins and billing, staff execute fast tickets and shifts, and guests order via QR without exposing internal operations.',
+      },
+      {
+        q: 'How does recipe-level inventory deduction stay accurate?',
+        a: 'When an order is confirmed, AIOR deducts ingredient quantities according to your dish recipes and reconciles incoming supplier invoices so food cost stays visible in real time.',
+      },
+      {
+        q: 'Can I manage multiple restaurants, currencies, and timezones?',
+        a: 'Yes. Each restaurant records its country, currency, and timezone during setup, and you can maintain separate branch workspaces while keeping owner-level oversight.',
+      },
+      {
+        q: 'Do staff members need separate logins, and can guests order without an app?',
+        a: 'Yes. Staff use scoped workspace credentials for shifts and order handling, while guests open menus directly in their browser via QR or link with no app install.',
+      },
+      {
+        q: 'How are platform owner billing and custom add-ons handled?',
+        a: 'Platform-level billing and custom activations are verified directly with the AIOR team, and owner accounts route to dedicated billing controls.',
+      },
+    ],
+    footerDesc:
+      'Cloud-native restaurant management built for speed, accuracy, and growth.',
+    rights: '© 2026 AIOR Operation System. All rights reserved.',
+  },
+  ar: {
+    nav: {
+      features: 'المزايا',
+      platform: 'المنصة',
+      pricing: 'الأسعار',
+      faq: 'الأسئلة الشائعة',
+      signIn: 'تسجيل الدخول',
+      getStarted: 'ابدأ الآن',
+    },
+    hero: {
+      titleTop: 'نظام تشغيل واحد',
+      titleAccent: 'للمطاعم العصرية',
+      subtitle:
+        'وحّد مسار الطلبات، ومخزون الوصفات، والهوامش، ومناوبات الفريق، وفواتير الموردين، وولاء الضيوف داخل نواة تشغيلية واحدة فورية.',
+      ctaPrimary: 'ابدأ تجربة مجانية 14 يوماً',
+      ctaSecondary: 'استكشف المزايا',
+      dashboard: 'لوحة التحكم',
+      synced: 'متزامن مع جميع نقاط البيع',
+      live: 'مباشر',
+      revenue: 'الإيرادات',
+      orders: 'الطلبات',
+      foodCost: 'كلفة الطعام',
+      revenueChart: 'الإيرادات',
+      trustedTitle: 'موثوق من طرف مطاعم حول العالم',
+      trustedEmpty: 'ستظهر المطاعم النشطة هنا قريباً.',
+      prev: 'السابق',
+      next: 'التالي',
+    },
+    stats: [
+      { label: 'مطعم نشط' },
+      { label: 'سرعة دوران الطاولات' },
+      { label: 'جاهزية النظام' },
+      { label: 'دعم تشغيلي مباشر' },
+    ],
+    featuresTitle: 'كل ما يحتاجه مطعمك في مكان واحد',
+    features: [
+      {
+        title: 'نقاط بيع وطلبات ذكية',
+        desc: 'إدارة طلبات الصالة والاستلام وQR مع توجيه فوري للمطبخ.',
+      },
+      {
+        title: 'مخزون لحظي',
+        desc: 'تتبع المكونات وتنبيهات النقص التلقائية والخصم حسب الوصفة.',
+      },
+      {
+        title: 'ذكاء مالي',
+        desc: 'مراقبة الإيرادات اليومية ونسب التكلفة والهوامش والتدفق النقدي.',
+      },
+      {
+        title: 'الفريق والمناوبات',
+        desc: 'إدارة الصلاحيات والحضور وتوزيع الإكراميات وجداول المناوبات.',
+      },
+      {
+        title: 'الموردون والفواتير',
+        desc: 'تجميع أوامر الشراء وفواتير الموردين ومطابقة التوريد.',
+      },
+      {
+        title: 'قوائم رقمية وولاء',
+        desc: 'تحديث القوائم والعروض فوراً ومكافآت الضيوف المتكررين.',
+      },
+    ],
+    platformTitle: 'ثلاث مساحات عمل، نظام واحد',
+    platformSubtitle:
+      'تجارب مخصصة للمالك، وفريق الصالة والمطبخ، والضيوف.',
+    workspaces: [
+      {
+        title: 'إدارة المطعم',
+        items: [
+          'تحليلات متعددة الفروع وتتبع الأرباح',
+          'التحكم بالقائمة والتسعير والمخزون',
+          'فواتير الموردين وإدارة الاشتراك',
+        ],
+      },
+      {
+        title: 'عمليات الفريق',
+        items: [
+          'إدخال سريع للطلبات ومزامنة شاشة المطبخ',
+          'تسجيل المناوبات وضوابط الصلاحيات',
+          'حالة الطاولات وتقسيم الفواتير',
+        ],
+      },
+      {
+        title: 'تجربة الضيف',
+        items: [
+          'قوائم وطلبات فورية عبر QR',
+          'نقاط الولاء وسجل الطلبات',
+          'دفع سلس وإيصالات واضحة',
+        ],
+      },
+    ],
+    howTitle: 'كيف يعمل النظام',
+    howSubtitle: 'من التسجيل إلى التشغيل الفعلي في ثلاث خطوات.',
+    steps: [
+      {
+        title: 'أنشئ مساحة عملك',
+        desc: 'حدد اسم المطعم والبلد والعملة والمنطقة الزمنية.',
+      },
+      {
+        title: 'اضبط القائمة والفريق',
+        desc: 'أضف الأطباق وعناصر المخزون وادعُ فريقك.',
+      },
+      {
+        title: 'وسّع عملياتك',
+        desc: 'تابع الإيرادات والهوامش واحتفاظ الضيوف لحظياً.',
+      },
+    ],
+    compareTitle: 'لماذا AIOR بدل الأدوات المتفرقة؟',
+    compareCap: 'القدرة',
+    compareAior: 'AIOR',
+    compareLegacy: 'الأنظمة التقليدية',
+    compareRows: [
+      'نقاط بيع ومخزون ومحاسبة في قاعدة بيانات واحدة',
+      'خصم فوري للمخزون حسب وصفات الأطباق',
+      'مساحات عمل بصلاحيات للفريق والمطبخ',
+      'قوائم QR فورية وملفات ولاء للعملاء',
+      'دعم تعدد العملات والمناطق الزمنية',
+    ],
+    pricingTitle: 'تسعير واضح وبسيط',
+    pricingSubtitle:
+      'ابدأ بفترة تجريبية مجانية 14 يوماً ثم استمر بنظام تشغيل متكامل.',
+    popularBadge: 'الأكثر طلباً',
+    planName: 'باقة المطعم المتكاملة',
+    planPrice: '$99',
+    planPeriod: 'شهرياً',
+    planTrial: 'تشمل فترة تجريبية مجانية 14 يوماً',
+    planDesc:
+      'وصول كامل للوحة الإدارة ومحطات الفريق والمخزون والموردين وطلبات الضيوف.',
+    planFeatures: [
+      'فترة تجريبية مجانية 14 يوماً قبل بدء الفوترة',
+      'طلبات POS وقوائم QR غير محدودة',
+      'مخزون لحظي وفواتير الموردين',
+      'حسابات الفريق وصلاحيات المناوبات',
+      'تقارير مالية ورؤى الهوامش',
+    ],
+    selectPlan: 'ابدأ تجربة مجانية 14 يوماً',
+    customTitle: 'تحتاج إعداداً مخصصاً أو تأسيس عدة فروع؟',
+    customDesc: 'راسل فريقنا مباشرة عبر واتساب لتفعيل الخدمات المخصصة.',
+    whatsappCta: 'تواصل عبر واتساب',
+    faqTitle: 'الأسئلة الشائعة',
+    faqs: [
+      {
+        q: 'كيف تعمل الفترة التجريبية المجانية لمدة 14 يوماً؟',
+        a: 'يبدأ كل مطعم جديد بـ 14 يوماً من الوصول الكامل لتجربة الطلبات والخصم من المخزون والتقارير مع الفريق قبل بدء الفوترة الشهرية بـ 99 دولاراً.',
+      },
+      {
+        q: 'لماذا فُصلت الإدارة والفريق والضيوف إلى ثلاث مساحات عمل؟',
+        a: 'لكل دور واجهة مركزة وحدود واضحة: المالك يتابع الهوامش والاشتراك، والفريق ينفذ الطلبات والمناوبات، والضيف يطلب عبر QR دون كشف التفاصيل الداخلية.',
+      },
+      {
+        q: 'كيف تبقى دقة الخصم من المخزون حسب الوصفات؟',
+        a: 'عند تأكيد الطلب يخصم النظام المكونات وفق وصفات الأطباق ويطابق فواتير التوريد لتبقى كلفة الطعام واضحة لحظياً.',
+      },
+      {
+        q: 'هل يمكن إدارة أكثر من مطعم وعملة ومنطقة زمنية؟',
+        a: 'نعم، يُسجل كل مطعم بلده وعملته ومنطقته الزمنية عند الإعداد مع الحفاظ على إشراف واضح للمالك.',
+      },
+      {
+        q: 'هل يحتاج الموظفون لحسابات منفصلة وهل يطلب الضيف بدون تطبيق؟',
+        a: 'نعم، لكل موظف صلاحيات مرتبطة بعمله، بينما يفتح الضيف القائمة مباشرة في المتصفح عبر QR أو الرابط.',
+      },
+      {
+        q: 'كيف تتم فوترة مالك المنصة والإضافات المخصصة؟',
+        a: 'يتم التحقق من التفعيلات المخصصة مباشرة مع فريق AIOR، وتُوجّه حسابات مالك المنصة إلى إدارة الفوترة.',
+      },
+    ],
+    footerDesc:
+      'إدارة مطاعم سحابية مبنية للسرعة والدقة والنمو.',
+    rights: '© 2026 AIOR Operation System. جميع الحقوق محفوظة.',
+  },
+  fr: {
+    nav: {
+      features: 'Fonctionnalités',
+      platform: 'Plateforme',
+      pricing: 'Tarifs',
+      faq: 'FAQ',
+      signIn: 'Connexion',
+      getStarted: 'Commencer',
+    },
+    hero: {
+      titleTop: 'Un Système d’Exploitation',
+      titleAccent: 'Pour Restaurants Modernes',
+      subtitle:
+        'Synchronisez flux de commandes, stocks par recette, marges, équipes, factures fournisseurs et fidélité dans un seul cœur opérationnel.',
+      ctaPrimary: 'Essai gratuit 14 jours',
+      ctaSecondary: 'Explorer les fonctionnalités',
+      dashboard: 'Tableau de bord',
+      synced: 'Synchronisé sur toutes les caisses',
+      live: 'En direct',
+      revenue: 'Revenus',
+      orders: 'Commandes',
+      foodCost: 'Coût matière',
+      revenueChart: 'Revenus',
+      trustedTitle: 'Adopté par des restaurants dans le monde',
+      trustedEmpty: 'Les restaurants actifs apparaîtront ici bientôt.',
+      prev: 'Précédent',
+      next: 'Suivant',
+    },
+    stats: [
+      { label: 'Restaurants actifs' },
+      { label: 'Rotation plus rapide' },
+      { label: 'Disponibilité système' },
+      { label: 'Support continu' },
+    ],
+    featuresTitle: 'Tout ce dont votre restaurant a besoin',
+    features: [
+      { title: 'POS & Commandes', desc: 'Salle, emporter et QR avec routage cuisine instantané.' },
+      { title: 'Stock temps réel', desc: 'Ingrédients, alertes seuils et déduction par recette.' },
+      { title: 'Finance intelligente', desc: 'Recettes, ratios matière, marges et multi-sites.' },
+      { title: 'Équipes & Shifts', desc: 'Rôles, présences, pourboires et plannings.' },
+      { title: 'Fournisseurs & Factures', desc: 'Bons de commande, factures et rapprochements.' },
+      { title: 'Menus & Fidélité', desc: 'Mises à jour instantanées et récompenses clients.' },
+    ],
+    platformTitle: 'Trois Espaces, Un Système',
+    platformSubtitle: 'Des interfaces dédiées aux propriétaires, équipes et clients.',
+    workspaces: [
+      { title: 'Admin Restaurant', items: ['Analytique multi-sites', 'Menus et stocks', 'Facturation'] },
+      { title: 'Opérations Équipe', items: ['Saisie rapide et KDS', 'Pointage et rôles', 'Tables et additions'] },
+      { title: 'Expérience Client', items: ['Menus QR instantanés', 'Points fidélité', 'Paiement fluide'] },
+    ],
+    howTitle: 'Comment ça marche',
+    howSubtitle: 'De l’inscription au service en trois étapes.',
+    steps: [
+      { title: 'Créez votre espace', desc: 'Nom, pays, devise et fuseau horaire.' },
+      { title: 'Configurez menu & équipe', desc: 'Plats, stocks et invitations.' },
+      { title: 'Développez l’activité', desc: 'Suivez marges et rétention en direct.' },
+    ],
+    compareTitle: 'AIOR vs Outils Fragmentés',
+    compareCap: 'Capacité',
+    compareAior: 'AIOR',
+    compareLegacy: 'Outils classiques',
+    compareRows: [
+      'POS, stock et comptabilité unifiés',
+      'Déduction stock par recette en temps réel',
+      'Espaces rôles équipe et cuisine',
+      'Menus QR et profils fidélité',
+      'Multi-devises et fuseaux horaires',
+    ],
+    pricingTitle: 'Tarification Simple',
+    pricingSubtitle: 'Démarrez avec un essai gratuit de 14 jours.',
+    popularBadge: 'Plus populaire',
+    planName: 'Offre Restaurant Tout-en-Un',
+    planPrice: '99 $',
+    planPeriod: 'par mois',
+    planTrial: 'Essai gratuit de 14 jours inclus',
+    planDesc: 'Accès complet admin, caisses, stock, fournisseurs et commande client.',
+    planFeatures: [
+      'Essai gratuit de 14 jours avant facturation',
+      'Commandes POS et menus QR illimités',
+      'Stock temps réel et factures fournisseurs',
+      'Comptes équipe et shifts',
+      'Rapports financiers et marges',
+    ],
+    selectPlan: 'Essai gratuit 14 jours',
+    customTitle: 'Besoin d’un déploiement sur mesure ou multi-sites ?',
+    customDesc: 'Contactez notre équipe sur WhatsApp pour activer vos options.',
+    whatsappCta: 'Discuter sur WhatsApp',
+    faqTitle: 'Questions Fréquentes',
+    faqs: [
+      { q: 'Comment fonctionne l’essai gratuit de 14 jours ?', a: 'Chaque nouveau restaurant bénéficie de 14 jours complets avant la facturation mensuelle à 99 $.' },
+      { q: 'Pourquoi séparer Admin, Équipe et Clients ?', a: 'Chaque rôle garde un périmètre clair : marges pour le gérant, rapidité pour l’équipe, simplicité pour le client.' },
+      { q: 'Comment fonctionne la déduction par recette ?', a: 'Les ingrédients sont déduits automatiquement selon vos recettes et rapprochés des factures fournisseurs.' },
+      { q: 'Gère-t-on plusieurs restaurants et devises ?', a: 'Oui, chaque établissement conserve son pays, sa devise et son fuseau horaire.' },
+      { q: 'Faut-il une application pour les clients ?', a: 'Non, le menu QR s’ouvre directement dans le navigateur.' },
+      { q: 'Comment sont gérées les activations personnalisées ?', a: 'Elles sont vérifiées directement avec l’équipe AIOR et le module de facturation.' },
+    ],
+    footerDesc: 'Gestion de restaurant cloud conçue pour la vitesse et la précision.',
+    rights: '© 2026 AIOR Operation System. Tous droits réservés.',
+  },
+  es: {
+    nav: {
+      features: 'Funciones',
+      platform: 'Plataforma',
+      pricing: 'Precios',
+      faq: 'FAQ',
+      signIn: 'Iniciar sesión',
+      getStarted: 'Empezar',
+    },
+    hero: {
+      titleTop: 'Un Sistema Operativo',
+      titleAccent: 'Para Restaurantes Modernos',
+      subtitle:
+        'Sincroniza pedidos, inventario por receta, márgenes, turnos, facturas de proveedores y fidelización en un solo núcleo operativo.',
+      ctaPrimary: 'Prueba gratis de 14 días',
+      ctaSecondary: 'Explorar funciones',
+      dashboard: 'Panel',
+      synced: 'Sincronizado en todas las cajas',
+      live: 'En vivo',
+      revenue: 'Ingresos',
+      orders: 'Pedidos',
+      foodCost: 'Costo comida',
+      revenueChart: 'Ingresos',
+      trustedTitle: 'Con la confianza de restaurantes en todo el mundo',
+      trustedEmpty: 'Los restaurantes activos aparecerán aquí pronto.',
+      prev: 'Anterior',
+      next: 'Siguiente',
+    },
+    stats: [
+      { label: 'Restaurantes activos' },
+      { label: 'Rotación más rápida' },
+      { label: 'Disponibilidad' },
+      { label: 'Soporte en vivo' },
+    ],
+    featuresTitle: 'Todo lo que tu restaurante necesita',
+    features: [
+      { title: 'POS y Pedidos', desc: 'Salón, para llevar y QR con envío instantáneo a cocina.' },
+      { title: 'Inventario Real', desc: 'Insumos, alertas de stock y descuento por receta.' },
+      { title: 'Inteligencia Financiera', desc: 'Ingresos, costos, márgenes y multi-sucursal.' },
+      { title: 'Equipo y Turnos', desc: 'Permisos, asistencia, propinas y horarios.' },
+      { title: 'Proveedores y Facturas', desc: 'Órdenes de compra y conciliación de entregas.' },
+      { title: 'Menús QR y Fidelidad', desc: 'Actualizaciones al instante y recompensas.' },
+    ],
+    platformTitle: 'Tres Espacios, Un Sistema',
+    platformSubtitle: 'Experiencias diseñadas para dueños, equipo y comensales.',
+    workspaces: [
+      { title: 'Admin Restaurante', items: ['Analítica multi-sede', 'Menú e inventario', 'Facturación'] },
+      { title: 'Operación Equipo', items: ['Pedidos rápidos y KDS', 'Turnos y permisos', 'Mesas y cuentas'] },
+      { title: 'Experiencia Cliente', items: ['Menú QR al instante', 'Puntos de fidelidad', 'Pago ágil'] },
+    ],
+    howTitle: 'Cómo funciona',
+    howSubtitle: 'Del registro al servicio en tres pasos.',
+    steps: [
+      { title: 'Crea tu espacio', desc: 'Nombre, país, moneda y zona horaria.' },
+      { title: 'Configura menú y equipo', desc: 'Platos, insumos e invitaciones.' },
+      { title: 'Escala tu operación', desc: 'Márgenes y retención en tiempo real.' },
+    ],
+    compareTitle: 'AIOR vs Herramientas Fragmentadas',
+    compareCap: 'Capacidad',
+    compareAior: 'AIOR',
+    compareLegacy: 'Sistemas legacy',
+    compareRows: [
+      'POS, stock y finanzas en una sola base',
+      'Descuento por receta en tiempo real',
+      'Espacios por rol para equipo y cocina',
+      'Menús QR y perfiles de clientes',
+      'Multi-moneda y zona horaria',
+    ],
+    pricingTitle: 'Precios Transparentes',
+    pricingSubtitle: 'Comienza con una prueba gratuita de 14 días.',
+    popularBadge: 'Más popular',
+    planName: 'Plan Todo-en-Uno Restaurante',
+    planPrice: '$99',
+    planPeriod: 'al mes',
+    planTrial: 'Incluye prueba gratuita de 14 días',
+    planDesc: 'Acceso completo a panel admin, cajas, inventario, proveedores y pedidos.',
+    planFeatures: [
+      'Prueba gratuita de 14 días antes de cobrar',
+      'Pedidos POS y menús QR ilimitados',
+      'Inventario en tiempo real y facturas',
+      'Cuentas de equipo y turnos',
+      'Reportes financieros y márgenes',
+    ],
+    selectPlan: 'Prueba gratis de 14 días',
+    customTitle: '¿Necesitas configuración a medida o multi-sucursal?',
+    customDesc: 'Escríbenos por WhatsApp para activar servicios personalizados.',
+    whatsappCta: 'Chatear por WhatsApp',
+    faqTitle: 'Preguntas Frecuentes',
+    faqs: [
+      { q: '¿Cómo funciona la prueba gratuita de 14 días?', a: 'Cada nuevo restaurante tiene 14 días completos antes del cobro mensual de $99.' },
+      { q: '¿Por qué separar Admin, Equipo y Clientes?', a: 'Cada rol opera con límites claros: márgenes para el dueño, velocidad para el equipo y facilidad para el cliente.' },
+      { q: '¿Cómo funciona el descuento por receta?', a: 'Se descuentan insumos al confirmar pedidos y se concilian con facturas de proveedores.' },
+      { q: '¿Soporta múltiples restaurantes y monedas?', a: 'Sí, cada restaurante guarda su país, moneda y zona horaria.' },
+      { q: '¿Los clientes necesitan instalar una app?', a: 'No, el menú QR abre directo en el navegador.' },
+      { q: '¿Cómo se gestionan activaciones especiales?', a: 'Se validan con el equipo de AIOR y el módulo de facturación.' },
+    ],
+    footerDesc: 'Gestión gastronómica en la nube para velocidad, precisión y crecimiento.',
+    rights: '© 2026 AIOR Operation System. Todos los derechos reservados.',
+  },
+  ru: {
+    nav: {
+      features: 'Возможности',
+      platform: 'Платформа',
+      pricing: 'Тарифы',
+      faq: 'FAQ',
+      signIn: 'Войти',
+      getStarted: 'Начать',
+    },
+    hero: {
+      titleTop: 'Единая Операционная Система',
+      titleAccent: 'Для Современных Ресторанов',
+      subtitle:
+        'Объедините заказы, списание по рецептам, маржу, смены, счета поставщиков и лояльность в едином ядре.',
+      ctaPrimary: '14 дней бесплатно',
+      ctaSecondary: 'Возможности',
+      dashboard: 'Панель',
+      synced: 'Синхронизация всех касс',
+      live: 'Онлайн',
+      revenue: 'Выручка',
+      orders: 'Заказы',
+      foodCost: 'Фудкост',
+      revenueChart: 'Выручка',
+      trustedTitle: 'Нам доверяют рестораны по всему миру',
+      trustedEmpty: 'Активные рестораны скоро появятся здесь.',
+      prev: 'Назад',
+      next: 'Далее',
+    },
+    stats: [
+      { label: 'Ресторанов' },
+      { label: 'Скорость столов' },
+      { label: 'Аптайм' },
+      { label: 'Поддержка 24/7' },
+    ],
+    featuresTitle: 'Всё для вашего ресторана',
+    features: [
+      { title: 'POS и заказы', desc: 'Зал, навынос и QR с отправкой на кухню.' },
+      { title: 'Склад в реальном времени', desc: 'Ингредиенты, лимиты и списание по рецептам.' },
+      { title: 'Финансы', desc: 'Выручка, фудкост, маржа и сети.' },
+      { title: 'Персонал и смены', desc: 'Роли, учёт времени, чаевые и графики.' },
+      { title: 'Поставщики', desc: 'Закупки, счета и сверка поставок.' },
+      { title: 'Меню и лояльность', desc: 'Обновления меню и бонусы гостям.' },
+    ],
+    platformTitle: 'Три Пространства, Одна Система',
+    platformSubtitle: 'Для владельцев, команды зала/кухни и гостей.',
+    workspaces: [
+      { title: 'Админ ресторана', items: ['Аналитика сетей', 'Меню и склад', 'Биллинг'] },
+      { title: 'Работа команды', items: ['Касса и кухня', 'Смены и права', 'Столы и счета'] },
+      { title: 'Опыт гостей', items: ['QR-меню', 'Бонусы и история', 'Быстрая оплата'] },
+    ],
+    howTitle: 'Как это работает',
+    howSubtitle: 'Три шага до запуска.',
+    steps: [
+      { title: 'Создайте пространство', desc: 'Название, страна, валюта и пояс.' },
+      { title: 'Настройте меню и команду', desc: 'Блюда, остатки и доступ.' },
+      { title: 'Масштабируйте', desc: 'Контроль маржи и удержания.' },
+    ],
+    compareTitle: 'AIOR против разрозненных систем',
+    compareCap: 'Функция',
+    compareAior: 'AIOR',
+    compareLegacy: 'Устаревшие решения',
+    compareRows: [
+      'POS, склад и учёт в одной базе',
+      'Списание по рецептам онлайн',
+      'Раздельные роли команды и кухни',
+      'QR-меню и профили гостей',
+      'Мультивалютность и часовые пояса',
+    ],
+    pricingTitle: 'Прозрачный тариф',
+    pricingSubtitle: 'Начните с бесплатного периода 14 дней.',
+    popularBadge: 'Популярный',
+    planName: 'Тариф Ресторан Всё-в-Одном',
+    planPrice: '$99',
+    planPeriod: 'в месяц',
+    planTrial: 'Включает 14 дней бесплатно',
+    planDesc: 'Полный доступ к админке, кассам, складу, поставщикам и заказам.',
+    planFeatures: [
+      '14 дней бесплатно до списания',
+      'Безлимитные заказы и QR-меню',
+      'Склад и счета поставщиков',
+      'Аккаунты и смены персонала',
+      'Отчёты и маржинальность',
+    ],
+    selectPlan: '14 дней бесплатно',
+    customTitle: 'Нужна индивидуальная настройка или сеть?',
+    customDesc: 'Напишите нам в WhatsApp для активации.',
+    whatsappCta: 'Написать в WhatsApp',
+    faqTitle: 'Частые вопросы',
+    faqs: [
+      { q: 'Как работает пробный период 14 дней?', a: 'Полный доступ на 14 дней до начала тарифа $99/мес.' },
+      { q: 'Зачем разделять роли?', a: 'У каждого рабочего пространства свои задачи и безопасность.' },
+      { q: 'Как работает списание по рецептам?', a: 'Остатки обновляются по рецептам и сверяются со счетами.' },
+      { q: 'Поддерживаются ли сети и валюты?', a: 'Да, для каждого ресторана задаются страна, валюта и часовой пояс.' },
+      { q: 'Нужно ли гостям приложение?', a: 'Нет, меню открывается в браузере по QR.' },
+      { q: 'Как подключаются доработки?', a: 'Через команду AIOR и биллинг владельца платформы.' },
+    ],
+    footerDesc: 'Облачная система управления рестораном.',
+    rights: '© 2026 AIOR Operation System. Все права защищены.',
+  },
+};
 
 /* ============================================================
    TYPES FOR PUBLIC.RESTAURANTS MARQUEE & PUBLIC.PROFILES
@@ -678,29 +1381,50 @@ function passwordStrength(pw: string): 1 | 2 | 3 | 4 {
 }
 
 /* ============================================================
-   RESTAURANTS MARQUEE (LEFT -> RIGHT FROM SUPABASE)
+   RESTAURANTS SLIDER (STATIC + SLIDING + PREV/NEXT)
    ============================================================ */
-function RestaurantsMarquee({
+function RestaurantsSlider({
   restaurants,
   loading,
+  copy,
+  dir,
 }: {
   restaurants: PublicRestaurantTickerItem[];
   loading: boolean;
+  copy: LandingCopy['hero'];
+  dir: 'ltr' | 'rtl';
 }) {
-  const repeatedItems = useMemo(() => {
-    if (!restaurants.length) return [];
-    const minCount = 10;
-    const base = [...restaurants];
-    while (base.length < minCount) {
-      base.push(...restaurants);
-    }
-    return [...base, ...base];
-  }, [restaurants]);
+  const trackRef = useRef<HTMLDivElement>(null);
+  const [canPrev, setCanPrev] = useState(false);
+  const [canNext, setCanNext] = useState(false);
+
+  const updateButtons = useCallback(() => {
+    const el = trackRef.current;
+    if (!el) return;
+    const maxScroll = Math.max(0, el.scrollWidth - el.clientWidth);
+    const current = Math.abs(el.scrollLeft);
+    setCanPrev(current > 4);
+    setCanNext(current < maxScroll - 4);
+  }, []);
+
+  useEffect(() => {
+    updateButtons();
+    window.addEventListener('resize', updateButtons);
+    return () => window.removeEventListener('resize', updateButtons);
+  }, [restaurants, updateButtons]);
+
+  const slideBy = (direction: -1 | 1) => {
+    const el = trackRef.current;
+    if (!el) return;
+    const step = Math.max(240, Math.round(el.clientWidth * 0.75));
+    const delta = dir === 'rtl' ? -direction * step : direction * step;
+    el.scrollBy({ left: delta, behavior: 'smooth' });
+  };
 
   return (
     <div className="mt-10 sm:mt-14 w-full min-w-0">
       <p className="text-[10px] sm:text-[11px] uppercase tracking-[0.14em] font-bold text-[rgb(var(--muted))] leading-[1.6] text-center mb-4">
-        Trusted by restaurants worldwide
+        {copy.trustedTitle}
       </p>
 
       {loading ? (
@@ -709,21 +1433,22 @@ function RestaurantsMarquee({
         </div>
       ) : restaurants.length === 0 ? (
         <p className="text-center text-xs text-[rgb(var(--muted))] py-2">
-          Active restaurants will appear here soon.
+          {copy.trustedEmpty}
         </p>
       ) : (
-        <div
-          dir="ltr"
-          className="relative w-full overflow-hidden rounded-2xl border border-[rgb(var(--line)/0.1)] bg-[rgb(var(--panel)/0.65)] py-3 [mask-image:linear-gradient(to_right,transparent,black_8%,black_92%,transparent)]"
-        >
-          <div className="aior-marquee-ltr flex w-max items-center gap-3 px-2 hover:[animation-play-state:paused]">
-            {repeatedItems.map((item, idx) => {
+        <div className="space-y-3">
+          <div
+            ref={trackRef}
+            onScroll={updateButtons}
+            className="flex items-stretch gap-3 overflow-x-auto scroll-smooth snap-x snap-mandatory rounded-2xl border border-[rgb(var(--line)/0.1)] bg-[rgb(var(--panel)/0.65)] p-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          >
+            {restaurants.map((item) => {
               const flag = getCountryFlagEmoji(item.country_code);
               const countryLabel = getCountryDisplayLabel(item.country_code);
               return (
                 <div
-                  key={`${item.id}-${idx}`}
-                  className="flex items-center gap-2.5 shrink-0 rounded-xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] px-3.5 py-2 shadow-sm"
+                  key={item.id}
+                  className="snap-start flex items-center gap-2.5 shrink-0 rounded-xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] px-3.5 py-2.5 shadow-sm"
                 >
                   {item.logo_url ? (
                     <img
@@ -740,7 +1465,7 @@ function RestaurantsMarquee({
                     </div>
                   )}
 
-                  <div className="text-left min-w-0">
+                  <div className="text-start min-w-0">
                     <div className="text-xs font-black text-[rgb(var(--fg))] leading-tight whitespace-nowrap">
                       {item.name}
                     </div>
@@ -752,6 +1477,35 @@ function RestaurantsMarquee({
                 </div>
               );
             })}
+          </div>
+
+          <div className="flex items-center justify-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => slideBy(-1)}
+              disabled={!canPrev}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] text-[rgb(var(--fg))] hover:border-indigo-500/40 disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer"
+            >
+              {dir === 'rtl' ? (
+                <ChevronRight className="w-4 h-4" aria-hidden />
+              ) : (
+                <ChevronLeft className="w-4 h-4" aria-hidden />
+              )}
+              <span>{copy.prev}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => slideBy(1)}
+              disabled={!canNext}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] text-[rgb(var(--fg))] hover:border-indigo-500/40 disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer"
+            >
+              <span>{copy.next}</span>
+              {dir === 'rtl' ? (
+                <ChevronLeft className="w-4 h-4" aria-hidden />
+              ) : (
+                <ChevronRight className="w-4 h-4" aria-hidden />
+              )}
+            </button>
           </div>
         </div>
       )}
@@ -1438,7 +2192,7 @@ function AuthModal({
           {mode === 'login'
             ? 'Sign in to access your restaurant or client workspace.'
             : mode === 'signup'
-            ? 'Launch your restaurant operations in minutes.'
+            ? 'Start with a 14-day free trial and launch in minutes.'
             : 'Enter your email and we will send you a reset link.'}
         </p>
 
@@ -1860,6 +2614,8 @@ export default function AllInOneRestaurantPlatform() {
     syncDocument: true,
   });
 
+  const copy = PAGE_COPY[language] ?? PAGE_COPY.en;
+
   const [restaurantsTicker, setRestaurantsTicker] = useState<
     PublicRestaurantTickerItem[]
   >([]);
@@ -1926,51 +2682,21 @@ export default function AllInOneRestaurantPlatform() {
 
   const stats = useMemo(
     () => [
-      { to: 12, suffix: 'K+', label: 'Active Restaurants' },
-      { to: 38, suffix: '%', label: 'Faster Table Turnaround' },
-      { to: 99.9, suffix: '%', decimals: 1, label: 'System Uptime' },
-      { to: 24, suffix: '/7', label: 'Live Operations Support' },
+      { to: 12, suffix: 'K+', label: copy.stats[0].label },
+      { to: 38, suffix: '%', label: copy.stats[1].label },
+      { to: 99.9, suffix: '%', decimals: 1, label: copy.stats[2].label },
+      { to: 24, suffix: '/7', label: copy.stats[3].label },
     ],
-    []
+    [copy.stats]
   );
 
-  const features = [
-    {
-      icon: ShoppingBag,
-      c: 'indigo',
-      t: 'Smart POS & Ordering',
-      d: 'Process dine-in, takeout, and QR table orders with instant kitchen routing.',
-    },
-    {
-      icon: Warehouse,
-      c: 'violet',
-      t: 'Real-Time Inventory',
-      d: 'Track ingredients, automated low-stock alerts, and recipe-level deductions.',
-    },
-    {
-      icon: TrendingUp,
-      c: 'emerald',
-      t: 'Financial Intelligence',
-      d: 'Monitor daily revenue, food cost ratios, margins, and multi-branch cash flow.',
-    },
-    {
-      icon: UserCheck,
-      c: 'amber',
-      t: 'Staff & Shifts',
-      d: 'Manage role permissions, attendance, tip splits, and shift schedules.',
-    },
-    {
-      icon: Receipt,
-      c: 'pink',
-      t: 'Suppliers & Invoices',
-      d: 'Centralize purchase orders, vendor bills, and delivery reconciliations.',
-    },
-    {
-      icon: Menu,
-      c: 'blue',
-      t: 'Digital Menus & Loyalty',
-      d: 'Publish instant menu updates, promotions, and repeat-guest rewards.',
-    },
+  const featureIcons = [
+    { icon: ShoppingBag, c: 'indigo' },
+    { icon: Warehouse, c: 'violet' },
+    { icon: TrendingUp, c: 'emerald' },
+    { icon: UserCheck, c: 'amber' },
+    { icon: Receipt, c: 'pink' },
+    { icon: Menu, c: 'blue' },
   ] as const;
 
   const colorMap: Record<string, string> = {
@@ -1990,23 +2716,6 @@ export default function AllInOneRestaurantPlatform() {
         theme === 'dark' ? 'dark' : ''
       } bg-[rgb(var(--bg))] text-[rgb(var(--fg))] min-h-dvh w-full max-w-full overflow-x-clip selection:bg-indigo-600 selection:text-white`}
     >
-      <style>{`
-        @keyframes aiorMarqueeLtr {
-          0% { transform: translate3d(-50%, 0, 0); }
-          100% { transform: translate3d(0%, 0, 0); }
-        }
-        .aior-marquee-ltr {
-          animation: aiorMarqueeLtr 34s linear infinite;
-          will-change: transform;
-        }
-        @media (prefers-reduced-motion: reduce) {
-          .aior-marquee-ltr {
-            animation: none;
-            transform: none;
-          }
-        }
-      `}</style>
-
       {/* Top Scroll Progress */}
       <div className="fixed top-0 inset-x-0 h-0.5 z-[60]" aria-hidden>
         <div
@@ -2031,35 +2740,26 @@ export default function AllInOneRestaurantPlatform() {
               alt="AIOR Operation System"
               className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl object-contain bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] p-0.5 shrink-0"
             />
-            <span className="text-xs sm:text-base font-black tracking-tight truncate notranslate" translate="no">
+            <span
+              className="text-xs sm:text-base font-black tracking-tight truncate notranslate"
+              translate="no"
+            >
               AIOR Operation System
             </span>
           </a>
 
           <nav className="hidden lg:flex items-center gap-8 text-[13px] font-bold text-[rgb(var(--muted))] shrink-0">
-            <a
-              href="#features"
-              className="hover:text-[rgb(var(--fg))] transition-colors whitespace-nowrap"
-            >
-              Features
+            <a href="#features" className="hover:text-[rgb(var(--fg))] transition-colors whitespace-nowrap">
+              {copy.nav.features}
             </a>
-            <a
-              href="#platform"
-              className="hover:text-[rgb(var(--fg))] transition-colors whitespace-nowrap"
-            >
-              Platform
+            <a href="#platform" className="hover:text-[rgb(var(--fg))] transition-colors whitespace-nowrap">
+              {copy.nav.platform}
             </a>
-            <a
-              href="#pricing"
-              className="hover:text-[rgb(var(--fg))] transition-colors whitespace-nowrap"
-            >
-              Pricing
+            <a href="#pricing" className="hover:text-[rgb(var(--fg))] transition-colors whitespace-nowrap">
+              {copy.nav.pricing}
             </a>
-            <a
-              href="#faq"
-              className="hover:text-[rgb(var(--fg))] transition-colors whitespace-nowrap"
-            >
-              FAQ
+            <a href="#faq" className="hover:text-[rgb(var(--fg))] transition-colors whitespace-nowrap">
+              {copy.nav.faq}
             </a>
           </nav>
 
@@ -2071,14 +2771,14 @@ export default function AllInOneRestaurantPlatform() {
               onClick={() => setMode('login')}
               className="text-[11px] sm:text-xs font-bold text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] px-2 py-2 cursor-pointer whitespace-nowrap"
             >
-              Sign In
+              {copy.nav.signIn}
             </button>
             <button
               type="button"
               onClick={() => setMode('signup')}
               className="bg-indigo-600 hover:bg-indigo-500 active:scale-95 text-white px-2.5 sm:px-4 py-2 sm:py-2.5 rounded-xl text-[11px] sm:text-xs font-black shadow-lg shadow-indigo-600/25 transition cursor-pointer whitespace-nowrap"
             >
-              Get Started
+              {copy.nav.getStarted}
             </button>
             <button
               type="button"
@@ -2099,10 +2799,10 @@ export default function AllInOneRestaurantPlatform() {
         {mobileOpen && (
           <nav className="lg:hidden bg-[rgb(var(--panel))] border-b border-[rgb(var(--line)/0.12)] px-4 sm:px-6 py-4 space-y-1">
             {[
-              ['#features', 'Features'],
-              ['#platform', 'Platform'],
-              ['#pricing', 'Pricing'],
-              ['#faq', 'FAQ'],
+              ['#features', copy.nav.features],
+              ['#platform', copy.nav.platform],
+              ['#pricing', copy.nav.pricing],
+              ['#faq', copy.nav.faq],
             ].map(([href, label]) => (
               <a
                 key={href}
@@ -2128,16 +2828,16 @@ export default function AllInOneRestaurantPlatform() {
         <div className="max-w-5xl mx-auto text-center relative z-10 min-w-0">
           <Reveal>
             <h1 className="text-2xl sm:text-5xl lg:text-7xl font-black tracking-tight leading-[1.24] sm:leading-[1.18] break-words">
-              <span className="block">One Operating System</span>
+              <span className="block">{copy.hero.titleTop}</span>
               <span className="bg-gradient-to-r from-indigo-500 via-violet-400 to-pink-500 bg-clip-text text-transparent block mt-1.5">
-                For Modern Restaurants
+                {copy.hero.titleAccent}
               </span>
             </h1>
           </Reveal>
 
           <Reveal delay={80}>
             <p className="mt-4 sm:mt-6 text-[rgb(var(--muted))] text-xs sm:text-base lg:text-lg max-w-3xl mx-auto font-medium leading-[1.78] break-words">
-              Unify point-of-sale, inventory, finance, staff scheduling, supplier invoices, and guest loyalty inside a single real-time platform.
+              {copy.hero.subtitle}
             </p>
           </Reveal>
 
@@ -2148,7 +2848,7 @@ export default function AllInOneRestaurantPlatform() {
                 onClick={() => setMode('signup')}
                 className="w-full sm:w-auto bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 active:scale-95 text-white px-6 sm:px-8 py-3.5 sm:py-4 rounded-2xl font-black text-sm shadow-xl shadow-indigo-600/30 transition flex items-center justify-center gap-2 cursor-pointer leading-[1.3]"
               >
-                <span>Start Your Restaurant</span>
+                <span>{copy.hero.ctaPrimary}</span>
                 <ArrowRight
                   className="w-4 h-4 rtl:rotate-180 shrink-0"
                   aria-hidden
@@ -2159,7 +2859,7 @@ export default function AllInOneRestaurantPlatform() {
                 className="w-full sm:w-auto bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-[rgb(var(--line)/0.3)] active:scale-95 px-6 sm:px-8 py-3.5 sm:py-4 rounded-2xl font-bold text-sm transition flex items-center justify-center gap-2 leading-[1.3]"
               >
                 <Compass className="w-4 h-4 shrink-0" aria-hidden />
-                <span>Explore Features</span>
+                <span>{copy.hero.ctaSecondary}</span>
               </a>
             </div>
           </Reveal>
@@ -2193,19 +2893,19 @@ export default function AllInOneRestaurantPlatform() {
                         />
                       </div>
                       <span className="text-[10px] font-black truncate">
-                        Dashboard
+                        {copy.hero.dashboard}
                       </span>
                     </div>
                     {[
-                      { label: 'POS', Icon: ShoppingBag },
-                      { label: 'Inventory', Icon: Warehouse },
-                      { label: 'Finance', Icon: TrendingUp },
-                      { label: 'Staff', Icon: UserCheck },
-                      { label: 'Suppliers', Icon: Receipt },
-                      { label: 'Loyalty', Icon: Menu },
+                      { label: copy.features[0].title.split(' ')[0], Icon: ShoppingBag },
+                      { label: copy.features[1].title.split(' ')[0], Icon: Warehouse },
+                      { label: copy.features[2].title.split(' ')[0], Icon: TrendingUp },
+                      { label: copy.features[3].title.split(' ')[0], Icon: UserCheck },
+                      { label: copy.features[4].title.split(' ')[0], Icon: Receipt },
+                      { label: copy.features[5].title.split(' ')[0], Icon: Menu },
                     ].map(({ label, Icon }, i) => (
                       <div
-                        key={label}
+                        key={i}
                         className={`flex items-center gap-2 px-2 py-1.5 rounded-lg text-[10px] font-semibold truncate ${
                           i === 0
                             ? 'bg-indigo-500/15 text-indigo-500'
@@ -2222,23 +2922,23 @@ export default function AllInOneRestaurantPlatform() {
                     <div className="flex items-center justify-between gap-2">
                       <div className="text-start min-w-0">
                         <div className="text-[11px] font-black truncate">
-                          Today&apos;s Overview
+                          {copy.hero.dashboard}
                         </div>
                         <div className="text-[9px] text-[rgb(var(--muted))] truncate">
-                          Synced across all registers
+                          {copy.hero.synced}
                         </div>
                       </div>
                       <div className="flex items-center gap-1.5 text-[9px] font-bold text-emerald-500 bg-emerald-500/10 border border-emerald-500/20 rounded-full px-2.5 py-1 shrink-0">
                         <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                        <span>Live</span>
+                        <span>{copy.hero.live}</span>
                       </div>
                     </div>
 
                     <div className="grid grid-cols-3 gap-2">
                       {[
-                        { l: 'Revenue', v: '$4,820', d: '+12%' },
-                        { l: 'Orders', v: '312', d: '+8%' },
-                        { l: 'Food Cost', v: '28%', d: '-4%' },
+                        { l: copy.hero.revenue, v: '$4,820', d: '+12%' },
+                        { l: copy.hero.orders, v: '312', d: '+8%' },
+                        { l: copy.hero.foodCost, v: '28%', d: '-4%' },
                       ].map((s) => (
                         <div
                           key={s.l}
@@ -2260,7 +2960,7 @@ export default function AllInOneRestaurantPlatform() {
                     <div className="rounded-xl border border-[rgb(var(--line)/0.08)] p-3">
                       <div className="flex items-center justify-between mb-2">
                         <span className="text-[9px] font-bold text-[rgb(var(--muted))] uppercase tracking-wider">
-                          Revenue
+                          {copy.hero.revenueChart}
                         </span>
                         <BarChart3
                           className="w-3.5 h-3.5 text-indigo-500"
@@ -2286,9 +2986,11 @@ export default function AllInOneRestaurantPlatform() {
           </Reveal>
 
           <Reveal delay={300}>
-            <RestaurantsMarquee
+            <RestaurantsSlider
               restaurants={restaurantsTicker}
               loading={loadingRestaurants}
+              copy={copy.hero}
+              dir={dir}
             />
           </Reveal>
         </div>
@@ -2315,34 +3017,38 @@ export default function AllInOneRestaurantPlatform() {
         <div className="max-w-7xl mx-auto">
           <Reveal className="text-center max-w-3xl mx-auto mb-12 sm:mb-14">
             <h2 className="text-2xl sm:text-4xl lg:text-5xl font-black tracking-tight leading-[1.25] break-words">
-              Everything Your Restaurant Needs
+              {copy.featuresTitle}
             </h2>
           </Reveal>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
-            {features.map((f, i) => (
-              <Reveal key={f.t} delay={i * 60}>
-                <div className="group relative h-full bg-[rgb(var(--panel))] p-5 sm:p-6 rounded-2xl sm:rounded-3xl border border-[rgb(var(--line)/0.1)] hover:border-indigo-500/40 transition-all duration-300 hover:-translate-y-1">
-                  <div
-                    className={`w-11 h-11 sm:w-12 sm:h-12 rounded-2xl flex items-center justify-center mb-4 sm:mb-5 ring-1 ${
-                      colorMap[f.c]
-                    } group-hover:scale-110 transition-transform`}
-                  >
-                    <f.icon className="w-5 h-5 sm:w-6 sm:h-6" aria-hidden />
+            {copy.features.map((f, i) => {
+              const meta = featureIcons[i];
+              const Icon = meta.icon;
+              return (
+                <Reveal key={f.title} delay={i * 60}>
+                  <div className="group relative h-full bg-[rgb(var(--panel))] p-5 sm:p-6 rounded-2xl sm:rounded-3xl border border-[rgb(var(--line)/0.1)] hover:border-indigo-500/40 transition-all duration-300 hover:-translate-y-1">
+                    <div
+                      className={`w-11 h-11 sm:w-12 sm:h-12 rounded-2xl flex items-center justify-center mb-4 sm:mb-5 ring-1 ${
+                        colorMap[meta.c]
+                      } group-hover:scale-110 transition-transform`}
+                    >
+                      <Icon className="w-5 h-5 sm:w-6 sm:h-6" aria-hidden />
+                    </div>
+                    <h3 className="text-base sm:text-lg font-bold mb-2 pe-5 leading-[1.4] break-words">
+                      {f.title}
+                    </h3>
+                    <p className="text-[rgb(var(--muted))] text-xs sm:text-[13px] leading-[1.65] break-words">
+                      {f.desc}
+                    </p>
+                    <ChevronRight
+                      className="hidden sm:block absolute top-6 end-6 w-4 h-4 opacity-0 group-hover:opacity-100 rtl:rotate-180 transition-opacity"
+                      aria-hidden
+                    />
                   </div>
-                  <h3 className="text-base sm:text-lg font-bold mb-2 pe-5 leading-[1.4] break-words">
-                    {f.t}
-                  </h3>
-                  <p className="text-[rgb(var(--muted))] text-xs sm:text-[13px] leading-[1.65] break-words">
-                    {f.d}
-                  </p>
-                  <ChevronRight
-                    className="hidden sm:block absolute top-6 end-6 w-4 h-4 opacity-0 group-hover:opacity-100 rtl:rotate-180 transition-opacity"
-                    aria-hidden
-                  />
-                </div>
-              </Reveal>
-            ))}
+                </Reveal>
+              );
+            })}
           </div>
         </div>
       </section>
@@ -2355,76 +3061,51 @@ export default function AllInOneRestaurantPlatform() {
         <div className="max-w-7xl mx-auto">
           <Reveal className="text-center max-w-2xl mx-auto mb-12 sm:mb-14">
             <h2 className="text-2xl sm:text-4xl lg:text-5xl font-black tracking-tight leading-[1.25] break-words">
-              Three Workspaces, One System
+              {copy.platformTitle}
             </h2>
             <p className="text-[rgb(var(--muted))] text-xs sm:text-base mt-3 sm:mt-4 leading-[1.7] break-words">
-              Tailored experiences for owners, floor and kitchen staff, and guests.
+              {copy.platformSubtitle}
             </p>
           </Reveal>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-6">
-            {[
-              {
-                Icon: Store,
-                title: 'Restaurant Admin',
-                items: [
-                  'Multi-branch analytics and profit tracking',
-                  'Menu, pricing, and inventory control',
-                  'Supplier bills and subscription management',
-                ],
-                grad: 'from-violet-600 to-indigo-500',
-              },
-              {
-                Icon: Users,
-                title: 'Staff Operations',
-                items: [
-                  'Fast order entry and kitchen display sync',
-                  'Shift check-ins and permission guardrails',
-                  'Table status and bill splitting',
-                ],
-                grad: 'from-indigo-600 to-sky-500',
-              },
-              {
-                Icon: CalendarCheck,
-                title: 'Guest Experience',
-                items: [
-                  'Instant QR menus and ordering',
-                  'Loyalty points and order history',
-                  'Seamless checkout and receipts',
-                ],
-                grad: 'from-amber-500 to-pink-500',
-              },
-            ].map((card, i) => (
-              <Reveal key={card.title} delay={i * 90}>
-                <div className="h-full bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] hover:border-indigo-500/35 rounded-2xl sm:rounded-3xl p-5 sm:p-7 transition-colors">
-                  <div
-                    className={`w-11 h-11 sm:w-12 sm:h-12 rounded-2xl bg-gradient-to-tr ${card.grad} flex items-center justify-center mb-4 sm:mb-5 shadow-lg shadow-indigo-600/15`}
-                  >
-                    <card.Icon
-                      className="w-5 h-5 sm:w-6 sm:h-6 text-white"
-                      aria-hidden
-                    />
+            {copy.workspaces.map((card, i) => {
+              const Icon = i === 0 ? Store : i === 1 ? Users : CalendarCheck;
+              const grad =
+                i === 0
+                  ? 'from-violet-600 to-indigo-500'
+                  : i === 1
+                  ? 'from-indigo-600 to-sky-500'
+                  : 'from-amber-500 to-pink-500';
+              return (
+                <Reveal key={card.title} delay={i * 90}>
+                  <div className="h-full bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] hover:border-indigo-500/35 rounded-2xl sm:rounded-3xl p-5 sm:p-7 transition-colors">
+                    <div
+                      className={`w-11 h-11 sm:w-12 sm:h-12 rounded-2xl bg-gradient-to-tr ${grad} flex items-center justify-center mb-4 sm:mb-5 shadow-lg shadow-indigo-600/15`}
+                    >
+                      <Icon className="w-5 h-5 sm:w-6 sm:h-6 text-white" aria-hidden />
+                    </div>
+                    <h3 className="text-lg sm:text-xl font-black mb-4 sm:mb-5 leading-[1.35] break-words">
+                      {card.title}
+                    </h3>
+                    <ul className="space-y-3">
+                      {card.items.map((it) => (
+                        <li
+                          key={it}
+                          className="flex items-start gap-2.5 text-xs sm:text-sm text-[rgb(var(--muted))] leading-[1.55]"
+                        >
+                          <CheckCircle2
+                            className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5"
+                            aria-hidden
+                          />
+                          <span className="break-words">{it}</span>
+                        </li>
+                      ))}
+                    </ul>
                   </div>
-                  <h3 className="text-lg sm:text-xl font-black mb-4 sm:mb-5 leading-[1.35] break-words">
-                    {card.title}
-                  </h3>
-                  <ul className="space-y-3">
-                    {card.items.map((it) => (
-                      <li
-                        key={it}
-                        className="flex items-start gap-2.5 text-xs sm:text-sm text-[rgb(var(--muted))] leading-[1.55]"
-                      >
-                        <CheckCircle2
-                          className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5"
-                          aria-hidden
-                        />
-                        <span className="break-words">{it}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              </Reveal>
-            ))}
+                </Reveal>
+              );
+            })}
           </div>
         </div>
       </section>
@@ -2434,54 +3115,41 @@ export default function AllInOneRestaurantPlatform() {
         <div className="max-w-6xl mx-auto">
           <Reveal className="text-center max-w-2xl mx-auto mb-12 sm:mb-16">
             <h2 className="text-2xl sm:text-4xl lg:text-5xl font-black tracking-tight leading-[1.25] break-words">
-              How It Works
+              {copy.howTitle}
             </h2>
             <p className="text-[rgb(var(--muted))] text-xs sm:text-base mt-3 sm:mt-4 leading-[1.7] break-words">
-              Go from registration to live service in three simple steps.
+              {copy.howSubtitle}
             </p>
           </Reveal>
 
           <div className="relative grid grid-cols-1 md:grid-cols-3 gap-8">
             <div className="hidden md:block absolute top-8 start-[16%] end-[16%] h-px bg-gradient-to-r from-transparent via-indigo-500/40 to-transparent" />
-            {[
-              {
-                i: 'Create Your Workspace',
-                d: 'Set your restaurant name, country, currency, and timezone.',
-                I: UserPlus,
-              },
-              {
-                i: 'Configure Menu & Staff',
-                d: 'Add dishes, stock items, and invite your team.',
-                I: ChefHat,
-              },
-              {
-                i: 'Scale Operations',
-                d: 'Track live revenue, margins, and guest retention.',
-                I: TrendingUp,
-              },
-            ].map((s, idx) => (
-              <Reveal
-                key={s.i}
-                delay={idx * 120}
-                className="relative text-center"
-              >
-                <div className="relative z-10 w-14 h-14 sm:w-16 sm:h-16 mx-auto rounded-2xl bg-[rgb(var(--panel))] border border-indigo-500/30 flex items-center justify-center mb-4 sm:mb-5">
-                  <s.I
-                    className="w-5 h-5 sm:w-6 sm:h-6 text-indigo-500"
-                    aria-hidden
-                  />
-                  <span className="absolute -top-2 -end-2 w-6 h-6 rounded-full bg-indigo-600 text-white text-[11px] font-black flex items-center justify-center border-2 border-[rgb(var(--bg))]">
-                    {idx + 1}
-                  </span>
-                </div>
-                <h3 className="text-sm sm:text-base font-bold mb-1.5 sm:mb-2 leading-[1.4] break-words">
-                  {s.i}
-                </h3>
-                <p className="text-[rgb(var(--muted))] text-xs sm:text-[13px] leading-[1.65] max-w-xs mx-auto break-words">
-                  {s.d}
-                </p>
-              </Reveal>
-            ))}
+            {copy.steps.map((s, idx) => {
+              const Icon = idx === 0 ? UserPlus : idx === 1 ? ChefHat : TrendingUp;
+              return (
+                <Reveal
+                  key={s.title}
+                  delay={idx * 120}
+                  className="relative text-center"
+                >
+                  <div className="relative z-10 w-14 h-14 sm:w-16 sm:h-16 mx-auto rounded-2xl bg-[rgb(var(--panel))] border border-indigo-500/30 flex items-center justify-center mb-4 sm:mb-5">
+                    <Icon
+                      className="w-5 h-5 sm:w-6 sm:h-6 text-indigo-500"
+                      aria-hidden
+                    />
+                    <span className="absolute -top-2 -end-2 w-6 h-6 rounded-full bg-indigo-600 text-white text-[11px] font-black flex items-center justify-center border-2 border-[rgb(var(--bg))]">
+                      {idx + 1}
+                    </span>
+                  </div>
+                  <h3 className="text-sm sm:text-base font-bold mb-1.5 sm:mb-2 leading-[1.4] break-words">
+                    {s.title}
+                  </h3>
+                  <p className="text-[rgb(var(--muted))] text-xs sm:text-[13px] leading-[1.65] max-w-xs mx-auto break-words">
+                    {s.desc}
+                  </p>
+                </Reveal>
+              );
+            })}
           </div>
         </div>
       </section>
@@ -2491,31 +3159,25 @@ export default function AllInOneRestaurantPlatform() {
         <div className="max-w-5xl mx-auto">
           <Reveal className="min-w-0">
             <h2 className="text-xl sm:text-3xl font-black tracking-tight mb-5 sm:mb-6 leading-[1.3] break-words text-center">
-              Why AIOR vs Fragmented Tools
+              {copy.compareTitle}
             </h2>
             <div className="overflow-x-auto rounded-2xl border border-[rgb(var(--line)/0.1)] bg-[rgb(var(--panel))]">
               <table className="w-full min-w-[300px] border-collapse">
                 <thead>
                   <tr className="text-[10px] sm:text-[11px] font-black uppercase tracking-wide bg-[rgb(var(--panel-2))]">
                     <th className="p-3.5 sm:p-4 text-start text-[rgb(var(--muted))] leading-[1.35]">
-                      Capability
+                      {copy.compareCap}
                     </th>
                     <th className="p-3.5 sm:p-4 text-center text-indigo-500 leading-[1.35] w-24 sm:w-36">
-                      AIOR
+                      {copy.compareAior}
                     </th>
                     <th className="p-3.5 sm:p-4 text-center text-[rgb(var(--muted))] leading-[1.35] w-24 sm:w-36">
-                      Legacy Tools
+                      {copy.compareLegacy}
                     </th>
                   </tr>
                 </thead>
                 <tbody>
-                  {[
-                    'Unified POS, stock, and accounting in one database',
-                    'Real-time recipe-level inventory deductions',
-                    'Role-based staff and kitchen workspaces',
-                    'Instant QR menus and client loyalty profiles',
-                    'Multi-currency and timezone support',
-                  ].map((label) => (
+                  {copy.compareRows.map((label) => (
                     <tr
                       key={label}
                       className="text-xs sm:text-sm border-t border-[rgb(var(--line)/0.08)]"
@@ -2551,10 +3213,10 @@ export default function AllInOneRestaurantPlatform() {
       >
         <Reveal className="max-w-7xl mx-auto text-center mb-12 sm:mb-14">
           <h2 className="text-2xl sm:text-4xl lg:text-5xl font-black tracking-tight leading-[1.25] break-words">
-            Simple, Transparent Pricing
+            {copy.pricingTitle}
           </h2>
           <p className="text-[rgb(var(--muted))] text-xs sm:text-sm mt-3 sm:mt-4 max-w-xl mx-auto leading-[1.7] break-words">
-            Start with the complete restaurant operating system and customize add-ons as you grow.
+            {copy.pricingSubtitle}
           </p>
         </Reveal>
 
@@ -2562,34 +3224,31 @@ export default function AllInOneRestaurantPlatform() {
           <div className="relative bg-[rgb(var(--panel))] p-6 sm:p-8 rounded-2xl sm:rounded-3xl border-2 border-indigo-500/40 shadow-2xl overflow-hidden">
             <div className="absolute top-0 end-0 bg-indigo-500 text-white text-[10px] font-black px-3.5 py-1.5 rounded-es-2xl inline-flex items-center gap-1">
               <Tag className="w-3 h-3 shrink-0" aria-hidden />
-              <span>Most Popular</span>
+              <span>{copy.popularBadge}</span>
             </div>
 
             <h3 className="text-lg sm:text-xl font-black relative leading-[1.35] break-words pe-24">
-              All-in-One Restaurant Plan
+              {copy.planName}
             </h3>
 
             <div className="my-5 sm:my-6 relative">
               <span className="text-3xl sm:text-5xl font-black text-indigo-500 leading-[1.2] tabular-nums">
-                $49
+                {copy.planPrice}
               </span>
               <span className="text-[rgb(var(--muted))] text-xs font-bold block mt-1.5 leading-[1.5]">
-                per month
+                {copy.planPeriod}
+              </span>
+              <span className="inline-flex items-center gap-1.5 mt-2.5 text-[11px] font-extrabold text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 rounded-full px-3 py-1">
+                {copy.planTrial}
               </span>
             </div>
 
             <p className="text-xs sm:text-[13px] text-[rgb(var(--muted))] mb-6 leading-[1.65] relative break-words">
-              Full access to admin dashboard, staff terminals, inventory, suppliers, and guest ordering.
+              {copy.planDesc}
             </p>
 
             <ul className="space-y-3 text-xs sm:text-[13px] mb-7 border-t border-[rgb(var(--line)/0.1)] pt-5 relative">
-              {[
-                'Unlimited POS orders & QR menus',
-                'Real-time inventory & supplier invoices',
-                'Staff accounts & shift permissions',
-                'Financial reports & margin insights',
-                '24/7 priority support',
-              ].map((item) => (
+              {copy.planFeatures.map((item) => (
                 <li
                   key={item}
                   className="flex items-start gap-2.5 leading-[1.5]"
@@ -2608,21 +3267,18 @@ export default function AllInOneRestaurantPlatform() {
               onClick={() => setMode('signup')}
               className="relative w-full bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 active:scale-95 text-white font-black py-3.5 sm:py-4 rounded-xl text-sm shadow-xl transition cursor-pointer leading-[1.3]"
             >
-              Select Plan
+              {copy.selectPlan}
             </button>
           </div>
 
           <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-2xl p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
             <div className="min-w-0 space-y-1">
               <h4 className="text-sm font-black text-[rgb(var(--fg))]">
-                Need a custom setup or multi-branch onboarding?
+                {copy.customTitle}
               </h4>
               <p className="text-xs text-[rgb(var(--muted))] leading-[1.6]">
-                Message our team directly on WhatsApp to activate custom services.
+                {copy.customDesc}
               </p>
-              <div className="text-xs font-extrabold text-emerald-400 tabular-nums pt-0.5">
-                +{ownerWhatsappDigits || ownerWhatsapp}
-              </div>
             </div>
 
             <a
@@ -2632,7 +3288,7 @@ export default function AllInOneRestaurantPlatform() {
               className="w-full sm:w-auto shrink-0 inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black transition shadow-lg shadow-emerald-600/20"
             >
               <MessageCircle className="w-4 h-4 shrink-0" aria-hidden />
-              <span>Chat on WhatsApp</span>
+              <span>{copy.whatsappCta}</span>
             </a>
           </div>
         </Reveal>
@@ -2643,33 +3299,12 @@ export default function AllInOneRestaurantPlatform() {
         <div className="max-w-3xl mx-auto">
           <Reveal className="text-center mb-10 sm:mb-12">
             <h2 className="text-2xl sm:text-4xl font-black tracking-tight leading-[1.25] break-words">
-              Frequently Asked Questions
+              {copy.faqTitle}
             </h2>
           </Reveal>
 
           <div className="space-y-3">
-            {[
-              {
-                q: 'Can I manage multiple restaurants from one account?',
-                a: 'Yes. You can switch between restaurants and monitor performance across branches.',
-              },
-              {
-                q: 'Do staff members need separate logins?',
-                a: 'Yes. Each staff workspace has scoped access so team members only see what they need.',
-              },
-              {
-                q: 'How does inventory deduction work?',
-                a: 'Orders automatically update ingredient balances based on your configured recipes and supplier deliveries.',
-              },
-              {
-                q: 'Can guests browse menus without installing an app?',
-                a: 'Yes. Guests can scan a QR code or open your restaurant link directly in their browser.',
-              },
-              {
-                q: 'Can I change my currency and timezone later?',
-                a: 'Yes. Your regional settings can be updated from your restaurant configuration.',
-              },
-            ].map((item, i) => (
+            {copy.faqs.map((item, i) => (
               <Reveal key={item.q} delay={i * 60}>
                 <FAQItem q={item.q} a={item.a} />
               </Reveal>
@@ -2689,12 +3324,15 @@ export default function AllInOneRestaurantPlatform() {
                   alt="AIOR Operation System"
                   className="w-10 h-10 rounded-2xl object-contain bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] p-0.5 shrink-0"
                 />
-                <span className="font-black text-sm sm:text-base leading-[1.25] notranslate" translate="no">
+                <span
+                  className="font-black text-sm sm:text-base leading-[1.25] notranslate"
+                  translate="no"
+                >
                   AIOR Operation System
                 </span>
               </div>
               <p className="text-xs text-[rgb(var(--muted))] leading-[1.65] max-w-xs break-words">
-                Cloud-native restaurant management built for speed, accuracy, and growth.
+                {copy.footerDesc}
               </p>
             </div>
 
@@ -2725,7 +3363,7 @@ export default function AllInOneRestaurantPlatform() {
 
           <div className="pt-7 border-t border-[rgb(var(--line)/0.08)] text-center sm:text-start">
             <p className="text-[11px] text-[rgb(var(--muted))] leading-[1.5]">
-              © 2026 AIOR Operation System. All rights reserved.
+              {copy.rights}
             </p>
           </div>
         </div>
@@ -2738,7 +3376,7 @@ export default function AllInOneRestaurantPlatform() {
           onClick={() => setMode('signup')}
           className="w-full bg-gradient-to-r from-indigo-600 to-violet-600 text-white font-black py-3 rounded-xl text-sm cursor-pointer leading-[1.3] shadow-lg shadow-indigo-600/25"
         >
-          Get Started
+          {copy.nav.getStarted}
         </button>
       </div>
 

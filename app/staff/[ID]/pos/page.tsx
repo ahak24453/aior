@@ -116,7 +116,15 @@ interface PromotionItemRow {
 interface StaffOption {
   id: string;
   full_name: string;
-  role: 'chef' | 'waiter' | 'cashier';
+  role:
+    | 'chef'
+    | 'waiter'
+    | 'cashier'
+    | 'bar'
+    | 'hostess'
+    | 'manager'
+    | 'delivery_driver'
+    | 'cleaner';
   username: string;
   password_plain: string;
   preferred_language?: AppLanguage;
@@ -191,25 +199,6 @@ interface QueuedOrder {
   }[];
   createdAt: string;
 }
-
-type GoogleTranslateWindow = Window & {
-  __allinone_gt_script_injected__?: boolean;
-  googleTranslateElementInit?: () => void;
-  google?: {
-    translate?: {
-      TranslateElement?: {
-        new (
-          opts: {
-            pageLanguage: string;
-            includedLanguages?: string;
-            autoDisplay?: boolean;
-          },
-          elementId: string
-        ): unknown;
-      };
-    };
-  };
-};
 
 const POS_LABELS = {
   ar: {
@@ -492,44 +481,6 @@ function getSupabaseClient(): SupabaseClient | null {
   return client;
 }
 
-function ensureGoogleTranslateScriptLoaded() {
-  if (typeof window === 'undefined' || typeof document === 'undefined') return;
-  const win = window as GoogleTranslateWindow;
-
-  win.googleTranslateElementInit = () => {
-    try {
-      const TranslateElement = win.google?.translate?.TranslateElement;
-      if (TranslateElement) {
-        new TranslateElement(
-          {
-            pageLanguage: DEFAULT_LANGUAGE,
-            includedLanguages: 'en,fr,es,ru,ar',
-            autoDisplay: false,
-          },
-          'google_translate_element'
-        );
-      }
-    } catch {
-      // ignore widget init errors
-    }
-  };
-
-  if (
-    win.__allinone_gt_script_injected__ ||
-    document.getElementById('google-translate-script')
-  ) {
-    return;
-  }
-
-  win.__allinone_gt_script_injected__ = true;
-  const script = document.createElement('script');
-  script.id = 'google-translate-script';
-  script.src =
-    'https://translate.google.com/translate_a/element.js?cb=googleTranslateElementInit';
-  script.async = true;
-  document.head.appendChild(script);
-}
-
 function isUuid(v: string): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
     v.trim()
@@ -613,8 +564,8 @@ function resolveItemName(item: MenuItemRow, lang: AppLanguage): string {
   const tr = item.translations || {};
   return (
     tr[lang]?.name?.trim() ||
-    tr.ar?.name?.trim() ||
     tr.en?.name?.trim() ||
+    tr.ar?.name?.trim() ||
     item.category_key ||
     'Item'
   );
@@ -622,7 +573,12 @@ function resolveItemName(item: MenuItemRow, lang: AppLanguage): string {
 
 function resolveCategoryTitle(cat: MenuCategoryRow, lang: AppLanguage): string {
   const tMap = cat.title_i18n || {};
-  return tMap[lang]?.trim() || tMap.ar?.trim() || tMap.en?.trim() || cat.category_key;
+  return (
+    tMap[lang]?.trim() ||
+    tMap.en?.trim() ||
+    tMap.ar?.trim() ||
+    cat.category_key
+  );
 }
 
 function isPromotionActiveNow(promo: PromotionRow, now: Date, timeZone: string): boolean {
@@ -707,28 +663,32 @@ export default function StaffPosPage() {
     return null;
   }, [activeStaff?.preferred_language, restaurant?.preferred_language]);
 
-  const { language: lang, changeLanguage: changeManagedLanguage } = useManagedLanguage({
-    supabase: supabaseClient,
-    target: staffLanguageTarget,
-    initialDbLanguage: initialManagedDbLanguage,
-    askAdminOnOpen: false,
-    syncDocument: true,
-    syncGoogleTranslateCookie: true,
-  });
+  const { language: managedLang, changeLanguage: changeManagedLanguage } =
+    useManagedLanguage({
+      supabase: supabaseClient,
+      target: staffLanguageTarget,
+      initialDbLanguage: initialManagedDbLanguage,
+      askAdminOnOpen: false,
+      syncDocument: true,
+      syncGoogleTranslateCookie: false,
+    });
+
+  // لغة الموظف المختار هي الأولوية القصوى للعرض في الصفحة
+  const lang: AppLanguage = useMemo(() => {
+    if (activeStaff?.preferred_language) {
+      return normalizeAppLanguage(activeStaff.preferred_language);
+    }
+    return normalizeAppLanguage(managedLang || restaurant?.preferred_language || DEFAULT_LANGUAGE);
+  }, [activeStaff?.preferred_language, managedLang, restaurant?.preferred_language]);
 
   const dir = getLanguageDirection(lang);
   const t = POS_LABELS[lang] ?? POS_LABELS.en;
 
   useEffect(() => {
-    ensureGoogleTranslateScriptLoaded();
-  }, []);
-
-  useEffect(() => {
-    applyDocumentLanguage(lang, { syncGoogleTranslateCookie: true });
+    applyDocumentLanguage(lang, { syncGoogleTranslateCookie: false });
   }, [lang]);
 
   const [pageUnavailable, setPageUnavailable] = useState<boolean>(false);
-
   const [theme, setTheme] = useState<'dark' | 'morning'>('dark');
 
   const [viewMode, setViewMode] = useState<'orders' | 'categories' | 'items'>('orders');
@@ -757,9 +717,10 @@ export default function StaffPosPage() {
   const [editingOrder, setEditingOrder] = useState<OrderRow | null>(null);
   const [existingOrderItems, setExistingOrderItems] = useState<OrderItemRow[]>([]);
 
-  const [detailOrder, setDetailOrder] = useState<{ order: OrderRow; items: OrderItemRow[] } | null>(
-    null
-  );
+  const [detailOrder, setDetailOrder] = useState<{
+    order: OrderRow;
+    items: OrderItemRow[];
+  } | null>(null);
 
   const [searchQuery, setSearchQuery] = useState<string>('');
 
@@ -783,7 +744,10 @@ export default function StaffPosPage() {
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [isOnline, setIsOnline] = useState<boolean>(true);
   const [offlineQueue, setOfflineQueue] = useState<QueuedOrder[]>([]);
-  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [feedback, setFeedback] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
 
   const queueStorageKey = `pos_offline_queue_${restaurantId || routeParam}`;
   const tablesStorageKey = `pos_assigned_tables_${restaurantId || routeParam}_${selectedStaffId || 'default'}`;
@@ -998,7 +962,6 @@ export default function StaffPosPage() {
           .from('restaurant_staff')
           .select('id, full_name, role, username, password_plain, preferred_language')
           .eq('restaurant_id', resolvedId)
-          .eq('role', 'waiter')
           .eq('is_active', true)
           .order('full_name', { ascending: true }),
         supabase
@@ -1017,9 +980,9 @@ export default function StaffPosPage() {
       setCategories((catRes.data ?? []) as MenuCategoryRow[]);
       setItems(((itemRes.data ?? []) as MenuItemRow[]).filter((it) => it.is_available === true));
 
-      const staffRows = ((staffRes.data ?? []) as StaffOption[]).filter(
-        (s) => s.role === 'waiter'
-      );
+      const allStaff = (staffRes.data ?? []) as StaffOption[];
+      const waiterRows = allStaff.filter((s) => s.role === 'waiter');
+      const staffRows = waiterRows.length > 0 ? waiterRows : allStaff;
       setStaffList(staffRows);
 
       const currentStaff =
@@ -1031,7 +994,7 @@ export default function StaffPosPage() {
       const effectiveLang = normalizeAppLanguage(
         currentStaff?.preferred_language || restRow.preferred_language
       );
-      applyDocumentLanguage(effectiveLang, { syncGoogleTranslateCookie: true });
+      applyDocumentLanguage(effectiveLang, { syncGoogleTranslateCookie: false });
 
       const promoRows = (promoRes.data ?? []) as PromotionRow[];
       setPromotions(promoRows);
@@ -1090,7 +1053,7 @@ export default function StaffPosPage() {
     );
     setSelectedStaffId(pendingStaffSwitch.id);
     await changeManagedLanguage(nextLang);
-    applyDocumentLanguage(nextLang, { syncGoogleTranslateCookie: true });
+    applyDocumentLanguage(nextLang, { syncGoogleTranslateCookie: false });
     setPendingStaffSwitch(null);
     setStaffPasswordInput('');
     setStaffAuthError('');
@@ -1255,7 +1218,9 @@ export default function StaffPosPage() {
     const name = resolveItemName(item, lang);
     const discountPercent = getItemDiscountPercent(item.id);
     const basePrice = Number(item.price || 0);
-    const effectiveUnitPrice = Number((basePrice * (1 - discountPercent / 100)).toFixed(2));
+    const effectiveUnitPrice = Number(
+      (basePrice * (1 - discountPercent / 100)).toFixed(2)
+    );
 
     setCart((prev) => {
       const idx = prev.findIndex(
@@ -1309,7 +1274,10 @@ export default function StaffPosPage() {
     let targetOrderId = qOrder.existingOrderId || null;
 
     if (targetOrderId) {
-      const existingSub = existingOrderItems.reduce((s, r) => s + Number(r.line_total || 0), 0);
+      const existingSub = existingOrderItems.reduce(
+        (s, r) => s + Number(r.line_total || 0),
+        0
+      );
       const newSubtotal = Number((existingSub + qOrder.subtotal).toFixed(2));
       const newDiscount = Number(
         ((editingOrder?.discount_amount || 0) + qOrder.discount_amount).toFixed(2)
@@ -1401,9 +1369,18 @@ export default function StaffPosPage() {
     if (cart.length === 0 || !restaurantId || pageUnavailable) return;
     if (editingOrder?.payment_status === 'paid') return;
 
-    const rawSubtotal = cart.reduce((s, c) => s + Number(c.menuItem.price || 0) * c.quantity, 0);
-    const discountedSubtotal = cart.reduce((s, c) => s + c.effectiveUnitPrice * c.quantity, 0);
-    const promoDiscount = Math.max(0, Number((rawSubtotal - discountedSubtotal).toFixed(2)));
+    const rawSubtotal = cart.reduce(
+      (s, c) => s + Number(c.menuItem.price || 0) * c.quantity,
+      0
+    );
+    const discountedSubtotal = cart.reduce(
+      (s, c) => s + c.effectiveUnitPrice * c.quantity,
+      0
+    );
+    const promoDiscount = Math.max(
+      0,
+      Number((rawSubtotal - discountedSubtotal).toFixed(2))
+    );
 
     const qOrder: QueuedOrder = {
       clientId: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -1414,7 +1391,9 @@ export default function StaffPosPage() {
       table_number: orderType === 'dine_in' ? tableNumber.trim() : null,
       guests_count: orderType === 'dine_in' ? guestsCount : null,
       delivery_platform:
-        orderType === 'delivery' ? deliveryPlatform || deliveryPlatformName || null : null,
+        orderType === 'delivery'
+          ? deliveryPlatform || deliveryPlatformName || null
+          : null,
       customer_name: orderType === 'takeaway' ? customerName.trim() || null : null,
       customer_phone: orderType === 'takeaway' ? customerPhone.trim() || null : null,
       subtotal: Number(rawSubtotal.toFixed(2)),
@@ -1468,22 +1447,14 @@ export default function StaffPosPage() {
   return (
     <div
       dir={dir}
-      className={`${theme === 'dark' ? 'dark' : 'morning'} min-h-dvh bg-[rgb(var(--bg))] text-[rgb(var(--fg))] transition-colors`}
+      lang={lang}
+      className={`${
+        theme === 'dark' ? 'dark' : 'morning'
+      } min-h-dvh bg-[rgb(var(--bg))] text-[rgb(var(--fg))] transition-colors`}
     >
-      <div id="google_translate_element" className="hidden" aria-hidden="true" />
-
       <style>{`
         .morning { --bg:248 247 242; --panel:255 255 255; --panel-2:241 239 232; --fg:18 20 26; --muted:95 102 115; --line:18 20 26; }
         .dark { --bg:6 7 11; --panel:13 15 23; --panel-2:20 23 34; --fg:243 244 246; --muted:156 163 175; --line:255 255 255; }
-        .goog-te-banner-frame.skiptranslate,
-        .goog-te-gadget-icon,
-        #goog-gt-tt,
-        .goog-te-balloon-frame {
-          display: none !important;
-        }
-        body {
-          top: 0 !important;
-        }
       `}</style>
 
       {/* Top Bar */}
@@ -1520,7 +1491,7 @@ export default function StaffPosPage() {
                 <select
                   value={selectedStaffId}
                   onChange={(e) => handleStaffSelectChange(e.target.value)}
-                  className="bg-transparent font-bold text-[rgb(var(--fg))] focus:outline-none truncate max-w-[130px] sm:max-w-[190px]"
+                  className="bg-transparent font-bold text-[rgb(var(--fg))] focus:outline-none truncate max-w-[130px] sm:max-w-[190px] notranslate"
                 >
                   {staffList.map((s) => (
                     <option key={s.id} value={s.id} className="bg-[rgb(var(--panel))]">
@@ -1658,7 +1629,8 @@ export default function StaffPosPage() {
                 </span>
                 {existingOrderItems.length > 0 && (
                   <span className="inline-flex items-center gap-1 text-[11px] opacity-90">
-                    <Lock className="w-3.5 h-3.5" /> {existingOrderItems.length} {t.sentItemsLocked}
+                    <Lock className="w-3.5 h-3.5" /> {existingOrderItems.length}{' '}
+                    {t.sentItemsLocked}
                   </span>
                 )}
               </div>
@@ -1675,7 +1647,8 @@ export default function StaffPosPage() {
                     <h2 className="text-xs sm:text-sm font-black flex items-center gap-1.5">
                       <Sparkles className="w-3.5 h-3.5 text-indigo-500" />
                       <span>
-                        {onlyReadyMode ? t.readyOrders : t.activeOrders} ({displayedOrders.length})
+                        {onlyReadyMode ? t.readyOrders : t.activeOrders} (
+                        {displayedOrders.length})
                       </span>
                     </h2>
                     {onlyReadyMode && (
@@ -1712,7 +1685,9 @@ export default function StaffPosPage() {
                       <ArrowUpDown className="w-3 h-3 text-indigo-400" />
                       <select
                         value={ordersSortMode}
-                        onChange={(e) => setOrdersSortMode(e.target.value as OrdersSortMode)}
+                        onChange={(e) =>
+                          setOrdersSortMode(e.target.value as OrdersSortMode)
+                        }
                         className="bg-transparent focus:outline-none"
                       >
                         <option value="updated_at" className="bg-[rgb(var(--panel))]">
@@ -1790,7 +1765,9 @@ export default function StaffPosPage() {
                               {ord.order_type === 'delivery' && (
                                 <>
                                   <Truck className="w-3 h-3 text-sky-400 shrink-0" />
-                                  {ord.delivery_platform || deliveryPlatformName || t.delivery}
+                                  {ord.delivery_platform ||
+                                    deliveryPlatformName ||
+                                    t.delivery}
                                 </>
                               )}
                             </span>
@@ -1848,7 +1825,8 @@ export default function StaffPosPage() {
                         const count = items.filter(
                           (it) =>
                             it.is_available &&
-                            (it.category_id === cat.id || it.category_key === cat.category_key)
+                            (it.category_id === cat.id ||
+                              it.category_key === cat.category_key)
                         ).length;
                         return (
                           <button
@@ -1990,7 +1968,9 @@ export default function StaffPosPage() {
 
             <div className="grid grid-cols-3 gap-2 items-end">
               <div className="space-y-1">
-                <label className="text-[11px] font-bold text-[rgb(var(--muted))]">{t.rangeFrom}</label>
+                <label className="text-[11px] font-bold text-[rgb(var(--muted))]">
+                  {t.rangeFrom}
+                </label>
                 <input
                   type="number"
                   min={1}
@@ -2000,7 +1980,9 @@ export default function StaffPosPage() {
                 />
               </div>
               <div className="space-y-1">
-                <label className="text-[11px] font-bold text-[rgb(var(--muted))]">{t.rangeTo}</label>
+                <label className="text-[11px] font-bold text-[rgb(var(--muted))]">
+                  {t.rangeTo}
+                </label>
                 <input
                   type="number"
                   min={1}
@@ -2048,7 +2030,9 @@ export default function StaffPosPage() {
                     {tbl}
                     <button
                       type="button"
-                      onClick={() => saveAssignedTables(assignedTables.filter((x) => x !== tbl))}
+                      onClick={() =>
+                        saveAssignedTables(assignedTables.filter((x) => x !== tbl))
+                      }
                       className="hover:text-rose-400 cursor-pointer"
                     >
                       <X className="w-3 h-3" />
@@ -2181,7 +2165,9 @@ export default function StaffPosPage() {
             {orderType === 'dine_in' && (
               <div className="grid grid-cols-2 gap-2.5">
                 <div className="space-y-1">
-                  <label className="text-xs font-bold text-[rgb(var(--muted))]">{t.tableNumber}</label>
+                  <label className="text-xs font-bold text-[rgb(var(--muted))]">
+                    {t.tableNumber}
+                  </label>
                   <input
                     type="text"
                     value={tableNumber}
@@ -2199,7 +2185,9 @@ export default function StaffPosPage() {
                     min={1}
                     max={50}
                     value={guestsCount}
-                    onChange={(e) => setGuestsCount(Math.max(1, Number(e.target.value) || 1))}
+                    onChange={(e) =>
+                      setGuestsCount(Math.max(1, Number(e.target.value) || 1))
+                    }
                     className="w-full bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] rounded-xl px-3 py-2 text-sm font-bold tabular-nums"
                   />
                 </div>
@@ -2227,7 +2215,9 @@ export default function StaffPosPage() {
 
             {orderType === 'delivery' && (
               <div className="space-y-1">
-                <label className="text-xs font-bold text-[rgb(var(--muted))]">{t.deliveryPlatform}</label>
+                <label className="text-xs font-bold text-[rgb(var(--muted))]">
+                  {t.deliveryPlatform}
+                </label>
                 <div className="rounded-xl bg-[rgb(var(--panel-2))] border border-sky-500/40 px-3 py-2 text-xs font-black text-sky-400">
                   {deliveryPlatformName || '-'}
                 </div>
@@ -2256,7 +2246,9 @@ export default function StaffPosPage() {
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-black">{resolveItemName(itemModal.item, lang)}</h3>
+              <h3 className="text-sm font-black">
+                {resolveItemName(itemModal.item, lang)}
+              </h3>
               <button
                 type="button"
                 onClick={() => setItemModal(null)}
@@ -2272,7 +2264,9 @@ export default function StaffPosPage() {
                 <button
                   type="button"
                   onClick={() =>
-                    setItemModal((m) => (m ? { ...m, quantity: Math.max(1, m.quantity - 1) } : null))
+                    setItemModal((m) =>
+                      m ? { ...m, quantity: Math.max(1, m.quantity - 1) } : null
+                    )
                   }
                   className="w-8 h-8 rounded-lg bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] flex items-center justify-center cursor-pointer"
                 >
@@ -2284,7 +2278,9 @@ export default function StaffPosPage() {
                 <button
                   type="button"
                   onClick={() =>
-                    setItemModal((m) => (m ? { ...m, quantity: m.quantity + 1 } : null))
+                    setItemModal((m) =>
+                      m ? { ...m, quantity: m.quantity + 1 } : null
+                    )
                   }
                   className="w-8 h-8 rounded-lg bg-indigo-600 text-white flex items-center justify-center cursor-pointer"
                 >
@@ -2296,7 +2292,9 @@ export default function StaffPosPage() {
             <textarea
               rows={3}
               value={itemModal.note}
-              onChange={(e) => setItemModal((m) => (m ? { ...m, note: e.target.value } : null))}
+              onChange={(e) =>
+                setItemModal((m) => (m ? { ...m, note: e.target.value } : null))
+              }
               placeholder={t.itemNotePlaceholder}
               className="w-full bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] rounded-xl p-3 text-xs sm:text-sm"
             />
@@ -2347,7 +2345,9 @@ export default function StaffPosPage() {
                       <div>
                         <span className="font-black">{oi.item_name}</span>
                         {oi.notes && (
-                          <div className="text-[11px] text-[rgb(var(--muted))]">{oi.notes}</div>
+                          <div className="text-[11px] text-[rgb(var(--muted))]">
+                            {oi.notes}
+                          </div>
                         )}
                       </div>
                       <span className="font-black tabular-nums">x{oi.quantity}</span>
@@ -2413,7 +2413,11 @@ export default function StaffPosPage() {
             <div className="p-3.5 border-t border-[rgb(var(--line)/0.12)]">
               <button
                 type="button"
-                disabled={cart.length === 0 || submitting || editingOrder?.payment_status === 'paid'}
+                disabled={
+                  cart.length === 0 ||
+                  submitting ||
+                  editingOrder?.payment_status === 'paid'
+                }
                 onClick={handleSendToProcessOrder}
                 className="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs sm:text-sm font-black flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
               >
@@ -2465,7 +2469,9 @@ export default function StaffPosPage() {
 
             <div className="space-y-1.5 max-h-60 overflow-y-auto">
               {detailOrder.items.map((oi) => {
-                const imgUrl = oi.menu_item_id ? itemImageById.get(oi.menu_item_id) : null;
+                const imgUrl = oi.menu_item_id
+                  ? itemImageById.get(oi.menu_item_id)
+                  : null;
                 return (
                   <div
                     key={oi.id}

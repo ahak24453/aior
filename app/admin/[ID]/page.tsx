@@ -46,45 +46,25 @@ import {
   ImagePlus,
   Lock,
   ShieldCheck,
-  Languages,
-  Check,
 } from 'lucide-react';
+import {
+  AdminLanguagePromptModal,
+  DEFAULT_LANGUAGE,
+  LanguageSwitcher,
+  normalizeAppLanguage,
+  useManagedLanguage,
+  type AppLanguage,
+  type SupabaseLikeClient,
+} from '@/components/language';
 
 /* ============================================================
    CONSTANTS & TYPES
    ============================================================ */
 const IDLE_LOGOUT_MS = 10 * 60 * 1000;
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
-const GOOGTRANS_COOKIE = 'googtrans';
 
-export type AppLanguage = 'en' | 'fr' | 'es' | 'ru' | 'ar';
-export type LanguageScope = 'restaurant' | 'staff' | 'client';
 export type SubscriptionDbStatus = 'paid' | 'unpaid' | 'suspended';
 export type SubscriptionPhase = 'active' | 'grace' | 'locked';
-
-export interface LanguageOption {
-  code: AppLanguage;
-  label: string;
-  dir: 'ltr' | 'rtl';
-}
-
-export const SUPPORTED_LANGUAGES: readonly LanguageOption[] = [
-  { code: 'en', label: 'English', dir: 'ltr' },
-  { code: 'fr', label: 'French', dir: 'ltr' },
-  { code: 'es', label: 'Spanish', dir: 'ltr' },
-  { code: 'ru', label: 'Russian', dir: 'ltr' },
-  { code: 'ar', label: 'Arabic', dir: 'rtl' },
-] as const;
-
-export const DEFAULT_LANGUAGE: AppLanguage = 'en';
-
-export interface LanguageTarget {
-  scope: LanguageScope;
-  recordId?: string | null;
-  ownerId?: string | null;
-  username?: string | null;
-  userId?: string | null;
-}
 
 export interface RestaurantSubscriptionInput {
   timezone?: string | null;
@@ -633,375 +613,6 @@ function SubscriptionGate({
 }
 
 /* ============================================================
-   MERGED LANGUAGE MODULE (ENGLISH BASE + DB COOKIE TRANSLATION)
-   ============================================================ */
-function normalizeAppLanguage(val: unknown): AppLanguage {
-  if (typeof val !== 'string') return DEFAULT_LANGUAGE;
-  const cleaned = val.trim().toLowerCase().slice(0, 2);
-  if (
-    cleaned === 'en' ||
-    cleaned === 'fr' ||
-    cleaned === 'es' ||
-    cleaned === 'ru' ||
-    cleaned === 'ar'
-  ) {
-    return cleaned;
-  }
-  return DEFAULT_LANGUAGE;
-}
-
-function getLanguageDirection(lang: AppLanguage): 'ltr' | 'rtl' {
-  return lang === 'ar' ? 'rtl' : 'ltr';
-}
-
-function getStorageKey(scope: LanguageScope, target?: LanguageTarget): string {
-  const idPart =
-    target?.recordId || target?.ownerId || target?.userId || target?.username || 'default';
-  return `app_lang_${scope}_${idPart}`;
-}
-
-function getPromptSessionKey(target?: LanguageTarget): string {
-  const idPart = target?.recordId || target?.ownerId || 'default';
-  return `admin_lang_prompt_shown_${idPart}`;
-}
-
-function writeGoogleTranslateCookie(lang: AppLanguage): void {
-  if (typeof document === 'undefined' || typeof window === 'undefined') return;
-  try {
-    const host = window.location.hostname;
-    const isDomainHost = Boolean(host && host !== 'localhost' && !/^\d+\.\d+\.\d+\.\d+$/.test(host));
-
-    if (lang === DEFAULT_LANGUAGE) {
-      document.cookie = `${GOOGTRANS_COOKIE}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/`;
-      if (isDomainHost) {
-        document.cookie = `${GOOGTRANS_COOKIE}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; domain=.${host}; path=/`;
-      }
-      return;
-    }
-
-    const cookieVal = `/${DEFAULT_LANGUAGE}/${lang}`;
-    const maxAge = 60 * 60 * 24 * 365;
-    document.cookie = `${GOOGTRANS_COOKIE}=${cookieVal}; max-age=${maxAge}; path=/; SameSite=Lax`;
-    if (isDomainHost) {
-      document.cookie = `${GOOGTRANS_COOKIE}=${cookieVal}; max-age=${maxAge}; domain=.${host}; path=/; SameSite=Lax`;
-    }
-
-    const selectEl = document.querySelector<HTMLSelectElement>('.goog-te-combo');
-    if (selectEl && selectEl.value !== lang) {
-      selectEl.value = lang;
-      selectEl.dispatchEvent(new Event('change'));
-    }
-  } catch {
-    // ignore cookie errors
-  }
-}
-
-function applyDocumentLanguage(lang: AppLanguage): void {
-  if (typeof document === 'undefined') return;
-  document.documentElement.lang = lang;
-  document.documentElement.dir = getLanguageDirection(lang);
-  writeGoogleTranslateCookie(lang);
-}
-
-function writeCachedLanguage(
-  lang: AppLanguage,
-  scope: LanguageScope,
-  target?: LanguageTarget
-): void {
-  if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(getStorageKey(scope, target), lang);
-    window.localStorage.setItem(`app_lang_${scope}`, lang);
-  } catch {
-    // ignore storage errors
-  }
-}
-
-async function updateLanguageInDatabase(
-  supabase: SupabaseClient,
-  target: LanguageTarget,
-  lang: AppLanguage
-): Promise<{ ok: boolean; error?: unknown }> {
-  const normalized = normalizeAppLanguage(lang);
-
-  if (target.scope === 'restaurant') {
-    const col = target.recordId ? 'id' : 'owner_id';
-    const val = target.recordId || target.ownerId;
-    if (!val) return { ok: false, error: new Error('Missing restaurant identifier') };
-    const { error } = await supabase
-      .from('restaurants')
-      .update({ preferred_language: normalized })
-      .eq(col, val);
-    return error ? { ok: false, error } : { ok: true };
-  }
-
-  if (target.scope === 'staff') {
-    const col = target.recordId ? 'id' : 'username';
-    const val = target.recordId || target.username;
-    if (!val) return { ok: false, error: new Error('Missing staff identifier') };
-    const { error } = await supabase
-      .from('restaurant_staff')
-      .update({ preferred_language: normalized })
-      .eq(col, val);
-    return error ? { ok: false, error } : { ok: true };
-  }
-
-  const col = target.userId ? 'user_id' : 'id';
-  const val = target.userId || target.recordId;
-  if (!val) return { ok: false, error: new Error('Missing client identifier') };
-  const { error } = await supabase
-    .from('clients')
-    .update({ preferred_language: normalized })
-    .eq(col, val);
-  return error ? { ok: false, error } : { ok: true };
-}
-
-function useManagedLanguage({
-  supabase,
-  target,
-  initialDbLanguage,
-  askAdminOnOpen = false,
-  syncDocument = true,
-}: {
-  supabase?: SupabaseClient | null;
-  target: LanguageTarget;
-  initialDbLanguage?: string | null;
-  askAdminOnOpen?: boolean;
-  syncDocument?: boolean;
-}) {
-  const [language, setLanguage] = useState<AppLanguage>(DEFAULT_LANGUAGE);
-  const [saving, setSaving] = useState(false);
-  const [promptOpen, setPromptOpen] = useState(false);
-
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    if (target.scope !== 'restaurant' || !askAdminOnOpen) {
-      setPromptOpen(false);
-      return;
-    }
-    const key = getPromptSessionKey(target);
-    if (!window.sessionStorage.getItem(key)) {
-      window.sessionStorage.setItem(key, '1');
-      setPromptOpen(true);
-    }
-  }, [target.scope, target.recordId, target.ownerId, askAdminOnOpen]);
-
-  useEffect(() => {
-    const dbLang = normalizeAppLanguage(initialDbLanguage);
-    setLanguage(dbLang);
-    writeCachedLanguage(dbLang, target.scope, target);
-    if (syncDocument) {
-      applyDocumentLanguage(dbLang);
-    }
-  }, [
-    initialDbLanguage,
-    target.scope,
-    target.recordId,
-    target.ownerId,
-    target.userId,
-    target.username,
-    syncDocument,
-  ]);
-
-  const changeLanguage = useCallback(
-    async (nextLang: AppLanguage) => {
-      const normalized = normalizeAppLanguage(nextLang);
-      setLanguage(normalized);
-      writeCachedLanguage(normalized, target.scope, target);
-      if (syncDocument) {
-        applyDocumentLanguage(normalized);
-      }
-
-      if (!supabase) return { ok: true };
-
-      setSaving(true);
-      try {
-        return await updateLanguageInDatabase(supabase, target, normalized);
-      } finally {
-        setSaving(false);
-      }
-    },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [
-      supabase,
-      target.scope,
-      target.recordId,
-      target.ownerId,
-      target.username,
-      target.userId,
-      syncDocument,
-    ]
-  );
-
-  return {
-    language,
-    dir: getLanguageDirection(language),
-    deviceLanguage: DEFAULT_LANGUAGE,
-    saving,
-    promptOpen,
-    setPromptOpen,
-    changeLanguage,
-  };
-}
-
-function LanguageSelect({
-  value = DEFAULT_LANGUAGE,
-  onChange,
-  disabled = false,
-}: {
-  value?: AppLanguage;
-  onChange?: (lang: AppLanguage) => void;
-  disabled?: boolean;
-}) {
-  return (
-    <div className="inline-flex items-center gap-1.5 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] px-2 py-1">
-      <Globe className="w-3.5 h-3.5 text-indigo-400 shrink-0" aria-hidden />
-      <select
-        aria-label="Language"
-        value={value}
-        disabled={disabled}
-        onChange={(e) => {
-          const next = normalizeAppLanguage(e.target.value);
-          writeGoogleTranslateCookie(next);
-          onChange?.(next);
-        }}
-        className="bg-transparent text-xs font-bold text-[rgb(var(--fg))] focus:outline-none cursor-pointer disabled:opacity-60"
-      >
-        {SUPPORTED_LANGUAGES.map((opt) => (
-          <option
-            key={opt.code}
-            value={opt.code}
-            className="bg-[rgb(var(--panel))] text-[rgb(var(--fg))]"
-          >
-            {opt.label}
-          </option>
-        ))}
-      </select>
-    </div>
-  );
-}
-
-function AdminLanguagePromptModal({
-  open,
-  currentLanguage = DEFAULT_LANGUAGE,
-  deviceLanguage = DEFAULT_LANGUAGE,
-  saving = false,
-  onSelectAndSave,
-  onClose,
-}: {
-  open: boolean;
-  currentLanguage?: AppLanguage;
-  deviceLanguage?: AppLanguage;
-  saving?: boolean;
-  onSelectAndSave: (lang: AppLanguage) => Promise<unknown> | void;
-  onClose: () => void;
-}) {
-  const [selected, setSelected] = useState<AppLanguage>(currentLanguage);
-
-  useEffect(() => {
-    setSelected(currentLanguage);
-  }, [currentLanguage, open]);
-
-  if (!open) return null;
-
-  return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      dir="ltr"
-      onClick={onClose}
-      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
-    >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md rounded-3xl border border-indigo-400/30 bg-[#0d1019] p-5 sm:p-6 shadow-2xl space-y-4 text-[#f4f6fa]"
-      >
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-2xl bg-indigo-500/15 border border-indigo-400/35 flex items-center justify-center shrink-0">
-              <Languages className="w-5 h-5 text-indigo-300" aria-hidden />
-            </div>
-            <div>
-              <h2 className="text-base font-black text-white">
-                Choose Display Language
-              </h2>
-              <p className="text-xs text-[#98a1b2] mt-0.5">
-                Which language do you want to use to display the restaurant pages?
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            aria-label="Keep current"
-            onClick={onClose}
-            className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/15 flex items-center justify-center cursor-pointer shrink-0"
-          >
-            <X className="w-4 h-4" aria-hidden />
-          </button>
-        </div>
-
-        <div className="rounded-xl bg-white/5 border border-white/10 px-3 py-2 text-[11px] text-[#98a1b2] flex items-center justify-between">
-          <span>Default language</span>
-          <span className="font-black uppercase text-indigo-300 notranslate" translate="no">
-            {deviceLanguage}
-          </span>
-        </div>
-
-        <div className="grid grid-cols-1 gap-2">
-          {SUPPORTED_LANGUAGES.map((opt) => {
-            const active = selected === opt.code;
-            return (
-              <button
-                key={opt.code}
-                type="button"
-                onClick={() => setSelected(opt.code)}
-                className={`w-full flex items-center justify-between px-4 py-3 rounded-2xl border text-sm font-bold transition cursor-pointer ${
-                  active
-                    ? 'bg-indigo-600/20 border-indigo-400 text-white'
-                    : 'bg-[#131724] border-white/10 text-[#98a1b2] hover:text-white'
-                }`}
-              >
-                <span>
-                  {opt.label}{' '}
-                  <span className="text-xs opacity-70 notranslate" translate="no">
-                    ({opt.code.toUpperCase()})
-                  </span>
-                </span>
-                {active && (
-                  <Check className="w-4 h-4 text-indigo-300" aria-hidden />
-                )}
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="flex flex-col sm:flex-row gap-2 pt-1">
-          <button
-            type="button"
-            disabled={saving}
-            onClick={async () => {
-              await onSelectAndSave(selected);
-              onClose();
-            }}
-            className="flex-1 inline-flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white font-black py-3 px-4 text-sm transition cursor-pointer disabled:opacity-60"
-          >
-            {saving && <Loader2 className="w-4 h-4 animate-spin" aria-hidden />}
-            <span>{saving ? 'Saving...' : 'Save & Apply'}</span>
-          </button>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-2xl bg-white/10 hover:bg-white/15 font-bold py-3 px-4 text-sm transition cursor-pointer"
-          >
-            Keep current
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-/* ============================================================
    SIDEBAR MODULES (ENGLISH ONLY)
    ============================================================ */
 interface AdminModuleItem {
@@ -1255,14 +866,11 @@ function ProfileModal({
             <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1.5">
               {UI_TEXT.preferredLanguage}
             </label>
-            <div className="flex items-center gap-2">
-              <Globe className="w-4 h-4 opacity-55 shrink-0" aria-hidden />
-              <LanguageSelect
-                value={selectedLang}
-                onChange={(v) => setSelectedLang(normalizeAppLanguage(v))}
-                disabled={saving}
-              />
-            </div>
+            <LanguageSwitcher
+              value={selectedLang}
+              onChange={(v) => setSelectedLang(normalizeAppLanguage(v))}
+              disabled={saving}
+            />
           </div>
 
           <div>
@@ -1389,11 +997,12 @@ export default function AdminRestaurantDashboardPage() {
   const logoutBtnRef = useRef<HTMLButtonElement | null>(null);
 
   const langState = useManagedLanguage({
-    supabase,
+    supabase: supabase as SupabaseLikeClient | null,
     target: { scope: 'restaurant', recordId: restaurantId || null },
     initialDbLanguage: restoRow?.preferred_language ?? DEFAULT_LANGUAGE,
     askAdminOnOpen: Boolean(restaurantId),
     syncDocument: true,
+    syncGoogleTranslateCookie: true,
   });
 
   const lang = langState.language;
@@ -1476,9 +1085,6 @@ export default function AdminRestaurantDashboardPage() {
             if (!resolvedPhone && row.whatsapp_phone) {
               setPhone(row.whatsapp_phone);
             }
-
-            const dbLang = normalizeAppLanguage(row.preferred_language);
-            applyDocumentLanguage(dbLang);
 
             const evalNow = evaluateSubscription(row, { lockOnSuspended: true });
             setGraceModalOpen(evalNow.isInGrace);

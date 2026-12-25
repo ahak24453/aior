@@ -31,8 +31,16 @@ import {
   BookOpen,
   CalendarPlus,
 } from 'lucide-react';
+import {
+  DEFAULT_LANGUAGE,
+  GOOGTRANS_COOKIE,
+  normalizeAppLanguage,
+  readGoogleTranslateCookie,
+  writeGoogleTranslateCookie,
+  type AppLanguage,
+} from '@/components/language';
 
-type LangCode = 'ar' | 'en' | 'es' | 'fr' | 'ru';
+type LangCode = AppLanguage;
 
 interface DayWorkingHour {
   open?: string;
@@ -435,8 +443,8 @@ const DICTIONARY: Record<LangCode, Dictionary> = {
 };
 
 const LANG_OPTIONS: { code: LangCode; label: string }[] = [
-  { code: 'ar', label: 'العربية' },
   { code: 'en', label: 'English' },
+  { code: 'ar', label: 'العربية' },
   { code: 'es', label: 'Español' },
   { code: 'fr', label: 'Français' },
   { code: 'ru', label: 'Русский' },
@@ -467,34 +475,6 @@ function getSupabaseClient(): SupabaseClient | null {
   });
   g.__allinone_supabase__ = client;
   return client;
-}
-
-function normalizeLangCode(val: unknown): LangCode | null {
-  if (typeof val !== 'string') return null;
-  const base = val.trim().toLowerCase().split(/[-_]/)[0];
-  if (
-    base === 'ar' ||
-    base === 'en' ||
-    base === 'es' ||
-    base === 'fr' ||
-    base === 'ru'
-  ) {
-    return base;
-  }
-  return null;
-}
-
-function detectBrowserLang(): LangCode {
-  if (typeof navigator === 'undefined') return 'en';
-  const candidates = [
-    ...(Array.isArray(navigator.languages) ? navigator.languages : []),
-    navigator.language,
-  ];
-  for (const c of candidates) {
-    const normalized = normalizeLangCode(c);
-    if (normalized) return normalized;
-  }
-  return 'en';
 }
 
 function getCalendarDayKeyInTimezone(
@@ -528,10 +508,6 @@ function getCalendarDayKeyInTimezone(
   return date.toISOString().slice(0, 10);
 }
 
-/**
- * الظهور والإخفاء مرتبط حصراً بـ grace_period_started_at:
- * إذا كان اليوم الحالي >= يوم grace_period_started_at (حسب timezone المطعم) يختفي المطعم تماماً.
- */
 function hasReachedGracePeriodDay(
   gracePeriodStartedAt: string | null | undefined,
   timeZone?: string | null,
@@ -553,7 +529,9 @@ function isRestaurantVisibleToCustomer(
 ): boolean {
   if (rest.owner_id === PLATFORM_OWNER_ID) return false;
   if (rest.is_active !== true) return false;
-  if (hasReachedGracePeriodDay(rest.grace_period_started_at, rest.timezone, nowDate)) {
+  if (
+    hasReachedGracePeriodDay(rest.grace_period_started_at, rest.timezone, nowDate)
+  ) {
     return false;
   }
   return true;
@@ -664,7 +642,7 @@ const inputCls =
 export default function CustomerRestaurantsPage() {
   const router = useRouter();
 
-  const [lang, setLang] = useState<LangCode>('en');
+  const [lang, setLang] = useState<LangCode>(DEFAULT_LANGUAGE);
   const [theme, setTheme] = useState<'light' | 'dark'>('dark');
 
   const [restaurants, setRestaurants] = useState<RestaurantRow[]>([]);
@@ -733,6 +711,20 @@ export default function CustomerRestaurantsPage() {
     }
   }, []);
 
+  const applySharedLanguage = useCallback(
+    (nextLang: LangCode, options?: { reload?: boolean }) => {
+      const normalized = normalizeAppLanguage(nextLang);
+      setLang(normalized);
+      persistLangLocal(normalized);
+      document.documentElement.lang = normalized;
+      document.documentElement.dir = normalized === 'ar' ? 'rtl' : 'ltr';
+      writeGoogleTranslateCookie(normalized, {
+        forceReload: Boolean(options?.reload),
+      });
+    },
+    [persistLangLocal]
+  );
+
   const formatDistance = useCallback(
     (meters: number | null) => {
       if (meters === null) return null;
@@ -779,31 +771,33 @@ export default function CustomerRestaurantsPage() {
       document.head.appendChild(link);
     }
 
+    const onScriptLoad = () => setLeafletReady(true);
     const existingScript = document.querySelector(
       'script[data-leaflet-js="true"]'
     ) as HTMLScriptElement | null;
     if (existingScript) {
-      existingScript.addEventListener('load', () => setLeafletReady(true));
-      return;
+      existingScript.addEventListener('load', onScriptLoad);
+      return () => existingScript.removeEventListener('load', onScriptLoad);
     }
 
     const script = document.createElement('script');
     script.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
     script.async = true;
     script.setAttribute('data-leaflet-js', 'true');
-    script.onload = () => setLeafletReady(true);
+    script.addEventListener('load', onScriptLoad);
     document.body.appendChild(script);
+    return () => script.removeEventListener('load', onScriptLoad);
   }, []);
 
   const fetchClientPreferredLanguage = useCallback(
-    async (supabase: SupabaseClient, userId: string): Promise<LangCode | null> => {
+    async (supabase: SupabaseClient, userId: string): Promise<LangCode> => {
       const { data: clientRow, error } = await supabase
         .from('clients')
         .select('id, user_id, full_name, mobile_number, preferred_language')
         .eq('user_id', userId)
         .maybeSingle();
 
-      if (error || !clientRow) return null;
+      if (error || !clientRow) return DEFAULT_LANGUAGE;
 
       setClientRecordId(String(clientRow.id));
       if (clientRow.full_name) setCustomerName(String(clientRow.full_name));
@@ -811,8 +805,9 @@ export default function CustomerRestaurantsPage() {
         setCustomerPhone(String(clientRow.mobile_number));
       }
 
-      const dbLang = normalizeLangCode(clientRow.preferred_language);
-      if (dbLang) {
+      const dbLang = normalizeAppLanguage(clientRow.preferred_language);
+      const cookieLang = readGoogleTranslateCookie();
+      if (!cookieLang) {
         setLang(dbLang);
         persistLangLocal(dbLang);
       }
@@ -824,18 +819,21 @@ export default function CustomerRestaurantsPage() {
   useEffect(() => {
     let active = true;
 
-    const initialFallbackLang = (() => {
-      try {
-        const savedLang = normalizeLangCode(
-          localStorage.getItem(STORAGE_LANG_KEY)
-        );
-        if (savedLang) return savedLang;
-      } catch {
-        // ignore
-      }
-      return detectBrowserLang();
-    })();
-    setLang(initialFallbackLang);
+    const cookieLang = readGoogleTranslateCookie();
+    const initialLang =
+      cookieLang ??
+      (() => {
+        try {
+          const saved = localStorage.getItem(STORAGE_LANG_KEY);
+          return saved ? normalizeAppLanguage(saved) : DEFAULT_LANGUAGE;
+        } catch {
+          return DEFAULT_LANGUAGE;
+        }
+      })();
+
+    setLang(initialLang);
+    document.documentElement.lang = initialLang;
+    document.documentElement.dir = initialLang === 'ar' ? 'rtl' : 'ltr';
 
     try {
       const savedTheme = localStorage.getItem('theme');
@@ -1411,13 +1409,14 @@ export default function CustomerRestaurantsPage() {
 
           if (error) throw error;
           if (data?.id) setClientRecordId(String(data.id));
-          const verifiedLang = normalizeLangCode(data?.preferred_language);
-          if (verifiedLang) {
-            setLang(verifiedLang);
-            persistLangLocal(verifiedLang);
-          }
+          const verifiedLang = normalizeAppLanguage(data?.preferred_language);
+          setLang(verifiedLang);
+          persistLangLocal(verifiedLang);
         }
       }
+
+      const prevCookieLang = readGoogleTranslateCookie() ?? DEFAULT_LANGUAGE;
+      writeGoogleTranslateCookie(lang, { forceReload: prevCookieLang !== lang });
 
       setProfileModalOpen(false);
       notify('success', t.profileSaved);
@@ -1526,6 +1525,7 @@ export default function CustomerRestaurantsPage() {
     <div
       dir={rtl ? 'rtl' : 'ltr'}
       lang={lang}
+      data-googtrans-cookie={GOOGTRANS_COOKIE}
       className={`${
         theme === 'dark' ? 'dark' : ''
       } min-h-dvh w-full bg-[rgb(var(--bg))] text-[rgb(var(--fg))] flex justify-center`}
@@ -1967,7 +1967,7 @@ export default function CustomerRestaurantsPage() {
             <h3 className="text-base font-black">{t.profileModalTitle}</h3>
 
             <form onSubmit={handleSaveProfile} className="space-y-3">
-              <div>
+              <div className="notranslate" translate="no">
                 <label className="flex items-center gap-1.5 text-xs font-bold text-[rgb(var(--muted))] mb-1">
                   <Globe className="w-3.5 h-3.5 text-indigo-400" aria-hidden />
                   <span>{t.languageLabel}</span>
@@ -1975,9 +1975,8 @@ export default function CustomerRestaurantsPage() {
                 <select
                   value={lang}
                   onChange={(e) => {
-                    const next = normalizeLangCode(e.target.value) ?? 'en';
-                    setLang(next);
-                    persistLangLocal(next);
+                    const next = normalizeAppLanguage(e.target.value);
+                    applySharedLanguage(next, { reload: false });
                   }}
                   className={inputCls}
                 >

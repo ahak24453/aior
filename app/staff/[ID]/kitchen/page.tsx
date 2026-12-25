@@ -22,14 +22,20 @@ import {
   User,
   Phone,
   CheckCheck,
-  Languages,
   X,
 } from 'lucide-react';
+import {
+  DEFAULT_LANGUAGE,
+  normalizeAppLanguage,
+  readGoogleTranslateCookie,
+  writeGoogleTranslateCookie,
+  type AppLanguage,
+} from '@/components/language';
 
 /* ============================================================
    TYPES & CONSTANTS
    ============================================================ */
-type LangCode = 'en' | 'ar' | 'fr' | 'es' | 'ru';
+type LangCode = AppLanguage;
 
 type OrderStatus =
   | 'pending'
@@ -98,6 +104,12 @@ interface RestaurantInfo {
   grace_period_started_at?: string | null;
 }
 
+interface StaffProfileRow {
+  id: string;
+  full_name: string | null;
+  preferred_language: string | null;
+}
+
 interface EditWarningEntry {
   id: string;
   orderNumber: number;
@@ -120,22 +132,10 @@ type ConfirmActionState =
     }
   | null;
 
-const SUPPORTED_LANGS: readonly LangCode[] = ['en', 'ar', 'fr', 'es', 'ru'];
-const DEFAULT_LANGUAGE: LangCode = 'en';
-
-const LANG_OPTIONS: Array<{ code: LangCode; label: string; native: string }> = [
-  { code: 'en', label: 'English', native: 'English' },
-  { code: 'ar', label: 'Arabic', native: 'العربية' },
-  { code: 'fr', label: 'French', native: 'Français' },
-  { code: 'es', label: 'Spanish', native: 'Español' },
-  { code: 'ru', label: 'Russian', native: 'Русский' },
-];
-
 const I18N: Record<
   LangCode,
   {
     kitchenDisplay: string;
-    languages: string;
     preparing: string;
     ready: string;
     loadingOrders: string;
@@ -177,7 +177,6 @@ const I18N: Record<
 > = {
   en: {
     kitchenDisplay: 'Kitchen Display',
-    languages: 'Languages',
     preparing: 'Preparing',
     ready: 'Ready',
     loadingOrders: 'Loading kitchen orders...',
@@ -218,7 +217,6 @@ const I18N: Record<
   },
   ar: {
     kitchenDisplay: 'شاشة المطبخ',
-    languages: 'اللغات',
     preparing: 'قيد التحضير',
     ready: 'جاهز',
     loadingOrders: 'جاري تحميل طلبات المطبخ...',
@@ -259,7 +257,6 @@ const I18N: Record<
   },
   fr: {
     kitchenDisplay: 'Affichage Cuisine',
-    languages: 'Langues',
     preparing: 'En préparation',
     ready: 'Prêt',
     loadingOrders: 'Chargement des commandes...',
@@ -300,7 +297,6 @@ const I18N: Record<
   },
   es: {
     kitchenDisplay: 'Pantalla de Cocina',
-    languages: 'Idiomas',
     preparing: 'Preparando',
     ready: 'Listo',
     loadingOrders: 'Cargando pedidos...',
@@ -341,7 +337,6 @@ const I18N: Record<
   },
   ru: {
     kitchenDisplay: 'Экран кухни',
-    languages: 'Языки',
     preparing: 'Готовится',
     ready: 'Готово',
     loadingOrders: 'Загрузка заказов...',
@@ -391,7 +386,7 @@ const UUID_REGEX =
 
 const ACCEPTED_ORDERS_STORAGE_PREFIX = 'kitchen_accepted_orders_';
 const ITEM_READY_STORAGE_PREFIX = 'kitchen_item_ready_';
-const KITCHEN_LANG_STORAGE_PREFIX = 'kitchen_lang_';
+const KITCHEN_STAFF_LANG_STORAGE_PREFIX = 'kitchen_staff_lang_';
 
 /* ============================================================
    HELPERS
@@ -399,44 +394,6 @@ const KITCHEN_LANG_STORAGE_PREFIX = 'kitchen_lang_';
 type GlobalWithSupabase = typeof globalThis & {
   __allinone_supabase__?: SupabaseClient;
 };
-
-type GoogleTranslateWindow = Window & {
-  __allinone_gt_script_injected__?: boolean;
-  googleTranslateElementInit?: () => void;
-  google?: {
-    translate?: {
-      TranslateElement?: {
-        new (
-          opts: {
-            pageLanguage: string;
-            includedLanguages?: string;
-            autoDisplay?: boolean;
-          },
-          elementId: string
-        ): unknown;
-      };
-    };
-  };
-};
-
-function normalizeLangCode(val: unknown): LangCode | null {
-  if (typeof val !== 'string') return null;
-  const base = val.trim().toLowerCase().split('-')[0] as LangCode;
-  return SUPPORTED_LANGS.includes(base) ? base : null;
-}
-
-function applyDocumentLanguage(lang: LangCode) {
-  if (typeof document === 'undefined') return;
-  const isRtl = lang === 'ar';
-  document.documentElement.lang = lang;
-  document.documentElement.dir = isRtl ? 'rtl' : 'ltr';
-  try {
-    const cookieVal = `/${DEFAULT_LANGUAGE}/${lang}`;
-    document.cookie = `googtrans=${cookieVal};path=/;max-age=31536000`;
-  } catch {
-    // ignore
-  }
-}
 
 function getSupabaseClient(): SupabaseClient | null {
   if (typeof window === 'undefined') return null;
@@ -458,42 +415,15 @@ function getSupabaseClient(): SupabaseClient | null {
   return client;
 }
 
-function ensureGoogleTranslateScriptLoaded() {
-  if (typeof window === 'undefined' || typeof document === 'undefined') return;
-  const win = window as GoogleTranslateWindow;
-
-  win.googleTranslateElementInit = () => {
-    try {
-      const TranslateElement = win.google?.translate?.TranslateElement;
-      if (TranslateElement) {
-        new TranslateElement(
-          {
-            pageLanguage: DEFAULT_LANGUAGE,
-            includedLanguages: 'en,fr,es,ru,ar',
-            autoDisplay: false,
-          },
-          'google_translate_element'
-        );
-      }
-    } catch {
-      // ignore
-    }
-  };
-
-  if (
-    win.__allinone_gt_script_injected__ ||
-    document.getElementById('google-translate-script')
-  ) {
-    return;
+function applyDocumentLanguage(lang: LangCode) {
+  if (typeof document === 'undefined') return;
+  const normalized = normalizeAppLanguage(lang);
+  document.documentElement.lang = normalized;
+  document.documentElement.dir = normalized === 'ar' ? 'rtl' : 'ltr';
+  const prevCookie = readGoogleTranslateCookie();
+  if (prevCookie !== normalized) {
+    writeGoogleTranslateCookie(normalized, { forceReload: false });
   }
-
-  win.__allinone_gt_script_injected__ = true;
-  const script = document.createElement('script');
-  script.id = 'google-translate-script';
-  script.src =
-    'https://translate.google.com/translate_a/element.js?cb=googleTranslateElementInit';
-  script.async = true;
-  document.head.appendChild(script);
 }
 
 function safeTimeZone(tz: string | null | undefined): string {
@@ -758,8 +688,6 @@ export default function KitchenOrdersPage() {
     return match?.[1] ? decodeURIComponent(match[1]) : '';
   }, [params?.ID, params?.id, pathname]);
 
-  const [langSidebarOpen, setLangSidebarOpen] = useState<boolean>(false);
-
   const [restaurantId, setRestaurantId] = useState<string>(
     UUID_REGEX.test(routeParamId) ? routeParamId : ''
   );
@@ -775,63 +703,104 @@ export default function KitchenOrdersPage() {
   >({});
 
   const [lang, setLang] = useState<LangCode>(DEFAULT_LANGUAGE);
-  const userSelectedLangRef = useRef<boolean>(false);
+  const staffLangAppliedRef = useRef<boolean>(false);
 
   const t = I18N[lang] ?? I18N.en;
   const isRtl = lang === 'ar';
 
   useEffect(() => {
-    ensureGoogleTranslateScriptLoaded();
-  }, []);
-
-  useEffect(() => {
     applyDocumentLanguage(lang);
   }, [lang]);
 
-  // Restore saved kitchen language
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    try {
-      const key = restaurantId
-        ? `${KITCHEN_LANG_STORAGE_PREFIX}${restaurantId}`
-        : `${KITCHEN_LANG_STORAGE_PREFIX}default`;
-      const saved = normalizeLangCode(localStorage.getItem(key));
-      if (saved && !userSelectedLangRef.current) {
-        setLang(saved);
-      }
-    } catch {
-      // ignore
-    }
-  }, [restaurantId]);
-
-  const handleSelectLanguage = useCallback(
-    (nextLang: LangCode) => {
-      const norm = normalizeLangCode(nextLang) ?? DEFAULT_LANGUAGE;
-      userSelectedLangRef.current = true;
-      setLang(norm);
-      applyDocumentLanguage(norm);
-      setLangSidebarOpen(false);
+  // Resolve current staff preferred_language from DB (by auth user/metadata or active chef)
+  const syncStaffPreferredLanguage = useCallback(
+    async (
+      supabase: SupabaseClient,
+      restId: string,
+      fallbackStaffId?: string | null
+    ) => {
+      let staffRow: StaffProfileRow | null = null;
 
       try {
-        const key = restaurantId
-          ? `${KITCHEN_LANG_STORAGE_PREFIX}${restaurantId}`
-          : `${KITCHEN_LANG_STORAGE_PREFIX}default`;
-        localStorage.setItem(key, norm);
+        const { data: authData } = await supabase.auth.getUser();
+        const user = authData?.user;
+        const metaStaffId =
+          typeof user?.user_metadata?.staff_id === 'string'
+            ? user.user_metadata.staff_id
+            : null;
+        const metaUsername =
+          typeof user?.user_metadata?.username === 'string'
+            ? user.user_metadata.username
+            : null;
+
+        if (metaStaffId) {
+          const { data } = await supabase
+            .from('restaurant_staff')
+            .select('id, full_name, preferred_language')
+            .eq('id', metaStaffId)
+            .maybeSingle();
+          if (data) staffRow = data as StaffProfileRow;
+        } else if (metaUsername) {
+          const { data } = await supabase
+            .from('restaurant_staff')
+            .select('id, full_name, preferred_language')
+            .eq('username', metaUsername)
+            .eq('restaurant_id', restId)
+            .maybeSingle();
+          if (data) staffRow = data as StaffProfileRow;
+        }
       } catch {
         // ignore
       }
 
-      if (restaurantId) {
-        const supabase = getSupabaseClient();
-        if (supabase) {
-          void supabase
-            .from('restaurants')
-            .update({ preferred_language: norm })
-            .eq('id', restaurantId);
-        }
+      if (!staffRow && fallbackStaffId) {
+        const { data } = await supabase
+          .from('restaurant_staff')
+          .select('id, full_name, preferred_language')
+          .eq('id', fallbackStaffId)
+          .maybeSingle();
+        if (data) staffRow = data as StaffProfileRow;
+      }
+
+      if (!staffRow) {
+        const { data } = await supabase
+          .from('restaurant_staff')
+          .select('id, full_name, preferred_language')
+          .eq('restaurant_id', restId)
+          .eq('role', 'chef')
+          .eq('is_active', true)
+          .order('created_at', { ascending: true })
+          .limit(1)
+          .maybeSingle();
+        if (data) staffRow = data as StaffProfileRow;
+      }
+
+      if (!staffRow) return;
+
+      if (staffRow.full_name?.trim()) {
+        setStaffNameMap((prev) => ({
+          ...prev,
+          [staffRow!.id]: staffRow!.full_name!.trim(),
+        }));
+      }
+
+      const staffLang = normalizeAppLanguage(staffRow.preferred_language);
+      try {
+        localStorage.setItem(
+          `${KITCHEN_STAFF_LANG_STORAGE_PREFIX}${staffRow.id}`,
+          staffLang
+        );
+      } catch {
+        // ignore
+      }
+
+      if (!staffLangAppliedRef.current) {
+        staffLangAppliedRef.current = true;
+        setLang(staffLang);
+        applyDocumentLanguage(staffLang);
       }
     },
-    [restaurantId]
+    []
   );
 
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
@@ -871,11 +840,13 @@ export default function KitchenOrdersPage() {
   const activeAlertOrder = alertQueue[0] ?? null;
   const activeEditWarning = editWarnings[0] ?? null;
 
-  // Theme init
   useEffect(() => {
     try {
       const saved = localStorage.getItem('theme');
-      if (saved === 'light' || saved === 'dark') setTheme(saved);
+      const resolved: 'dark' | 'light' =
+        saved === 'light' || saved === 'dark' ? saved : 'dark';
+      setTheme(resolved);
+      document.documentElement.classList.toggle('dark', resolved === 'dark');
     } catch {
       // ignore
     }
@@ -883,17 +854,17 @@ export default function KitchenOrdersPage() {
 
   const toggleTheme = () => {
     setTheme((prev) => {
-      const next = prev === 'dark' ? 'light' : 'dark';
+      const next: 'dark' | 'light' = prev === 'dark' ? 'light' : 'dark';
       try {
         localStorage.setItem('theme', next);
       } catch {
         // ignore
       }
+      document.documentElement.classList.toggle('dark', next === 'dark');
       return next;
     });
   };
 
-  // Elapsed timer
   useEffect(() => {
     const id = window.setInterval(() => setNowMs(Date.now()), 1000);
     return () => window.clearInterval(id);
@@ -918,7 +889,7 @@ export default function KitchenOrdersPage() {
     return () => window.clearInterval(interval);
   }, [restaurantInfo, computeAvailability]);
 
-  // Load restaurant info
+  // Load restaurant info + sync staff language
   useEffect(() => {
     if (!routeParamId) return;
     const supabase = getSupabaseClient();
@@ -941,21 +912,7 @@ export default function KitchenOrdersPage() {
           setRestaurantId(String(info.id));
           setRestaurantInfo(info);
           setPageUnavailable(computeAvailability(info));
-
-          if (!userSelectedLangRef.current) {
-            const localSaved = (() => {
-              try {
-                return normalizeLangCode(
-                  localStorage.getItem(`${KITCHEN_LANG_STORAGE_PREFIX}${info.id}`)
-                );
-              } catch {
-                return null;
-              }
-            })();
-            const dbLang = normalizeLangCode(info.preferred_language);
-            if (localSaved) setLang(localSaved);
-            else if (dbLang) setLang(dbLang);
-          }
+          await syncStaffPreferredLanguage(supabase, String(info.id));
         }
       } catch {
         // ignore
@@ -964,7 +921,7 @@ export default function KitchenOrdersPage() {
     return () => {
       cancelled = true;
     };
-  }, [routeParamId, computeAvailability]);
+  }, [routeParamId, computeAvailability, syncStaffPreferredLanguage]);
 
   // Load menu catalog translations
   useEffect(() => {
@@ -1135,7 +1092,7 @@ export default function KitchenOrdersPage() {
     setEditWarnings((prev) => prev.slice(1));
   }, []);
 
-  // Fetch orders + order_items + staff full_name every 5s
+  // Fetch orders + order_items + staff full_name & preferred_language every 5s
   const fetchOrders = useCallback(async () => {
     if (!restaurantId || fetchingRef.current || pageUnavailable) return;
     const supabase = getSupabaseClient();
@@ -1191,21 +1148,23 @@ export default function KitchenOrdersPage() {
         if (staffIds.length > 0) {
           const { data: staffRows } = await supabase
             .from('restaurant_staff')
-            .select('id, full_name')
+            .select('id, full_name, preferred_language')
             .in('id', staffIds);
           if (Array.isArray(staffRows)) {
             setStaffNameMap((prev) => {
               const next = { ...prev };
-              for (const s of staffRows as Array<{
-                id: string;
-                full_name?: string | null;
-              }>) {
+              for (const s of staffRows as StaffProfileRow[]) {
                 const fullName = s.full_name?.trim();
                 if (fullName) next[s.id] = fullName;
               }
               return next;
             });
           }
+        }
+
+        if (!staffLangAppliedRef.current) {
+          const firstStaffId = rows.find((r) => r.staff_id)?.staff_id ?? null;
+          await syncStaffPreferredLanguage(supabase, restaurantId, firstStaffId);
         }
       }
 
@@ -1254,7 +1213,12 @@ export default function KitchenOrdersPage() {
       fetchingRef.current = false;
       setLoading(false);
     }
-  }, [restaurantId, pageUnavailable, detectEditItemWarnings]);
+  }, [
+    restaurantId,
+    pageUnavailable,
+    detectEditItemWarnings,
+    syncStaffPreferredLanguage,
+  ]);
 
   useEffect(() => {
     if (!restaurantId || pageUnavailable) return;
@@ -1524,23 +1488,12 @@ export default function KitchenOrdersPage() {
         theme === 'dark' ? 'dark' : ''
       } bg-[rgb(var(--bg))] text-[rgb(var(--fg))] min-h-dvh w-full max-w-full overflow-x-clip`}
     >
-      <div id="google_translate_element" className="hidden" aria-hidden="true" />
-
       <style>{`
         :root { --bg:247 248 250; --panel:255 255 255; --panel-2:243 244 247; --fg:10 12 20; --muted:92 100 112; --line:0 0 0; }
         .dark { --bg:5 6 10; --panel:11 13 20; --panel-2:16 19 28; --fg:243 244 246; --muted:156 163 175; --line:255 255 255; }
-        .goog-te-banner-frame.skiptranslate,
-        .goog-te-gadget-icon,
-        #goog-gt-tt,
-        .goog-te-balloon-frame {
-          display: none !important;
-        }
-        body {
-          top: 0 !important;
-        }
       `}</style>
 
-      {/* TOP BAR */}
+      {/* TOP BAR (THEME ONLY, NO LANGUAGE BUTTON) */}
       <header className="sticky top-0 z-30 border-b border-[rgb(var(--line)/0.08)] bg-[rgb(var(--bg)/0.92)] backdrop-blur-xl">
         <div className="max-w-[1600px] mx-auto px-3 sm:px-5 h-14 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
@@ -1581,16 +1534,6 @@ export default function KitchenOrdersPage() {
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
-              onClick={() => setLangSidebarOpen(true)}
-              aria-label={t.languages}
-              className="inline-flex items-center gap-1 px-2.5 h-8 rounded-lg bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-xs font-black cursor-pointer"
-            >
-              <Languages className="w-3.5 h-3.5 text-indigo-400" aria-hidden />
-              <span className="uppercase">{lang}</span>
-            </button>
-
-            <button
-              type="button"
               onClick={toggleTheme}
               aria-label="Toggle theme"
               className="w-8 h-8 rounded-lg bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] flex items-center justify-center cursor-pointer"
@@ -1604,57 +1547,6 @@ export default function KitchenOrdersPage() {
           </div>
         </div>
       </header>
-
-      {/* LANGUAGES SIDEBAR */}
-      {langSidebarOpen && (
-        <div className="fixed inset-0 z-50 flex">
-          <button
-            type="button"
-            aria-label={t.close}
-            onClick={() => setLangSidebarOpen(false)}
-            className="flex-1 bg-black/60 backdrop-blur-sm cursor-pointer"
-          />
-          <aside className="w-72 max-w-[85vw] bg-[rgb(var(--panel))] border-s border-[rgb(var(--line)/0.12)] p-4 flex flex-col justify-between shadow-2xl">
-            <div className="space-y-3">
-              <div className="flex items-center justify-between border-b border-[rgb(var(--line)/0.08)] pb-2.5">
-                <div className="flex items-center gap-2">
-                  <Languages className="w-4 h-4 text-indigo-400" aria-hidden />
-                  <h2 className="text-sm font-black">{t.languages}</h2>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setLangSidebarOpen(false)}
-                  aria-label={t.close}
-                  className="w-8 h-8 rounded-lg bg-[rgb(var(--panel-2))] flex items-center justify-center cursor-pointer"
-                >
-                  <X className="w-4 h-4" aria-hidden />
-                </button>
-              </div>
-
-              <div className="space-y-1.5">
-                {LANG_OPTIONS.map((opt) => {
-                  const active = lang === opt.code;
-                  return (
-                    <button
-                      key={opt.code}
-                      type="button"
-                      onClick={() => handleSelectLanguage(opt.code)}
-                      className={`w-full px-3.5 py-2.5 rounded-xl border text-xs font-black flex items-center justify-between cursor-pointer transition ${
-                        active
-                          ? 'bg-indigo-600 border-indigo-500 text-white'
-                          : 'bg-[rgb(var(--panel-2))] border-[rgb(var(--line)/0.08)] hover:border-indigo-500/40'
-                      }`}
-                    >
-                      <span>{opt.native}</span>
-                      <span className="uppercase opacity-80">{opt.code}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          </aside>
-        </div>
-      )}
 
       <main className="max-w-[1600px] mx-auto px-3 sm:px-5 py-3 sm:py-4 space-y-3.5">
         {pageUnavailable ? (

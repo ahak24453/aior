@@ -159,13 +159,13 @@ const ORDERED_DAYS: WeekDayKey[] = [
   'sunday',
 ];
 
-const LANGUAGE_OPTIONS: { code: DbLangCode; label: string }[] = [
-  { code: 'ar', label: 'Arabic (AR)' },
-  { code: 'en', label: 'English (EN)' },
-  { code: 'fr', label: 'French (FR)' },
-  { code: 'es', label: 'Spanish (ES)' },
-  { code: 'ru', label: 'Russian (RU)' },
-];
+const LANGUAGE_LABELS: Record<DbLangCode, string> = {
+  ar: 'Arabic (AR)',
+  en: 'English (EN)',
+  fr: 'French (FR)',
+  es: 'Spanish (ES)',
+  ru: 'Russian (RU)',
+};
 
 const SUBSCRIPTION_TEXT = {
   lockedPageInPrefix: 'locked page in',
@@ -1311,8 +1311,6 @@ export default function RestaurantSettingsPage() {
             )
           : primaryPlatform?.name || null;
 
-      const dbPreferredLanguage = normalizeAppLanguage(restaurantLang);
-
       const updatePayload = {
         name: name.trim(),
         logo_url: nextLogoUrl,
@@ -1326,7 +1324,6 @@ export default function RestaurantSettingsPage() {
         working_hours: workingHours,
         accepts_whatsapp_orders: acceptsWhatsappOrders,
         whatsapp_phone: whatsappPhone.trim() || null,
-        preferred_language: dbPreferredLanguage,
         has_company_delivery: hasCompanyDelivery,
         delivery_platform_name: serializedPlatformsName,
         delivery_platform_url: primaryPlatform?.url || null,
@@ -1617,19 +1614,14 @@ export default function RestaurantSettingsPage() {
                       />
                       <span>{t.preferredLanguage}</span>
                     </label>
-                    <select
-                      value={restaurantLang}
-                      onChange={(e) =>
-                        setRestaurantLang(normalizeAppLanguage(e.target.value))
-                      }
-                      className={inputCls}
-                    >
-                      {LANGUAGE_OPTIONS.map((opt) => (
-                        <option key={opt.code} value={opt.code}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </select>
+                    <input
+                      type="text"
+                      readOnly
+                      aria-readonly="true"
+                      value={LANGUAGE_LABELS[restaurantLang]}
+                      className={`${inputCls} bg-[rgb(var(--panel-2)/0.65)] text-[rgb(var(--muted))] cursor-not-allowed notranslate`}
+                      translate="no"
+                    />
                   </div>
                 </div>
 

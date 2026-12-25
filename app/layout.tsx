@@ -1,6 +1,8 @@
 import type { Metadata, Viewport } from 'next';
 import { Inter } from 'next/font/google';
 import { cookies } from 'next/headers';
+import Script from 'next/script';
+import { GoogleTranslateBridge } from '@/components/GoogleTranslateBridge';
 import './globals.css';
 
 const inter = Inter({
@@ -9,10 +11,12 @@ const inter = Inter({
   display: 'swap',
 });
 
+const SUPPORTED_LANGS = new Set(['en', 'fr', 'es', 'ru', 'ar']);
+
 export const metadata: Metadata = {
   title: 'AIOR Operation System',
   description:
-    'Unify point-of-sale, inventory, finance, staff scheduling, supplier invoices, and guest loyalty inside a single real-time platform.',
+    'Synchronize order flow, recipe-level stock, margins, staff shifts, vendor billing, and guest loyalty—engineered as one living operational core.',
   manifest: '/manifest.webmanifest',
   formatDetection: {
     telephone: false,
@@ -33,16 +37,11 @@ export const viewport: Viewport = {
 
 function parseGoogTransTargetLang(rawCookie: string | undefined): string {
   if (!rawCookie) return 'en';
-  const decoded = decodeURIComponent(rawCookie);
+  const decoded = decodeURIComponent(rawCookie).trim();
+  if (!decoded) return 'en';
   const parts = decoded.split('/').filter(Boolean);
   const target = parts[parts.length - 1]?.trim().toLowerCase().slice(0, 2);
-  if (
-    target === 'en' ||
-    target === 'fr' ||
-    target === 'es' ||
-    target === 'ru' ||
-    target === 'ar'
-  ) {
+  if (target && SUPPORTED_LANGS.has(target)) {
     return target;
   }
   return 'en';
@@ -69,7 +68,34 @@ export default async function RootLayout({
         suppressHydrationWarning
         className={`${inter.className} ${inter.variable} font-sans antialiased min-h-dvh selection:bg-indigo-600 selection:text-white`}
       >
+        <style>{`
+          .goog-te-banner-frame,
+          .goog-te-balloon-frame,
+          #goog-gt-tt,
+          .goog-te-gadget-icon,
+          iframe.skiptranslate {
+            display: none !important;
+            visibility: hidden !important;
+          }
+          body {
+            top: 0 !important;
+            position: static !important;
+          }
+        `}</style>
+
+        <div
+          id="google_translate_element"
+          className="fixed -top-[9999px] -start-[9999px] opacity-0 pointer-events-none"
+          aria-hidden="true"
+        />
+
+        <GoogleTranslateBridge />
         {children}
+
+        <Script
+          src="https://translate.google.com/translate_a/element.js?cb=googleTranslateElementInit"
+          strategy="afterInteractive"
+        />
       </body>
     </html>
   );

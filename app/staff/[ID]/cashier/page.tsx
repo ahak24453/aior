@@ -46,8 +46,19 @@ import {
   Send,
   Languages,
 } from 'lucide-react';
+import {
+  DEFAULT_LANGUAGE,
+  SUPPORTED_LANGUAGES,
+  applyDocumentLanguage,
+  normalizeAppLanguage,
+  readCachedLanguage,
+  readGoogleTranslateCookie,
+  updateLanguageInDatabase,
+  writeCachedLanguage,
+  type AppLanguage,
+} from '@/components/language';
 
-type PreferredLanguage = 'ar' | 'en' | 'fr' | 'es' | 'ru';
+type PreferredLanguage = AppLanguage;
 type OrderType = 'dine_in' | 'takeaway' | 'delivery';
 type OrdersSortMode = 'updated_at' | 'table_number';
 type PaymentMethod = 'cash' | 'card' | 'other';
@@ -242,8 +253,6 @@ interface QueuedOrder {
   }[];
   createdAt: string;
 }
-
-const SUPPORTED_LANGS: readonly PreferredLanguage[] = ['ar', 'en', 'fr', 'es', 'ru'];
 
 const I18N = {
   ar: {
@@ -776,24 +785,6 @@ function getSupabaseClient(): SupabaseClient | null {
   return client;
 }
 
-function normalizeLang(v: unknown): PreferredLanguage {
-  if (typeof v !== 'string') return 'ar';
-  const base = v.toLowerCase().split('-')[0] as PreferredLanguage;
-  return SUPPORTED_LANGS.includes(base) ? base : 'ar';
-}
-
-function detectBrowserOrStoredLang(): PreferredLanguage {
-  if (typeof window === 'undefined') return 'ar';
-  try {
-    const saved = localStorage.getItem('pos_smart_lang');
-    if (saved) return normalizeLang(saved);
-  } catch {
-    // ignore
-  }
-  const navLang = navigator.languages?.[0] || navigator.language || 'ar';
-  return normalizeLang(navLang);
-}
-
 const SMART_CACHE_KEY = 'pos_smart_translations_v1';
 
 function readTranslationCache(): Record<string, string> {
@@ -1038,23 +1029,49 @@ export default function CashierPosPage() {
   }, [params?.ID, params?.id, pathname]);
 
   const [theme, setTheme] = useState<'dark' | 'morning'>('dark');
-  const [lang, setLang] = useState<PreferredLanguage>(() => detectBrowserOrStoredLang());
+  const [lang, setLang] = useState<PreferredLanguage>(() => {
+    if (typeof window === 'undefined') return DEFAULT_LANGUAGE;
+    return (
+      readGoogleTranslateCookie() ||
+      readCachedLanguage('staff') ||
+      DEFAULT_LANGUAGE
+    );
+  });
+
   const t = I18N[lang];
   const dir = lang === 'ar' ? 'rtl' : 'ltr';
 
   // Smart Translation Cache + API fallback
   const [smartCache, setSmartCache] = useState<Record<string, string>>(() => readTranslationCache());
   const inflightTranslationsRef = useRef<Set<string>>(new Set());
+  const selectedStaffIdRef = useRef<string>('');
 
-  const applyLang = useCallback((nextLang: PreferredLanguage) => {
-    const norm = normalizeLang(nextLang);
-    setLang(norm);
-    try {
-      localStorage.setItem('pos_smart_lang', norm);
-    } catch {
-      // ignore
-    }
-  }, []);
+  const applyStaffLanguage = useCallback(
+    (
+      nextLang: PreferredLanguage,
+      options?: { staffId?: string; persistDb?: boolean; forceReload?: boolean }
+    ) => {
+      const norm = normalizeAppLanguage(nextLang);
+      setLang(norm);
+      const target = {
+        scope: 'staff' as const,
+        recordId: options?.staffId || selectedStaffIdRef.current || undefined,
+      };
+      writeCachedLanguage(norm, 'staff', target);
+      applyDocumentLanguage(norm, {
+        syncGoogleTranslateCookie: true,
+        forceReload: Boolean(options?.forceReload),
+      });
+
+      if (options?.persistDb && target.recordId) {
+        const supabase = getSupabaseClient();
+        if (supabase) {
+          void updateLanguageInDatabase(supabase, target, norm);
+        }
+      }
+    },
+    []
+  );
 
   const smartTranslate = useCallback(
     (text: string | null | undefined): string => {
@@ -1063,7 +1080,11 @@ export default function CashierPosPage() {
       const key = `${lang}:${raw}`;
       if (smartCache[key]) return smartCache[key];
 
-      if (!inflightTranslationsRef.current.has(key) && typeof window !== 'undefined' && navigator.onLine) {
+      if (
+        !inflightTranslationsRef.current.has(key) &&
+        typeof window !== 'undefined' &&
+        navigator.onLine
+      ) {
         inflightTranslationsRef.current.add(key);
         fetch('/api/translate', {
           method: 'POST',
@@ -1072,7 +1093,8 @@ export default function CashierPosPage() {
         })
           .then((r) => (r.ok ? r.json() : null))
           .then((data) => {
-            const translated = typeof data?.translatedText === 'string' ? data.translatedText.trim() : '';
+            const translated =
+              typeof data?.translatedText === 'string' ? data.translatedText.trim() : '';
             if (translated) {
               setSmartCache((prev) => {
                 const updated = { ...prev, [key]: translated };
@@ -1193,6 +1215,10 @@ export default function CashierPosPage() {
   }, []);
 
   useEffect(() => {
+    selectedStaffIdRef.current = selectedStaffId;
+  }, [selectedStaffId]);
+
+  useEffect(() => {
     if (typeof window === 'undefined') return;
     setIsOnline(navigator.onLine);
     const onUp = () => setIsOnline(true);
@@ -1305,12 +1331,36 @@ export default function CashierPosPage() {
       setCashierList(cashiersOnly);
       setUnauthorizedRole(allStaff.length > 0 && cashiersOnly.length === 0);
 
-      const activeCashier = cashiersOnly.find((s) => s.id === selectedStaffId) || cashiersOnly[0];
+      const currentStaffId = selectedStaffIdRef.current;
+      const activeCashier =
+        cashiersOnly.find((s) => s.id === currentStaffId) || cashiersOnly[0];
+
       if (activeCashier) {
-        if (!selectedStaffId) setSelectedStaffId(activeCashier.id);
-        applyLang(normalizeLang(activeCashier.preferred_language || restRes.data?.preferred_language || lang));
+        if (!currentStaffId) {
+          setSelectedStaffId(activeCashier.id);
+          selectedStaffIdRef.current = activeCashier.id;
+        }
+        const cookieLang = readGoogleTranslateCookie();
+        const staffLang = normalizeAppLanguage(
+          activeCashier.preferred_language ||
+            restRes.data?.preferred_language ||
+            DEFAULT_LANGUAGE
+        );
+        const resolvedLang = cookieLang ?? staffLang;
+        setLang(resolvedLang);
+        writeCachedLanguage(staffLang, 'staff', { recordId: activeCashier.id });
+        applyDocumentLanguage(resolvedLang, {
+          syncGoogleTranslateCookie: false,
+          forceReload: false,
+        });
       } else if (restRes.data?.preferred_language) {
-        applyLang(normalizeLang(restRes.data.preferred_language));
+        const restLang = normalizeAppLanguage(restRes.data.preferred_language);
+        const resolvedLang = readGoogleTranslateCookie() ?? restLang;
+        setLang(resolvedLang);
+        applyDocumentLanguage(resolvedLang, {
+          syncGoogleTranslateCookie: false,
+          forceReload: false,
+        });
       }
 
       const promoRows = (promoRes.data ?? []) as PromotionRow[];
@@ -1342,10 +1392,10 @@ export default function CashierPosPage() {
     } finally {
       setLoading(false);
     }
-  }, [restaurantId, selectedStaffId, applyLang, lang, notify, t.errorGeneric]);
+  }, [restaurantId, notify, t.errorGeneric]);
 
   useEffect(() => {
-    loadData();
+    void loadData();
   }, [loadData]);
 
   const deliveryPlatformName = useMemo(
@@ -1388,9 +1438,17 @@ export default function CashierPosPage() {
       return;
     }
     setSelectedStaffId(pendingStaffSwitch.id);
-    if (pendingStaffSwitch.preferred_language) {
-      applyLang(normalizeLang(pendingStaffSwitch.preferred_language));
-    }
+    selectedStaffIdRef.current = pendingStaffSwitch.id;
+    const nextStaffLang = normalizeAppLanguage(
+      pendingStaffSwitch.preferred_language ||
+        restaurant?.preferred_language ||
+        DEFAULT_LANGUAGE
+    );
+    applyStaffLanguage(nextStaffLang, {
+      staffId: pendingStaffSwitch.id,
+      persistDb: false,
+      forceReload: true,
+    });
     setPendingStaffSwitch(null);
     setStaffPasswordInput('');
     setStaffAuthError('');
@@ -2075,7 +2133,7 @@ export default function CashierPosPage() {
 
       if (error) throw error;
 
-      const ownerLang = normalizeLang(restaurant?.preferred_language || lang);
+      const ownerLang = normalizeAppLanguage(restaurant?.preferred_language || lang);
       const msg = formatOwnerWhatsAppReport({
         lang: ownerLang,
         restaurantName: restaurant?.name || restaurantId,
@@ -2256,7 +2314,7 @@ export default function CashierPosPage() {
   }, [offlineQueue, persistQueue, notify, loadData, t.sync]);
 
   useEffect(() => {
-    if (isOnline && offlineQueue.length > 0) syncOfflineQueue();
+    if (isOnline && offlineQueue.length > 0) void syncOfflineQueue();
   }, [isOnline, offlineQueue.length, syncOfflineQueue]);
 
   const handleSendToProcessOrder = async () => {
@@ -2355,6 +2413,7 @@ export default function CashierPosPage() {
   return (
     <div
       dir={dir}
+      lang={lang}
       className={`${theme === 'dark' ? 'dark' : 'morning'} min-h-dvh bg-[rgb(var(--bg))] text-[rgb(var(--fg))] transition-colors`}
     >
       <style>{`
@@ -2392,7 +2451,7 @@ export default function CashierPosPage() {
                 {restaurant?.name || restaurantId}
               </h1>
               <div className="flex items-center gap-2 text-[11px] text-[rgb(var(--muted))]">
-                <span className="inline-flex items-center gap-1">
+                <span className="inline-flex items-center gap-1 notranslate" translate="no">
                   <UserCheck className="w-3 h-3 text-indigo-400" />
                   <select
                     value={selectedStaffId}
@@ -2486,18 +2545,30 @@ export default function CashierPosPage() {
               <span>{t.allOrders}</span>
             </button>
 
-            {/* Smart Language Selector */}
-            <div className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] text-xs font-black">
+            {/* Staff Language Selector (Synced with restaurant_staff.preferred_language & googtrans) */}
+            <div
+              className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] text-xs font-black notranslate"
+              translate="no"
+            >
               <Languages className="w-4 h-4 text-indigo-400" />
               <select
                 aria-label="Language"
                 value={lang}
-                onChange={(e) => applyLang(normalizeLang(e.target.value))}
+                onChange={(e) =>
+                  applyStaffLanguage(normalizeAppLanguage(e.target.value), {
+                    persistDb: true,
+                    forceReload: true,
+                  })
+                }
                 className="bg-transparent uppercase focus:outline-none cursor-pointer"
               >
-                {SUPPORTED_LANGS.map((l) => (
-                  <option key={l} value={l} className="bg-[rgb(var(--panel))]">
-                    {l.toUpperCase()}
+                {SUPPORTED_LANGUAGES.map((opt) => (
+                  <option
+                    key={opt.code}
+                    value={opt.code}
+                    className="bg-[rgb(var(--panel))]"
+                  >
+                    {opt.nativeLabel} ({opt.code.toUpperCase()})
                   </option>
                 ))}
               </select>

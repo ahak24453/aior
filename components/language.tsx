@@ -24,6 +24,7 @@ export const SUPPORTED_LANGUAGES: readonly LanguageOption[] = [
 
 export const DEFAULT_LANGUAGE: AppLanguage = 'en';
 export const GOOGTRANS_COOKIE = 'googtrans';
+const RELOAD_GUARD_KEY = 'aior_googtrans_reload_guard';
 
 export interface SupabaseLikeClient {
   from: (table: string) => {
@@ -43,19 +44,15 @@ export interface SupabaseLikeClient {
 
 export interface LanguageTarget {
   scope: LanguageScope;
-  /** For restaurant: restaurants.id. For staff: restaurant_staff.id. For client: clients.id */
   recordId?: string | null;
-  /** For restaurant: restaurants.owner_id */
   ownerId?: string | null;
-  /** For staff: restaurant_staff.username */
   username?: string | null;
-  /** For client: clients.user_id */
   userId?: string | null;
 }
 
 export function normalizeAppLanguage(val: unknown): AppLanguage {
   if (typeof val !== 'string') return DEFAULT_LANGUAGE;
-  const cleaned = val.trim().toLowerCase().slice(0, 2);
+  const cleaned = val.trim().toLowerCase().replace('_', '-').split('-')[0];
   if (
     cleaned === 'en' ||
     cleaned === 'fr' ||
@@ -84,7 +81,7 @@ export function detectDeviceLanguage(): AppLanguage {
   }
 
   for (const entry of candidates) {
-    const code = entry.trim().toLowerCase().slice(0, 2);
+    const code = entry.trim().toLowerCase().replace('_', '-').split('-')[0];
     if (
       code === 'en' ||
       code === 'fr' ||
@@ -99,6 +96,18 @@ export function detectDeviceLanguage(): AppLanguage {
   return DEFAULT_LANGUAGE;
 }
 
+export function readGoogleTranslateCookie(): AppLanguage | null {
+  if (typeof document === 'undefined') return null;
+  const match = document.cookie.match(/(?:^|;\s*)googtrans=([^;]+)/);
+  if (!match) return null;
+  const rawVal = decodeURIComponent(match[1]).trim();
+  if (!rawVal) return DEFAULT_LANGUAGE;
+  const parts = rawVal.split('/').filter(Boolean);
+  const target = parts[parts.length - 1];
+  if (!target) return null;
+  return normalizeAppLanguage(target);
+}
+
 export function getStorageKey(scope: LanguageScope, target?: LanguageTarget): string {
   const idPart =
     target?.recordId || target?.ownerId || target?.userId || target?.username || 'default';
@@ -110,33 +119,69 @@ function getPromptSessionKey(target?: LanguageTarget): string {
   return `admin_lang_prompt_shown_${idPart}`;
 }
 
-export function writeGoogleTranslateCookie(lang: AppLanguage): void {
+function setCookieAllScopes(name: string, value: string, maxAgeSeconds?: number) {
+  const host = window.location.hostname;
+  const isDomainHost = Boolean(
+    host && host !== 'localhost' && !/^\d+\.\d+\.\d+\.\d+$/.test(host)
+  );
+  const agePart =
+    typeof maxAgeSeconds === 'number'
+      ? `max-age=${maxAgeSeconds}`
+      : 'expires=Thu, 01 Jan 1970 00:00:00 GMT';
+
+  document.cookie = `${name}=${value}; ${agePart}; path=/; SameSite=Lax`;
+  if (isDomainHost) {
+    document.cookie = `${name}=${value}; ${agePart}; path=/; domain=${host}; SameSite=Lax`;
+    document.cookie = `${name}=${value}; ${agePart}; path=/; domain=.${host}; SameSite=Lax`;
+  }
+}
+
+function canTriggerReload(targetLang: AppLanguage): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const raw = window.sessionStorage.getItem(RELOAD_GUARD_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as { lang?: string; ts?: number };
+      if (parsed.lang === targetLang && typeof parsed.ts === 'number' && Date.now() - parsed.ts < 1500) {
+        return false;
+      }
+    }
+    window.sessionStorage.setItem(
+      RELOAD_GUARD_KEY,
+      JSON.stringify({ lang: targetLang, ts: Date.now() })
+    );
+  } catch {
+    // ignore storage errors
+  }
+  return true;
+}
+
+export function writeGoogleTranslateCookie(
+  lang: AppLanguage,
+  options?: { forceReload?: boolean }
+): void {
   if (typeof document === 'undefined' || typeof window === 'undefined') return;
   try {
     const normalized = normalizeAppLanguage(lang);
-    const host = window.location.hostname;
-    const isDomainHost = Boolean(
-      host && host !== 'localhost' && !/^\d+\.\d+\.\d+\.\d+$/.test(host)
-    );
+    const prevLang = readGoogleTranslateCookie() ?? DEFAULT_LANGUAGE;
 
     if (normalized === DEFAULT_LANGUAGE) {
-      document.cookie = `${GOOGTRANS_COOKIE}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/`;
-      if (isDomainHost) {
-        document.cookie = `${GOOGTRANS_COOKIE}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; domain=.${host}; path=/`;
-      }
+      setCookieAllScopes(GOOGTRANS_COOKIE, '');
     } else {
       const cookieVal = `/${DEFAULT_LANGUAGE}/${normalized}`;
-      const maxAge = 60 * 60 * 24 * 365;
-      document.cookie = `${GOOGTRANS_COOKIE}=${cookieVal}; max-age=${maxAge}; path=/; SameSite=Lax`;
-      if (isDomainHost) {
-        document.cookie = `${GOOGTRANS_COOKIE}=${cookieVal}; max-age=${maxAge}; domain=.${host}; path=/; SameSite=Lax`;
-      }
+      setCookieAllScopes(GOOGTRANS_COOKIE, cookieVal, 60 * 60 * 24 * 365);
     }
 
     const selectEl = document.querySelector<HTMLSelectElement>('.goog-te-combo');
-    if (selectEl && selectEl.value !== normalized) {
+    if (selectEl) {
       selectEl.value = normalized;
       selectEl.dispatchEvent(new Event('change'));
+    }
+
+    if (options?.forceReload && prevLang !== normalized && canTriggerReload(normalized)) {
+      window.setTimeout(() => {
+        window.location.reload();
+      }, 120);
     }
   } catch {
     // ignore cookie / DOM errors
@@ -145,7 +190,7 @@ export function writeGoogleTranslateCookie(lang: AppLanguage): void {
 
 export function applyDocumentLanguage(
   lang: AppLanguage,
-  options?: { syncGoogleTranslateCookie?: boolean }
+  options?: { syncGoogleTranslateCookie?: boolean; forceReload?: boolean }
 ): void {
   if (typeof document === 'undefined') return;
   const normalized = normalizeAppLanguage(lang);
@@ -153,7 +198,7 @@ export function applyDocumentLanguage(
   document.documentElement.dir = getLanguageDirection(normalized);
 
   if (options?.syncGoogleTranslateCookie !== false) {
-    writeGoogleTranslateCookie(normalized);
+    writeGoogleTranslateCookie(normalized, { forceReload: options?.forceReload });
   }
 }
 
@@ -180,8 +225,9 @@ export function writeCachedLanguage(
 ): void {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(getStorageKey(scope, target), lang);
-    window.localStorage.setItem(`app_lang_${scope}`, lang);
+    const normalized = normalizeAppLanguage(lang);
+    window.localStorage.setItem(getStorageKey(scope, target), normalized);
+    window.localStorage.setItem(`app_lang_${scope}`, normalized);
   } catch {
     // ignore storage errors
   }
@@ -374,8 +420,13 @@ export function useManagedLanguage({
   const userChoseRef = useRef(false);
 
   const [language, setLanguage] = useState<AppLanguage>(() => {
-    if (initialDbLanguage) return normalizeAppLanguage(initialDbLanguage);
-    return readCachedLanguage(target.scope, target) ?? deviceLang;
+    const cookieLang = readGoogleTranslateCookie();
+    if (cookieLang) return cookieLang;
+    if (target.scope === 'restaurant') {
+      if (initialDbLanguage) return normalizeAppLanguage(initialDbLanguage);
+      return readCachedLanguage(target.scope, target) ?? DEFAULT_LANGUAGE;
+    }
+    return DEFAULT_LANGUAGE;
   });
 
   const [saving, setSaving] = useState(false);
@@ -396,7 +447,10 @@ export function useManagedLanguage({
 
   useEffect(() => {
     if (syncDocument) {
-      applyDocumentLanguage(language, { syncGoogleTranslateCookie });
+      applyDocumentLanguage(language, {
+        syncGoogleTranslateCookie,
+        forceReload: false,
+      });
     }
   }, [language, syncDocument, syncGoogleTranslateCookie]);
 
@@ -405,7 +459,7 @@ export function useManagedLanguage({
 
     if (initialDbLanguage) {
       const norm = normalizeAppLanguage(initialDbLanguage);
-      if (!userChoseRef.current) {
+      if (target.scope === 'restaurant' && !userChoseRef.current && !readGoogleTranslateCookie()) {
         setLanguage(norm);
       }
       writeCachedLanguage(norm, target.scope, target);
@@ -416,7 +470,7 @@ export function useManagedLanguage({
 
     fetchLanguageFromDatabase(supabase, target).then((dbLang) => {
       if (!active || !dbLang) return;
-      if (!userChoseRef.current) {
+      if (target.scope === 'restaurant' && !userChoseRef.current && !readGoogleTranslateCookie()) {
         setLanguage(dbLang);
       }
       writeCachedLanguage(dbLang, target.scope, target);
@@ -441,10 +495,14 @@ export function useManagedLanguage({
       userChoseRef.current = true;
       setLanguage(normalized);
       writeCachedLanguage(normalized, target.scope, target);
+
       if (syncDocument) {
-        applyDocumentLanguage(normalized, { syncGoogleTranslateCookie });
+        applyDocumentLanguage(normalized, {
+          syncGoogleTranslateCookie,
+          forceReload: syncGoogleTranslateCookie,
+        });
       } else if (syncGoogleTranslateCookie) {
-        writeGoogleTranslateCookie(normalized);
+        writeGoogleTranslateCookie(normalized, { forceReload: true });
       }
 
       if (!supabase) return { ok: true };
@@ -484,15 +542,16 @@ export function LanguageSwitcher({
   value,
   onChange,
   disabled = false,
-  syncGoogleTranslateCookie = true,
 }: {
   value: AppLanguage;
   onChange: (lang: AppLanguage) => void;
   disabled?: boolean;
-  syncGoogleTranslateCookie?: boolean;
 }) {
   return (
-    <div className="inline-flex items-center gap-1.5 rounded-xl bg-white/5 border border-white/10 px-2 py-1">
+    <div
+      className="inline-flex items-center gap-1.5 rounded-xl bg-white/5 border border-white/10 px-2 py-1 notranslate"
+      translate="no"
+    >
       <Globe className="w-3.5 h-3.5 text-indigo-300 shrink-0" aria-hidden />
       <select
         aria-label="Language"
@@ -500,15 +559,16 @@ export function LanguageSwitcher({
         disabled={disabled}
         onChange={(e) => {
           const next = normalizeAppLanguage(e.target.value);
-          if (syncGoogleTranslateCookie) {
-            writeGoogleTranslateCookie(next);
-          }
           onChange(next);
         }}
-        className="bg-transparent text-xs font-bold text-[#f4f6fa] focus:outline-none cursor-pointer disabled:opacity-60"
+        className="bg-transparent text-xs font-bold text-[#f4f6fa] focus:outline-none cursor-pointer disabled:opacity-60 notranslate"
       >
         {SUPPORTED_LANGUAGES.map((opt) => (
-          <option key={opt.code} value={opt.code} className="bg-[#0d1019] text-[#f4f6fa]">
+          <option
+            key={opt.code}
+            value={opt.code}
+            className="bg-[#0d1019] text-[#f4f6fa]"
+          >
             {opt.nativeLabel} ({opt.code.toUpperCase()})
           </option>
         ))}
@@ -577,7 +637,10 @@ export function AdminLanguagePromptModal({
 
         <div className="rounded-xl bg-white/5 border border-white/10 px-3 py-2 text-[11px] text-[#98a1b2] flex items-center justify-between">
           <span>{copy.deviceDetected}</span>
-          <span className="font-black uppercase text-indigo-300 notranslate" translate="no">
+          <span
+            className="font-black uppercase text-indigo-300 notranslate"
+            translate="no"
+          >
             {deviceLanguage}
           </span>
         </div>
@@ -596,9 +659,9 @@ export function AdminLanguagePromptModal({
                     : 'bg-[#131724] border-white/10 text-[#98a1b2] hover:text-white'
                 }`}
               >
-                <span>
+                <span className="notranslate" translate="no">
                   {opt.nativeLabel}{' '}
-                  <span className="text-xs opacity-70 notranslate" translate="no">
+                  <span className="text-xs opacity-70">
                     ({opt.code.toUpperCase()})
                   </span>
                 </span>

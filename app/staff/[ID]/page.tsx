@@ -171,26 +171,6 @@ interface GeoCoords extends LatLng {
   accuracy?: number;
 }
 
-type GoogleTranslateWindow = Window & {
-  __allinone_gt_script_injected__?: boolean;
-  googleTranslateElementInit?: () => void;
-  google?: {
-    translate?: {
-      TranslateElement?: {
-        new (
-          opts: {
-            pageLanguage: string;
-            includedLanguages?: string;
-            autoDisplay?: boolean;
-          },
-          elementId: string
-        ): unknown;
-        InlineLayout?: { SIMPLE?: number };
-      };
-    };
-  };
-};
-
 const ROLE_POS_SEGMENTS: Record<PosRole, 'kitchen' | 'pos' | 'cashier'> = {
   chef: 'kitchen',
   waiter: 'pos',
@@ -216,44 +196,6 @@ function isPosRole(v: StaffRole): v is PosRole {
 
 function toDbStaffLanguage(raw: unknown): LangCode {
   return normalizeAppLanguage(raw);
-}
-
-function ensureGoogleTranslateScriptLoaded() {
-  if (typeof window === 'undefined' || typeof document === 'undefined') return;
-  const win = window as GoogleTranslateWindow;
-
-  win.googleTranslateElementInit = () => {
-    try {
-      const TranslateElement = win.google?.translate?.TranslateElement;
-      if (TranslateElement) {
-        new TranslateElement(
-          {
-            pageLanguage: DEFAULT_LANGUAGE,
-            includedLanguages: 'en,fr,es,ru,ar',
-            autoDisplay: false,
-          },
-          'google_translate_element'
-        );
-      }
-    } catch {
-      // ignore widget init errors
-    }
-  };
-
-  if (
-    win.__allinone_gt_script_injected__ ||
-    document.getElementById('google-translate-script')
-  ) {
-    return;
-  }
-
-  win.__allinone_gt_script_injected__ = true;
-  const script = document.createElement('script');
-  script.id = 'google-translate-script';
-  script.src =
-    'https://translate.google.com/translate_a/element.js?cb=googleTranslateElementInit';
-  script.async = true;
-  document.head.appendChild(script);
 }
 
 const SESSION_STORAGE_PREFIX = 'allinone_staff_session_';
@@ -1002,7 +944,6 @@ export default function RestaurantStaffPortalPage() {
     []
   );
 
-  // 1. ربط useManagedLanguage بـ scope: 'staff' مع fallback للمطعم إذا لم يوجد سجل موظف
   const staffLanguageTarget = useMemo<LanguageTarget>(() => {
     if (staffMember) {
       return {
@@ -1024,30 +965,18 @@ export default function RestaurantStaffPortalPage() {
     return restaurantDbLanguage;
   }, [staffMember?.preferred_language, restaurantDbLanguage]);
 
-  const {
-    language: lang,
-    changeLanguage: changeManagedLanguage,
-  } = useManagedLanguage({
-    supabase: supabaseClient,
-    target: staffLanguageTarget,
-    initialDbLanguage: initialManagedDbLanguage,
-    askAdminOnOpen: false,
-    syncDocument: true,
-    syncGoogleTranslateCookie: true,
-  });
+  const { language: lang, changeLanguage: changeManagedLanguage } =
+    useManagedLanguage({
+      supabase: supabaseClient,
+      target: staffLanguageTarget,
+      initialDbLanguage: initialManagedDbLanguage,
+      askAdminOnOpen: false,
+      syncDocument: true,
+      syncGoogleTranslateCookie: true,
+    });
 
   const dir = getLanguageDirection(lang);
   const rtl = dir === 'rtl';
-
-  // 3. حقن خفيف لسكربت Google Translate مرة واحدة فقط
-  useEffect(() => {
-    ensureGoogleTranslateScriptLoaded();
-  }, []);
-
-  // 2. تطبيق اللغة ومزامنة googtrans تلقائياً عند تغيّر لغة الموظف
-  useEffect(() => {
-    applyDocumentLanguage(lang, { syncGoogleTranslateCookie: true });
-  }, [lang]);
 
   const [mounted, setMounted] = useState(false);
   useEffect(() => {
@@ -1187,9 +1116,16 @@ export default function RestaurantStaffPortalPage() {
   const feedbackTimerRef = useRef<number | null>(null);
 
   const applyStaffLanguage = useCallback(
-    (nextLang: LangCode, memberOverride?: StaffSessionMember | null) => {
+    (
+      nextLang: LangCode,
+      memberOverride?: StaffSessionMember | null,
+      options?: { forceReload?: boolean }
+    ) => {
       const safeLang = toDbStaffLanguage(nextLang);
-      applyDocumentLanguage(safeLang, { syncGoogleTranslateCookie: true });
+      applyDocumentLanguage(safeLang, {
+        syncGoogleTranslateCookie: true,
+        forceReload: Boolean(options?.forceReload),
+      });
       try {
         const targetMember = memberOverride ?? staffMemberRef.current;
         if (targetMember) {
@@ -2335,6 +2271,7 @@ export default function RestaurantStaffPortalPage() {
     setSavingProfile(true);
     try {
       const nextLang: LangCode = toDbStaffLanguage(profileLang);
+      const languageChanged = nextLang !== staffMember.preferred_language;
 
       const payload: {
         full_name: string;
@@ -2380,7 +2317,9 @@ export default function RestaurantStaffPortalPage() {
       };
       setStaffMember(updatedMember);
       await changeManagedLanguage(nextLang);
-      applyStaffLanguage(nextLang, updatedMember);
+      applyStaffLanguage(nextLang, updatedMember, {
+        forceReload: languageChanged,
+      });
 
       stopProfileCamera();
       setProfileCamOpen(false);
@@ -3115,8 +3054,6 @@ export default function RestaurantStaffPortalPage() {
       dir={dir}
       className="bg-[rgb(var(--bg))] text-[rgb(var(--fg))] min-h-dvh w-full max-w-full overflow-x-clip"
     >
-      <div id="google_translate_element" className="hidden" aria-hidden="true" />
-
       <style>{`
         :root { --bg:247 248 250; --panel:255 255 255; --panel-2:244 245 248; --fg:10 12 20; --muted:92 100 112; --line:0 0 0; }
         .dark { --bg:5 6 10; --panel:11 13 20; --panel-2:15 17 25; --fg:243 244 246; --muted:156 163 175; --line:255 255 255; }
@@ -3127,15 +3064,6 @@ export default function RestaurantStaffPortalPage() {
         }
         .face-scan-line {
           animation: faceScanSweep 2.4s ease-in-out infinite;
-        }
-        .goog-te-banner-frame.skiptranslate,
-        .goog-te-gadget-icon,
-        #goog-gt-tt,
-        .goog-te-balloon-frame {
-          display: none !important;
-        }
-        body {
-          top: 0 !important;
         }
       `}</style>
 
@@ -4579,7 +4507,7 @@ export default function RestaurantStaffPortalPage() {
                 />
               </div>
 
-              <div>
+              <div className="notranslate" translate="no">
                 <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
                   Language
                 </label>

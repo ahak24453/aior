@@ -17,6 +17,8 @@ import {
   Eye,
   Globe,
   Check,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 
 type LangCode = 'ar' | 'en' | 'es' | 'fr' | 'ru';
@@ -122,11 +124,15 @@ interface Dictionary {
   notFound: string;
   viewDetails: string;
   close: string;
+  previousItems: string;
+  nextItems: string;
   days: Record<string, string>;
 }
 
 const STORAGE_BUCKET = 'restaurant-media';
 const STORAGE_LANG_KEY = 'allinone_client_lang';
+const GOOGTRANS_COOKIE = 'googtrans';
+const DEFAULT_LANG: LangCode = 'en';
 
 const SUPPORTED_LANGS: LangCode[] = ['ar', 'en', 'es', 'fr', 'ru'];
 const FALLBACK_ORDER: LangCode[] = ['en', 'fr', 'es', 'ar', 'ru'];
@@ -142,8 +148,8 @@ const ORDERED_DAYS = [
 ];
 
 const LANG_OPTIONS: { code: LangCode; label: string; short: string }[] = [
-  { code: 'ar', label: 'العربية', short: 'AR' },
   { code: 'en', label: 'English', short: 'EN' },
+  { code: 'ar', label: 'العربية', short: 'AR' },
   { code: 'es', label: 'Español', short: 'ES' },
   { code: 'fr', label: 'Français', short: 'FR' },
   { code: 'ru', label: 'Русский', short: 'RU' },
@@ -168,6 +174,8 @@ const DICTIONARY: Record<LangCode, Dictionary> = {
     notFound: 'المطعم غير موجود أو غير متاح.',
     viewDetails: 'عرض التفاصيل',
     close: 'إغلاق',
+    previousItems: 'السابق',
+    nextItems: 'التالي',
     days: {
       monday: 'الإثنين',
       tuesday: 'الثلاثاء',
@@ -196,6 +204,8 @@ const DICTIONARY: Record<LangCode, Dictionary> = {
     notFound: 'Restaurant not found.',
     viewDetails: 'View details',
     close: 'Close',
+    previousItems: 'Previous',
+    nextItems: 'Next',
     days: {
       monday: 'Monday',
       tuesday: 'Tuesday',
@@ -224,6 +234,8 @@ const DICTIONARY: Record<LangCode, Dictionary> = {
     notFound: 'Restaurante no encontrado.',
     viewDetails: 'Ver detalles',
     close: 'Cerrar',
+    previousItems: 'Anterior',
+    nextItems: 'Siguiente',
     days: {
       monday: 'Lunes',
       tuesday: 'Martes',
@@ -252,6 +264,8 @@ const DICTIONARY: Record<LangCode, Dictionary> = {
     notFound: 'Restaurant introuvable.',
     viewDetails: 'Voir détails',
     close: 'Fermer',
+    previousItems: 'Précédent',
+    nextItems: 'Suivant',
     days: {
       monday: 'Lundi',
       tuesday: 'Mardi',
@@ -280,6 +294,8 @@ const DICTIONARY: Record<LangCode, Dictionary> = {
     notFound: 'Ресторан не найден.',
     viewDetails: 'Подробнее',
     close: 'Закрыть',
+    previousItems: 'Назад',
+    nextItems: 'Далее',
     days: {
       monday: 'Понедельник',
       tuesday: 'Вторник',
@@ -330,6 +346,60 @@ function normalizeLangKey(raw: unknown): LangCode | null {
     return base as LangCode;
   }
   return null;
+}
+
+function readGoogTransLang(): LangCode | null {
+  if (typeof document === 'undefined') return null;
+  const match = document.cookie.match(/(?:^|;\s*)googtrans=([^;]+)/);
+  if (!match) return null;
+  const parts = decodeURIComponent(match[1]).split('/').filter(Boolean);
+  const target = parts[parts.length - 1];
+  return normalizeLangKey(target);
+}
+
+function setCookieAllScopes(name: string, value: string, maxAgeSeconds?: number) {
+  if (typeof document === 'undefined' || typeof window === 'undefined') return;
+  const host = window.location.hostname;
+  const isDomainHost = Boolean(
+    host && host !== 'localhost' && !/^\d+\.\d+\.\d+\.\d+$/.test(host)
+  );
+  const agePart =
+    typeof maxAgeSeconds === 'number'
+      ? `max-age=${maxAgeSeconds}`
+      : 'expires=Thu, 01 Jan 1970 00:00:00 GMT';
+
+  document.cookie = `${name}=${value}; ${agePart}; path=/; SameSite=Lax`;
+  if (isDomainHost) {
+    document.cookie = `${name}=${value}; ${agePart}; path=/; domain=${host}; SameSite=Lax`;
+    document.cookie = `${name}=${value}; ${agePart}; path=/; domain=.${host}; SameSite=Lax`;
+  }
+}
+
+function applyGoogleTranslateLanguage(lang: LangCode, reloadIfChanged = true): void {
+  if (typeof document === 'undefined' || typeof window === 'undefined') return;
+  const prev = readGoogTransLang() ?? DEFAULT_LANG;
+
+  if (lang === DEFAULT_LANG) {
+    setCookieAllScopes(GOOGTRANS_COOKIE, '');
+  } else {
+    setCookieAllScopes(
+      GOOGTRANS_COOKIE,
+      `/${DEFAULT_LANG}/${lang}`,
+      60 * 60 * 24 * 365
+    );
+  }
+
+  const selectEl = document.querySelector<HTMLSelectElement>('.goog-te-combo');
+  if (selectEl) {
+    selectEl.value = lang;
+    selectEl.dispatchEvent(new Event('change'));
+  }
+
+  if (reloadIfChanged && prev !== lang) {
+    window.setTimeout(() => {
+      window.location.reload();
+    }, 100);
+  }
 }
 
 function normalizeLocaleMap<T>(
@@ -810,7 +880,7 @@ function LanguageMenuButton({
   }, [open]);
 
   return (
-    <div ref={containerRef} className="relative shrink-0">
+    <div ref={containerRef} className="relative shrink-0 notranslate" translate="no">
       <button
         type="button"
         onClick={() => setOpen((prev) => !prev)}
@@ -1180,7 +1250,7 @@ function CompactProductTile({
 
   return (
     <div
-      className={`group flex flex-col gap-1.5 min-w-0 ${
+      className={`group flex flex-col gap-1.5 w-[124px] sm:w-[130px] shrink-0 snap-start ${
         item.is_available ? '' : 'opacity-60'
       }`}
     >
@@ -1251,6 +1321,143 @@ function CompactProductTile({
   );
 }
 
+function CategorySlider({
+  items,
+  restaurant,
+  lang,
+  currencyCode,
+  promotions,
+  zonedNow,
+  rtl,
+  unavailableText,
+  viewDetailsText,
+  previousText,
+  nextText,
+  onSelectItem,
+}: {
+  items: MenuItemRow[];
+  restaurant: RestaurantRow;
+  lang: LangCode;
+  currencyCode: string;
+  promotions: PromotionRow[];
+  zonedNow: { dateStr: string; dayShort: string; dayKey: string; hhmm: string };
+  rtl: boolean;
+  unavailableText: string;
+  viewDetailsText: string;
+  previousText: string;
+  nextText: string;
+  onSelectItem: (itemId: string) => void;
+}) {
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const [canPrev, setCanPrev] = useState(false);
+  const [canNext, setCanNext] = useState(false);
+
+  const updateScrollButtons = useCallback(() => {
+    const el = trackRef.current;
+    if (!el) return;
+    const maxScroll = el.scrollWidth - el.clientWidth;
+    if (maxScroll <= 4) {
+      setCanPrev(false);
+      setCanNext(false);
+      return;
+    }
+
+    if (rtl) {
+      const current =
+        el.scrollLeft <= 0
+          ? Math.abs(el.scrollLeft)
+          : maxScroll - el.scrollLeft;
+      setCanNext(current > 4);
+      setCanPrev(current < maxScroll - 4);
+    } else {
+      const pos = Math.abs(el.scrollLeft);
+      setCanPrev(pos > 4);
+      setCanNext(pos < maxScroll - 4);
+    }
+  }, [rtl]);
+
+  useEffect(() => {
+    updateScrollButtons();
+    window.addEventListener('resize', updateScrollButtons);
+    return () => window.removeEventListener('resize', updateScrollButtons);
+  }, [updateScrollButtons, items.length]);
+
+  const slideBy = (direction: 'prev' | 'next') => {
+    const el = trackRef.current;
+    if (!el) return;
+    const step = Math.max(220, Math.round(el.clientWidth * 0.78));
+    const delta =
+      direction === 'next' ? (rtl ? -step : step) : rtl ? step : -step;
+    el.scrollBy({ left: delta, behavior: 'smooth' });
+  };
+
+  return (
+    <div className="relative">
+      <div
+        ref={trackRef}
+        onScroll={updateScrollButtons}
+        className="flex items-stretch gap-3 overflow-x-auto no-scrollbar snap-x snap-mandatory scroll-smooth pb-1"
+      >
+        {items.map((item) => {
+          const resolved = resolveItemContent(
+            item,
+            lang,
+            restaurant.id,
+            currencyCode,
+            promotions,
+            zonedNow
+          );
+          return (
+            <CompactProductTile
+              key={item.id}
+              item={item}
+              resolved={resolved}
+              restaurant={restaurant}
+              onSelect={() => onSelectItem(item.id)}
+              unavailableText={unavailableText}
+              viewDetailsText={viewDetailsText}
+            />
+          );
+        })}
+      </div>
+
+      {(canPrev || canNext) && (
+        <div className="mt-2.5 flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => slideBy('prev')}
+            disabled={!canPrev}
+            aria-label={previousText}
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-[11px] font-black text-[rgb(var(--fg))] hover:border-indigo-500/40 disabled:opacity-35 disabled:pointer-events-none transition cursor-pointer"
+          >
+            {rtl ? (
+              <ChevronRight className="w-3.5 h-3.5" aria-hidden />
+            ) : (
+              <ChevronLeft className="w-3.5 h-3.5" aria-hidden />
+            )}
+            <span>{previousText}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => slideBy('next')}
+            disabled={!canNext}
+            aria-label={nextText}
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-[11px] font-black text-[rgb(var(--fg))] hover:border-indigo-500/40 disabled:opacity-35 disabled:pointer-events-none transition cursor-pointer"
+          >
+            <span>{nextText}</span>
+            {rtl ? (
+              <ChevronLeft className="w-3.5 h-3.5" aria-hidden />
+            ) : (
+              <ChevronRight className="w-3.5 h-3.5" aria-hidden />
+            )}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function RestaurantMenuPage() {
   const params = useParams<Record<string, string | string[]>>();
   const searchParams = useSearchParams();
@@ -1275,7 +1482,7 @@ export default function RestaurantMenuPage() {
     }
   }, [params, searchParams]);
 
-  const [lang, setLang] = useState<LangCode>('en');
+  const [lang, setLang] = useState<LangCode>(DEFAULT_LANG);
   const [theme, setTheme] = useState<'light' | 'dark'>('dark');
 
   const [restaurant, setRestaurant] = useState<RestaurantRow | null>(null);
@@ -1295,9 +1502,11 @@ export default function RestaurantMenuPage() {
 
   useEffect(() => {
     let resolvedTheme: 'light' | 'dark' = 'dark';
+    let resolvedLang: LangCode = DEFAULT_LANG;
     try {
+      const cookieLang = readGoogTransLang();
       const savedLang = normalizeLangKey(localStorage.getItem(STORAGE_LANG_KEY));
-      if (savedLang) setLang(savedLang);
+      resolvedLang = cookieLang ?? savedLang ?? DEFAULT_LANG;
 
       const savedTheme = localStorage.getItem('theme');
       if (savedTheme === 'light' || savedTheme === 'dark') {
@@ -1306,14 +1515,12 @@ export default function RestaurantMenuPage() {
     } catch {
       // ignore
     }
+    setLang(resolvedLang);
     setTheme(resolvedTheme);
+    document.documentElement.lang = resolvedLang;
+    document.documentElement.dir = resolvedLang === 'ar' ? 'rtl' : 'ltr';
     document.documentElement.classList.toggle('dark', resolvedTheme === 'dark');
   }, []);
-
-  useEffect(() => {
-    document.documentElement.lang = lang;
-    document.documentElement.dir = rtl ? 'rtl' : 'ltr';
-  }, [lang, rtl]);
 
   useEffect(() => {
     if (!infoModalOpen && !selectedItemId) return;
@@ -1336,6 +1543,7 @@ export default function RestaurantMenuPage() {
     } catch {
       // ignore
     }
+    applyGoogleTranslateLanguage(nextLang, true);
   }, []);
 
   const handleToggleTheme = () => {
@@ -1391,7 +1599,6 @@ export default function RestaurantMenuPage() {
 
       const row = restData as Record<string, unknown>;
 
-      // حجب المطعم بالكامل (لا يظهر اسمه ولا شعاره ولا منتجاته)
       if (isRestaurantHiddenFromClient(row)) {
         setRestaurant(null);
         setCategories([]);
@@ -1746,37 +1953,31 @@ export default function RestaurantMenuPage() {
                     <section
                       key={section.id}
                       id={`category-${section.key}`}
-                      className="scroll-mt-28 bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 shadow-sm space-y-4"
+                      className="scroll-mt-28 bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 shadow-sm space-y-3.5"
                     >
-                      <div className="pb-3 border-b border-[rgb(var(--line)/0.08)]">
+                      <div className="pb-3 border-b border-[rgb(var(--line)/0.08)] flex items-center justify-between gap-2">
                         <h2 className="text-sm font-black tracking-tight">
                           {section.title}
                         </h2>
+                        <span className="text-[10px] font-black text-[rgb(var(--muted))] tabular-nums">
+                          {section.items.length}
+                        </span>
                       </div>
 
-                      <div className="grid grid-cols-3 gap-3">
-                        {section.items.map((item) => {
-                          const resolved = resolveItemContent(
-                            item,
-                            lang,
-                            restaurant.id,
-                            currencyCode,
-                            promotions,
-                            zonedNow
-                          );
-                          return (
-                            <CompactProductTile
-                              key={item.id}
-                              item={item}
-                              resolved={resolved}
-                              restaurant={restaurant}
-                              onSelect={() => setSelectedItemId(item.id)}
-                              unavailableText={t.unavailableBadge}
-                              viewDetailsText={t.viewDetails}
-                            />
-                          );
-                        })}
-                      </div>
+                      <CategorySlider
+                        items={section.items}
+                        restaurant={restaurant}
+                        lang={lang}
+                        currencyCode={currencyCode}
+                        promotions={promotions}
+                        zonedNow={zonedNow}
+                        rtl={rtl}
+                        unavailableText={t.unavailableBadge}
+                        viewDetailsText={t.viewDetails}
+                        previousText={t.previousItems}
+                        nextText={t.nextItems}
+                        onSelectItem={(itemId) => setSelectedItemId(itemId)}
+                      />
                     </section>
                   ))}
                 </div>

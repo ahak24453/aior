@@ -27,7 +27,6 @@ import {
 } from 'lucide-react';
 
 import {
-  applyDocumentLanguage,
   DEFAULT_LANGUAGE,
   getLanguageDirection,
   normalizeAppLanguage,
@@ -213,25 +212,6 @@ type GlobalWithSupabase = typeof globalThis & {
   __allinone_supabase__?: SupabaseClient;
 };
 
-type GoogleTranslateWindow = Window & {
-  __allinone_gt_script_injected__?: boolean;
-  googleTranslateElementInit?: () => void;
-  google?: {
-    translate?: {
-      TranslateElement?: {
-        new (
-          opts: {
-            pageLanguage: string;
-            includedLanguages?: string;
-            autoDisplay?: boolean;
-          },
-          elementId: string
-        ): unknown;
-      };
-    };
-  };
-};
-
 function getSupabaseClient(): SupabaseClient | null {
   if (typeof window === 'undefined') return null;
   const g = globalThis as GlobalWithSupabase;
@@ -250,44 +230,6 @@ function getSupabaseClient(): SupabaseClient | null {
   });
   g.__allinone_supabase__ = client;
   return client;
-}
-
-function ensureGoogleTranslateScriptLoaded() {
-  if (typeof window === 'undefined' || typeof document === 'undefined') return;
-  const win = window as GoogleTranslateWindow;
-
-  win.googleTranslateElementInit = () => {
-    try {
-      const TranslateElement = win.google?.translate?.TranslateElement;
-      if (TranslateElement) {
-        new TranslateElement(
-          {
-            pageLanguage: DEFAULT_LANGUAGE,
-            includedLanguages: 'en,fr,es,ru,ar',
-            autoDisplay: false,
-          },
-          'google_translate_element'
-        );
-      }
-    } catch {
-      // ignore widget init errors
-    }
-  };
-
-  if (
-    win.__allinone_gt_script_injected__ ||
-    document.getElementById('google-translate-script')
-  ) {
-    return;
-  }
-
-  win.__allinone_gt_script_injected__ = true;
-  const script = document.createElement('script');
-  script.id = 'google-translate-script';
-  script.src =
-    'https://translate.google.com/translate_a/element.js?cb=googleTranslateElementInit';
-  script.async = true;
-  document.head.appendChild(script);
 }
 
 function safeTimeZone(tz: string | null | undefined): string {
@@ -399,19 +341,13 @@ export default function StaffManagerOwnerLoginPage() {
     initialDbLanguage: initialManagedDbLanguage,
     askAdminOnOpen: false,
     syncDocument: true,
-    syncGoogleTranslateCookie: true,
+    syncGoogleTranslateCookie: false,
   });
 
-  const dir = getLanguageDirection(staffLang);
-  const copy = PAGE_COPY[staffLang] ?? PAGE_COPY.en;
-
-  useEffect(() => {
-    ensureGoogleTranslateScriptLoaded();
-  }, []);
-
-  useEffect(() => {
-    applyDocumentLanguage(staffLang, { syncGoogleTranslateCookie: true });
-  }, [staffLang]);
+  const effectiveLang: AppLanguage =
+    staffTargetInfo.preferred_language ?? staffLang ?? DEFAULT_LANGUAGE;
+  const dir = getLanguageDirection(effectiveLang);
+  const copy = PAGE_COPY[effectiveLang] ?? PAGE_COPY.en;
 
   const [theme, setTheme] = useState<'light' | 'dark'>('dark');
   const [mounted, setMounted] = useState(false);
@@ -476,7 +412,7 @@ export default function StaffManagerOwnerLoginPage() {
 
     if (!supabase || !routeParamId) {
       setLoadingRestaurant(false);
-      setErrorMsg(PAGE_COPY.ar.errResolveRestaurant);
+      setErrorMsg(PAGE_COPY.en.errResolveRestaurant);
       return;
     }
 
@@ -500,7 +436,7 @@ export default function StaffManagerOwnerLoginPage() {
         if (!data) {
           setRestaurant(null);
           setPageUnavailable(true);
-          setErrorMsg(PAGE_COPY.ar.errRestaurantNotFound);
+          setErrorMsg(PAGE_COPY.en.errRestaurantNotFound);
           return;
         }
 
@@ -508,12 +444,9 @@ export default function StaffManagerOwnerLoginPage() {
         setRestaurant(rest);
         setPageUnavailable(computeAvailability(rest));
 
-        // 1) محاولة قراءة بيانات الموظف من sessionStorage أولاً
-        let resolvedLang: AppLanguage | null = normalizeAppLanguage(
-          rest.preferred_language
-        );
         let storedStaffId: string | null = null;
         let storedUsername: string | null = null;
+        let staffPreferredLang: AppLanguage | null = null;
 
         try {
           for (const key of [
@@ -530,7 +463,7 @@ export default function StaffManagerOwnerLoginPage() {
             if (parsed?.id) storedStaffId = String(parsed.id);
             if (parsed?.username) storedUsername = String(parsed.username);
             if (parsed?.preferred_language) {
-              resolvedLang = normalizeAppLanguage(parsed.preferred_language);
+              staffPreferredLang = normalizeAppLanguage(parsed.preferred_language);
             }
             break;
           }
@@ -538,7 +471,6 @@ export default function StaffManagerOwnerLoginPage() {
           // ignore
         }
 
-        // 2) جلب preferred_language من جدول restaurant_staff
         if (storedStaffId) {
           const { data: staffRow } = await supabase
             .from('restaurant_staff')
@@ -550,7 +482,7 @@ export default function StaffManagerOwnerLoginPage() {
           if (staffRow) {
             storedUsername = staffRow.username ?? storedUsername;
             if (staffRow.preferred_language) {
-              resolvedLang = normalizeAppLanguage(staffRow.preferred_language);
+              staffPreferredLang = normalizeAppLanguage(staffRow.preferred_language);
             }
           }
         } else {
@@ -568,10 +500,17 @@ export default function StaffManagerOwnerLoginPage() {
             storedStaffId = managerRow.id ?? null;
             storedUsername = managerRow.username ?? null;
             if (managerRow.preferred_language) {
-              resolvedLang = normalizeAppLanguage(managerRow.preferred_language);
+              staffPreferredLang = normalizeAppLanguage(
+                managerRow.preferred_language
+              );
             }
           }
         }
+
+        const resolvedLang: AppLanguage =
+          staffPreferredLang ??
+          normalizeAppLanguage(rest.preferred_language) ??
+          DEFAULT_LANGUAGE;
 
         if (!cancelled) {
           setStaffTargetInfo({
@@ -579,13 +518,10 @@ export default function StaffManagerOwnerLoginPage() {
             username: storedUsername,
             preferred_language: resolvedLang,
           });
-          if (resolvedLang) {
-            applyDocumentLanguage(resolvedLang, { syncGoogleTranslateCookie: true });
-          }
         }
       } catch {
         if (!cancelled) {
-          setErrorMsg(PAGE_COPY.ar.errLoadRestaurant);
+          setErrorMsg(PAGE_COPY.en.errLoadRestaurant);
         }
       } finally {
         if (!cancelled) {
@@ -675,25 +611,14 @@ export default function StaffManagerOwnerLoginPage() {
   return (
     <div
       dir={dir}
+      lang={effectiveLang}
       className="min-h-dvh bg-[rgb(var(--bg))] text-[rgb(var(--fg))] flex flex-col"
     >
-      <div id="google_translate_element" className="hidden" aria-hidden="true" />
-
       <style>{`
         :root { --bg:247 248 250; --panel:255 255 255; --panel-2:244 245 248; --fg:10 12 20; --muted:92 100 112; --line:0 0 0; }
         .dark { --bg:5 6 10; --panel:11 13 20; --panel-2:15 17 25; --fg:243 244 246; --muted:156 163 175; --line:255 255 255; }
-        .goog-te-banner-frame.skiptranslate,
-        .goog-te-gadget-icon,
-        #goog-gt-tt,
-        .goog-te-balloon-frame {
-          display: none !important;
-        }
-        body {
-          top: 0 !important;
-        }
       `}</style>
 
-      {/* Header */}
       <header className="border-b border-[rgb(var(--line)/0.08)] bg-[rgb(var(--panel)/0.85)] backdrop-blur-xl">
         <div className="max-w-4xl mx-auto px-4 h-16 flex items-center justify-between gap-3">
           <button
@@ -725,7 +650,6 @@ export default function StaffManagerOwnerLoginPage() {
         </div>
       </header>
 
-      {/* Center Card */}
       <main className="flex-1 flex items-center justify-center p-4">
         <div className="w-full max-w-md bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-3xl p-6 sm:p-7 shadow-2xl space-y-5">
           <div className="flex items-center gap-2 text-indigo-400 text-xs font-black">
@@ -747,7 +671,6 @@ export default function StaffManagerOwnerLoginPage() {
             </div>
           ) : (
             <>
-              {/* اسم المطعم واللوغو (للقراءة فقط) */}
               <div className="p-3.5 rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] flex items-center gap-3.5">
                 {restaurant?.logo_url ? (
                   <img
