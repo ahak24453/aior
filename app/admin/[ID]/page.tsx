@@ -1,6 +1,6 @@
 'use client';
 
-import {
+import React, {
   useState,
   useEffect,
   useMemo,
@@ -42,30 +42,85 @@ import {
   CheckCircle2,
   Globe,
   AlertTriangle,
-  Lock,
   Calendar,
   ImagePlus,
+  Lock,
   ShieldCheck,
+  Languages,
+  Check,
 } from 'lucide-react';
 
 /* ============================================================
-   TYPES & CONSTANTS
+   CONSTANTS & TYPES
    ============================================================ */
-type SupportedLanguage = 'en' | 'fr' | 'ru' | 'ar' | 'es';
-const SUPPORTED_LANGS = new Set<SupportedLanguage>(['en', 'fr', 'ru', 'ar', 'es']);
-const MS_PER_DAY = 24 * 60 * 60 * 1000;
 const IDLE_LOGOUT_MS = 10 * 60 * 1000;
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+const GOOGTRANS_COOKIE = 'googtrans';
 
-interface RestaurantSubscriptionRow {
-  name?: string | null;
-  logo_url?: string | null;
-  preferred_language?: string | null;
+export type AppLanguage = 'en' | 'fr' | 'es' | 'ru' | 'ar';
+export type LanguageScope = 'restaurant' | 'staff' | 'client';
+export type SubscriptionDbStatus = 'paid' | 'unpaid' | 'suspended';
+export type SubscriptionPhase = 'active' | 'grace' | 'locked';
+
+export interface LanguageOption {
+  code: AppLanguage;
+  label: string;
+  dir: 'ltr' | 'rtl';
+}
+
+export const SUPPORTED_LANGUAGES: readonly LanguageOption[] = [
+  { code: 'en', label: 'English', dir: 'ltr' },
+  { code: 'fr', label: 'French', dir: 'ltr' },
+  { code: 'es', label: 'Spanish', dir: 'ltr' },
+  { code: 'ru', label: 'Russian', dir: 'ltr' },
+  { code: 'ar', label: 'Arabic', dir: 'rtl' },
+] as const;
+
+export const DEFAULT_LANGUAGE: AppLanguage = 'en';
+
+export interface LanguageTarget {
+  scope: LanguageScope;
+  recordId?: string | null;
+  ownerId?: string | null;
+  username?: string | null;
+  userId?: string | null;
+}
+
+export interface RestaurantSubscriptionInput {
   timezone?: string | null;
-  is_active?: boolean | null;
   subscription_status?: string | null;
   subscription_expires_at?: string | null;
   grace_period_started_at?: string | null;
   payment_proof_url?: string | null;
+}
+
+export interface SubscriptionEvaluation {
+  phase: SubscriptionPhase;
+  isActive: boolean;
+  isInGrace: boolean;
+  isLocked: boolean;
+  status: SubscriptionDbStatus;
+  currentDayKey: string | null;
+  expiresDayKey: string | null;
+  graceDayKey: string | null;
+  daysRemaining: number | null;
+  expiresLabel: string | null;
+  graceLabel: string | null;
+  hasProof: boolean;
+}
+
+interface RestaurantRow extends RestaurantSubscriptionInput {
+  id: string;
+  owner_id: string;
+  slug?: string | null;
+  name: string;
+  logo_url?: string | null;
+  currency_code?: string | null;
+  country_code?: string | null;
+  whatsapp_phone?: string | null;
+  preferred_language?: string | null;
+  is_active?: boolean | null;
+  plan_total_price?: number | string | null;
 }
 
 /* ============================================================
@@ -95,12 +150,41 @@ function getSupabaseClient(): SupabaseClient | null {
 }
 
 /* ============================================================
-   DATE & SUBSCRIPTION HELPERS (PAGE-OWNED LOGIC)
+   MERGED SUBSCRIPTION MODULE
    ============================================================ */
-function normalizeLanguage(raw?: string | null): SupportedLanguage {
-  if (!raw) return 'ar';
-  const code = raw.trim().toLowerCase().slice(0, 2) as SupportedLanguage;
-  return SUPPORTED_LANGS.has(code) ? code : 'ar';
+const SUBSCRIPTION_TEXT = {
+  lockedPageInPrefix: 'locked page in',
+  lockedPageInSuffix: 'days',
+  graceTitle: 'Your Subscription Has Expired',
+  graceSubtitle:
+    'Your subscription expired on {expiresDate}. You can continue working until {graceDate} (grace period end).',
+  graceExpiresLabel: 'Subscription expired at',
+  graceEndsLabel: 'Grace period ends at',
+  graceDaysLeftLabel: 'Days remaining',
+  graceWarningNote:
+    'Important: If the grace period passes without renewal, customers will no longer see your restaurant and your account will be frozen.',
+  continueBtn: 'Continue',
+  goToPaymentBtn: 'Go to Payment',
+  lockedTitle: 'Account & Modules Locked',
+  lockedSubtitle:
+    'You have passed the allowed renewal date and exceeded the grace period. All modules and workspace controls are locked except Payment and Logout.',
+  lockedReasonLabel: 'Status',
+  lockedGraceDateLabel: 'Grace period ended on',
+  lockedProofStepTitle: 'How to unlock your modules',
+  lockedProofStepBody:
+    'Once you complete payment, attach your payment screenshot on the Payment page. Our team will review and verify it, then unlock all modules for your restaurant.',
+  proofUploadedBadge: 'Payment proof attached',
+  openPaymentPageBtn: 'Payment Page',
+  logout: 'Logout',
+  loggingOut: 'Logging out...',
+  close: 'Close',
+} as const;
+
+function normalizeSubscriptionStatus(val: unknown): SubscriptionDbStatus {
+  if (val === 'paid' || val === 'unpaid' || val === 'suspended') {
+    return val;
+  }
+  return 'paid';
 }
 
 function getSafeTimezone(timeZone?: string | null): string {
@@ -143,9 +227,8 @@ function dayKeyToUtcMs(dayKey: string): number {
   return Date.UTC(y, (m || 1) - 1, d || 1);
 }
 
-function formatDateLabel(
+function formatSubscriptionDateLabel(
   iso: string | null | undefined,
-  locale: SupportedLanguage,
   timeZone?: string | null
 ): string | null {
   const dayKey = getCalendarDayKeyInTimezone(iso, timeZone);
@@ -153,7 +236,7 @@ function formatDateLabel(
   const parsed = new Date(`${dayKey}T00:00:00.000Z`);
   if (Number.isNaN(parsed.getTime())) return dayKey;
   try {
-    return new Intl.DateTimeFormat(locale, {
+    return new Intl.DateTimeFormat('en-US', {
       year: 'numeric',
       month: 'short',
       day: 'numeric',
@@ -164,340 +247,813 @@ function formatDateLabel(
   }
 }
 
+function evaluateSubscription(
+  restaurant: RestaurantSubscriptionInput | null | undefined,
+  options?: {
+    now?: Date | string | number;
+    lockOnSuspended?: boolean;
+  }
+): SubscriptionEvaluation {
+  const tz = getSafeTimezone(restaurant?.timezone);
+  const status = normalizeSubscriptionStatus(restaurant?.subscription_status);
+
+  const nowInput = options?.now ?? new Date();
+  const nowDate = nowInput instanceof Date ? nowInput : new Date(nowInput);
+
+  const currentDayKey = getCalendarDayKeyInTimezone(nowDate, tz);
+  const expiresDayKey = getCalendarDayKeyInTimezone(
+    restaurant?.subscription_expires_at,
+    tz
+  );
+  const graceDayKey = getCalendarDayKeyInTimezone(
+    restaurant?.grace_period_started_at,
+    tz
+  );
+
+  const isLockedByGraceDate = Boolean(
+    currentDayKey && graceDayKey && currentDayKey >= graceDayKey
+  );
+  const isLockedByStatus = Boolean(
+    options?.lockOnSuspended && status === 'suspended'
+  );
+  const isLocked = isLockedByGraceDate || isLockedByStatus;
+
+  const isInGrace =
+    !isLocked &&
+    Boolean(currentDayKey && expiresDayKey && currentDayKey >= expiresDayKey);
+
+  const phase: SubscriptionPhase = isLocked
+    ? 'locked'
+    : isInGrace
+    ? 'grace'
+    : 'active';
+
+  const daysRemaining =
+    currentDayKey && graceDayKey
+      ? Math.max(
+          0,
+          Math.round(
+            (dayKeyToUtcMs(graceDayKey) - dayKeyToUtcMs(currentDayKey)) /
+              MS_PER_DAY
+          )
+        )
+      : null;
+
+  return {
+    phase,
+    isActive: phase === 'active',
+    isInGrace,
+    isLocked,
+    status,
+    currentDayKey,
+    expiresDayKey,
+    graceDayKey,
+    daysRemaining,
+    expiresLabel: formatSubscriptionDateLabel(
+      restaurant?.subscription_expires_at,
+      tz
+    ),
+    graceLabel: formatSubscriptionDateLabel(
+      restaurant?.grace_period_started_at,
+      tz
+    ),
+    hasProof: Boolean(
+      restaurant?.payment_proof_url && restaurant.payment_proof_url.trim()
+    ),
+  };
+}
+
+function SubscriptionBadge({
+  evaluation,
+  onClick,
+}: {
+  evaluation: SubscriptionEvaluation;
+  onClick?: () => void;
+}) {
+  if (!evaluation.isInGrace || evaluation.daysRemaining === null) return null;
+
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-amber-500/15 border border-amber-400/40 text-amber-300 text-[11px] sm:text-xs font-black shrink-0 animate-pulse cursor-pointer"
+    >
+      <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden />
+      <span className="tabular-nums">
+        {SUBSCRIPTION_TEXT.lockedPageInPrefix} {evaluation.daysRemaining}{' '}
+        {SUBSCRIPTION_TEXT.lockedPageInSuffix}
+      </span>
+    </button>
+  );
+}
+
+function SubscriptionGraceModal({
+  open,
+  evaluation,
+  paymentHref,
+  onClose,
+  dir = 'ltr',
+}: {
+  open: boolean;
+  evaluation: SubscriptionEvaluation;
+  paymentHref: string;
+  onClose: () => void;
+  dir?: 'ltr' | 'rtl';
+}) {
+  useEffect(() => {
+    if (!open) return;
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onEsc);
+    return () => window.removeEventListener('keydown', onEsc);
+  }, [open, onClose]);
+
+  if (!open || !evaluation.isInGrace) return null;
+
+  const subtitle = SUBSCRIPTION_TEXT.graceSubtitle
+    .replace('{expiresDate}', evaluation.expiresLabel || '—')
+    .replace('{graceDate}', evaluation.graceLabel || '—');
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      dir={dir}
+      onClick={onClose}
+      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-md rounded-3xl border border-amber-400/35 bg-[#0d1019] p-5 sm:p-6 shadow-2xl space-y-4 text-[#f4f6fa]"
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-2xl bg-amber-500/15 border border-amber-400/35 flex items-center justify-center shrink-0">
+              <AlertTriangle className="w-5 h-5 text-amber-300" aria-hidden />
+            </div>
+            <h2 className="text-base font-black text-amber-300">
+              {SUBSCRIPTION_TEXT.graceTitle}
+            </h2>
+          </div>
+          <button
+            type="button"
+            aria-label={SUBSCRIPTION_TEXT.close}
+            onClick={onClose}
+            className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/15 flex items-center justify-center cursor-pointer shrink-0"
+          >
+            <X className="w-4 h-4" aria-hidden />
+          </button>
+        </div>
+
+        <p className="text-xs sm:text-sm text-[#98a1b2] leading-relaxed">
+          {subtitle}
+        </p>
+
+        <div className="rounded-2xl bg-[#131724] border border-white/10 p-3.5 space-y-2 text-xs">
+          {evaluation.expiresLabel && (
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[#98a1b2] font-bold">
+                {SUBSCRIPTION_TEXT.graceExpiresLabel}
+              </span>
+              <span className="font-black tabular-nums notranslate" translate="no">
+                {evaluation.expiresLabel}
+              </span>
+            </div>
+          )}
+          {evaluation.graceLabel && (
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-amber-300 font-bold">
+                {SUBSCRIPTION_TEXT.graceEndsLabel}
+              </span>
+              <span className="font-black text-amber-300 tabular-nums notranslate" translate="no">
+                {evaluation.graceLabel}
+              </span>
+            </div>
+          )}
+          {evaluation.daysRemaining !== null && (
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[#98a1b2] font-bold">
+                {SUBSCRIPTION_TEXT.graceDaysLeftLabel}
+              </span>
+              <span className="font-black tabular-nums">
+                {evaluation.daysRemaining} {SUBSCRIPTION_TEXT.lockedPageInSuffix}
+              </span>
+            </div>
+          )}
+        </div>
+
+        <div className="rounded-2xl bg-rose-500/10 border border-rose-500/25 p-3 text-xs text-rose-300 leading-relaxed font-semibold">
+          {SUBSCRIPTION_TEXT.graceWarningNote}
+        </div>
+
+        <div className="flex flex-col sm:flex-row gap-2 pt-1">
+          <Link
+            href={paymentHref}
+            className="flex-1 inline-flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white font-black py-3 px-4 text-xs sm:text-sm transition"
+          >
+            <CreditCard className="w-4 h-4 shrink-0" aria-hidden />
+            <span>{SUBSCRIPTION_TEXT.goToPaymentBtn}</span>
+          </Link>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-2xl bg-white/10 hover:bg-white/15 font-bold py-3 px-4 text-xs sm:text-sm transition cursor-pointer"
+          >
+            {SUBSCRIPTION_TEXT.continueBtn}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function SubscriptionLockedScreen({
+  evaluation,
+  paymentHref,
+  onLogout,
+  loggingOut = false,
+  dir = 'ltr',
+}: {
+  evaluation: SubscriptionEvaluation;
+  paymentHref: string;
+  onLogout: () => void;
+  loggingOut?: boolean;
+  dir?: 'ltr' | 'rtl';
+}) {
+  return (
+    <main
+      dir={dir}
+      className="mx-auto w-full max-w-2xl px-4 py-12 sm:py-16 text-[#f4f6fa]"
+    >
+      <section
+        role="alert"
+        className="rounded-3xl border border-rose-500/35 bg-[#0d1019] p-6 sm:p-8 shadow-2xl space-y-6"
+      >
+        <div className="flex items-start gap-4">
+          <div className="w-12 h-12 rounded-2xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center shrink-0">
+            <Lock className="w-6 h-6 text-rose-400" aria-hidden />
+          </div>
+          <div className="space-y-1.5 min-w-0">
+            <h1 className="text-lg sm:text-2xl font-black text-rose-400">
+              {SUBSCRIPTION_TEXT.lockedTitle}
+            </h1>
+            <p className="text-xs sm:text-sm text-[#98a1b2] leading-relaxed">
+              {SUBSCRIPTION_TEXT.lockedSubtitle}
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+          <div className="rounded-2xl bg-[#131724] border border-white/10 p-3.5">
+            <span className="block text-[#98a1b2] font-bold mb-1">
+              {SUBSCRIPTION_TEXT.lockedReasonLabel}
+            </span>
+            <span className="font-black text-rose-400 uppercase notranslate" translate="no">
+              {evaluation.status}
+            </span>
+          </div>
+          <div className="rounded-2xl bg-[#131724] border border-white/10 p-3.5">
+            <span className="block text-[#98a1b2] font-bold mb-1">
+              {SUBSCRIPTION_TEXT.lockedGraceDateLabel}
+            </span>
+            <span className="font-black tabular-nums flex items-center gap-1.5 notranslate" translate="no">
+              <Calendar className="w-3.5 h-3.5 text-rose-400" aria-hidden />
+              {evaluation.graceLabel || '—'}
+            </span>
+          </div>
+        </div>
+
+        <div className="rounded-2xl bg-indigo-500/10 border border-indigo-500/25 p-4 sm:p-5 space-y-2.5">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-2 text-xs sm:text-sm font-black text-indigo-300">
+              <ShieldCheck className="w-4 h-4 shrink-0" aria-hidden />
+              <span>{SUBSCRIPTION_TEXT.lockedProofStepTitle}</span>
+            </div>
+            {evaluation.hasProof && (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[11px] font-bold">
+                <ImagePlus className="w-3.5 h-3.5" aria-hidden />
+                {SUBSCRIPTION_TEXT.proofUploadedBadge}
+              </span>
+            )}
+          </div>
+          <p className="text-xs sm:text-sm text-[#98a1b2] leading-relaxed">
+            {SUBSCRIPTION_TEXT.lockedProofStepBody}
+          </p>
+        </div>
+
+        <div className="pt-1 flex flex-col sm:flex-row gap-3">
+          <Link
+            href={paymentHref}
+            className="flex-1 inline-flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white font-black py-3.5 px-5 text-sm shadow-lg shadow-indigo-600/30 transition"
+          >
+            <CreditCard className="w-4 h-4 shrink-0" aria-hidden />
+            <span>{SUBSCRIPTION_TEXT.openPaymentPageBtn}</span>
+          </Link>
+
+          <button
+            type="button"
+            onClick={onLogout}
+            disabled={loggingOut}
+            className="inline-flex items-center justify-center gap-2 rounded-2xl bg-rose-500/10 border border-rose-500/25 text-rose-400 hover:bg-rose-500/20 font-black py-3.5 px-5 text-sm transition cursor-pointer disabled:opacity-60"
+          >
+            {loggingOut ? (
+              <Loader2 className="w-4 h-4 animate-spin" aria-hidden />
+            ) : (
+              <LogOut className="w-4 h-4" aria-hidden />
+            )}
+            <span>
+              {loggingOut
+                ? SUBSCRIPTION_TEXT.loggingOut
+                : SUBSCRIPTION_TEXT.logout}
+            </span>
+          </button>
+        </div>
+      </section>
+    </main>
+  );
+}
+
+function SubscriptionGate({
+  restaurant,
+  paymentHref,
+  onLogout,
+  loggingOut = false,
+  lockOnSuspended = false,
+  graceModalOpen,
+  onGraceModalChange,
+  dir = 'ltr',
+  children,
+}: {
+  restaurant: RestaurantSubscriptionInput | null | undefined;
+  paymentHref: string;
+  onLogout: () => void;
+  loggingOut?: boolean;
+  lockOnSuspended?: boolean;
+  graceModalOpen: boolean;
+  onGraceModalChange: (open: boolean) => void;
+  dir?: 'ltr' | 'rtl';
+  children: React.ReactNode;
+}) {
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const evaluation = useMemo(
+    () => evaluateSubscription(restaurant, { now: nowMs, lockOnSuspended }),
+    [restaurant, lockOnSuspended, nowMs]
+  );
+
+  if (evaluation.isLocked) {
+    return (
+      <SubscriptionLockedScreen
+        evaluation={evaluation}
+        paymentHref={paymentHref}
+        onLogout={onLogout}
+        loggingOut={loggingOut}
+        dir={dir}
+      />
+    );
+  }
+
+  return (
+    <>
+      {children}
+      <SubscriptionGraceModal
+        open={graceModalOpen}
+        evaluation={evaluation}
+        paymentHref={paymentHref}
+        onClose={() => onGraceModalChange(false)}
+        dir={dir}
+      />
+    </>
+  );
+}
+
 /* ============================================================
-   SIDEBAR MODULES
+   MERGED LANGUAGE MODULE (ENGLISH BASE + DB COOKIE TRANSLATION)
+   ============================================================ */
+function normalizeAppLanguage(val: unknown): AppLanguage {
+  if (typeof val !== 'string') return DEFAULT_LANGUAGE;
+  const cleaned = val.trim().toLowerCase().slice(0, 2);
+  if (
+    cleaned === 'en' ||
+    cleaned === 'fr' ||
+    cleaned === 'es' ||
+    cleaned === 'ru' ||
+    cleaned === 'ar'
+  ) {
+    return cleaned;
+  }
+  return DEFAULT_LANGUAGE;
+}
+
+function getLanguageDirection(lang: AppLanguage): 'ltr' | 'rtl' {
+  return lang === 'ar' ? 'rtl' : 'ltr';
+}
+
+function getStorageKey(scope: LanguageScope, target?: LanguageTarget): string {
+  const idPart =
+    target?.recordId || target?.ownerId || target?.userId || target?.username || 'default';
+  return `app_lang_${scope}_${idPart}`;
+}
+
+function getPromptSessionKey(target?: LanguageTarget): string {
+  const idPart = target?.recordId || target?.ownerId || 'default';
+  return `admin_lang_prompt_shown_${idPart}`;
+}
+
+function writeGoogleTranslateCookie(lang: AppLanguage): void {
+  if (typeof document === 'undefined' || typeof window === 'undefined') return;
+  try {
+    const host = window.location.hostname;
+    const isDomainHost = Boolean(host && host !== 'localhost' && !/^\d+\.\d+\.\d+\.\d+$/.test(host));
+
+    if (lang === DEFAULT_LANGUAGE) {
+      document.cookie = `${GOOGTRANS_COOKIE}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/`;
+      if (isDomainHost) {
+        document.cookie = `${GOOGTRANS_COOKIE}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; domain=.${host}; path=/`;
+      }
+      return;
+    }
+
+    const cookieVal = `/${DEFAULT_LANGUAGE}/${lang}`;
+    const maxAge = 60 * 60 * 24 * 365;
+    document.cookie = `${GOOGTRANS_COOKIE}=${cookieVal}; max-age=${maxAge}; path=/; SameSite=Lax`;
+    if (isDomainHost) {
+      document.cookie = `${GOOGTRANS_COOKIE}=${cookieVal}; max-age=${maxAge}; domain=.${host}; path=/; SameSite=Lax`;
+    }
+
+    const selectEl = document.querySelector<HTMLSelectElement>('.goog-te-combo');
+    if (selectEl && selectEl.value !== lang) {
+      selectEl.value = lang;
+      selectEl.dispatchEvent(new Event('change'));
+    }
+  } catch {
+    // ignore cookie errors
+  }
+}
+
+function applyDocumentLanguage(lang: AppLanguage): void {
+  if (typeof document === 'undefined') return;
+  document.documentElement.lang = lang;
+  document.documentElement.dir = getLanguageDirection(lang);
+  writeGoogleTranslateCookie(lang);
+}
+
+function writeCachedLanguage(
+  lang: AppLanguage,
+  scope: LanguageScope,
+  target?: LanguageTarget
+): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(getStorageKey(scope, target), lang);
+    window.localStorage.setItem(`app_lang_${scope}`, lang);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+async function updateLanguageInDatabase(
+  supabase: SupabaseClient,
+  target: LanguageTarget,
+  lang: AppLanguage
+): Promise<{ ok: boolean; error?: unknown }> {
+  const normalized = normalizeAppLanguage(lang);
+
+  if (target.scope === 'restaurant') {
+    const col = target.recordId ? 'id' : 'owner_id';
+    const val = target.recordId || target.ownerId;
+    if (!val) return { ok: false, error: new Error('Missing restaurant identifier') };
+    const { error } = await supabase
+      .from('restaurants')
+      .update({ preferred_language: normalized })
+      .eq(col, val);
+    return error ? { ok: false, error } : { ok: true };
+  }
+
+  if (target.scope === 'staff') {
+    const col = target.recordId ? 'id' : 'username';
+    const val = target.recordId || target.username;
+    if (!val) return { ok: false, error: new Error('Missing staff identifier') };
+    const { error } = await supabase
+      .from('restaurant_staff')
+      .update({ preferred_language: normalized })
+      .eq(col, val);
+    return error ? { ok: false, error } : { ok: true };
+  }
+
+  const col = target.userId ? 'user_id' : 'id';
+  const val = target.userId || target.recordId;
+  if (!val) return { ok: false, error: new Error('Missing client identifier') };
+  const { error } = await supabase
+    .from('clients')
+    .update({ preferred_language: normalized })
+    .eq(col, val);
+  return error ? { ok: false, error } : { ok: true };
+}
+
+function useManagedLanguage({
+  supabase,
+  target,
+  initialDbLanguage,
+  askAdminOnOpen = false,
+  syncDocument = true,
+}: {
+  supabase?: SupabaseClient | null;
+  target: LanguageTarget;
+  initialDbLanguage?: string | null;
+  askAdminOnOpen?: boolean;
+  syncDocument?: boolean;
+}) {
+  const [language, setLanguage] = useState<AppLanguage>(DEFAULT_LANGUAGE);
+  const [saving, setSaving] = useState(false);
+  const [promptOpen, setPromptOpen] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (target.scope !== 'restaurant' || !askAdminOnOpen) {
+      setPromptOpen(false);
+      return;
+    }
+    const key = getPromptSessionKey(target);
+    if (!window.sessionStorage.getItem(key)) {
+      window.sessionStorage.setItem(key, '1');
+      setPromptOpen(true);
+    }
+  }, [target.scope, target.recordId, target.ownerId, askAdminOnOpen]);
+
+  useEffect(() => {
+    const dbLang = normalizeAppLanguage(initialDbLanguage);
+    setLanguage(dbLang);
+    writeCachedLanguage(dbLang, target.scope, target);
+    if (syncDocument) {
+      applyDocumentLanguage(dbLang);
+    }
+  }, [
+    initialDbLanguage,
+    target.scope,
+    target.recordId,
+    target.ownerId,
+    target.userId,
+    target.username,
+    syncDocument,
+  ]);
+
+  const changeLanguage = useCallback(
+    async (nextLang: AppLanguage) => {
+      const normalized = normalizeAppLanguage(nextLang);
+      setLanguage(normalized);
+      writeCachedLanguage(normalized, target.scope, target);
+      if (syncDocument) {
+        applyDocumentLanguage(normalized);
+      }
+
+      if (!supabase) return { ok: true };
+
+      setSaving(true);
+      try {
+        return await updateLanguageInDatabase(supabase, target, normalized);
+      } finally {
+        setSaving(false);
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [
+      supabase,
+      target.scope,
+      target.recordId,
+      target.ownerId,
+      target.username,
+      target.userId,
+      syncDocument,
+    ]
+  );
+
+  return {
+    language,
+    dir: getLanguageDirection(language),
+    deviceLanguage: DEFAULT_LANGUAGE,
+    saving,
+    promptOpen,
+    setPromptOpen,
+    changeLanguage,
+  };
+}
+
+function LanguageSelect({
+  value = DEFAULT_LANGUAGE,
+  onChange,
+  disabled = false,
+}: {
+  value?: AppLanguage;
+  onChange?: (lang: AppLanguage) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <div className="inline-flex items-center gap-1.5 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] px-2 py-1">
+      <Globe className="w-3.5 h-3.5 text-indigo-400 shrink-0" aria-hidden />
+      <select
+        aria-label="Language"
+        value={value}
+        disabled={disabled}
+        onChange={(e) => {
+          const next = normalizeAppLanguage(e.target.value);
+          writeGoogleTranslateCookie(next);
+          onChange?.(next);
+        }}
+        className="bg-transparent text-xs font-bold text-[rgb(var(--fg))] focus:outline-none cursor-pointer disabled:opacity-60"
+      >
+        {SUPPORTED_LANGUAGES.map((opt) => (
+          <option
+            key={opt.code}
+            value={opt.code}
+            className="bg-[rgb(var(--panel))] text-[rgb(var(--fg))]"
+          >
+            {opt.label}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
+function AdminLanguagePromptModal({
+  open,
+  currentLanguage = DEFAULT_LANGUAGE,
+  deviceLanguage = DEFAULT_LANGUAGE,
+  saving = false,
+  onSelectAndSave,
+  onClose,
+}: {
+  open: boolean;
+  currentLanguage?: AppLanguage;
+  deviceLanguage?: AppLanguage;
+  saving?: boolean;
+  onSelectAndSave: (lang: AppLanguage) => Promise<unknown> | void;
+  onClose: () => void;
+}) {
+  const [selected, setSelected] = useState<AppLanguage>(currentLanguage);
+
+  useEffect(() => {
+    setSelected(currentLanguage);
+  }, [currentLanguage, open]);
+
+  if (!open) return null;
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      dir="ltr"
+      onClick={onClose}
+      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-md rounded-3xl border border-indigo-400/30 bg-[#0d1019] p-5 sm:p-6 shadow-2xl space-y-4 text-[#f4f6fa]"
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-2xl bg-indigo-500/15 border border-indigo-400/35 flex items-center justify-center shrink-0">
+              <Languages className="w-5 h-5 text-indigo-300" aria-hidden />
+            </div>
+            <div>
+              <h2 className="text-base font-black text-white">
+                Choose Display Language
+              </h2>
+              <p className="text-xs text-[#98a1b2] mt-0.5">
+                Which language do you want to use to display the restaurant pages?
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            aria-label="Keep current"
+            onClick={onClose}
+            className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/15 flex items-center justify-center cursor-pointer shrink-0"
+          >
+            <X className="w-4 h-4" aria-hidden />
+          </button>
+        </div>
+
+        <div className="rounded-xl bg-white/5 border border-white/10 px-3 py-2 text-[11px] text-[#98a1b2] flex items-center justify-between">
+          <span>Default language</span>
+          <span className="font-black uppercase text-indigo-300 notranslate" translate="no">
+            {deviceLanguage}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 gap-2">
+          {SUPPORTED_LANGUAGES.map((opt) => {
+            const active = selected === opt.code;
+            return (
+              <button
+                key={opt.code}
+                type="button"
+                onClick={() => setSelected(opt.code)}
+                className={`w-full flex items-center justify-between px-4 py-3 rounded-2xl border text-sm font-bold transition cursor-pointer ${
+                  active
+                    ? 'bg-indigo-600/20 border-indigo-400 text-white'
+                    : 'bg-[#131724] border-white/10 text-[#98a1b2] hover:text-white'
+                }`}
+              >
+                <span>
+                  {opt.label}{' '}
+                  <span className="text-xs opacity-70 notranslate" translate="no">
+                    ({opt.code.toUpperCase()})
+                  </span>
+                </span>
+                {active && (
+                  <Check className="w-4 h-4 text-indigo-300" aria-hidden />
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex flex-col sm:flex-row gap-2 pt-1">
+          <button
+            type="button"
+            disabled={saving}
+            onClick={async () => {
+              await onSelectAndSave(selected);
+              onClose();
+            }}
+            className="flex-1 inline-flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white font-black py-3 px-4 text-sm transition cursor-pointer disabled:opacity-60"
+          >
+            {saving && <Loader2 className="w-4 h-4 animate-spin" aria-hidden />}
+            <span>{saving ? 'Saving...' : 'Save & Apply'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-2xl bg-white/10 hover:bg-white/15 font-bold py-3 px-4 text-sm transition cursor-pointer"
+          >
+            Keep current
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ============================================================
+   SIDEBAR MODULES (ENGLISH ONLY)
    ============================================================ */
 interface AdminModuleItem {
   slug: string;
-  labelEn: string;
-  labelAr: string;
-  labelFr: string;
-  labelEs: string;
-  labelRu: string;
+  label: string;
   icon: ComponentType<{ className?: string }>;
 }
 
 const ADMIN_MODULES: AdminModuleItem[] = [
-  { slug: 'finances', labelEn: 'Finances', labelAr: 'المالية', labelFr: 'Finances', labelEs: 'Finanzas', labelRu: 'Финансы', icon: Wallet },
-  { slug: 'payment', labelEn: 'Payment', labelAr: 'الدفع', labelFr: 'Paiement', labelEs: 'Pago', labelRu: 'Оплата', icon: CreditCard },
-  { slug: 'help', labelEn: 'Help', labelAr: 'المساعدة', labelFr: 'Aide', labelEs: 'Ayuda', labelRu: 'Помощь', icon: HelpCircle },
-  { slug: 'inventory', labelEn: 'Inventory', labelAr: 'المخزون', labelFr: 'Inventaire', labelEs: 'Inventario', labelRu: 'Склад', icon: Warehouse },
-  { slug: 'menu', labelEn: 'Menu', labelAr: 'المنيو', labelFr: 'Menu', labelEs: 'Menú', labelRu: 'Меню', icon: UtensilsCrossed },
-  { slug: 'offers', labelEn: 'Offers', labelAr: 'العروض', labelFr: 'Offres', labelEs: 'Ofertas', labelRu: 'Предложения', icon: Percent },
-  { slug: 'pos', labelEn: 'POS', labelAr: 'نقاط البيع', labelFr: 'POS', labelEs: 'POS', labelRu: 'POS', icon: MonitorSmartphone },
-  { slug: 'purchases', labelEn: 'Purchases', labelAr: 'المشتريات', labelFr: 'Achats', labelEs: 'Compras', labelRu: 'Закупки', icon: ShoppingBag },
-  { slug: 'recipes', labelEn: 'Recipes', labelAr: 'الوصفات', labelFr: 'Recettes', labelEs: 'Recetas', labelRu: 'Рецепты', icon: BookOpen },
-  { slug: 'reports', labelEn: 'Reports', labelAr: 'التقارير', labelFr: 'Rapports', labelEs: 'Reportes', labelRu: 'Отчёты', icon: BarChart3 },
-  { slug: 'reservations', labelEn: 'Reservations', labelAr: 'الحجوزات', labelFr: 'Réservations', labelEs: 'Reservas', labelRu: 'Бронирования', icon: CalendarCheck },
-  { slug: 'settings', labelEn: 'Settings', labelAr: 'الإعدادات', labelFr: 'Paramètres', labelEs: 'Ajustes', labelRu: 'Настройки', icon: Settings },
-  { slug: 'staff', labelEn: 'Staff', labelAr: 'الموظفون', labelFr: 'Personnel', labelEs: 'Personal', labelRu: 'Персонал', icon: UserCog },
+  { slug: 'finances', label: 'Finances', icon: Wallet },
+  { slug: 'payment', label: 'Payment', icon: CreditCard },
+  { slug: 'help', label: 'Help', icon: HelpCircle },
+  { slug: 'inventory', label: 'Inventory', icon: Warehouse },
+  { slug: 'menu', label: 'Menu', icon: UtensilsCrossed },
+  { slug: 'offers', label: 'Offers', icon: Percent },
+  { slug: 'pos', label: 'POS', icon: MonitorSmartphone },
+  { slug: 'purchases', label: 'Purchases', icon: ShoppingBag },
+  { slug: 'recipes', label: 'Recipes', icon: BookOpen },
+  { slug: 'reports', label: 'Reports', icon: BarChart3 },
+  { slug: 'reservations', label: 'Reservations', icon: CalendarCheck },
+  { slug: 'settings', label: 'Settings', icon: Settings },
+  { slug: 'staff', label: 'Staff', icon: UserCog },
 ];
 
-/* ============================================================
-   UI TEXTS (FROM restaurants.preferred_language)
-   ============================================================ */
-const UI_TEXT: Record<
-  SupportedLanguage,
-  {
-    modules: string;
-    restaurantDefault: string;
-    profile: string;
-    logout: string;
-    loggingOut: string;
-    menu: string;
-    close: string;
-    collapseSidebar: string;
-    expandSidebar: string;
-    toggleThemeLabel: string;
-    profileModalTitle: string;
-    profileModalDesc: string;
-    fullName: string;
-    email: string;
-    phone: string;
-    restaurantName: string;
-    preferredLanguage: string;
-    saveProfile: string;
-    saving: string;
-    savedOk: string;
-    notProvided: string;
-    nextPaymentLabel: string;
-    lockedPageInPrefix: string;
-    lockedPageInSuffix: string;
-    graceTitle: string;
-    graceSubtitle: string;
-    graceExpiresLabel: string;
-    graceEndsLabel: string;
-    graceDaysLeftLabel: string;
-    graceWarningNote: string;
-    continueBtn: string;
-    goToPaymentBtn: string;
-    lockedTitle: string;
-    lockedSubtitle: string;
-    lockedReasonLabel: string;
-    lockedGraceDateLabel: string;
-    lockedProofStepTitle: string;
-    lockedProofStepBody: string;
-    proofUploadedBadge: string;
-    openPaymentPageBtn: string;
-  }
-> = {
-  en: {
-    modules: 'Modules',
-    restaurantDefault: 'Restaurant',
-    profile: 'Profile',
-    logout: 'Logout',
-    loggingOut: 'Logging out...',
-    menu: 'Menu',
-    close: 'Close',
-    collapseSidebar: 'Collapse sidebar',
-    expandSidebar: 'Expand sidebar',
-    toggleThemeLabel: 'Toggle theme',
-    profileModalTitle: 'Owner & Venue Profile',
-    profileModalDesc: 'Manage your account and restaurant details.',
-    fullName: 'Full name',
-    email: 'Email address',
-    phone: 'Mobile number',
-    restaurantName: 'Restaurant name',
-    preferredLanguage: 'languages preferred',
-    saveProfile: 'Save changes',
-    saving: 'Saving...',
-    savedOk: 'Profile updated successfully.',
-    notProvided: 'Not provided',
-    nextPaymentLabel: 'Next payment:',
-    lockedPageInPrefix: 'locked page in',
-    lockedPageInSuffix: 'days',
-    graceTitle: 'Your Subscription Has Expired',
-    graceSubtitle:
-      'Your subscription expired on {expiresDate}. You can continue working until {graceDate} (grace period end).',
-    graceExpiresLabel: 'Subscription expired at',
-    graceEndsLabel: 'Grace period ends at',
-    graceDaysLeftLabel: 'Days remaining',
-    graceWarningNote:
-      'Important: If the grace period passes without renewal, customers will no longer see your restaurant and your account will be frozen.',
-    continueBtn: 'Continue',
-    goToPaymentBtn: 'Go to Payment',
-    lockedTitle: 'Account & Modules Locked',
-    lockedSubtitle:
-      'You have passed the allowed renewal date and exceeded the grace period. All modules and workspace controls are locked except Logout.',
-    lockedReasonLabel: 'Status',
-    lockedGraceDateLabel: 'Grace period ended on',
-    lockedProofStepTitle: 'How to unlock your modules',
-    lockedProofStepBody:
-      'Once you complete payment, attach your payment screenshot on the Payment page. Our team will review and verify it, then unlock all modules for your restaurant.',
-    proofUploadedBadge: 'Payment proof attached',
-    openPaymentPageBtn: 'Payment Page',
-  },
-  ar: {
-    modules: 'الوحدات',
-    restaurantDefault: 'المطعم',
-    profile: 'الملف الشخصي',
-    logout: 'تسجيل الخروج',
-    loggingOut: 'جاري الخروج...',
-    menu: 'القائمة',
-    close: 'إغلاق',
-    collapseSidebar: 'طي القائمة الجانبية',
-    expandSidebar: 'توسيع القائمة الجانبية',
-    toggleThemeLabel: 'تبديل المظهر',
-    profileModalTitle: 'الملف الشخصي وبيانات المطعم',
-    profileModalDesc: 'إدارة بيانات حسابك والمطعم.',
-    fullName: 'الاسم الكامل',
-    email: 'البريد الإلكتروني',
-    phone: 'رقم الهاتف',
-    restaurantName: 'اسم المطعم',
-    preferredLanguage: 'languages preferred',
-    saveProfile: 'حفظ التغييرات',
-    saving: 'جاري الحفظ...',
-    savedOk: 'تم تحديث الملف الشخصي بنجاح.',
-    notProvided: 'غير محدد',
-    nextPaymentLabel: 'الدفع القادم:',
-    lockedPageInPrefix: 'تُقفل الصفحة خلال',
-    lockedPageInSuffix: 'أيام',
-    graceTitle: 'انتهى اشتراكك — أنت في فترة السماح',
-    graceSubtitle:
-      'نُعلمك أن اشتراكك قد انتهى بتاريخ {expiresDate}، ويمكنك الاستمرار في العمل إلى غاية {graceDate} (نهاية فترة السماح).',
-    graceExpiresLabel: 'تاريخ انتهاء الاشتراك',
-    graceEndsLabel: 'نهاية فترة السماح',
-    graceDaysLeftLabel: 'الأيام المتبقية',
-    graceWarningNote:
-      'تنبيه مهم: إذا تجاوزت فترة السماح دون تجديد، فلن يتمكن الزبناء من رؤية مطعمك وسيتم تجميد الحساب بالكامل.',
-    continueBtn: 'متابعة العمل',
-    goToPaymentBtn: 'الانتقال إلى الدفع',
-    lockedTitle: 'تم إغلاق الصفحة وتجميد الوصول',
-    lockedSubtitle:
-      'لقد تجاوزت اليوم المسموح به لاستدراك الاشتراك وتجاوزت فترة السماح. تم إغلاق جميع الوحدات والأدوات باستثناء زر تسجيل الخروج.',
-    lockedReasonLabel: 'حالة الاشتراك',
-    lockedGraceDateLabel: 'انتهت فترة السماح بتاريخ',
-    lockedProofStepTitle: 'طريقة فتح الوحدات بعد الدفع',
-    lockedProofStepBody:
-      'بعد إتمام الدفع، يمكنك إرفاق لقطة الشاشة (إثبات الدفع) داخل صفحة الدفع. سيقوم فريقنا بمراجعتها وتأكيدها، وبعدها سيتم فتح جميع الوحدات لمطعمك.',
-    proofUploadedBadge: 'تم إرفاق إثبات الدفع',
-    openPaymentPageBtn: 'صفحة الدفع (Payment)',
-  },
-  fr: {
-    modules: 'Modules',
-    restaurantDefault: 'Restaurant',
-    profile: 'Profil',
-    logout: 'Déconnexion',
-    loggingOut: 'Déconnexion...',
-    menu: 'Menu',
-    close: 'Fermer',
-    collapseSidebar: 'Réduire le menu',
-    expandSidebar: 'Étendre le menu',
-    toggleThemeLabel: 'Changer le thème',
-    profileModalTitle: 'Profil & Établissement',
-    profileModalDesc: 'Gérez les informations de votre compte et restaurant.',
-    fullName: 'Nom complet',
-    email: 'Adresse email',
-    phone: 'Téléphone',
-    restaurantName: 'Nom du restaurant',
-    preferredLanguage: 'languages preferred',
-    saveProfile: 'Enregistrer',
-    saving: 'Enregistrement...',
-    savedOk: 'Profil mis à jour avec succès.',
-    notProvided: 'Non renseigné',
-    nextPaymentLabel: 'Prochain paiement :',
-    lockedPageInPrefix: 'verrouillage dans',
-    lockedPageInSuffix: 'jours',
-    graceTitle: 'Votre abonnement a expiré',
-    graceSubtitle:
-      'Votre abonnement a expiré le {expiresDate}. Vous pouvez continuer jusqu’au {graceDate} (fin de la période de grâce).',
-    graceExpiresLabel: 'Expiration de l’abonnement',
-    graceEndsLabel: 'Fin de la période de grâce',
-    graceDaysLeftLabel: 'Jours restants',
-    graceWarningNote:
-      'Important : si la période de grâce est dépassée sans renouvellement, les clients ne verront plus votre restaurant et le compte sera gelé.',
-    continueBtn: 'Continuer',
-    goToPaymentBtn: 'Aller au paiement',
-    lockedTitle: 'Accès et modules verrouillés',
-    lockedSubtitle:
-      'Vous avez dépassé la date autorisée et la période de grâce. Tout est verrouillé sauf la déconnexion.',
-    lockedReasonLabel: 'Statut',
-    lockedGraceDateLabel: 'Fin de grâce le',
-    lockedProofStepTitle: 'Comment débloquer vos modules',
-    lockedProofStepBody:
-      'Après paiement, joignez la capture d’écran sur la page Paiement. Notre équipe la vérifiera puis débloquera vos modules.',
-    proofUploadedBadge: 'Preuve de paiement jointe',
-    openPaymentPageBtn: 'Page Paiement',
-  },
-  es: {
-    modules: 'Módulos',
-    restaurantDefault: 'Restaurante',
-    profile: 'Perfil',
-    logout: 'Cerrar sesión',
-    loggingOut: 'Cerrando sesión...',
-    menu: 'Menú',
-    close: 'Cerrar',
-    collapseSidebar: 'Contraer barra',
-    expandSidebar: 'Expandir barra',
-    toggleThemeLabel: 'Cambiar tema',
-    profileModalTitle: 'Perfil y Local',
-    profileModalDesc: 'Administra los datos de tu cuenta y restaurante.',
-    fullName: 'Nombre completo',
-    email: 'Correo electrónico',
-    phone: 'Teléfono',
-    restaurantName: 'Nombre del restaurante',
-    preferredLanguage: 'languages preferred',
-    saveProfile: 'Guardar cambios',
-    saving: 'Guardando...',
-    savedOk: 'Perfil actualizado correctamente.',
-    notProvided: 'No especificado',
-    nextPaymentLabel: 'Próximo pago:',
-    lockedPageInPrefix: 'bloqueo en',
-    lockedPageInSuffix: 'días',
-    graceTitle: 'Tu suscripción ha vencido',
-    graceSubtitle:
-      'Tu suscripción venció el {expiresDate}. Puedes continuar hasta el {graceDate} (fin del período de gracia).',
-    graceExpiresLabel: 'Vencimiento',
-    graceEndsLabel: 'Fin del período de gracia',
-    graceDaysLeftLabel: 'Días restantes',
-    graceWarningNote:
-      'Importante: si supera el período de gracia sin renovar, los clientes no verán tu restaurante y la cuenta se congelará.',
-    continueBtn: 'Continuar',
-    goToPaymentBtn: 'Ir a pago',
-    lockedTitle: 'Módulos bloqueados',
-    lockedSubtitle:
-      'Superaste la fecha permitida y el período de gracia. Todo está bloqueado excepto Cerrar sesión.',
-    lockedReasonLabel: 'Estado',
-    lockedGraceDateLabel: 'Gracia finalizada el',
-    lockedProofStepTitle: 'Cómo desbloquear tus módulos',
-    lockedProofStepBody:
-      'Al pagar, adjunta la captura de pantalla en la página de Pago. Nuestro equipo la revisará y abrirá los módulos.',
-    proofUploadedBadge: 'Comprobante adjunto',
-    openPaymentPageBtn: 'Página de Pago',
-  },
-  ru: {
-    modules: 'Модули',
-    restaurantDefault: 'Ресторан',
-    profile: 'Профиль',
-    logout: 'Выйти',
-    loggingOut: 'Выход...',
-    menu: 'Меню',
-    close: 'Закрыть',
-    collapseSidebar: 'Свернуть панель',
-    expandSidebar: 'Развернуть панель',
-    toggleThemeLabel: 'Сменить тему',
-    profileModalTitle: 'Профиль и заведение',
-    profileModalDesc: 'Управление данными аккаунта и ресторана.',
-    fullName: 'Полное имя',
-    email: 'Эл. почта',
-    phone: 'Телефон',
-    restaurantName: 'Название ресторана',
-    preferredLanguage: 'languages preferred',
-    saveProfile: 'Сохранить',
-    saving: 'Сохранение...',
-    savedOk: 'Профиль успешно обновлён.',
-    notProvided: 'Не указано',
-    nextPaymentLabel: 'Следующий платёж:',
-    lockedPageInPrefix: 'блокировка через',
-    lockedPageInSuffix: 'дн.',
-    graceTitle: 'Подписка истекла',
-    graceSubtitle:
-      'Подписка истекла {expiresDate}. Вы можете продолжить работу до {graceDate}.',
-    graceExpiresLabel: 'Дата окончания',
-    graceEndsLabel: 'Конец льготного периода',
-    graceDaysLeftLabel: 'Осталось дней',
-    graceWarningNote:
-      'Важно: если льготный период пройдёт без оплаты, клиенты не увидят ресторан и аккаунт будет заморожен.',
-    continueBtn: 'Продолжить',
-    goToPaymentBtn: 'Перейти к оплате',
-    lockedTitle: 'Модули заблокированы',
-    lockedSubtitle:
-      'Вы превысили допустимую дату и льготный период. Доступен только выход.',
-    lockedReasonLabel: 'Статус',
-    lockedGraceDateLabel: 'Период завершён',
-    lockedProofStepTitle: 'Как разблокировать модули',
-    lockedProofStepBody:
-      'После оплаты прикрепите скриншот на странице оплаты. Команда проверит его и откроет модули.',
-    proofUploadedBadge: 'Чек прикреплён',
-    openPaymentPageBtn: 'Страница оплаты',
-  },
-};
-
-const LANGUAGE_OPTIONS: { value: SupportedLanguage; label: string }[] = [
-  { value: 'ar', label: 'العربية (ar)' },
-  { value: 'en', label: 'English (en)' },
-  { value: 'fr', label: 'Français (fr)' },
-  { value: 'es', label: 'Español (es)' },
-  { value: 'ru', label: 'Русский (ru)' },
-];
-
-function getModuleLabel(
-  item: AdminModuleItem,
-  lang: SupportedLanguage
-): string {
-  switch (lang) {
-    case 'ar':
-      return item.labelAr;
-    case 'fr':
-      return item.labelFr;
-    case 'es':
-      return item.labelEs;
-    case 'ru':
-      return item.labelRu;
-    default:
-      return item.labelEn;
-  }
-}
+const UI_TEXT = {
+  modules: 'Modules',
+  restaurantDefault: 'Restaurant',
+  profile: 'Profile',
+  logout: 'Logout',
+  loggingOut: 'Logging out...',
+  menu: 'Menu',
+  close: 'Close',
+  collapseSidebar: 'Collapse sidebar',
+  expandSidebar: 'Expand sidebar',
+  toggleThemeLabel: 'Toggle theme',
+  profileModalTitle: 'Owner & Venue Profile',
+  profileModalDesc: 'Manage your account and restaurant details.',
+  fullName: 'Full name',
+  email: 'Email address',
+  phone: 'Mobile number',
+  restaurantName: 'Restaurant name',
+  currencyCode: 'Currency',
+  countryCode: 'Country',
+  timezone: 'Timezone',
+  preferredLanguage: 'Preferred language',
+  saveProfile: 'Save changes',
+  saving: 'Saving...',
+  savedOk: 'Profile updated successfully.',
+  notProvided: 'Not provided',
+  nextPaymentLabel: 'Next payment:',
+  changeLanguageBtn: 'Language',
+} as const;
 
 /* ============================================================
    THEME HOOK
@@ -533,16 +1089,19 @@ function useTheme() {
 }
 
 /* ============================================================
-   PROFILE MODAL
+   PROFILE MODAL (SYNCED WITH public.restaurants & public.profiles)
    ============================================================ */
 interface ProfileModalProps {
   open: boolean;
   onClose: () => void;
-  lang: SupportedLanguage;
-  setLang: (v: SupportedLanguage) => void;
+  lang: AppLanguage;
+  onChangeLanguage: (v: AppLanguage) => Promise<unknown> | void;
   restaurantId: string;
   restaurantName: string;
   setRestaurantName: (v: string) => void;
+  currencyCode: string;
+  countryCode: string;
+  timezone: string;
   userId: string | null;
   fullName: string;
   setFullName: (v: string) => void;
@@ -555,10 +1114,13 @@ function ProfileModal({
   open,
   onClose,
   lang,
-  setLang,
+  onChangeLanguage,
   restaurantId,
   restaurantName,
   setRestaurantName,
+  currencyCode,
+  countryCode,
+  timezone,
   userId,
   fullName,
   setFullName,
@@ -566,10 +1128,9 @@ function ProfileModal({
   phone,
   setPhone,
 }: ProfileModalProps) {
-  const txt = UI_TEXT[lang];
   const [saving, setSaving] = useState(false);
   const [savedBanner, setSavedBanner] = useState(false);
-  const [selectedLang, setSelectedLang] = useState<SupportedLanguage>(lang);
+  const [selectedLang, setSelectedLang] = useState<AppLanguage>(lang);
 
   useEffect(() => {
     setSavedBanner(false);
@@ -597,13 +1158,15 @@ function ProfileModal({
           await supabase
             .from('restaurants')
             .update({
-              name: restaurantName.trim() || txt.restaurantDefault,
+              name: restaurantName.trim() || UI_TEXT.restaurantDefault,
+              whatsapp_phone: phone.trim() || null,
               preferred_language: selectedLang,
             })
-            .eq('id', restaurantId);
+            .eq('id', restaurantId)
+            .eq('owner_id', userId);
         }
       }
-      setLang(selectedLang);
+      await onChangeLanguage(selectedLang);
       setSavedBanner(true);
     } finally {
       setSaving(false);
@@ -618,14 +1181,14 @@ function ProfileModal({
       <div
         role="dialog"
         aria-modal="true"
-        aria-label={txt.profileModalTitle}
+        aria-label={UI_TEXT.profileModalTitle}
         onClick={(e) => e.stopPropagation()}
         className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-3xl max-w-md w-full p-5 sm:p-6 relative shadow-2xl max-h-[85dvh] overflow-y-auto"
       >
         <button
           type="button"
           onClick={onClose}
-          aria-label={txt.close}
+          aria-label={UI_TEXT.close}
           className="absolute top-4 end-4 text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] bg-[rgb(var(--panel-2))] w-8 h-8 rounded-full flex items-center justify-center transition cursor-pointer"
         >
           <X className="w-4 h-4" aria-hidden />
@@ -636,16 +1199,16 @@ function ProfileModal({
         </div>
 
         <h3 className="text-base sm:text-lg font-black text-[rgb(var(--fg))] pe-8">
-          {txt.profileModalTitle}
+          {UI_TEXT.profileModalTitle}
         </h3>
         <p className="text-xs text-[rgb(var(--muted))] mt-1 mb-5">
-          {txt.profileModalDesc}
+          {UI_TEXT.profileModalDesc}
         </p>
 
         <form onSubmit={handleSave} className="space-y-4">
           <div>
             <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1.5">
-              {txt.restaurantName}
+              {UI_TEXT.restaurantName}
             </label>
             <div className="relative">
               <Building2
@@ -661,34 +1224,50 @@ function ProfileModal({
             </div>
           </div>
 
-          <div>
-            <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1.5">
-              {txt.preferredLanguage}
-            </label>
-            <div className="relative">
-              <Globe
-                className="w-4 h-4 opacity-55 absolute start-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
-                aria-hidden
-              />
-              <select
-                value={selectedLang}
-                onChange={(e) =>
-                  setSelectedLang(normalizeLanguage(e.target.value))
-                }
-                className="w-full bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] rounded-xl py-2.5 ps-10 pe-3.5 text-sm text-[rgb(var(--fg))] focus:outline-none focus:border-indigo-500/60"
-              >
-                {LANGUAGE_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
+          <div className="grid grid-cols-3 gap-2 text-xs">
+            <div className="rounded-xl bg-[rgb(var(--panel-2)/0.6)] border border-[rgb(var(--line)/0.08)] p-2.5">
+              <span className="block text-[10px] text-[rgb(var(--muted))]">
+                {UI_TEXT.countryCode}
+              </span>
+              <span className="font-black notranslate" translate="no">
+                {countryCode || 'US'}
+              </span>
+            </div>
+            <div className="rounded-xl bg-[rgb(var(--panel-2)/0.6)] border border-[rgb(var(--line)/0.08)] p-2.5">
+              <span className="block text-[10px] text-[rgb(var(--muted))]">
+                {UI_TEXT.currencyCode}
+              </span>
+              <span className="font-black notranslate" translate="no">
+                {currencyCode || 'USD'}
+              </span>
+            </div>
+            <div className="rounded-xl bg-[rgb(var(--panel-2)/0.6)] border border-[rgb(var(--line)/0.08)] p-2.5">
+              <span className="block text-[10px] text-[rgb(var(--muted))]">
+                {UI_TEXT.timezone}
+              </span>
+              <span className="font-black truncate block notranslate" translate="no">
+                {timezone || 'Africa/Casablanca'}
+              </span>
             </div>
           </div>
 
           <div>
             <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1.5">
-              {txt.fullName}
+              {UI_TEXT.preferredLanguage}
+            </label>
+            <div className="flex items-center gap-2">
+              <Globe className="w-4 h-4 opacity-55 shrink-0" aria-hidden />
+              <LanguageSelect
+                value={selectedLang}
+                onChange={(v) => setSelectedLang(normalizeAppLanguage(v))}
+                disabled={saving}
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1.5">
+              {UI_TEXT.fullName}
             </label>
             <div className="relative">
               <User
@@ -706,7 +1285,7 @@ function ProfileModal({
 
           <div>
             <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1.5">
-              {txt.email}
+              {UI_TEXT.email}
             </label>
             <div className="relative">
               <Mail
@@ -716,7 +1295,7 @@ function ProfileModal({
               <input
                 type="email"
                 readOnly
-                value={email || txt.notProvided}
+                value={email || UI_TEXT.notProvided}
                 className="w-full bg-[rgb(var(--panel-2)/0.6)] border border-[rgb(var(--line)/0.08)] rounded-xl py-2.5 ps-10 pe-3.5 text-sm text-[rgb(var(--muted))] cursor-not-allowed"
               />
             </div>
@@ -724,7 +1303,7 @@ function ProfileModal({
 
           <div>
             <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1.5">
-              {txt.phone}
+              {UI_TEXT.phone}
             </label>
             <div className="relative">
               <Phone
@@ -743,7 +1322,7 @@ function ProfileModal({
 
           {savedBanner && (
             <div className="text-xs font-bold text-emerald-500 bg-emerald-500/10 border border-emerald-500/25 rounded-xl px-3.5 py-2.5">
-              {txt.savedOk}
+              {UI_TEXT.savedOk}
             </div>
           )}
 
@@ -753,7 +1332,7 @@ function ProfileModal({
             className="w-full bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white font-black py-3 rounded-xl text-sm transition cursor-pointer flex items-center justify-center gap-2 disabled:opacity-60"
           >
             {saving && <Loader2 className="w-4 h-4 animate-spin" aria-hidden />}
-            <span>{saving ? txt.saving : txt.saveProfile}</span>
+            <span>{saving ? UI_TEXT.saving : UI_TEXT.saveProfile}</span>
           </button>
         </form>
       </div>
@@ -784,12 +1363,11 @@ export default function AdminRestaurantDashboardPage() {
   const adminBasePath = restaurantId ? `/admin/${restaurantId}` : '/admin';
   const paymentHref = restaurantId ? `/admin/${restaurantId}/payment` : '/admin';
 
+  const supabase = useMemo(() => getSupabaseClient(), []);
+
   const [mounted, setMounted] = useState(false);
   const [loadingSub, setLoadingSub] = useState(true);
-  const [lang, setLang] = useState<SupportedLanguage>('ar');
   const { theme, toggle: toggleTheme } = useTheme();
-  const rtl = lang === 'ar';
-  const txt = UI_TEXT[lang];
 
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [desktopCollapsed, setDesktopCollapsed] = useState(false);
@@ -800,36 +1378,35 @@ export default function AdminRestaurantDashboardPage() {
   const [userId, setUserId] = useState<string | null>(null);
   const [restaurantName, setRestaurantName] = useState<string>('');
   const [restaurantLogo, setRestaurantLogo] = useState<string | null>(null);
+  const [currencyCode, setCurrencyCode] = useState<string>('USD');
+  const [countryCode, setCountryCode] = useState<string>('US');
+  const [timezone, setTimezone] = useState<string>('Africa/Casablanca');
   const [fullName, setFullName] = useState<string>('');
   const [email, setEmail] = useState<string>('');
   const [phone, setPhone] = useState<string>('');
 
-  const [restoSub, setRestoSub] = useState<RestaurantSubscriptionRow | null>(null);
+  const [restoRow, setRestoRow] = useState<RestaurantRow | null>(null);
   const logoutBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  const langState = useManagedLanguage({
+    supabase,
+    target: { scope: 'restaurant', recordId: restaurantId || null },
+    initialDbLanguage: restoRow?.preferred_language ?? DEFAULT_LANGUAGE,
+    askAdminOnOpen: Boolean(restaurantId),
+    syncDocument: true,
+  });
+
+  const lang = langState.language;
+  const dir = langState.dir;
 
   useEffect(() => {
     setMounted(true);
   }, []);
 
   useEffect(() => {
-    if (!mounted) return;
-    const prevLang = document.documentElement.lang;
-    const prevDir = document.documentElement.dir;
-
-    document.documentElement.lang = lang;
-    document.documentElement.dir = rtl ? 'rtl' : 'ltr';
-
-    return () => {
-      if (prevLang) document.documentElement.lang = prevLang;
-      if (prevDir) document.documentElement.dir = prevDir;
-    };
-  }, [mounted, lang, rtl]);
-
-  useEffect(() => {
     let active = true;
 
     async function loadAdminContext() {
-      const supabase = getSupabaseClient();
       if (!supabase) {
         if (active) setLoadingSub(false);
         return;
@@ -859,52 +1436,53 @@ export default function AdminRestaurantDashboardPage() {
 
         if (!active) return;
 
+        const resolvedPhone =
+          profile?.mobile_number ||
+          (typeof user.user_metadata?.mobile_number === 'string'
+            ? user.user_metadata.mobile_number
+            : '');
+
         setFullName(
           profile?.full_name ||
             (typeof user.user_metadata?.full_name === 'string'
               ? user.user_metadata.full_name
               : '')
         );
-        setPhone(
-          profile?.mobile_number ||
-            (typeof user.user_metadata?.mobile_number === 'string'
-              ? user.user_metadata.mobile_number
-              : '')
-        );
+        setPhone(resolvedPhone);
 
         if (restaurantId) {
           const { data: resto } = await supabase
             .from('restaurants')
             .select(
-              'name, logo_url, preferred_language, timezone, is_active, subscription_status, subscription_expires_at, grace_period_started_at, payment_proof_url'
+              'id, owner_id, slug, name, logo_url, currency_code, country_code, timezone, whatsapp_phone, preferred_language, is_active, subscription_status, subscription_expires_at, grace_period_started_at, payment_proof_url, plan_total_price'
             )
             .eq('id', restaurantId)
             .maybeSingle();
 
           if (!active) return;
 
-          const row = (resto ?? {}) as RestaurantSubscriptionRow;
-          setRestoSub(row);
+          if (resto) {
+            const row = resto as RestaurantRow;
+            setRestoRow(row);
+            setRestaurantName(row.name || UI_TEXT.restaurantDefault);
+            setRestaurantLogo(
+              typeof row.logo_url === 'string' && row.logo_url.trim()
+                ? row.logo_url.trim()
+                : null
+            );
+            setCurrencyCode(row.currency_code || 'USD');
+            setCountryCode(row.country_code || 'US');
+            setTimezone(row.timezone || 'Africa/Casablanca');
+            if (!resolvedPhone && row.whatsapp_phone) {
+              setPhone(row.whatsapp_phone);
+            }
 
-          const restoLang = normalizeLanguage(row.preferred_language);
-          setLang(restoLang);
+            const dbLang = normalizeAppLanguage(row.preferred_language);
+            applyDocumentLanguage(dbLang);
 
-          if (row.name) setRestaurantName(row.name);
-          if (typeof row.logo_url === 'string' && row.logo_url.trim()) {
-            setRestaurantLogo(row.logo_url.trim());
+            const evalNow = evaluateSubscription(row, { lockOnSuspended: true });
+            setGraceModalOpen(evalNow.isInGrace);
           }
-
-          // تقييم حالة الاشتراك مباشرة داخل الصفحة
-          const tz = getSafeTimezone(row.timezone);
-          const todayKey = getCalendarDayKeyInTimezone(new Date(), tz);
-          const expiresKey = getCalendarDayKeyInTimezone(row.subscription_expires_at, tz);
-          const graceKey = getCalendarDayKeyInTimezone(row.grace_period_started_at, tz);
-
-          const isLockedNow = Boolean(todayKey && graceKey && todayKey >= graceKey);
-          const isInGraceNow =
-            !isLockedNow && Boolean(todayKey && expiresKey && todayKey >= expiresKey);
-
-          setGraceModalOpen(isInGraceNow);
         }
       } finally {
         if (active) setLoadingSub(false);
@@ -915,36 +1493,12 @@ export default function AdminRestaurantDashboardPage() {
     return () => {
       active = false;
     };
-  }, [restaurantId, router]);
+  }, [supabase, restaurantId, router]);
 
-  const subEval = useMemo(() => {
-    const tz = getSafeTimezone(restoSub?.timezone);
-    const todayKey = getCalendarDayKeyInTimezone(new Date(), tz);
-    const expiresKey = getCalendarDayKeyInTimezone(restoSub?.subscription_expires_at, tz);
-    const graceKey = getCalendarDayKeyInTimezone(restoSub?.grace_period_started_at, tz);
-
-    const isLocked = Boolean(todayKey && graceKey && todayKey >= graceKey);
-    const isInGrace =
-      !isLocked && Boolean(todayKey && expiresKey && todayKey >= expiresKey);
-
-    const daysRemaining =
-      todayKey && graceKey
-        ? Math.max(
-            0,
-            Math.round((dayKeyToUtcMs(graceKey) - dayKeyToUtcMs(todayKey)) / MS_PER_DAY)
-          )
-        : null;
-
-    return {
-      isLocked,
-      isInGrace,
-      daysRemaining,
-      expiresLabel: formatDateLabel(restoSub?.subscription_expires_at, lang, tz),
-      graceLabel: formatDateLabel(restoSub?.grace_period_started_at, lang, tz),
-      status: restoSub?.subscription_status || 'paid',
-      hasProof: Boolean(restoSub?.payment_proof_url && restoSub.payment_proof_url.trim()),
-    };
-  }, [restoSub, lang]);
+  const subEval = useMemo(
+    () => evaluateSubscription(restoRow, { lockOnSuspended: true }),
+    [restoRow]
+  );
 
   const isBlocked = subEval.isLocked;
 
@@ -961,7 +1515,6 @@ export default function AdminRestaurantDashboardPage() {
   const handleLogout = useCallback(async () => {
     setLoggingOut(true);
     try {
-      const supabase = getSupabaseClient();
       if (supabase) {
         await supabase.auth.signOut();
       }
@@ -969,11 +1522,11 @@ export default function AdminRestaurantDashboardPage() {
     } finally {
       setLoggingOut(false);
     }
-  }, [router]);
+  }, [supabase, router]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      logoutBtnRef.current?.click();
+      void handleLogout();
     }, IDLE_LOGOUT_MS);
 
     return () => {
@@ -988,17 +1541,16 @@ export default function AdminRestaurantDashboardPage() {
         return {
           ...m,
           href: targetHref,
-          label: getModuleLabel(m, lang),
           active:
             pathname === targetHref || pathname.startsWith(`${targetHref}/`),
         };
       }),
-    [adminBasePath, lang, pathname]
+    [adminBasePath, pathname]
   );
 
   const renderSidebarNav = (compact = false) => (
     <nav
-      aria-label={txt.modules}
+      aria-label={UI_TEXT.modules}
       className="flex-1 overflow-y-auto px-2 py-2.5 space-y-1"
     >
       {moduleLinks.map((item) => {
@@ -1029,13 +1581,10 @@ export default function AdminRestaurantDashboardPage() {
     </nav>
   );
 
-  const graceSubtitleText = txt.graceSubtitle
-    .replace('{expiresDate}', subEval.expiresLabel || '—')
-    .replace('{graceDate}', subEval.graceLabel || '—');
-
   return (
     <div
-      dir={mounted && rtl ? 'rtl' : 'ltr'}
+      dir={mounted ? dir : 'ltr'}
+      translate="yes"
       suppressHydrationWarning
       className={`${
         theme === 'dark' ? 'dark' : ''
@@ -1050,7 +1599,7 @@ export default function AdminRestaurantDashboardPage() {
                 <button
                   type="button"
                   onClick={() => setMobileDrawerOpen((o) => !o)}
-                  aria-label={txt.menu}
+                  aria-label={UI_TEXT.menu}
                   aria-expanded={mobileDrawerOpen}
                   className="lg:hidden w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] flex items-center justify-center text-[rgb(var(--fg))] cursor-pointer shrink-0"
                 >
@@ -1065,10 +1614,14 @@ export default function AdminRestaurantDashboardPage() {
                   type="button"
                   onClick={() => setDesktopCollapsed((c) => !c)}
                   aria-label={
-                    desktopCollapsed ? txt.expandSidebar : txt.collapseSidebar
+                    desktopCollapsed
+                      ? UI_TEXT.expandSidebar
+                      : UI_TEXT.collapseSidebar
                   }
                   title={
-                    desktopCollapsed ? txt.expandSidebar : txt.collapseSidebar
+                    desktopCollapsed
+                      ? UI_TEXT.expandSidebar
+                      : UI_TEXT.collapseSidebar
                   }
                   className="hidden lg:flex w-9 h-9 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] items-center justify-center text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] transition cursor-pointer shrink-0"
                 >
@@ -1087,40 +1640,47 @@ export default function AdminRestaurantDashboardPage() {
                 alt="AIOR Operation System"
                 className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl object-contain bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] p-0.5 shrink-0"
               />
-              <span className="text-xs sm:text-base font-black tracking-tight truncate">
+              <span className="text-xs sm:text-base font-black tracking-tight truncate notranslate" translate="no">
                 AIOR Operation System
               </span>
             </div>
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            {!isBlocked && subEval.isInGrace && subEval.daysRemaining !== null && (
-              <button
-                type="button"
+            {!isBlocked && (
+              <SubscriptionBadge
+                evaluation={subEval}
                 onClick={() => setGraceModalOpen(true)}
-                className="flex items-center gap-1.5 px-2 sm:px-3 py-1.5 rounded-xl bg-amber-500/15 border border-amber-400/40 text-amber-300 text-[11px] sm:text-xs font-black shrink-0 animate-pulse cursor-pointer"
-              >
-                <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden />
-                <span className="tabular-nums">
-                  {txt.lockedPageInPrefix} {subEval.daysRemaining} {txt.lockedPageInSuffix}
-                </span>
-              </button>
+              />
             )}
 
             {!isBlocked && !subEval.isInGrace && subEval.expiresLabel && (
               <div className="flex items-center gap-1.5 px-2 sm:px-3 py-1.5 rounded-xl bg-emerald-500/12 border border-emerald-500/30 text-emerald-400 text-[11px] sm:text-xs font-black shrink-0">
                 <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden />
-                <span className="hidden md:inline">{txt.nextPaymentLabel}</span>
+                <span className="hidden md:inline">{UI_TEXT.nextPaymentLabel}</span>
                 <span className="md:hidden">Next:</span>
-                <span className="tabular-nums">{subEval.expiresLabel}</span>
+                <span className="tabular-nums notranslate" translate="no">
+                  {subEval.expiresLabel}
+                </span>
               </div>
+            )}
+
+            {!isBlocked && (
+              <button
+                type="button"
+                onClick={() => langState.setPromptOpen(true)}
+                className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-xs font-bold hover:border-indigo-500/40 transition cursor-pointer"
+              >
+                <Globe className="w-3.5 h-3.5 text-indigo-400" aria-hidden />
+                <span>{UI_TEXT.changeLanguageBtn}</span>
+              </button>
             )}
 
             <button
               type="button"
               disabled={isBlocked}
               onClick={toggleTheme}
-              aria-label={txt.toggleThemeLabel}
+              aria-label={UI_TEXT.toggleThemeLabel}
               className="w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] transition cursor-pointer shrink-0 disabled:opacity-40 disabled:pointer-events-none"
             >
               {theme === 'dark' ? (
@@ -1154,12 +1714,12 @@ export default function AdminRestaurantDashboardPage() {
             <aside className="relative z-10 w-72 max-w-[80vw] h-full bg-[rgb(var(--panel))] border-e border-[rgb(var(--line)/0.12)] flex flex-col shadow-2xl">
               <div className="h-12 px-3.5 border-b border-[rgb(var(--line)/0.08)] flex items-center justify-between shrink-0">
                 <span className="text-xs font-black uppercase tracking-wider text-indigo-500">
-                  {txt.modules}
+                  {UI_TEXT.modules}
                 </span>
                 <button
                   type="button"
                   onClick={() => setMobileDrawerOpen(false)}
-                  aria-label={txt.close}
+                  aria-label={UI_TEXT.close}
                   className="w-7 h-7 rounded-lg bg-[rgb(var(--panel-2))] flex items-center justify-center text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] cursor-pointer"
                 >
                   <X className="w-4 h-4" aria-hidden />
@@ -1173,169 +1733,22 @@ export default function AdminRestaurantDashboardPage() {
         <main className="flex-1 min-w-0 p-3 sm:p-6 lg:p-8 flex items-center justify-center">
           {loadingSub ? (
             <Loader2 className="w-6 h-6 animate-spin text-indigo-500" aria-hidden />
-          ) : isBlocked ? (
-            /* LOCKED SCREEN (PAYMENT + LOGOUT REMAIN ACTIVE) */
-            <section
-              role="alert"
-              className="w-full max-w-2xl rounded-3xl border border-rose-500/35 bg-[rgb(var(--panel))] p-6 sm:p-8 shadow-2xl space-y-6"
+          ) : (
+            <SubscriptionGate
+              restaurant={restoRow}
+              paymentHref={paymentHref}
+              onLogout={handleLogout}
+              loggingOut={loggingOut}
+              lockOnSuspended={true}
+              graceModalOpen={graceModalOpen}
+              onGraceModalChange={setGraceModalOpen}
+              dir={dir}
             >
-              <div className="flex items-start gap-4">
-                <div className="w-12 h-12 rounded-2xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center shrink-0">
-                  <Lock className="w-6 h-6 text-rose-400" aria-hidden />
-                </div>
-                <div className="space-y-1.5 min-w-0">
-                  <h1 className="text-lg sm:text-2xl font-black text-rose-400">
-                    {txt.lockedTitle}
-                  </h1>
-                  <p className="text-xs sm:text-sm text-[rgb(var(--muted))] leading-relaxed">
-                    {txt.lockedSubtitle}
-                  </p>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                <div className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] p-3.5">
-                  <span className="block text-[rgb(var(--muted))] font-bold mb-1">
-                    {txt.lockedReasonLabel}
-                  </span>
-                  <span className="font-black text-rose-400 uppercase">
-                    {subEval.status}
-                  </span>
-                </div>
-                <div className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] p-3.5">
-                  <span className="block text-[rgb(var(--muted))] font-bold mb-1">
-                    {txt.lockedGraceDateLabel}
-                  </span>
-                  <span className="font-black tabular-nums flex items-center gap-1.5">
-                    <Calendar className="w-3.5 h-3.5 text-rose-400" aria-hidden />
-                    {subEval.graceLabel || '—'}
-                  </span>
-                </div>
-              </div>
-
-              <div className="rounded-2xl bg-indigo-500/10 border border-indigo-500/25 p-4 sm:p-5 space-y-2.5">
-                <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <div className="flex items-center gap-2 text-xs sm:text-sm font-black text-indigo-300">
-                    <ShieldCheck className="w-4 h-4 shrink-0" aria-hidden />
-                    <span>{txt.lockedProofStepTitle}</span>
-                  </div>
-                  {subEval.hasProof && (
-                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[11px] font-bold">
-                      <ImagePlus className="w-3.5 h-3.5" aria-hidden />
-                      {txt.proofUploadedBadge}
-                    </span>
-                  )}
-                </div>
-                <p className="text-xs sm:text-sm text-[rgb(var(--muted))] leading-relaxed">
-                  {txt.lockedProofStepBody}
-                </p>
-              </div>
-
-              <div className="pt-1 flex flex-col sm:flex-row gap-3">
-                <Link
-                  href={paymentHref}
-                  className="flex-1 inline-flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white font-black py-3.5 px-5 text-sm shadow-lg shadow-indigo-600/30 transition"
-                >
-                  <CreditCard className="w-4 h-4 shrink-0" aria-hidden />
-                  <span>{txt.openPaymentPageBtn}</span>
-                </Link>
-              </div>
-            </section>
-          ) : null}
+              {null}
+            </SubscriptionGate>
+          )}
         </main>
       </div>
-
-      {/* GRACE PERIOD MODAL (EXPIRES REACHED, BEFORE GRACE END) */}
-      {!isBlocked && graceModalOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          onClick={() => setGraceModalOpen(false)}
-          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-3xl border border-amber-400/35 bg-[rgb(var(--panel))] p-5 sm:p-6 shadow-2xl space-y-4"
-          >
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="w-10 h-10 rounded-2xl bg-amber-500/15 border border-amber-400/35 flex items-center justify-center shrink-0">
-                  <AlertTriangle className="w-5 h-5 text-amber-300" aria-hidden />
-                </div>
-                <h2 className="text-base font-black text-amber-300">
-                  {txt.graceTitle}
-                </h2>
-              </div>
-              <button
-                type="button"
-                aria-label={txt.close}
-                onClick={() => setGraceModalOpen(false)}
-                className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/15 flex items-center justify-center cursor-pointer shrink-0"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <p className="text-xs sm:text-sm text-[rgb(var(--muted))] leading-relaxed">
-              {graceSubtitleText}
-            </p>
-
-            <div className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] p-3.5 space-y-2 text-xs">
-              {subEval.expiresLabel && (
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[rgb(var(--muted))] font-bold">
-                    {txt.graceExpiresLabel}
-                  </span>
-                  <span className="font-black tabular-nums">
-                    {subEval.expiresLabel}
-                  </span>
-                </div>
-              )}
-              {subEval.graceLabel && (
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-amber-300 font-bold">
-                    {txt.graceEndsLabel}
-                  </span>
-                  <span className="font-black text-amber-300 tabular-nums">
-                    {subEval.graceLabel}
-                  </span>
-                </div>
-              )}
-              {subEval.daysRemaining !== null && (
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[rgb(var(--muted))] font-bold">
-                    {txt.graceDaysLeftLabel}
-                  </span>
-                  <span className="font-black tabular-nums">
-                    {subEval.daysRemaining} {txt.lockedPageInSuffix}
-                  </span>
-                </div>
-              )}
-            </div>
-
-            <div className="rounded-2xl bg-rose-500/10 border border-rose-500/25 p-3 text-xs text-rose-300 leading-relaxed font-semibold">
-              {txt.graceWarningNote}
-            </div>
-
-            <div className="flex flex-col sm:flex-row gap-2 pt-1">
-              <Link
-                href={paymentHref}
-                className="flex-1 inline-flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white font-black py-3 px-4 text-xs sm:text-sm transition"
-              >
-                <CreditCard className="w-4 h-4 shrink-0" aria-hidden />
-                <span>{txt.goToPaymentBtn}</span>
-              </Link>
-              <button
-                type="button"
-                onClick={() => setGraceModalOpen(false)}
-                className="rounded-2xl bg-white/10 hover:bg-white/15 font-bold py-3 px-4 text-xs sm:text-sm transition cursor-pointer"
-              >
-                {txt.continueBtn}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* BOTTOM BAR */}
       <footer className="fixed bottom-0 inset-x-0 z-40 h-14 sm:h-16 border-t border-[rgb(var(--line)/0.1)] bg-[rgb(var(--panel)/0.95)] backdrop-blur-xl">
@@ -1364,14 +1777,14 @@ export default function AdminRestaurantDashboardPage() {
               type="button"
               disabled={isBlocked}
               onClick={() => setProfileOpen(true)}
-              aria-label={txt.profile}
+              aria-label={UI_TEXT.profile}
               className="flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl text-xs font-bold bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-[rgb(var(--fg))] hover:border-indigo-500/40 transition cursor-pointer shrink-0 disabled:opacity-40 disabled:pointer-events-none"
             >
               <User
                 className="w-3.5 h-3.5 text-indigo-500 shrink-0"
                 aria-hidden
               />
-              <span className="hidden sm:inline">{txt.profile}</span>
+              <span className="hidden sm:inline">{UI_TEXT.profile}</span>
             </button>
 
             <button
@@ -1379,7 +1792,7 @@ export default function AdminRestaurantDashboardPage() {
               type="button"
               onClick={handleLogout}
               disabled={loggingOut}
-              aria-label={loggingOut ? txt.loggingOut : txt.logout}
+              aria-label={loggingOut ? UI_TEXT.loggingOut : UI_TEXT.logout}
               className="flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl text-xs font-bold bg-rose-500/10 border border-rose-500/25 text-rose-500 hover:bg-rose-500/20 transition cursor-pointer disabled:opacity-60 shrink-0"
             >
               {loggingOut ? (
@@ -1391,21 +1804,43 @@ export default function AdminRestaurantDashboardPage() {
                 <LogOut className="w-3.5 h-3.5 shrink-0" aria-hidden />
               )}
               <span className="hidden sm:inline">
-                {loggingOut ? txt.loggingOut : txt.logout}
+                {loggingOut ? UI_TEXT.loggingOut : UI_TEXT.logout}
               </span>
             </button>
           </div>
         </div>
       </footer>
 
+      <AdminLanguagePromptModal
+        open={!isBlocked && langState.promptOpen}
+        currentLanguage={lang}
+        deviceLanguage={langState.deviceLanguage}
+        saving={langState.saving}
+        onSelectAndSave={async (nextLang) => {
+          await langState.changeLanguage(nextLang);
+          setRestoRow((prev) =>
+            prev ? { ...prev, preferred_language: nextLang } : prev
+          );
+        }}
+        onClose={() => langState.setPromptOpen(false)}
+      />
+
       <ProfileModal
         open={!isBlocked && profileOpen}
         onClose={() => setProfileOpen(false)}
         lang={lang}
-        setLang={setLang}
+        onChangeLanguage={async (nextLang) => {
+          await langState.changeLanguage(nextLang);
+          setRestoRow((prev) =>
+            prev ? { ...prev, preferred_language: nextLang } : prev
+          );
+        }}
         restaurantId={restaurantId}
         restaurantName={restaurantName}
         setRestaurantName={setRestaurantName}
+        currencyCode={currencyCode}
+        countryCode={countryCode}
+        timezone={timezone}
         userId={userId}
         fullName={fullName}
         setFullName={setFullName}

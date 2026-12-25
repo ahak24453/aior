@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { useParams, useSearchParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
@@ -38,6 +38,8 @@ import {
 
 type LangCode = 'en' | 'fr' | 'es' | 'ru' | 'ar';
 type ReservationStatus = 'pending' | 'confirmed' | 'cancelled' | 'completed';
+type SubscriptionDbStatus = 'paid' | 'unpaid' | 'suspended';
+type SubscriptionPhase = 'active' | 'grace' | 'locked';
 
 interface ReservationRow {
   id: string;
@@ -62,7 +64,15 @@ interface ClientProfileRow {
   updated_at: string;
 }
 
-interface RestaurantMeta {
+interface RestaurantSubscriptionInput {
+  timezone?: string | null;
+  subscription_status?: string | null;
+  subscription_expires_at?: string | null;
+  grace_period_started_at?: string | null;
+  payment_proof_url?: string | null;
+}
+
+interface RestaurantMeta extends RestaurantSubscriptionInput {
   id: string;
   owner_id: string;
   slug: string | null;
@@ -71,10 +81,21 @@ interface RestaurantMeta {
   timezone: string;
   preferred_language?: string | null;
   is_active?: boolean | null;
-  subscription_status?: string | null;
-  subscription_expires_at?: string | null;
-  grace_period_started_at?: string | null;
-  payment_proof_url?: string | null;
+}
+
+interface SubscriptionEvaluation {
+  phase: SubscriptionPhase;
+  isActive: boolean;
+  isInGrace: boolean;
+  isLocked: boolean;
+  status: SubscriptionDbStatus;
+  currentDayKey: string | null;
+  expiresDayKey: string | null;
+  graceDayKey: string | null;
+  daysRemaining: number | null;
+  expiresLabel: string | null;
+  graceLabel: string | null;
+  hasProof: boolean;
 }
 
 interface ReservationsPageProps {
@@ -85,7 +106,7 @@ type GlobalWithSupabase = typeof globalThis & {
   __allinone_supabase__?: SupabaseClient;
 };
 
-const SUPPORTED_LANGS: LangCode[] = ['en', 'fr', 'es', 'ru', 'ar'];
+const SUPPORTED_LANGS: readonly LangCode[] = ['en', 'fr', 'es', 'ru', 'ar'];
 const STATUS_OPTIONS: ReservationStatus[] = [
   'pending',
   'confirmed',
@@ -95,451 +116,92 @@ const STATUS_OPTIONS: ReservationStatus[] = [
 const NEXT_PAGE_SIZE = 2;
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
-const UI_TEXT: Record<
-  LangCode,
-  {
-    langLabel: string;
-    pageTitle: string;
-    back: string;
-    refresh: string;
-    loading: string;
-    nextReservations: string;
-    prev: string;
-    next: string;
-    noUpcoming: string;
-    now: string;
-    people: string;
-    viewProfile: string;
-    attend: string;
-    noShow: string;
-    guestAttend: string;
-    guestNotAttend: string;
-    dayReservations: string;
-    reservationCount: string;
-    noDayReservations: string;
-    save: string;
-    saving: string;
-    statusSaved: string;
-    statusCompletedDeleted: string;
-    attendedDeleted: string;
-    noShowDeleted: string;
-    deleteError: string;
-    saveError: string;
-    loadError: string;
-    restaurantNotFound: string;
-    supabaseNotReady: string;
-    modalTitle: string;
-    clientSection: string;
-    fullName: string;
-    phone: string;
-    preferredLang: string;
-    reservationSection: string;
-    dateTime: string;
-    partySize: string;
-    status: string;
-    notes: string;
-    createdAt: string;
-    close: string;
-    lockedPageInPrefix: string;
-    lockedPageInSuffix: string;
-    graceTitle: string;
-    graceSubtitle: string;
-    graceExpiresLabel: string;
-    graceEndsLabel: string;
-    graceDaysLeftLabel: string;
-    graceWarningNote: string;
-    continueBtn: string;
-    goToPaymentBtn: string;
-    lockedTitle: string;
-    lockedSubtitle: string;
-    lockedReasonLabel: string;
-    lockedGraceDateLabel: string;
-    lockedProofStepTitle: string;
-    lockedProofStepBody: string;
-    proofUploadedBadge: string;
-    openPaymentPageBtn: string;
-    logout: string;
-    loggingOut: string;
-    statuses: Record<ReservationStatus, string>;
-    weekdays: string[];
-  }
-> = {
-  ar: {
-    langLabel: 'العربية (AR)',
-    pageTitle: 'حجوزات المطعم',
-    back: 'رجوع',
-    refresh: 'تحديث الحجوزات',
-    loading: 'جاري التحميل...',
-    nextReservations: 'الحجوزات القادمة',
-    prev: 'السابق',
-    next: 'التالي',
-    noUpcoming: 'لا توجد حجوزات قادمة حالياً.',
-    now: 'حان الوقت الآن',
-    people: 'أشخاص',
-    viewProfile: 'الملف',
-    attend: 'حضور',
-    noShow: 'لم يحضر',
-    guestAttend: 'حضور الزبون',
-    guestNotAttend: 'عدم حضور الزبون',
-    dayReservations: 'حجوزات يوم',
-    reservationCount: 'حجز',
-    noDayReservations: 'لا توجد حجوزات في هذا اليوم.',
-    save: 'حفظ',
-    saving: 'جاري الحفظ...',
-    statusSaved: 'تم تحديث حالة الحجز.',
-    statusCompletedDeleted: 'تم إكمال الحجز وحذفه من قاعدة البيانات.',
-    attendedDeleted: 'تم تسجيل الحضور وحذف الحجز.',
-    noShowDeleted: 'تم تسجيل عدم الحضور وحذف الحجز.',
-    deleteError: 'تعذر حذف الحجز.',
-    saveError: 'تعذر حفظ حالة الحجز.',
-    loadError: 'تعذر تحميل الحجوزات.',
-    restaurantNotFound: 'تعذر تحديد المطعم الخاص بالحجوزات.',
-    supabaseNotReady: 'Supabase غير مهيأ.',
-    modalTitle: 'ملف الزبون ومعلومات الحجز',
-    clientSection: 'معلومات الزبون',
-    fullName: 'الاسم الكامل',
-    phone: 'الهاتف',
-    preferredLang: 'اللغة المفضلة',
-    reservationSection: 'معلومات الحجز',
-    dateTime: 'الموعد',
-    partySize: 'عدد الأشخاص',
-    status: 'الحالة',
-    notes: 'ملاحظات',
-    createdAt: 'تاريخ الإنشاء',
-    close: 'إغلاق',
-    lockedPageInPrefix: 'تُقفل الصفحة خلال',
-    lockedPageInSuffix: 'أيام',
-    graceTitle: 'انتهى اشتراكك — أنت في فترة السماح',
-    graceSubtitle:
-      'نُعلمك أن اشتراكك قد انتهى بتاريخ {expiresDate}، ويمكنك الاستمرار في العمل إلى غاية {graceDate} (نهاية فترة السماح).',
-    graceExpiresLabel: 'تاريخ انتهاء الاشتراك',
-    graceEndsLabel: 'نهاية فترة السماح',
-    graceDaysLeftLabel: 'الأيام المتبقية',
-    graceWarningNote:
-      'تنبيه مهم: إذا تجاوزت فترة السماح دون تجديد، فلن يتمكن الزبناء من رؤية مطعمك وسيتم تجميد الحساب بالكامل.',
-    continueBtn: 'متابعة العمل',
-    goToPaymentBtn: 'الانتقال إلى الدفع',
-    lockedTitle: 'تم إغلاق الصفحة وتجميد الوصول',
-    lockedSubtitle:
-      'لقد تجاوزت اليوم المسموح به لاستدراك الاشتراك وتجاوزت فترة السماح. تم إغلاق جميع الوحدات والأدوات باستثناء صفحة الدفع وتسجيل الخروج.',
-    lockedReasonLabel: 'حالة الاشتراك',
-    lockedGraceDateLabel: 'انتهت فترة السماح بتاريخ',
-    lockedProofStepTitle: 'طريقة فتح الوحدات بعد الدفع',
-    lockedProofStepBody:
-      'بعد إتمام الدفع، يمكنك إرفاق لقطة الشاشة (إثبات الدفع) داخل صفحة الدفع. سيقوم فريقنا بمراجعتها وتأكيدها، وبعدها سيتم فتح جميع الوحدات لمطعمك.',
-    proofUploadedBadge: 'تم إرفاق إثبات الدفع',
-    openPaymentPageBtn: 'صفحة الدفع (Payment)',
-    logout: 'تسجيل الخروج',
-    loggingOut: 'جاري الخروج...',
-    statuses: {
-      pending: 'قيد الانتظار',
-      confirmed: 'مؤكد',
-      cancelled: 'ملغى',
-      completed: 'مكتمل',
-    },
-    weekdays: ['إث', 'ثل', 'أر', 'خم', 'جم', 'سب', 'أح'],
-  },
-  en: {
-    langLabel: 'English (EN)',
-    pageTitle: 'Reservations',
-    back: 'Back',
-    refresh: 'Refresh reservations',
-    loading: 'Loading...',
-    nextReservations: 'Next Reservations',
-    prev: 'Prev',
-    next: 'Next',
-    noUpcoming: 'No upcoming reservations.',
-    now: 'Time is now',
-    people: 'guests',
-    viewProfile: 'Profile',
-    attend: 'Attend',
-    noShow: 'No-Show',
-    guestAttend: 'Guest Attend',
-    guestNotAttend: 'Guest Not Attend',
-    dayReservations: 'Reservations on',
-    reservationCount: 'bookings',
-    noDayReservations: 'No reservations for this day.',
-    save: 'Save',
-    saving: 'Saving...',
-    statusSaved: 'Reservation status updated.',
-    statusCompletedDeleted: 'Reservation completed and removed from database.',
-    attendedDeleted: 'Attendance recorded and reservation deleted.',
-    noShowDeleted: 'No-show recorded and reservation deleted.',
-    deleteError: 'Failed to delete reservation.',
-    saveError: 'Failed to save reservation status.',
-    loadError: 'Failed to load reservations.',
-    restaurantNotFound: 'Could not resolve restaurant for reservations.',
-    supabaseNotReady: 'Supabase is not configured.',
-    modalTitle: 'Guest & Reservation Details',
-    clientSection: 'Guest Info',
-    fullName: 'Full Name',
-    phone: 'Phone',
-    preferredLang: 'Preferred Language',
-    reservationSection: 'Reservation Info',
-    dateTime: 'Date & Time',
-    partySize: 'Party Size',
-    status: 'Status',
-    notes: 'Notes',
-    createdAt: 'Created At',
-    close: 'Close',
-    lockedPageInPrefix: 'locked page in',
-    lockedPageInSuffix: 'days',
-    graceTitle: 'Your Subscription Has Expired',
-    graceSubtitle:
-      'Your subscription expired on {expiresDate}. You can continue working until {graceDate} (grace period end).',
-    graceExpiresLabel: 'Subscription expired at',
-    graceEndsLabel: 'Grace period ends at',
-    graceDaysLeftLabel: 'Days remaining',
-    graceWarningNote:
-      'Important: If the grace period passes without renewal, customers will no longer see your restaurant and your account will be frozen.',
-    continueBtn: 'Continue',
-    goToPaymentBtn: 'Go to Payment',
-    lockedTitle: 'Account & Modules Locked',
-    lockedSubtitle:
-      'You have passed the allowed renewal date and exceeded the grace period. All modules and workspace controls are locked except Payment and Logout.',
-    lockedReasonLabel: 'Status',
-    lockedGraceDateLabel: 'Grace period ended on',
-    lockedProofStepTitle: 'How to unlock your modules',
-    lockedProofStepBody:
-      'Once you complete payment, attach your payment screenshot on the Payment page. Our team will review and verify it, then unlock all modules for your restaurant.',
-    proofUploadedBadge: 'Payment proof attached',
-    openPaymentPageBtn: 'Payment Page',
-    logout: 'Logout',
-    loggingOut: 'Logging out...',
-    statuses: {
-      pending: 'Pending',
-      confirmed: 'Confirmed',
-      cancelled: 'Cancelled',
-      completed: 'Completed',
-    },
-    weekdays: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
-  },
-  fr: {
-    langLabel: 'Français (FR)',
-    pageTitle: 'Réservations',
-    back: 'Retour',
-    refresh: 'Actualiser',
-    loading: 'Chargement...',
-    nextReservations: 'Prochaines réservations',
-    prev: 'Préc.',
-    next: 'Suiv.',
-    noUpcoming: 'Aucune réservation à venir.',
-    now: "C'est l'heure",
-    people: 'personnes',
-    viewProfile: 'Profil',
-    attend: 'Présent',
-    noShow: 'Absent',
-    guestAttend: 'Client présent',
-    guestNotAttend: 'Client absent',
-    dayReservations: 'Réservations du',
-    reservationCount: 'réservations',
-    noDayReservations: 'Aucune réservation ce jour.',
-    save: 'Enregistrer',
-    saving: 'Enregistrement...',
-    statusSaved: 'Statut mis à jour.',
-    statusCompletedDeleted: 'Réservation terminée et supprimée.',
-    attendedDeleted: 'Présence enregistrée et réservation supprimée.',
-    noShowDeleted: 'Absence enregistrée et réservation supprimée.',
-    deleteError: 'Impossible de supprimer la réservation.',
-    saveError: "Impossible d'enregistrer le statut.",
-    loadError: 'Impossible de charger les réservations.',
-    restaurantNotFound: 'Restaurant introuvable.',
-    supabaseNotReady: "Supabase n'est pas configuré.",
-    modalTitle: 'Profil client et réservation',
-    clientSection: 'Infos client',
-    fullName: 'Nom complet',
-    phone: 'Téléphone',
-    preferredLang: 'Langue préférée',
-    reservationSection: 'Infos réservation',
-    dateTime: 'Date et heure',
-    partySize: 'Personnes',
-    status: 'Statut',
-    notes: 'Notes',
-    createdAt: 'Créé le',
-    close: 'Fermer',
-    lockedPageInPrefix: 'verrouillage dans',
-    lockedPageInSuffix: 'jours',
-    graceTitle: 'Votre abonnement a expiré',
-    graceSubtitle:
-      'Votre abonnement a expiré le {expiresDate}. Vous pouvez continuer jusqu’au {graceDate} (fin de la période de grâce).',
-    graceExpiresLabel: 'Expiration de l’abonnement',
-    graceEndsLabel: 'Fin de la période de grâce',
-    graceDaysLeftLabel: 'Jours restants',
-    graceWarningNote:
-      'Important : si la période de grâce est dépassée sans renouvellement, les clients ne verront plus votre restaurant et le compte sera gelé.',
-    continueBtn: 'Continuer',
-    goToPaymentBtn: 'Aller au paiement',
-    lockedTitle: 'Accès et modules verrouillés',
-    lockedSubtitle:
-      'Vous avez dépassé la date autorisée et la période de grâce. Tout est verrouillé sauf Paiement et Déconnexion.',
-    lockedReasonLabel: 'Statut',
-    lockedGraceDateLabel: 'Fin de grâce le',
-    lockedProofStepTitle: 'Comment débloquer vos modules',
-    lockedProofStepBody:
-      'Après paiement, joignez la capture d’écran sur la page Paiement. Notre équipe la vérifiera puis débloquera vos modules.',
-    proofUploadedBadge: 'Preuve de paiement jointe',
-    openPaymentPageBtn: 'Page Paiement',
-    logout: 'Déconnexion',
-    loggingOut: 'Déconnexion...',
-    statuses: {
-      pending: 'En attente',
-      confirmed: 'Confirmée',
-      cancelled: 'Annulée',
-      completed: 'Terminée',
-    },
-    weekdays: ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim'],
-  },
-  es: {
-    langLabel: 'Español (ES)',
-    pageTitle: 'Reservas',
-    back: 'Volver',
-    refresh: 'Actualizar',
-    loading: 'Cargando...',
-    nextReservations: 'Próximas reservas',
-    prev: 'Ant.',
-    next: 'Sig.',
-    noUpcoming: 'No hay próximas reservas.',
-    now: 'Es la hora',
-    people: 'personas',
-    viewProfile: 'Perfil',
-    attend: 'Asistió',
-    noShow: 'No asistió',
-    guestAttend: 'Cliente asistió',
-    guestNotAttend: 'Cliente no asistió',
-    dayReservations: 'Reservas del',
-    reservationCount: 'reservas',
-    noDayReservations: 'No hay reservas este día.',
-    save: 'Guardar',
-    saving: 'Guardando...',
-    statusSaved: 'Estado actualizado.',
-    statusCompletedDeleted: 'Reserva completada y eliminada.',
-    attendedDeleted: 'Asistencia registrada y reserva eliminada.',
-    noShowDeleted: 'Inasistencia registrada y reserva eliminada.',
-    deleteError: 'No se pudo eliminar la reserva.',
-    saveError: 'No se pudo guardar el estado.',
-    loadError: 'No se pudieron cargar las reservas.',
-    restaurantNotFound: 'No se encontró el restaurante.',
-    supabaseNotReady: 'Supabase no está configurado.',
-    modalTitle: 'Perfil del cliente y reserva',
-    clientSection: 'Datos del cliente',
-    fullName: 'Nombre completo',
-    phone: 'Teléfono',
-    preferredLang: 'Idioma preferido',
-    reservationSection: 'Datos de la reserva',
-    dateTime: 'Fecha y hora',
-    partySize: 'Personas',
-    status: 'Estado',
-    notes: 'Notas',
-    createdAt: 'Creado el',
-    close: 'Cerrar',
-    lockedPageInPrefix: 'bloqueo en',
-    lockedPageInSuffix: 'días',
-    graceTitle: 'Tu suscripción ha vencido',
-    graceSubtitle:
-      'Tu suscripción venció el {expiresDate}. Puedes continuar hasta el {graceDate} (fin del período de gracia).',
-    graceExpiresLabel: 'Vencimiento',
-    graceEndsLabel: 'Fin del período de gracia',
-    graceDaysLeftLabel: 'Días restantes',
-    graceWarningNote:
-      'Importante: si supera el período de gracia sin renovar, los clientes no verán tu restaurante y la cuenta se congelará.',
-    continueBtn: 'Continuar',
-    goToPaymentBtn: 'Ir a pago',
-    lockedTitle: 'Módulos bloqueados',
-    lockedSubtitle:
-      'Superaste la fecha permitida y el período de gracia. Todo está bloqueado excepto Pago y Cerrar sesión.',
-    lockedReasonLabel: 'Estado',
-    lockedGraceDateLabel: 'Gracia finalizada el',
-    lockedProofStepTitle: 'Cómo desbloquear tus módulos',
-    lockedProofStepBody:
-      'Al pagar, adjunta la captura de pantalla en la página de Pago. Nuestro equipo la revisará y abrirá los módulos.',
-    proofUploadedBadge: 'Comprobante adjunto',
-    openPaymentPageBtn: 'Página de Pago',
-    logout: 'Cerrar sesión',
-    loggingOut: 'Cerrando sesión...',
-    statuses: {
-      pending: 'Pendiente',
-      confirmed: 'Confirmada',
-      cancelled: 'Cancelada',
-      completed: 'Completada',
-    },
-    weekdays: ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'],
-  },
-  ru: {
-    langLabel: 'Русский (RU)',
-    pageTitle: 'Бронирования',
-    back: 'Назад',
-    refresh: 'Обновить',
-    loading: 'Загрузка...',
-    nextReservations: 'Ближайшие брони',
-    prev: 'Назад',
-    next: 'Вперёд',
-    noUpcoming: 'Нет предстоящих броней.',
-    now: 'Время пришло',
-    people: 'гостей',
-    viewProfile: 'Профиль',
-    attend: 'Пришёл',
-    noShow: 'Не пришёл',
-    guestAttend: 'Гость пришёл',
-    guestNotAttend: 'Гость не пришёл',
-    dayReservations: 'Брони за',
-    reservationCount: 'броней',
-    noDayReservations: 'На этот день броней нет.',
-    save: 'Сохранить',
-    saving: 'Сохранение...',
-    statusSaved: 'Статус обновлён.',
-    statusCompletedDeleted: 'Бронь завершена и удалена из базы.',
-    attendedDeleted: 'Посещение отмечено, бронь удалена.',
-    noShowDeleted: 'Неявка отмечена, бронь удалена.',
-    deleteError: 'Не удалось удалить бронь.',
-    saveError: 'Не удалось сохранить статус.',
-    loadError: 'Не удалось загрузить брони.',
-    restaurantNotFound: 'Ресторан не найден.',
-    supabaseNotReady: 'Supabase не настроен.',
-    modalTitle: 'Профиль гостя и бронь',
-    clientSection: 'Данные гостя',
-    fullName: 'Полное имя',
-    phone: 'Телефон',
-    preferredLang: 'Язык',
-    reservationSection: 'Данные брони',
-    dateTime: 'Дата и время',
-    partySize: 'Гостей',
-    status: 'Статус',
-    notes: 'Заметки',
-    createdAt: 'Создано',
-    close: 'Закрыть',
-    lockedPageInPrefix: 'блокировка через',
-    lockedPageInSuffix: 'дн.',
-    graceTitle: 'Подписка истекла',
-    graceSubtitle:
-      'Подписка истекла {expiresDate}. Вы можете продолжить работу до {graceDate}.',
-    graceExpiresLabel: 'Дата окончания',
-    graceEndsLabel: 'Конец льготного периода',
-    graceDaysLeftLabel: 'Осталось дней',
-    graceWarningNote:
-      'Важно: если льготный период пройдёт без оплаты, клиенты не увидят ресторан и аккаунт будет заморожен.',
-    continueBtn: 'Продолжить',
-    goToPaymentBtn: 'Перейти к оплате',
-    lockedTitle: 'Модули заблокированы',
-    lockedSubtitle:
-      'Вы превысили допустимую дату и льготный период. Доступны только оплата и выход.',
-    lockedReasonLabel: 'Статус',
-    lockedGraceDateLabel: 'Период завершён',
-    lockedProofStepTitle: 'Как разблокировать модули',
-    lockedProofStepBody:
-      'После оплаты прикрепите скриншот на странице оплаты. Команда проверит его и откроет модули.',
-    proofUploadedBadge: 'Чек прикреплён',
-    openPaymentPageBtn: 'Страница оплаты',
-    logout: 'Выйти',
-    loggingOut: 'Выход...',
-    statuses: {
-      pending: 'Ожидание',
-      confirmed: 'Подтверждено',
-      cancelled: 'Отменено',
-      completed: 'Завершено',
-    },
-    weekdays: ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'],
-  },
+const LANG_LABELS: Record<LangCode, string> = {
+  ar: 'Arabic (AR)',
+  en: 'English (EN)',
+  fr: 'French (FR)',
+  es: 'Spanish (ES)',
+  ru: 'Russian (RU)',
 };
+
+const SUBSCRIPTION_TEXT = {
+  lockedPageInPrefix: 'locked page in',
+  lockedPageInSuffix: 'days',
+  graceTitle: 'Your Subscription Has Expired',
+  graceSubtitle:
+    'Your subscription expired on {expiresDate}. You can continue working until {graceDate} (grace period end).',
+  graceExpiresLabel: 'Subscription expired at',
+  graceEndsLabel: 'Grace period ends at',
+  graceDaysLeftLabel: 'Days remaining',
+  graceWarningNote:
+    'Important: If the grace period passes without renewal, customers will no longer see your restaurant and your account will be frozen.',
+  continueBtn: 'Continue',
+  goToPaymentBtn: 'Go to Payment',
+  lockedTitle: 'Account & Modules Locked',
+  lockedSubtitle:
+    'You have passed the allowed renewal date and exceeded the grace period. All modules and workspace controls are locked except Payment and Logout.',
+  lockedReasonLabel: 'Status',
+  lockedGraceDateLabel: 'Grace period ended on',
+  lockedProofStepTitle: 'How to unlock your modules',
+  lockedProofStepBody:
+    'Once you complete payment, attach your payment screenshot on the Payment page. Our team will review and verify it, then unlock all modules for your restaurant.',
+  proofUploadedBadge: 'Payment proof attached',
+  openPaymentPageBtn: 'Payment Page',
+  logout: 'Logout',
+  loggingOut: 'Logging out...',
+  close: 'Close',
+} as const;
+
+const UI_TEXT = {
+  ...SUBSCRIPTION_TEXT,
+  pageTitle: 'Reservations',
+  back: 'Back',
+  refresh: 'Refresh reservations',
+  loading: 'Loading...',
+  nextReservations: 'Next Reservations',
+  prev: 'Prev',
+  next: 'Next',
+  noUpcoming: 'No upcoming reservations.',
+  now: 'Time is now',
+  people: 'guests',
+  viewProfile: 'Profile',
+  attend: 'Attend',
+  noShow: 'No-Show',
+  guestAttend: 'Guest Attend',
+  guestNotAttend: 'Guest Not Attend',
+  dayReservations: 'Reservations on',
+  reservationCount: 'bookings',
+  noDayReservations: 'No reservations for this day.',
+  save: 'Save',
+  saving: 'Saving...',
+  statusSaved: 'Reservation status updated.',
+  statusCompletedDeleted: 'Reservation completed and removed from database.',
+  attendedDeleted: 'Attendance recorded and reservation deleted.',
+  noShowDeleted: 'No-show recorded and reservation deleted.',
+  deleteError: 'Failed to delete reservation.',
+  saveError: 'Failed to save reservation status.',
+  loadError: 'Failed to load reservations.',
+  restaurantNotFound: 'Could not resolve restaurant for reservations.',
+  supabaseNotReady: 'Supabase is not configured.',
+  modalTitle: 'Guest & Reservation Details',
+  clientSection: 'Guest Info',
+  fullName: 'Full Name',
+  phone: 'Phone',
+  preferredLang: 'Preferred Language',
+  reservationSection: 'Reservation Info',
+  dateTime: 'Date & Time',
+  partySize: 'Party Size',
+  status: 'Status',
+  notes: 'Notes',
+  createdAt: 'Created At',
+  statuses: {
+    pending: 'Pending',
+    confirmed: 'Confirmed',
+    cancelled: 'Cancelled',
+    completed: 'Completed',
+  } as Record<ReservationStatus, string>,
+  weekdays: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
+} as const;
 
 const STATUS_BADGE_CLS: Record<ReservationStatus, string> = {
   pending: 'bg-amber-500/15 text-amber-400 border-amber-500/30',
@@ -575,12 +237,29 @@ function isUuid(val: string): boolean {
   );
 }
 
+/* ============================================================
+   MERGED LANGUAGE HELPERS (DB DIRECTION ONLY; COOKIE TRANSLATE OWNED BY ROOT)
+   ============================================================ */
 function parseRestaurantLang(val: unknown): LangCode | null {
   if (typeof val !== 'string') return null;
   const cleaned = val.trim().toLowerCase().slice(0, 2);
   return SUPPORTED_LANGS.includes(cleaned as LangCode)
     ? (cleaned as LangCode)
     : null;
+}
+
+function getLanguageDirection(lang: LangCode): 'ltr' | 'rtl' {
+  return lang === 'ar' ? 'rtl' : 'ltr';
+}
+
+/* ============================================================
+   MERGED SUBSCRIPTION HELPERS
+   ============================================================ */
+function normalizeSubscriptionStatus(val: unknown): SubscriptionDbStatus {
+  if (val === 'paid' || val === 'unpaid' || val === 'suspended') {
+    return val;
+  }
+  return 'paid';
 }
 
 function getSafeTimezone(timeZone?: string | null): string {
@@ -625,7 +304,6 @@ function dayKeyToUtcMs(dayKey: string): number {
 
 function formatDateLabel(
   iso: string | null | undefined,
-  locale: LangCode,
   timeZone?: string | null
 ): string | null {
   const dayKey = getCalendarDayKeyInTimezone(iso, timeZone);
@@ -633,7 +311,7 @@ function formatDateLabel(
   const parsed = new Date(`${dayKey}T00:00:00.000Z`);
   if (Number.isNaN(parsed.getTime())) return dayKey;
   try {
-    return new Intl.DateTimeFormat(locale, {
+    return new Intl.DateTimeFormat('en-US', {
       year: 'numeric',
       month: 'short',
       day: 'numeric',
@@ -642,6 +320,76 @@ function formatDateLabel(
   } catch {
     return dayKey;
   }
+}
+
+function evaluateSubscription(
+  restaurant: RestaurantSubscriptionInput | null | undefined,
+  options?: {
+    now?: Date | string | number;
+    lockOnSuspended?: boolean;
+  }
+): SubscriptionEvaluation {
+  const tz = getSafeTimezone(restaurant?.timezone);
+  const status = normalizeSubscriptionStatus(restaurant?.subscription_status);
+
+  const nowInput = options?.now ?? new Date();
+  const nowDate = nowInput instanceof Date ? nowInput : new Date(nowInput);
+
+  const currentDayKey = getCalendarDayKeyInTimezone(nowDate, tz);
+  const expiresDayKey = getCalendarDayKeyInTimezone(
+    restaurant?.subscription_expires_at,
+    tz
+  );
+  const graceDayKey = getCalendarDayKeyInTimezone(
+    restaurant?.grace_period_started_at,
+    tz
+  );
+
+  const isLockedByGraceDate = Boolean(
+    currentDayKey && graceDayKey && currentDayKey >= graceDayKey
+  );
+  const isLockedByStatus = Boolean(
+    options?.lockOnSuspended && status === 'suspended'
+  );
+  const isLocked = isLockedByGraceDate || isLockedByStatus;
+
+  const isInGrace =
+    !isLocked &&
+    Boolean(currentDayKey && expiresDayKey && currentDayKey >= expiresDayKey);
+
+  const phase: SubscriptionPhase = isLocked
+    ? 'locked'
+    : isInGrace
+    ? 'grace'
+    : 'active';
+
+  const daysRemaining =
+    currentDayKey && graceDayKey
+      ? Math.max(
+          0,
+          Math.round(
+            (dayKeyToUtcMs(graceDayKey) - dayKeyToUtcMs(currentDayKey)) /
+              MS_PER_DAY
+          )
+        )
+      : null;
+
+  return {
+    phase,
+    isActive: phase === 'active',
+    isInGrace,
+    isLocked,
+    status,
+    currentDayKey,
+    expiresDayKey,
+    graceDayKey,
+    daysRemaining,
+    expiresLabel: formatDateLabel(restaurant?.subscription_expires_at, tz),
+    graceLabel: formatDateLabel(restaurant?.grace_period_started_at, tz),
+    hasProof: Boolean(
+      restaurant?.payment_proof_url && restaurant.payment_proof_url.trim()
+    ),
+  };
 }
 
 function getZonedDateKey(isoString: string, timeZone: string): string {
@@ -769,8 +517,6 @@ export default function RestaurantReservationsPage({
   const searchParams = useSearchParams();
 
   const [restaurant, setRestaurant] = useState<RestaurantMeta | null>(null);
-  const [restaurantLang, setRestaurantLang] = useState<LangCode>('ar');
-  const langInitializedFromDbRef = useRef(false);
   const [graceModalOpen, setGraceModalOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
 
@@ -800,23 +546,11 @@ export default function RestaurantReservationsPage({
   const [monthCursor, setMonthCursor] = useState<Date>(() => new Date());
   const [selectedDateKey, setSelectedDateKey] = useState<string>('');
 
-  const t = UI_TEXT[restaurantLang];
-  const isRtl = restaurantLang === 'ar';
-
-  const locale = useMemo(() => {
-    switch (restaurantLang) {
-      case 'ar':
-        return 'ar-MA';
-      case 'fr':
-        return 'fr-FR';
-      case 'es':
-        return 'es-ES';
-      case 'ru':
-        return 'ru-RU';
-      default:
-        return 'en-US';
-    }
-  }, [restaurantLang]);
+  const t = UI_TEXT;
+  const preferredLang = parseRestaurantLang(restaurant?.preferred_language);
+  const dir = preferredLang ? getLanguageDirection(preferredLang) : 'ltr';
+  const isRtl = dir === 'rtl';
+  const locale = 'en-US';
 
   const timeZone = getSafeTimezone(restaurant?.timezone);
   const todayKey = useMemo(
@@ -853,54 +587,10 @@ export default function RestaurantReservationsPage({
     return target ? `/admin/${target}` : '/admin';
   }, [activeRestaurantId]);
 
-  const subEval = useMemo(() => {
-    const tz = getSafeTimezone(restaurant?.timezone);
-    const currentDayKey = getCalendarDayKeyInTimezone(new Date(), tz);
-    const expiresKey = getCalendarDayKeyInTimezone(
-      restaurant?.subscription_expires_at,
-      tz
-    );
-    const graceKey = getCalendarDayKeyInTimezone(
-      restaurant?.grace_period_started_at,
-      tz
-    );
-
-    const isLocked = Boolean(currentDayKey && graceKey && currentDayKey >= graceKey);
-    const isInGrace =
-      !isLocked &&
-      Boolean(currentDayKey && expiresKey && currentDayKey >= expiresKey);
-
-    const daysRemaining =
-      currentDayKey && graceKey
-        ? Math.max(
-            0,
-            Math.round(
-              (dayKeyToUtcMs(graceKey) - dayKeyToUtcMs(currentDayKey)) /
-                MS_PER_DAY
-            )
-          )
-        : null;
-
-    return {
-      isLocked,
-      isInGrace,
-      daysRemaining,
-      expiresLabel: formatDateLabel(
-        restaurant?.subscription_expires_at,
-        restaurantLang,
-        tz
-      ),
-      graceLabel: formatDateLabel(
-        restaurant?.grace_period_started_at,
-        restaurantLang,
-        tz
-      ),
-      status: restaurant?.subscription_status || 'paid',
-      hasProof: Boolean(
-        restaurant?.payment_proof_url && restaurant.payment_proof_url.trim()
-      ),
-    };
-  }, [restaurant, restaurantLang]);
+  const subEval = useMemo(
+    () => evaluateSubscription(restaurant, { now: nowMs, lockOnSuspended: true }),
+    [restaurant, nowMs]
+  );
 
   const subscriptionLocked = subEval.isLocked;
 
@@ -918,13 +608,10 @@ export default function RestaurantReservationsPage({
   }, [router]);
 
   useEffect(() => {
-    langInitializedFromDbRef.current = false;
-  }, [routeRestaurantId]);
-
-  useEffect(() => {
-    document.documentElement.lang = restaurantLang;
-    document.documentElement.dir = isRtl ? 'rtl' : 'ltr';
-  }, [restaurantLang, isRtl]);
+    if (!preferredLang) return;
+    document.documentElement.lang = preferredLang;
+    document.documentElement.dir = dir;
+  }, [preferredLang, dir]);
 
   useEffect(() => {
     const id = window.setInterval(() => setNowMs(Date.now()), 1000);
@@ -1057,30 +744,11 @@ export default function RestaurantReservationsPage({
       }
 
       setRestaurant(rest);
-      const parsedRestLang = parseRestaurantLang(rest.preferred_language);
-      if (parsedRestLang) {
-        langInitializedFromDbRef.current = true;
-        setRestaurantLang(parsedRestLang);
-      }
 
-      const tz = getSafeTimezone(rest.timezone);
-      const currentTodayKey = getCalendarDayKeyInTimezone(new Date(), tz) ?? '';
-      const expiresKey = getCalendarDayKeyInTimezone(
-        rest.subscription_expires_at,
-        tz
-      );
-      const graceKey = getCalendarDayKeyInTimezone(
-        rest.grace_period_started_at,
-        tz
-      );
-      const isLockedNow = Boolean(
-        currentTodayKey && graceKey && currentTodayKey >= graceKey
-      );
-      const isInGraceNow =
-        !isLockedNow &&
-        Boolean(currentTodayKey && expiresKey && currentTodayKey >= expiresKey);
-      setGraceModalOpen(isInGraceNow);
+      const evalNow = evaluateSubscription(rest, { lockOnSuspended: true });
+      setGraceModalOpen(evalNow.isInGrace);
 
+      const currentTodayKey = evalNow.currentDayKey ?? '';
       if (currentTodayKey) {
         const [y, m] = currentTodayKey.split('-').map(Number);
         if (y && m) setMonthCursor(new Date(y, m - 1, 1));
@@ -1321,7 +989,8 @@ export default function RestaurantReservationsPage({
 
   return (
     <div
-      dir={isRtl ? 'rtl' : 'ltr'}
+      dir={dir}
+      translate="yes"
       className="min-h-dvh w-full overflow-x-clip bg-[#06080d] text-[#f4f6fa]"
     >
       {subscriptionLocked ? (
@@ -1349,7 +1018,10 @@ export default function RestaurantReservationsPage({
                 <span className="block text-[#98a1b2] font-bold mb-1">
                   {t.lockedReasonLabel}
                 </span>
-                <span className="font-black text-rose-400 uppercase">
+                <span
+                  className="font-black text-rose-400 uppercase notranslate"
+                  translate="no"
+                >
                   {subEval.status}
                 </span>
               </div>
@@ -1357,7 +1029,10 @@ export default function RestaurantReservationsPage({
                 <span className="block text-[#98a1b2] font-bold mb-1">
                   {t.lockedGraceDateLabel}
                 </span>
-                <span className="font-black tabular-nums flex items-center gap-1.5">
+                <span
+                  className="font-black tabular-nums flex items-center gap-1.5 notranslate"
+                  translate="no"
+                >
                   <Calendar className="w-3.5 h-3.5 text-rose-400" aria-hidden />
                   {subEval.graceLabel || '—'}
                 </span>
@@ -1447,7 +1122,7 @@ export default function RestaurantReservationsPage({
               )}
 
               <div className="min-w-0">
-                <h1 className="text-sm sm:text-lg font-black truncate">
+                <h1 className="text-sm sm:text-lg font-black truncate notranslate">
                   {restaurant?.name || t.pageTitle}
                 </h1>
                 <p className="text-[11px] text-[#98a1b2] truncate hidden sm:block">
@@ -1523,7 +1198,7 @@ export default function RestaurantReservationsPage({
                   </div>
 
                   <div className="flex items-center gap-1.5">
-                    <span className="text-[11px] font-bold text-[#98a1b2] tabular-nums me-1">
+                    <span className="text-[11px] font-bold text-[#98a1b2] tabular-nums me-1 notranslate">
                       {safeNextPage + 1}/{totalNextPages}
                     </span>
                     <button
@@ -1590,10 +1265,10 @@ export default function RestaurantReservationsPage({
                         >
                           <div className="flex items-center justify-between gap-2">
                             <div className="flex items-center gap-2 min-w-0">
-                              <span className="w-6 h-6 rounded-lg bg-indigo-500/20 text-indigo-300 text-[11px] font-black flex items-center justify-center shrink-0 tabular-nums">
+                              <span className="w-6 h-6 rounded-lg bg-indigo-500/20 text-indigo-300 text-[11px] font-black flex items-center justify-center shrink-0 tabular-nums notranslate">
                                 {globalIndex + 1}
                               </span>
-                              <h2 className="text-sm font-black truncate">
+                              <h2 className="text-sm font-black truncate notranslate">
                                 {res.guest_name}
                               </h2>
                             </div>
@@ -1606,7 +1281,9 @@ export default function RestaurantReservationsPage({
                               }`}
                             >
                               <Timer className="w-3 h-3" aria-hidden />
-                              <span>{cd.label}</span>
+                              <span className="notranslate" translate="no">
+                                {cd.label}
+                              </span>
                             </div>
                           </div>
 
@@ -1776,9 +1453,11 @@ export default function RestaurantReservationsPage({
                             : 'bg-[#131724] text-[#f4f6fa] border-white/5 hover:border-indigo-500/40'
                         }`}
                       >
-                        <span className="tabular-nums">{cell.dayNumber}</span>
+                        <span className="tabular-nums notranslate">
+                          {cell.dayNumber}
+                        </span>
                         {hasReservations && (
-                          <span className="text-[9px] leading-none font-black text-emerald-300 tabular-nums">
+                          <span className="text-[9px] leading-none font-black text-emerald-300 tabular-nums notranslate">
                             {count}
                           </span>
                         )}
@@ -1794,7 +1473,7 @@ export default function RestaurantReservationsPage({
               <div className="flex items-center justify-between gap-2 px-1 flex-wrap">
                 <h2 className="text-sm sm:text-base font-black">
                   {t.dayReservations}{' '}
-                  <span className="text-emerald-400 tabular-nums">
+                  <span className="text-emerald-400 tabular-nums notranslate">
                     {selectedDateKey || todayKey}
                   </span>
                 </h2>
@@ -1826,11 +1505,11 @@ export default function RestaurantReservationsPage({
                       >
                         <div className="flex items-start justify-between gap-2">
                           <div className="flex items-center gap-2 min-w-0">
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-500/15 text-emerald-300 text-xs font-black tabular-nums shrink-0">
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-500/15 text-emerald-300 text-xs font-black tabular-nums shrink-0 notranslate">
                               <Clock className="w-3.5 h-3.5" aria-hidden />
                               {getZonedTimeLabel(res.reserved_at, timeZone)}
                             </span>
-                            <h3 className="text-sm font-black truncate">
+                            <h3 className="text-sm font-black truncate notranslate">
                               {res.guest_name}
                             </h3>
                           </div>
@@ -1861,7 +1540,10 @@ export default function RestaurantReservationsPage({
                               className="w-3.5 h-3.5 text-indigo-400 shrink-0"
                               aria-hidden
                             />
-                            <span className="truncate tabular-nums" dir="ltr">
+                            <span
+                              className="truncate tabular-nums notranslate"
+                              dir="ltr"
+                            >
                               {res.guest_phone || '—'}
                             </span>
                           </div>
@@ -2014,7 +1696,10 @@ export default function RestaurantReservationsPage({
                   <span className="text-[#98a1b2] font-bold">
                     {t.graceExpiresLabel}
                   </span>
-                  <span className="font-black tabular-nums">
+                  <span
+                    className="font-black tabular-nums notranslate"
+                    translate="no"
+                  >
                     {subEval.expiresLabel}
                   </span>
                 </div>
@@ -2024,7 +1709,10 @@ export default function RestaurantReservationsPage({
                   <span className="text-amber-300 font-bold">
                     {t.graceEndsLabel}
                   </span>
-                  <span className="font-black text-amber-300 tabular-nums">
+                  <span
+                    className="font-black text-amber-300 tabular-nums notranslate"
+                    translate="no"
+                  >
                     {subEval.graceLabel}
                   </span>
                 </div>
@@ -2074,7 +1762,7 @@ export default function RestaurantReservationsPage({
           <div
             role="dialog"
             aria-modal="true"
-            dir={isRtl ? 'rtl' : 'ltr'}
+            dir={dir}
             onClick={(e) => e.stopPropagation()}
             className="w-full max-w-md rounded-3xl bg-[#0d1019] border border-white/15 p-5 space-y-4 shadow-2xl max-h-[90dvh] overflow-y-auto"
           >
@@ -2099,14 +1787,17 @@ export default function RestaurantReservationsPage({
               </div>
               <div className="flex justify-between gap-2">
                 <span className="text-[#98a1b2]">{t.fullName}:</span>
-                <span className="font-bold text-end">
+                <span className="font-bold text-end notranslate">
                   {selectedClientProfile?.full_name ||
                     profileReservation.guest_name}
                 </span>
               </div>
               <div className="flex justify-between gap-2">
                 <span className="text-[#98a1b2]">{t.phone}:</span>
-                <span className="font-bold tabular-nums" dir="ltr">
+                <span
+                  className="font-bold tabular-nums notranslate"
+                  dir="ltr"
+                >
                   {selectedClientProfile?.mobile_number ||
                     profileReservation.guest_phone ||
                     '—'}
@@ -2114,13 +1805,13 @@ export default function RestaurantReservationsPage({
               </div>
               <div className="flex justify-between gap-2">
                 <span className="text-[#98a1b2]">{t.preferredLang}:</span>
-                <span className="font-bold">
+                <span className="font-bold notranslate" translate="no">
                   {selectedClientProfile?.preferred_language
-                    ? UI_TEXT[
+                    ? LANG_LABELS[
                         parseRestaurantLang(
                           selectedClientProfile.preferred_language
-                        ) ?? restaurantLang
-                      ].langLabel
+                        ) ?? 'en'
+                      ]
                     : '—'}
                 </span>
               </div>
@@ -2142,7 +1833,7 @@ export default function RestaurantReservationsPage({
               </div>
               <div className="flex justify-between gap-2">
                 <span className="text-[#98a1b2]">{t.partySize}:</span>
-                <span className="font-bold tabular-nums">
+                <span className="font-bold tabular-nums notranslate">
                   {profileReservation.party_size}
                 </span>
               </div>
@@ -2177,7 +1868,7 @@ export default function RestaurantReservationsPage({
                 <span className="inline-flex items-center gap-1 shrink-0">
                   <Mail className="w-3 h-3" aria-hidden /> {t.createdAt}:
                 </span>
-                <span className="text-end">
+                <span className="text-end notranslate" translate="no">
                   {new Date(profileReservation.created_at).toLocaleString(
                     locale
                   )}

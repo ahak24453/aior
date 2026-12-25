@@ -11,6 +11,7 @@ import {
 } from 'react';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { useParams, usePathname, useRouter } from 'next/navigation';
+import Link from 'next/link';
 import {
   ArrowLeft,
   Settings,
@@ -41,19 +42,21 @@ import {
   Lock,
   CreditCard,
   Languages,
+  AlertTriangle,
+  Calendar,
+  ShieldCheck,
+  ImagePlus,
+  LogOut,
+  X,
 } from 'lucide-react';
 import MenuImageUploader from '@/components/MenuImageUploader';
 import type { ParsedCoords } from '@/lib/googleMaps';
-import {
-  SubscriptionGate,
-  type SubscriptionState,
-} from '@/components/SubscriptionGate';
-import { useI18n } from '@/i18n/provider';
-import { normalizeLanguage } from '@/i18n/detect';
-import type { AppLanguage } from '@/i18n/types';
 
+type AppLanguage = 'en' | 'fr' | 'es' | 'ru' | 'ar';
 type DbLangCode = AppLanguage;
-type RestaurantLangCode = DbLangCode;
+
+type SubscriptionDbStatus = 'paid' | 'unpaid' | 'suspended';
+type SubscriptionPhase = 'active' | 'grace' | 'locked';
 
 type WeekDayKey =
   | 'monday'
@@ -78,7 +81,15 @@ interface DeliveryPlatformItem {
   url: string;
 }
 
-interface RestaurantRow {
+interface RestaurantSubscriptionInput {
+  timezone?: string | null;
+  subscription_status?: string | null;
+  subscription_expires_at?: string | null;
+  grace_period_started_at?: string | null;
+  payment_proof_url?: string | null;
+}
+
+interface RestaurantRow extends RestaurantSubscriptionInput {
   id: string;
   owner_id: string;
   slug: string | null;
@@ -99,17 +110,29 @@ interface RestaurantRow {
   delivery_platform_url: string | null;
   whatsapp_phone: string | null;
   preferred_language: string | null;
-  subscription_status?: string | null;
-  subscription_expires_at?: string | null;
-  grace_period_started_at?: string | null;
   edit_void_password: string;
   updated_at?: string;
+}
+
+interface SubscriptionEvaluation {
+  phase: SubscriptionPhase;
+  isActive: boolean;
+  isInGrace: boolean;
+  isLocked: boolean;
+  status: SubscriptionDbStatus;
+  currentDayKey: string | null;
+  expiresDayKey: string | null;
+  graceDayKey: string | null;
+  daysRemaining: number | null;
+  expiresLabel: string | null;
+  graceLabel: string | null;
+  hasProof: boolean;
 }
 
 const STORAGE_BUCKET = 'restaurant-media';
 const LOGO_FOLDER = 'logos';
 const DEFAULT_EDIT_VOID_PASSWORD = '1234';
-const GRACE_PERIOD_DAYS = 15;
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -137,683 +160,210 @@ const ORDERED_DAYS: WeekDayKey[] = [
 ];
 
 const LANGUAGE_OPTIONS: { code: DbLangCode; label: string }[] = [
-  { code: 'ar', label: 'العربية (AR)' },
+  { code: 'ar', label: 'Arabic (AR)' },
   { code: 'en', label: 'English (EN)' },
-  { code: 'fr', label: 'Français (FR)' },
-  { code: 'es', label: 'Español (ES)' },
-  { code: 'ru', label: 'Русский (RU)' },
+  { code: 'fr', label: 'French (FR)' },
+  { code: 'es', label: 'Spanish (ES)' },
+  { code: 'ru', label: 'Russian (RU)' },
 ];
 
-function toDbLanguage(lang: string | null | undefined): DbLangCode {
-  const normalized = (lang || '').toLowerCase().trim();
-  if (
-    normalized === 'en' ||
-    normalized === 'fr' ||
-    normalized === 'es' ||
-    normalized === 'ru' ||
-    normalized === 'ar'
-  ) {
-    return normalized;
-  }
-  if (normalized === 'pe' || normalized === 'es-pe') return 'es';
-  return normalizeLanguage(normalized) ?? 'ar';
-}
+const SUBSCRIPTION_TEXT = {
+  lockedPageInPrefix: 'locked page in',
+  lockedPageInSuffix: 'days',
+  graceTitle: 'Your Subscription Has Expired',
+  graceSubtitle:
+    'Your subscription expired on {expiresDate}. You can continue working until {graceDate} (grace period end).',
+  graceExpiresLabel: 'Subscription expired at',
+  graceEndsLabel: 'Grace period ends at',
+  graceDaysLeftLabel: 'Days remaining',
+  graceWarningNote:
+    'Important: If the grace period passes without renewal, customers will no longer see your restaurant and your account will be frozen.',
+  continueBtn: 'Continue',
+  goToPaymentBtn: 'Go to Payment',
+  lockedTitle: 'Account & Modules Locked',
+  lockedSubtitle:
+    'You have passed the allowed renewal date and exceeded the grace period. All modules and workspace controls are locked except Payment and Logout.',
+  lockedReasonLabel: 'Status',
+  lockedGraceDateLabel: 'Grace period ended on',
+  lockedProofStepTitle: 'How to unlock your modules',
+  lockedProofStepBody:
+    'Once you complete payment, attach your payment screenshot on the Payment page. Our team will review and verify it, then unlock all modules for your restaurant.',
+  proofUploadedBadge: 'Payment proof attached',
+  openPaymentPageBtn: 'Payment Page',
+  logout: 'Logout',
+  loggingOut: 'Logging out...',
+  close: 'Close',
+} as const;
 
-const SETTINGS_EXTRA_TEXT: Record<
-  AppLanguage,
-  {
-    pageTitle: string;
-    zoomIn: string;
-    zoomOut: string;
-    showPassword: string;
-    hidePassword: string;
-    restaurantIdentity: string;
-    restaurantName: string;
-    restaurantNamePlaceholder: string;
-    preferredLanguage: string;
-    logo: string;
-    removeLogo: string;
-    logoNotice: string;
-    regionSection: string;
-    localTime: string;
-    country: string;
-    currency: string;
-    timezone: string;
-    rangeMeters: string;
-    ordersSection: string;
-    acceptsWhatsappOrders: string;
-    readyToAcceptOrder: string;
-    busyStatus: string;
-    acceptsWhatsappOrdersHint: string;
-    whatsappPhone: string;
-    whatsappPhonePlaceholder: string;
-    hasCompanyDelivery: string;
-    onLabel: string;
-    offLabel: string;
-    hasCompanyDeliveryHint: string;
-    deliveryPlatformsTitle: string;
-    addDeliveryPlatform: string;
-    removePlatform: string;
-    deliveryPlatformName: string;
-    deliveryPlatformNamePlaceholder: string;
-    deliveryPlatformUrl: string;
-    deliveryPlatformUrlPlaceholder: string;
-    editVoidSection: string;
-    editVoidPasswordBtn: string;
-    defaultPasswordNotice: string;
-    currentPassword: string;
-    newPassword: string;
-    confirmNewPassword: string;
-    savePasswordBtn: string;
-    passwordMismatch: string;
-    wrongCurrentPassword: string;
-    newPasswordEmpty: string;
-    passwordSavedSuccess: string;
-    restaurantLocation: string;
-    locateMyRestaurant: string;
-    dragHint: string;
-    defaultPinLabel: string;
-    workingHours: string;
-    closed: string;
-    saveSettings: string;
-    savingSuccess: string;
-    gpsUnsupported: string;
-    gpsLocated: string;
-    gpsDenied: string;
-    restaurantNotFound: string;
-    invalidId: string;
-    enterName: string;
-    invalidRange: string;
-    rlsError: string;
-    subscriptionLockedTitle: string;
-    subscriptionLockedDesc: string;
-    goToPayment: string;
-  }
-> = {
-  en: {
-    pageTitle: 'Restaurant Settings',
-    zoomIn: 'Zoom in',
-    zoomOut: 'Zoom out',
-    showPassword: 'Show',
-    hidePassword: 'Hide',
-    restaurantIdentity: 'Restaurant Identity',
-    restaurantName: 'Restaurant Name',
-    restaurantNamePlaceholder: 'Enter restaurant name',
-    preferredLanguage: 'Preferred Language',
-    logo: 'Logo',
-    removeLogo: 'Remove Logo',
-    logoNotice:
-      'Notice: Logo must be square in JPG format or circular in PNG format.',
-    regionSection: 'Region, Currency, Local Time & Range',
-    localTime: 'Local Time:',
-    country: 'Country',
-    currency: 'Currency',
-    timezone: 'Local Timezone',
-    rangeMeters: 'Check-in / Check-out Range (m)',
-    ordersSection: 'WhatsApp Orders & Delivery',
-    acceptsWhatsappOrders: 'WhatsApp Orders',
-    readyToAcceptOrder: 'Ready to accept orders',
-    busyStatus: 'Busy',
-    acceptsWhatsappOrdersHint:
-      'When set to Busy, WhatsApp order buttons are disabled for customers.',
-    whatsappPhone: 'Restaurant WhatsApp Number',
-    whatsappPhonePlaceholder: '+1 555 000 0000',
-    hasCompanyDelivery: 'Company-managed delivery',
-    onLabel: 'ON',
-    offLabel: 'OFF',
-    hasCompanyDeliveryHint:
-      'When ON, delivery is company-managed; when OFF, external delivery platforms are shown.',
-    deliveryPlatformsTitle: 'Delivery Platforms',
-    addDeliveryPlatform: 'Add delivery platform',
-    removePlatform: 'Remove',
-    deliveryPlatformName: 'Platform Name',
-    deliveryPlatformNamePlaceholder: 'e.g. Uber Eats, Glovo',
-    deliveryPlatformUrl: 'Platform URL',
-    deliveryPlatformUrlPlaceholder: 'https://www.ubereats.com/...',
-    editVoidSection: 'Edit / Void Items Password',
-    editVoidPasswordBtn: 'Edit / Void Items Password',
-    defaultPasswordNotice: 'Default password is 1234',
-    currentPassword: 'Current password',
-    newPassword: 'New password',
-    confirmNewPassword: 'Confirm new password',
-    savePasswordBtn: 'Save password',
-    passwordMismatch: 'New password and confirmation do not match.',
-    wrongCurrentPassword: 'Current password is incorrect.',
-    newPasswordEmpty: 'Please enter a new password.',
-    passwordSavedSuccess: 'Edit / Void items password updated successfully.',
-    restaurantLocation: 'Restaurant location',
-    locateMyRestaurant: 'Locate My Restaurant',
-    dragHint: 'Drag map with finger or click Locate My Restaurant',
-    defaultPinLabel: 'Restaurant',
-    workingHours: 'Daily Working Hours',
-    closed: 'Closed',
-    saveSettings: 'Save Settings',
-    savingSuccess: 'Settings and coordinates saved to database.',
-    gpsUnsupported: 'Geolocation is not supported in this browser.',
-    gpsLocated: 'Located your restaurant coordinates.',
-    gpsDenied: 'Please allow location permission.',
-    restaurantNotFound: 'Restaurant record not found.',
-    invalidId: 'Invalid restaurant ID.',
-    enterName: 'Please enter restaurant name.',
-    invalidRange:
-      'Check-in / check-out range must be an integer between 1 and 10000 meters.',
-    rlsError: 'No row updated (check RLS policies on public.restaurants).',
-    subscriptionLockedTitle: 'Subscription Inactive or Unpaid',
-    subscriptionLockedDesc:
-      'Restaurant settings are locked until the subscription is paid and active.',
-    goToPayment: 'Go to Payment',
-  },
-  fr: {
-    pageTitle: 'Paramètres du restaurant',
-    zoomIn: 'Zoom avant',
-    zoomOut: 'Zoom arrière',
-    showPassword: 'Afficher',
-    hidePassword: 'Masquer',
-    restaurantIdentity: 'Identité du restaurant',
-    restaurantName: 'Nom du restaurant',
-    restaurantNamePlaceholder: 'Entrez le nom du restaurant',
-    preferredLanguage: 'Langue préférée',
-    logo: 'Logo',
-    removeLogo: 'Supprimer le logo',
-    logoNotice:
-      'Remarque : le logo doit être carré en JPG ou circulaire en PNG.',
-    regionSection: 'Pays, Devise, Heure locale et Zone',
-    localTime: 'Heure locale :',
-    country: 'Pays',
-    currency: 'Devise',
-    timezone: 'Fuseau horaire',
-    rangeMeters: 'Rayon check-in / check-out (m)',
-    ordersSection: 'Commandes WhatsApp & Livraison',
-    acceptsWhatsappOrders: 'Commandes WhatsApp',
-    readyToAcceptOrder: 'Prêt à accepter les commandes',
-    busyStatus: 'Occupé',
-    acceptsWhatsappOrdersHint:
-      'En mode Occupé, les boutons WhatsApp sont désactivés pour les clients.',
-    whatsappPhone: 'Numéro WhatsApp du restaurant',
-    whatsappPhonePlaceholder: '+33 6 00 00 00 00',
-    hasCompanyDelivery: 'Livraison gérée par l’établissement',
-    onLabel: 'ACTIVÉ',
-    offLabel: 'DÉSACTIVÉ',
-    hasCompanyDeliveryHint:
-      'Activé : livraison interne ; Désactivé : plateformes de livraison externes affichées.',
-    deliveryPlatformsTitle: 'Plateformes de livraison',
-    addDeliveryPlatform: 'Ajouter une plateforme',
-    removePlatform: 'Supprimer',
-    deliveryPlatformName: 'Nom de la plateforme',
-    deliveryPlatformNamePlaceholder: 'Ex. Uber Eats, Glovo',
-    deliveryPlatformUrl: 'Lien de la plateforme',
-    deliveryPlatformUrlPlaceholder: 'https://www.ubereats.com/...',
-    editVoidSection: 'Mot de passe modification / annulation d’articles',
-    editVoidPasswordBtn: 'Edit / Void Items Password',
-    defaultPasswordNotice: 'Le mot de passe par défaut est 1234',
-    currentPassword: 'Mot de passe actuel',
-    newPassword: 'Nouveau mot de passe',
-    confirmNewPassword: 'Confirmer le nouveau mot de passe',
-    savePasswordBtn: 'Enregistrer le mot de passe',
-    passwordMismatch:
-      'La confirmation ne correspond pas au nouveau mot de passe.',
-    wrongCurrentPassword: 'Le mot de passe actuel est incorrect.',
-    newPasswordEmpty: 'Veuillez saisir un nouveau mot de passe.',
-    passwordSavedSuccess:
-      'Mot de passe de modification / annulation mis à jour.',
-    restaurantLocation: 'Localisation du restaurant',
-    locateMyRestaurant: 'Localiser mon restaurant',
-    dragHint:
-      'Faites glisser la carte ou cliquez sur Localiser mon restaurant',
-    defaultPinLabel: 'Restaurant',
-    workingHours: 'Horaires d’ouverture',
-    closed: 'Fermé',
-    saveSettings: 'Enregistrer les paramètres',
-    savingSuccess: 'Paramètres et coordonnées enregistrés dans la base.',
-    gpsUnsupported:
-      'La géolocalisation n’est pas prise en charge par ce navigateur.',
-    gpsLocated: 'Position du restaurant localisée avec succès.',
-    gpsDenied: 'Veuillez autoriser l’accès à la localisation.',
-    restaurantNotFound: 'Restaurant introuvable dans la base de données.',
-    invalidId: 'Identifiant du restaurant invalide.',
-    enterName: 'Veuillez saisir le nom du restaurant.',
-    invalidRange: 'Le rayon doit être un entier entre 1 et 10000 mètres.',
-    rlsError:
-      'Aucune ligne mise à jour (vérifiez les politiques RLS sur restaurants).',
-    subscriptionLockedTitle: 'Abonnement inactif ou impayé',
-    subscriptionLockedDesc:
-      'Les paramètres sont verrouillés tant que l’abonnement n’est pas réglé.',
-    goToPayment: 'Aller au paiement',
-  },
-  es: {
-    pageTitle: 'Ajustes del restaurante',
-    zoomIn: 'Acercar',
-    zoomOut: 'Alejar',
-    showPassword: 'Mostrar',
-    hidePassword: 'Ocultar',
-    restaurantIdentity: 'Identidad del restaurante',
-    restaurantName: 'Nombre del restaurante',
-    restaurantNamePlaceholder: 'Introduce el nombre del restaurante',
-    preferredLanguage: 'Idioma preferido',
-    logo: 'Logo',
-    removeLogo: 'Quitar logo',
-    logoNotice:
-      'Aviso: el logo debe ser cuadrado en JPG o circular en PNG.',
-    regionSection: 'País, Moneda, Hora local y Rango',
-    localTime: 'Hora local:',
-    country: 'País',
-    currency: 'Moneda',
-    timezone: 'Zona horaria',
-    rangeMeters: 'Rango de check-in / check-out (m)',
-    ordersSection: 'Pedidos WhatsApp y Delivery',
-    acceptsWhatsappOrders: 'Pedidos WhatsApp',
-    readyToAcceptOrder: 'Listo para recibir pedidos',
-    busyStatus: 'Ocupado',
-    acceptsWhatsappOrdersHint:
-      'En Ocupado, los botones de WhatsApp quedan desactivados para los clientes.',
-    whatsappPhone: 'Teléfono WhatsApp del local',
-    whatsappPhonePlaceholder: '+34 600 000 000',
-    hasCompanyDelivery: 'Reparto gestionado por el local',
-    onLabel: 'ACTIVO',
-    offLabel: 'INACTIVO',
-    hasCompanyDeliveryHint:
-      'Activo: reparto propio; Inactivo: se muestran plataformas externas.',
-    deliveryPlatformsTitle: 'Plataformas de delivery',
-    addDeliveryPlatform: 'Añadir plataforma',
-    removePlatform: 'Eliminar',
-    deliveryPlatformName: 'Nombre de plataforma',
-    deliveryPlatformNamePlaceholder: 'Ej. Uber Eats, Glovo',
-    deliveryPlatformUrl: 'Enlace de plataforma',
-    deliveryPlatformUrlPlaceholder: 'https://www.ubereats.com/...',
-    editVoidSection: 'Contraseña para editar / anular artículos',
-    editVoidPasswordBtn: 'Edit / Void Items Password',
-    defaultPasswordNotice: 'La contraseña predeterminada es 1234',
-    currentPassword: 'Contraseña actual',
-    newPassword: 'Nueva contraseña',
-    confirmNewPassword: 'Confirmar nueva contraseña',
-    savePasswordBtn: 'Guardar contraseña',
-    passwordMismatch: 'La nueva contraseña y su confirmación no coinciden.',
-    wrongCurrentPassword: 'La contraseña actual es incorrecta.',
-    newPasswordEmpty: 'Ingresa una nueva contraseña.',
-    passwordSavedSuccess:
-      'Contraseña para editar / anular ítems actualizada.',
-    restaurantLocation: 'Ubicación del restaurante',
-    locateMyRestaurant: 'Ubicar mi restaurante',
-    dragHint: 'Arrastra el mapa o pulsa Ubicar mi restaurante',
-    defaultPinLabel: 'Restaurante',
-    workingHours: 'Horario diario',
-    closed: 'Cerrado',
-    saveSettings: 'Guardar ajustes',
-    savingSuccess: 'Ajustes y coordenadas guardados en la base de datos.',
-    gpsUnsupported: 'El navegador no admite geolocalización.',
-    gpsLocated: 'Ubicación del restaurante detectada.',
-    gpsDenied: 'Permite el acceso a la ubicación.',
-    restaurantNotFound: 'No se encontró el restaurante en la base de datos.',
-    invalidId: 'ID de restaurante no válido.',
-    enterName: 'Introduce el nombre del restaurante.',
-    invalidRange: 'El rango debe ser un entero entre 1 y 10000 metros.',
-    rlsError:
-      'No se actualizó ninguna fila (revisa las políticas RLS en restaurants).',
-    subscriptionLockedTitle: 'Suscripción inactiva o pendiente',
-    subscriptionLockedDesc:
-      'Los ajustes están bloqueados hasta que se pague la suscripción.',
-    goToPayment: 'Ir a pago',
-  },
-  ru: {
-    pageTitle: 'Настройки ресторана',
-    zoomIn: 'Приблизить',
-    zoomOut: 'Отдалить',
-    showPassword: 'Показать',
-    hidePassword: 'Скрыть',
-    restaurantIdentity: 'Данные ресторана',
-    restaurantName: 'Название ресторана',
-    restaurantNamePlaceholder: 'Введите название ресторана',
-    preferredLanguage: 'Предпочитаемый язык',
-    logo: 'Логотип',
-    removeLogo: 'Удалить логотип',
-    logoNotice:
-      'Примечание: логотип должен быть квадратным в JPG или круглым в PNG.',
-    regionSection: 'Страна, Валюта, Время и Радиус',
-    localTime: 'Местное время:',
-    country: 'Страна',
-    currency: 'Валюта',
-    timezone: 'Часовой пояс',
-    rangeMeters: 'Радиус отметки (м)',
-    ordersSection: 'Заказы WhatsApp и доставка',
-    acceptsWhatsappOrders: 'Заказы WhatsApp',
-    readyToAcceptOrder: 'Готов принимать заказы',
-    busyStatus: 'Занято',
-    acceptsWhatsappOrdersHint:
-      'В режиме «Занято» кнопки заказа через WhatsApp для гостей отключены.',
-    whatsappPhone: 'WhatsApp ресторана',
-    whatsappPhonePlaceholder: '+7 900 000 00 00',
-    hasCompanyDelivery: 'Собственная доставка',
-    onLabel: 'ВКЛ',
-    offLabel: 'ВЫКЛ',
-    hasCompanyDeliveryHint:
-      'При ВКЛ используется собственная доставка; при ВЫКЛ — внешние сервисы.',
-    deliveryPlatformsTitle: 'Сервисы доставки',
-    addDeliveryPlatform: 'Добавить сервис',
-    removePlatform: 'Удалить',
-    deliveryPlatformName: 'Название сервиса',
-    deliveryPlatformNamePlaceholder: 'Напр. Uber Eats, Glovo',
-    deliveryPlatformUrl: 'Ссылка на сервис',
-    deliveryPlatformUrlPlaceholder: 'https://www.ubereats.com/...',
-    editVoidSection: 'Пароль редактирования / отмены позиций',
-    editVoidPasswordBtn: 'Edit / Void Items Password',
-    defaultPasswordNotice: 'Пароль по умолчанию — 1234',
-    currentPassword: 'Текущий пароль',
-    newPassword: 'Новый пароль',
-    confirmNewPassword: 'Подтвердите новый пароль',
-    savePasswordBtn: 'Сохранить пароль',
-    passwordMismatch: 'Новый пароль и подтверждение не совпадают.',
-    wrongCurrentPassword: 'Неверный текущий пароль.',
-    newPasswordEmpty: 'Введите новый пароль.',
-    passwordSavedSuccess:
-      'Пароль редактирования / отмены позиций обновлён.',
-    restaurantLocation: 'Местоположение ресторана',
-    locateMyRestaurant: 'Определить местоположение',
-    dragHint: 'Перетащите карту или нажмите «Определить местоположение»',
-    defaultPinLabel: 'Ресторан',
-    workingHours: 'Часы работы',
-    closed: 'Закрыто',
-    saveSettings: 'Сохранить настройки',
-    savingSuccess: 'Настройки и координаты сохранены в базе данных.',
-    gpsUnsupported: 'Геолокация не поддерживается браузером.',
-    gpsLocated: 'Координаты ресторана определены.',
-    gpsDenied: 'Разрешите доступ к геолокации.',
-    restaurantNotFound: 'Ресторан не найден в базе данных.',
-    invalidId: 'Некорректный ID ресторана.',
-    enterName: 'Введите название ресторана.',
-    invalidRange: 'Радиус должен быть целым числом от 1 до 10000 м.',
-    rlsError: 'Строка не обновлена (проверьте RLS-политики restaurants).',
-    subscriptionLockedTitle: 'Подписка не оплачена или приостановлена',
-    subscriptionLockedDesc:
-      'Настройки заблокированы до оплаты и активации подписки.',
-    goToPayment: 'Перейти к оплате',
-  },
-  ar: {
-    pageTitle: 'إعدادات المطعم',
-    zoomIn: 'تكبير',
-    zoomOut: 'تصغير',
-    showPassword: 'إظهار',
-    hidePassword: 'إخفاء',
-    restaurantIdentity: 'هوية المطعم',
-    restaurantName: 'اسم المطعم',
-    restaurantNamePlaceholder: 'أدخل اسم المطعم',
-    preferredLanguage: 'اللغة المفضلة',
-    logo: 'اللوغو',
-    removeLogo: 'إزالة اللوغو',
-    logoNotice:
-      'تنبيه: يجب أن يكون اللوغو مربعاً بصيغة JPG أو دائرياً بصيغة PNG.',
-    regionSection: 'المنطقة والعملة والوقت المحلي ونطاق الحضور',
-    localTime: 'الوقت المحلي:',
-    country: 'البلد',
-    currency: 'العملة',
-    timezone: 'الوقت المحلي',
-    rangeMeters: 'نطاق الدخول والخروج (م)',
-    ordersSection: 'طلبات الواتساب والتوصيل',
-    acceptsWhatsappOrders: 'طلبات الواتساب',
-    readyToAcceptOrder: 'جاهز لاستقبال الطلبات',
-    busyStatus: 'مشغول',
-    acceptsWhatsappOrdersHint:
-      'عند التحويل إلى مشغول يتم تعطيل أزرار طلب الواتساب للزبناء.',
-    whatsappPhone: 'رقم واتساب المطعم',
-    whatsappPhonePlaceholder: '+212 6XX XX XX XX',
-    hasCompanyDelivery: 'توصيل بإدارة المطعم',
-    onLabel: 'مفعّل',
-    offLabel: 'متوقف',
-    hasCompanyDeliveryHint:
-      'عند التفعيل يكون التوصيل عبر المطعم؛ وعند الإيقاف تظهر منصات التوصيل الخارجية.',
-    deliveryPlatformsTitle: 'منصات التوصيل الخارجية',
-    addDeliveryPlatform: 'إضافة منصة توصيل',
-    removePlatform: 'حذف',
-    deliveryPlatformName: 'اسم المنصة',
-    deliveryPlatformNamePlaceholder: 'مثال: Uber Eats, Glovo',
-    deliveryPlatformUrl: 'رابط المنصة',
-    deliveryPlatformUrlPlaceholder: 'https://www.ubereats.com/...',
-    editVoidSection: 'كلمة سر تعديل وإلغاء العناصر',
-    editVoidPasswordBtn: 'Edit / Void Items Password',
-    defaultPasswordNotice: 'كلمة السر الافتراضية هي 1234',
-    currentPassword: 'كلمة السر الحالية',
-    newPassword: 'كلمة السر الجديدة',
-    confirmNewPassword: 'إعادة كلمة السر الجديدة',
-    savePasswordBtn: 'حفظ كلمة السر',
-    passwordMismatch: 'كلمة السر الجديدة وإعادة كتابتها غير متطابقين.',
-    wrongCurrentPassword: 'كلمة السر الحالية غير صحيحة.',
-    newPasswordEmpty: 'يرجى إدخال كلمة سر جديدة.',
-    passwordSavedSuccess: 'تم تحديث كلمة سر تعديل وإلغاء العناصر بنجاح.',
-    restaurantLocation: 'موقع المطعم على الخريطة',
-    locateMyRestaurant: 'تحديد موقع المطعم',
-    dragHint: 'اسحب الخريطة أو اضغط تحديد موقع المطعم',
-    defaultPinLabel: 'موقع المطعم',
-    workingHours: 'أوقات العمل اليومية',
-    closed: 'مغلق',
-    saveSettings: 'حفظ الإعدادات',
-    savingSuccess: 'تم حفظ الإعدادات والإحداثيات في قاعدة البيانات بنجاح.',
-    gpsUnsupported: 'المتصفح لا يدعم تحديد الموقع GPS.',
-    gpsLocated: 'تم تحديد موقع المطعم بنجاح.',
-    gpsDenied: 'يرجى السماح بالوصول إلى الموقع.',
-    restaurantNotFound: 'تعذر العثور على المطعم في قاعدة البيانات.',
-    invalidId: 'معرف المطعم غير صالح.',
-    enterName: 'يرجى إدخال اسم المطعم.',
-    invalidRange:
-      'نطاق الدخول والخروج يجب أن يكون عدداً صحيحاً بين 1 و 10000 متر.',
-    rlsError:
-      'لم يتم حفظ التعديلات (تحقق من صلاحيات RLS على جدول restaurants).',
-    subscriptionLockedTitle: 'الاشتراك غير مؤدى أو متوقف',
-    subscriptionLockedDesc:
-      'تم قفل إعدادات المطعم لأن الاشتراك غير مخلص أو غير نشط. يرجى إتمام الدفع للمتابعة.',
-    goToPayment: 'الانتقال إلى الدفع',
-  },
-};
+const SETTINGS_TEXT = {
+  ...SUBSCRIPTION_TEXT,
+  back: 'Back',
+  loading: 'Loading...',
+  themeToggle: 'Toggle theme',
+  pageTitle: 'Restaurant Settings',
+  zoomIn: 'Zoom in',
+  zoomOut: 'Zoom out',
+  showPassword: 'Show',
+  hidePassword: 'Hide',
+  restaurantIdentity: 'Restaurant Identity',
+  restaurantName: 'Restaurant Name',
+  restaurantNamePlaceholder: 'Enter restaurant name',
+  preferredLanguage: 'Preferred Language',
+  logo: 'Logo',
+  removeLogo: 'Remove Logo',
+  logoNotice:
+    'Notice: Logo must be square in JPG format or circular in PNG format.',
+  regionSection: 'Region, Currency, Local Time & Range',
+  localTime: 'Local Time:',
+  country: 'Country',
+  currency: 'Currency',
+  timezone: 'Local Timezone',
+  rangeMeters: 'Check-in / Check-out Range (m)',
+  ordersSection: 'WhatsApp Orders & Delivery',
+  acceptsWhatsappOrders: 'WhatsApp Orders',
+  readyToAcceptOrder: 'Ready to accept orders',
+  busyStatus: 'Busy',
+  acceptsWhatsappOrdersHint:
+    'When set to Busy, WhatsApp order buttons are disabled for customers.',
+  whatsappPhone: 'Restaurant WhatsApp Number',
+  whatsappPhonePlaceholder: '+1 555 000 0000',
+  hasCompanyDelivery: 'Company-managed delivery',
+  onLabel: 'ON',
+  offLabel: 'OFF',
+  hasCompanyDeliveryHint:
+    'When ON, delivery is company-managed; when OFF, external delivery platforms are shown.',
+  deliveryPlatformsTitle: 'Delivery Platforms',
+  addDeliveryPlatform: 'Add delivery platform',
+  removePlatform: 'Remove',
+  deliveryPlatformName: 'Platform Name',
+  deliveryPlatformNamePlaceholder: 'e.g. Uber Eats, Glovo',
+  deliveryPlatformUrl: 'Platform URL',
+  deliveryPlatformUrlPlaceholder: 'https://www.ubereats.com/...',
+  editVoidSection: 'Edit / Void Items Password',
+  editVoidPasswordBtn: 'Edit / Void Items Password',
+  defaultPasswordNotice: 'Default password is 1234',
+  currentPassword: 'Current password',
+  newPassword: 'New password',
+  confirmNewPassword: 'Confirm new password',
+  savePasswordBtn: 'Save password',
+  passwordMismatch: 'New password and confirmation do not match.',
+  wrongCurrentPassword: 'Current password is incorrect.',
+  newPasswordEmpty: 'Please enter a new password.',
+  passwordSavedSuccess: 'Edit / Void items password updated successfully.',
+  restaurantLocation: 'Restaurant location',
+  locateMyRestaurant: 'Locate My Restaurant',
+  dragHint: 'Drag map with finger or click Locate My Restaurant',
+  defaultPinLabel: 'Restaurant',
+  workingHours: 'Daily Working Hours',
+  closed: 'Closed',
+  saveSettings: 'Save Settings',
+  savingSuccess: 'Settings and coordinates saved to database.',
+  gpsUnsupported: 'Geolocation is not supported in this browser.',
+  gpsLocated: 'Located your restaurant coordinates.',
+  gpsDenied: 'Please allow location permission.',
+  restaurantNotFound: 'Restaurant record not found.',
+  invalidId: 'Invalid restaurant ID.',
+  enterName: 'Please enter restaurant name.',
+  invalidRange:
+    'Check-in / check-out range must be an integer between 1 and 10000 meters.',
+  rlsError: 'No row updated (check RLS policies on public.restaurants).',
+  subscriptionLockedTitle: 'Subscription Inactive or Unpaid',
+  subscriptionLockedDesc:
+    'Restaurant settings are locked until the subscription is paid and active.',
+  goToPayment: 'Go to Payment',
+} as const;
 
-const DAY_LABELS: Record<WeekDayKey, Record<AppLanguage, string>> = {
-  monday: {
-    en: 'Monday',
-    fr: 'Lundi',
-    es: 'Lunes',
-    ru: 'Понедельник',
-    ar: 'الإثنين',
-  },
-  tuesday: {
-    en: 'Tuesday',
-    fr: 'Mardi',
-    es: 'Martes',
-    ru: 'Вторник',
-    ar: 'الثلاثاء',
-  },
-  wednesday: {
-    en: 'Wednesday',
-    fr: 'Mercredi',
-    es: 'Miércoles',
-    ru: 'Среда',
-    ar: 'الأربعاء',
-  },
-  thursday: {
-    en: 'Thursday',
-    fr: 'Jeudi',
-    es: 'Jueves',
-    ru: 'Четверг',
-    ar: 'الخميس',
-  },
-  friday: {
-    en: 'Friday',
-    fr: 'Vendredi',
-    es: 'Viernes',
-    ru: 'Пятница',
-    ar: 'الجمعة',
-  },
-  saturday: {
-    en: 'Saturday',
-    fr: 'Samedi',
-    es: 'Sábado',
-    ru: 'Суббота',
-    ar: 'السبت',
-  },
-  sunday: {
-    en: 'Sunday',
-    fr: 'Dimanche',
-    es: 'Domingo',
-    ru: 'Воскресенье',
-    ar: 'الأحد',
-  },
+const DAY_LABELS: Record<WeekDayKey, string> = {
+  monday: 'Monday',
+  tuesday: 'Tuesday',
+  wednesday: 'Wednesday',
+  thursday: 'Thursday',
+  friday: 'Friday',
+  saturday: 'Saturday',
+  sunday: 'Sunday',
 };
 
 const COUNTRIES: {
   code: string;
-  names: Record<AppLanguage, string>;
+  name: string;
   defaultCurrency: string;
   defaultTimezone: string;
 }[] = [
   {
     code: 'US',
-    names: {
-      en: 'United States',
-      fr: 'États-Unis',
-      es: 'Estados Unidos',
-      ru: 'США',
-      ar: 'الولايات المتحدة',
-    },
+    name: 'United States',
     defaultCurrency: 'USD',
     defaultTimezone: 'America/New_York',
   },
   {
     code: 'GB',
-    names: {
-      en: 'United Kingdom',
-      fr: 'Royaume-Uni',
-      es: 'Reino Unido',
-      ru: 'Великобритания',
-      ar: 'المملكة المتحدة',
-    },
+    name: 'United Kingdom',
     defaultCurrency: 'GBP',
     defaultTimezone: 'Europe/London',
   },
   {
     code: 'FR',
-    names: {
-      en: 'France',
-      fr: 'France',
-      es: 'Francia',
-      ru: 'Франция',
-      ar: 'فرنسا',
-    },
+    name: 'France',
     defaultCurrency: 'EUR',
     defaultTimezone: 'Europe/Paris',
   },
   {
     code: 'ES',
-    names: {
-      en: 'Spain',
-      fr: 'Espagne',
-      es: 'España',
-      ru: 'Испания',
-      ar: 'إسبانيا',
-    },
+    name: 'Spain',
     defaultCurrency: 'EUR',
     defaultTimezone: 'Europe/Madrid',
   },
   {
     code: 'RU',
-    names: {
-      en: 'Russia',
-      fr: 'Russie',
-      es: 'Rusia',
-      ru: 'Россия',
-      ar: 'روسيا',
-    },
+    name: 'Russia',
     defaultCurrency: 'RUB',
     defaultTimezone: 'Europe/Moscow',
   },
   {
     code: 'PE',
-    names: {
-      en: 'Peru',
-      fr: 'Pérou',
-      es: 'Perú',
-      ru: 'Перу',
-      ar: 'البيرو',
-    },
+    name: 'Peru',
     defaultCurrency: 'PEN',
     defaultTimezone: 'America/Lima',
   },
   {
     code: 'MA',
-    names: {
-      en: 'Morocco',
-      fr: 'Maroc',
-      es: 'Marruecos',
-      ru: 'Марокко',
-      ar: 'المغرب',
-    },
+    name: 'Morocco',
     defaultCurrency: 'MAD',
     defaultTimezone: 'Africa/Casablanca',
   },
   {
     code: 'SA',
-    names: {
-      en: 'Saudi Arabia',
-      fr: 'Arabie saoudite',
-      es: 'Arabia Saudita',
-      ru: 'Саудовская Аравия',
-      ar: 'السعودية',
-    },
+    name: 'Saudi Arabia',
     defaultCurrency: 'SAR',
     defaultTimezone: 'Asia/Riyadh',
   },
   {
     code: 'AE',
-    names: {
-      en: 'UAE',
-      fr: 'Émirats arabes unis',
-      es: 'EAU',
-      ru: 'ОАЭ',
-      ar: 'الإمارات',
-    },
+    name: 'UAE',
     defaultCurrency: 'AED',
     defaultTimezone: 'Asia/Dubai',
   },
   {
     code: 'EG',
-    names: {
-      en: 'Egypt',
-      fr: 'Égypte',
-      es: 'Egipto',
-      ru: 'Египет',
-      ar: 'مصر',
-    },
+    name: 'Egypt',
     defaultCurrency: 'EGP',
     defaultTimezone: 'Africa/Cairo',
   },
   {
     code: 'QA',
-    names: {
-      en: 'Qatar',
-      fr: 'Qatar',
-      es: 'Catar',
-      ru: 'Катар',
-      ar: 'قطر',
-    },
+    name: 'Qatar',
     defaultCurrency: 'QAR',
     defaultTimezone: 'Asia/Qatar',
   },
   {
     code: 'KW',
-    names: {
-      en: 'Kuwait',
-      fr: 'Koweït',
-      es: 'Kuwait',
-      ru: 'Кувейт',
-      ar: 'الكويت',
-    },
+    name: 'Kuwait',
     defaultCurrency: 'KWD',
     defaultTimezone: 'Asia/Kuwait',
   },
   {
     code: 'JO',
-    names: {
-      en: 'Jordan',
-      fr: 'Jordanie',
-      es: 'Jordania',
-      ru: 'Иордания',
-      ar: 'الأردن',
-    },
+    name: 'Jordan',
     defaultCurrency: 'JOD',
     defaultTimezone: 'Asia/Amman',
   },
@@ -850,6 +400,174 @@ const TIMEZONES: { value: string; label: string }[] = [
   { value: 'Asia/Amman', label: 'Asia/Amman (GMT+3)' },
   { value: 'UTC', label: 'UTC (GMT+0)' },
 ];
+
+/* ============================================================
+   MERGED LANGUAGE HELPERS (DB DIRECTION ONLY; COOKIE TRANSLATE OWNED BY ROOT)
+   ============================================================ */
+function normalizeAppLanguage(val: unknown): AppLanguage {
+  if (typeof val !== 'string') return 'en';
+  const cleaned = val.trim().toLowerCase().slice(0, 2);
+  if (
+    cleaned === 'en' ||
+    cleaned === 'fr' ||
+    cleaned === 'es' ||
+    cleaned === 'ru' ||
+    cleaned === 'ar'
+  ) {
+    return cleaned;
+  }
+  return 'en';
+}
+
+function getLanguageDirection(lang: AppLanguage): 'ltr' | 'rtl' {
+  return lang === 'ar' ? 'rtl' : 'ltr';
+}
+
+/* ============================================================
+   MERGED SUBSCRIPTION HELPERS
+   ============================================================ */
+function normalizeSubscriptionStatus(val: unknown): SubscriptionDbStatus {
+  if (val === 'paid' || val === 'unpaid' || val === 'suspended') {
+    return val;
+  }
+  return 'paid';
+}
+
+function getSafeTimezone(timeZone?: string | null): string {
+  const clean = typeof timeZone === 'string' ? timeZone.trim() : '';
+  return clean || 'Africa/Casablanca';
+}
+
+function getCalendarDayKeyInTimezone(
+  isoOrDate: string | Date | null | undefined,
+  timeZone?: string | null
+): string | null {
+  if (!isoOrDate) return null;
+  const raw = typeof isoOrDate === 'string' ? isoOrDate.trim() : '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
+
+  const date = typeof isoOrDate === 'string' ? new Date(raw) : isoOrDate;
+  if (Number.isNaN(date.getTime())) return null;
+
+  const safeTz = getSafeTimezone(timeZone);
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: safeTz,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(date);
+
+    const year = parts.find((p) => p.type === 'year')?.value;
+    const month = parts.find((p) => p.type === 'month')?.value;
+    const day = parts.find((p) => p.type === 'day')?.value;
+    if (year && month && day) return `${year}-${month}-${day}`;
+  } catch {
+    // fallback to UTC
+  }
+  return date.toISOString().slice(0, 10);
+}
+
+function dayKeyToUtcMs(dayKey: string): number {
+  const [y, m, d] = dayKey.split('-').map(Number);
+  return Date.UTC(y, (m || 1) - 1, d || 1);
+}
+
+function formatSubscriptionDateLabel(
+  iso: string | null | undefined,
+  timeZone?: string | null
+): string | null {
+  const dayKey = getCalendarDayKeyInTimezone(iso, timeZone);
+  if (!dayKey) return null;
+  const parsed = new Date(`${dayKey}T00:00:00.000Z`);
+  if (Number.isNaN(parsed.getTime())) return dayKey;
+  try {
+    return new Intl.DateTimeFormat('en-US', {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+      timeZone: 'UTC',
+    }).format(parsed);
+  } catch {
+    return dayKey;
+  }
+}
+
+function evaluateSubscription(
+  restaurant: RestaurantSubscriptionInput | null | undefined,
+  options?: {
+    now?: Date | string | number;
+    lockOnSuspended?: boolean;
+  }
+): SubscriptionEvaluation {
+  const tz = getSafeTimezone(restaurant?.timezone);
+  const status = normalizeSubscriptionStatus(restaurant?.subscription_status);
+
+  const nowInput = options?.now ?? new Date();
+  const nowDate = nowInput instanceof Date ? nowInput : new Date(nowInput);
+
+  const currentDayKey = getCalendarDayKeyInTimezone(nowDate, tz);
+  const expiresDayKey = getCalendarDayKeyInTimezone(
+    restaurant?.subscription_expires_at,
+    tz
+  );
+  const graceDayKey = getCalendarDayKeyInTimezone(
+    restaurant?.grace_period_started_at,
+    tz
+  );
+
+  const isLockedByGraceDate = Boolean(
+    currentDayKey && graceDayKey && currentDayKey >= graceDayKey
+  );
+  const isLockedByStatus = Boolean(
+    options?.lockOnSuspended && status === 'suspended'
+  );
+  const isLocked = isLockedByGraceDate || isLockedByStatus;
+
+  const isInGrace =
+    !isLocked &&
+    Boolean(currentDayKey && expiresDayKey && currentDayKey >= expiresDayKey);
+
+  const phase: SubscriptionPhase = isLocked
+    ? 'locked'
+    : isInGrace
+    ? 'grace'
+    : 'active';
+
+  const daysRemaining =
+    currentDayKey && graceDayKey
+      ? Math.max(
+          0,
+          Math.round(
+            (dayKeyToUtcMs(graceDayKey) - dayKeyToUtcMs(currentDayKey)) /
+              MS_PER_DAY
+          )
+        )
+      : null;
+
+  return {
+    phase,
+    isActive: phase === 'active',
+    isInGrace,
+    isLocked,
+    status,
+    currentDayKey,
+    expiresDayKey,
+    graceDayKey,
+    daysRemaining,
+    expiresLabel: formatSubscriptionDateLabel(
+      restaurant?.subscription_expires_at,
+      tz
+    ),
+    graceLabel: formatSubscriptionDateLabel(
+      restaurant?.grace_period_started_at,
+      tz
+    ),
+    hasProof: Boolean(
+      restaurant?.payment_proof_url && restaurant.payment_proof_url.trim()
+    ),
+  };
+}
 
 function createPlatformId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -891,38 +609,6 @@ function parseDeliveryPlatforms(
   }
 
   return [];
-}
-
-function isSubscriptionBlocked(
-  row:
-    | {
-        subscription_status?: string | null;
-        subscription_expires_at?: string | null;
-        grace_period_started_at?: string | null;
-      }
-    | null
-    | undefined
-): boolean {
-  if (!row) return false;
-  if (row.subscription_status === 'suspended') return true;
-  if (row.subscription_status === 'unpaid') {
-    const msPerDay = 24 * 60 * 60 * 1000;
-    if (row.subscription_expires_at) {
-      const exp = Date.parse(row.subscription_expires_at);
-      if (!Number.isNaN(exp) && exp <= Date.now()) return true;
-    } else if (row.grace_period_started_at) {
-      const start = Date.parse(row.grace_period_started_at);
-      if (
-        !Number.isNaN(start) &&
-        start + GRACE_PERIOD_DAYS * msPerDay <= Date.now()
-      ) {
-        return true;
-      }
-    } else {
-      return true;
-    }
-  }
-  return false;
 }
 
 function normalizeWorkingHours(raw: unknown): WorkingHoursMap {
@@ -1078,9 +764,7 @@ export default function RestaurantSettingsPage() {
   const pathname = usePathname();
   const router = useRouter();
 
-  const { lang: uiLang, dir, dict, syncRestaurantLanguage } = useI18n();
-  const isRtl = dir === 'rtl';
-  const t = SETTINGS_EXTRA_TEXT[uiLang] ?? SETTINGS_EXTRA_TEXT.ar;
+  const t = SETTINGS_TEXT;
 
   const routeParamId = useMemo(() => {
     const paramId = params?.id ?? params?.ID;
@@ -1103,10 +787,13 @@ export default function RestaurantSettingsPage() {
   );
 
   const [mounted, setMounted] = useState(false);
-  const [restaurantLang, setRestaurantLang] = useState<RestaurantLangCode>('ar');
-  const langInitializedFromDbRef = useRef(false);
-  const [subscriptionLocked, setSubscriptionLocked] = useState(false);
+  const [restaurantLang, setRestaurantLang] = useState<DbLangCode>('en');
+  const [graceModalOpen, setGraceModalOpen] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
   const [theme, setTheme] = useState<'light' | 'dark'>('dark');
+
+  const [subscriptionInput, setSubscriptionInput] =
+    useState<RestaurantSubscriptionInput | null>(null);
 
   const [name, setName] = useState('');
   const [logoUrl, setLogoUrl] = useState<string | null>(null);
@@ -1164,32 +851,22 @@ export default function RestaurantSettingsPage() {
     text: string;
   } | null>(null);
 
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  const dir = getLanguageDirection(restaurantLang);
+  const isRtl = dir === 'rtl';
   const activeMapCenter: ParsedCoords = coords ?? DEFAULT_COORDS;
 
-  const handleSubscriptionState = useCallback(
-    (state: SubscriptionState) => {
-      if (!langInitializedFromDbRef.current && state.language) {
-        langInitializedFromDbRef.current = true;
-        const nextLang = toDbLanguage(state.language);
-        setRestaurantLang(nextLang);
-        syncRestaurantLanguage(nextLang, false);
-      }
-      if (state.restaurantName) {
-        setName((prev) => prev || state.restaurantName);
-      }
-      const blocked =
-        Boolean(state.isLocked) ||
-        Boolean(state.isBlocked) ||
-        state.status === 'suspended' ||
-        state.status === 'unpaid';
-      setSubscriptionLocked(blocked);
-    },
-    [syncRestaurantLanguage]
+  const subEval = useMemo(
+    () =>
+      evaluateSubscription(subscriptionInput, {
+        now: nowMs,
+        lockOnSuspended: true,
+      }),
+    [subscriptionInput, nowMs]
   );
 
-  useEffect(() => {
-    langInitializedFromDbRef.current = false;
-  }, [routeParamId]);
+  const subscriptionLocked = subEval.isLocked;
 
   useEffect(() => {
     setMounted(true);
@@ -1202,6 +879,26 @@ export default function RestaurantSettingsPage() {
       // ignore
     }
   }, []);
+
+  useEffect(() => {
+    if (!mounted) return;
+    document.documentElement.lang = restaurantLang;
+    document.documentElement.dir = dir;
+  }, [mounted, restaurantLang, dir]);
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  useEffect(() => {
+    if (!graceModalOpen) return;
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setGraceModalOpen(false);
+    };
+    window.addEventListener('keydown', onEsc);
+    return () => window.removeEventListener('keydown', onEsc);
+  }, [graceModalOpen]);
 
   const notify = useCallback((type: 'success' | 'error', text: string) => {
     setFeedback({ type, text });
@@ -1230,12 +927,18 @@ export default function RestaurantSettingsPage() {
     });
   };
 
-  const handlePreferredLanguageChange = (nextRaw: string) => {
-    const nextLang = toDbLanguage(nextRaw);
-    langInitializedFromDbRef.current = true;
-    setRestaurantLang(nextLang);
-    syncRestaurantLanguage(nextLang, false);
-  };
+  const handleLogout = useCallback(async () => {
+    setLoggingOut(true);
+    try {
+      const supabase = getSupabaseClient();
+      if (supabase) {
+        await supabase.auth.signOut();
+      }
+      router.push('/');
+    } finally {
+      setLoggingOut(false);
+    }
+  }, [router]);
 
   const deleteStorageLogoIfExists = useCallback(
     async (url: string | null | undefined) => {
@@ -1338,7 +1041,7 @@ export default function RestaurantSettingsPage() {
       let query = supabase
         .from('restaurants')
         .select(
-          'id, owner_id, slug, name, logo_url, currency_code, is_active, working_hours, checkin_checkout_range_meters, country_code, timezone, google_maps_url, latitude, longitude, accepts_whatsapp_orders, has_company_delivery, delivery_platform_name, delivery_platform_url, whatsapp_phone, preferred_language, subscription_status, subscription_expires_at, grace_period_started_at, edit_void_password, updated_at'
+          'id, owner_id, slug, name, logo_url, currency_code, is_active, working_hours, checkin_checkout_range_meters, country_code, timezone, google_maps_url, latitude, longitude, accepts_whatsapp_orders, has_company_delivery, delivery_platform_name, delivery_platform_url, whatsapp_phone, preferred_language, subscription_status, subscription_expires_at, grace_period_started_at, payment_proof_url, edit_void_password, updated_at'
         );
 
       query = UUID_RE.test(routeParamId)
@@ -1356,12 +1059,23 @@ export default function RestaurantSettingsPage() {
 
       const row = data as RestaurantRow;
       setRestaurantUuid(String(row.id));
-      setSubscriptionLocked(isSubscriptionBlocked(row));
 
-      const dbLang = toDbLanguage(row.preferred_language);
-      langInitializedFromDbRef.current = true;
+      const subPayload: RestaurantSubscriptionInput = {
+        timezone: row.timezone,
+        subscription_status: row.subscription_status,
+        subscription_expires_at: row.subscription_expires_at,
+        grace_period_started_at: row.grace_period_started_at,
+        payment_proof_url: row.payment_proof_url,
+      };
+      setSubscriptionInput(subPayload);
+
+      const initialEval = evaluateSubscription(subPayload, {
+        lockOnSuspended: true,
+      });
+      setGraceModalOpen(initialEval.isInGrace);
+
+      const dbLang = normalizeAppLanguage(row.preferred_language);
       setRestaurantLang(dbLang);
-      syncRestaurantLanguage(dbLang, false);
 
       setName(typeof row.name === 'string' ? row.name : '');
       const currentLogo =
@@ -1435,7 +1149,7 @@ export default function RestaurantSettingsPage() {
     } finally {
       setLoading(false);
     }
-  }, [routeParamId, t.restaurantNotFound, notify, syncRestaurantLanguage]);
+  }, [routeParamId, t.restaurantNotFound, notify]);
 
   useEffect(() => {
     loadSettings();
@@ -1597,7 +1311,7 @@ export default function RestaurantSettingsPage() {
             )
           : primaryPlatform?.name || null;
 
-      const dbPreferredLanguage = toDbLanguage(restaurantLang);
+      const dbPreferredLanguage = normalizeAppLanguage(restaurantLang);
 
       const updatePayload = {
         name: name.trim(),
@@ -1683,814 +1397,984 @@ export default function RestaurantSettingsPage() {
     return list;
   }, [activeMapCenter.lat, activeMapCenter.lng, mapZoom]);
 
+  const graceSubtitleText = t.graceSubtitle
+    .replace('{expiresDate}', subEval.expiresLabel || '—')
+    .replace('{graceDate}', subEval.graceLabel || '—');
+
   return (
     <div
-      dir={mounted ? dir : 'rtl'}
+      dir={mounted ? dir : 'ltr'}
+      translate="yes"
       suppressHydrationWarning
       className={`${
         theme === 'dark' ? 'dark' : ''
       } bg-[rgb(var(--bg))] text-[rgb(var(--fg))] min-h-dvh w-full max-w-full overflow-x-clip`}
     >
-      <SubscriptionGate
-        restaurantId={activeRestaurantId}
-        paymentHref={paymentHref}
-        onStateChange={handleSubscriptionState}
-      >
-        <header className="sticky top-0 z-30 border-b border-[rgb(var(--line)/0.08)] bg-[rgb(var(--bg)/0.92)] backdrop-blur-xl">
-          <div className="max-w-4xl mx-auto px-2.5 sm:px-6 h-14 sm:h-20 flex items-center justify-between gap-2 min-w-0">
-            <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
-              <button
-                type="button"
-                onClick={() => router.push(`/admin/${routeParamId}`)}
-                className="inline-flex items-center gap-1 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 px-2.5 sm:px-3 py-2 rounded-xl text-xs font-bold transition cursor-pointer shrink-0"
-              >
-                <ArrowLeft
-                  className="w-4 h-4 rtl:rotate-180 shrink-0"
-                  aria-hidden
-                />
-                <span className="hidden sm:inline">{dict.common.back}</span>
-              </button>
-
-              {logoUrl ? (
-                <img
-                  src={logoUrl}
-                  alt={name || t.pageTitle}
-                  className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl object-cover bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] shadow-md shrink-0"
-                />
-              ) : (
-                <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl bg-gradient-to-tr from-indigo-600 to-violet-500 flex items-center justify-center shadow-lg shadow-indigo-600/25 shrink-0">
-                  <Settings className="w-4 h-4 text-white" aria-hidden />
-                </div>
-              )}
-
-              <h1 className="text-xs sm:text-base font-black truncate max-w-[200px] sm:max-w-[360px]">
-                {t.pageTitle}
-              </h1>
-            </div>
-
-            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={toggleTheme}
-                aria-label={dict.landing.theme_toggle}
-                className="w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] transition cursor-pointer shrink-0"
-              >
-                {theme === 'dark' ? (
-                  <Sun className="w-4 h-4" aria-hidden />
-                ) : (
-                  <Moon className="w-4 h-4" aria-hidden />
-                )}
-              </button>
-            </div>
-          </div>
-        </header>
-
-        {subscriptionLocked ? (
-          <main className="max-w-xl mx-auto px-4 py-12">
-            <div
-              role="alert"
-              className="rounded-3xl border border-rose-500/35 bg-[rgb(var(--panel))] p-6 sm:p-8 shadow-2xl space-y-5 text-center"
+      <header className="sticky top-0 z-30 border-b border-[rgb(var(--line)/0.08)] bg-[rgb(var(--bg)/0.92)] backdrop-blur-xl">
+        <div className="max-w-4xl mx-auto px-2.5 sm:px-6 h-14 sm:h-20 flex items-center justify-between gap-2 min-w-0">
+          <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
+            <button
+              type="button"
+              onClick={() => router.push(`/admin/${routeParamId}`)}
+              className="inline-flex items-center gap-1 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 px-2.5 sm:px-3 py-2 rounded-xl text-xs font-bold transition cursor-pointer shrink-0"
             >
-              <div className="w-14 h-14 rounded-2xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center mx-auto">
-                <Lock className="w-7 h-7 text-rose-400" aria-hidden />
-              </div>
-              <div className="space-y-2">
-                <h2 className="text-lg sm:text-xl font-black text-rose-400">
-                  {t.subscriptionLockedTitle}
-                </h2>
-                <p className="text-xs sm:text-sm text-[rgb(var(--muted))] leading-relaxed">
-                  {t.subscriptionLockedDesc}
-                </p>
-              </div>
-              <div className="flex flex-col sm:flex-row gap-2.5 justify-center">
-                <button
-                  type="button"
-                  onClick={() => router.push(`/admin/${routeParamId}`)}
-                  className="inline-flex items-center justify-center gap-2 rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] font-bold py-3 px-4 text-xs cursor-pointer"
-                >
-                  <ArrowLeft
-                    className="w-4 h-4 rtl:rotate-180"
-                    aria-hidden
-                  />
-                  <span>{dict.common.back}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => router.push(paymentHref)}
-                  className="inline-flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white font-black py-3 px-5 text-xs shadow-lg shadow-indigo-600/30 cursor-pointer"
-                >
-                  <CreditCard className="w-4 h-4" aria-hidden />
-                  <span>{t.goToPayment}</span>
-                </button>
-              </div>
-            </div>
-          </main>
-        ) : (
-          <main className="max-w-4xl mx-auto px-3 sm:px-6 py-5 sm:py-8 space-y-5 sm:space-y-6">
-            {feedback && (
-              <div
-                role="status"
-                className={`flex items-center gap-2.5 rounded-2xl px-4 py-3 text-xs font-bold border ${
-                  feedback.type === 'success'
-                    ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-500'
-                    : 'bg-rose-500/10 border-rose-500/25 text-rose-500'
-                }`}
-              >
-                {feedback.type === 'success' ? (
-                  <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden />
-                ) : (
-                  <AlertCircle className="w-4 h-4 shrink-0" aria-hidden />
-                )}
-                <span className="break-words">{feedback.text}</span>
+              <ArrowLeft
+                className="w-4 h-4 rtl:rotate-180 shrink-0"
+                aria-hidden
+              />
+              <span className="hidden sm:inline">{t.back}</span>
+            </button>
+
+            {logoUrl ? (
+              <img
+                src={logoUrl}
+                alt={name || t.pageTitle}
+                className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl object-cover bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] shadow-md shrink-0"
+              />
+            ) : (
+              <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl bg-gradient-to-tr from-indigo-600 to-violet-500 flex items-center justify-center shadow-lg shadow-indigo-600/25 shrink-0">
+                <Settings className="w-4 h-4 text-white" aria-hidden />
               </div>
             )}
 
-            {loading ? (
-              <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-12 flex items-center justify-center gap-3 text-sm font-bold text-[rgb(var(--muted))]">
-                <Loader2
-                  className="w-5 h-5 animate-spin text-indigo-500"
-                  aria-hidden
-                />
-                <span>{dict.common.loading}</span>
+            <h1 className="text-xs sm:text-base font-black truncate max-w-[200px] sm:max-w-[360px]">
+              {t.pageTitle}
+            </h1>
+          </div>
+
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {subEval.isInGrace && subEval.daysRemaining !== null && (
+              <button
+                type="button"
+                onClick={() => setGraceModalOpen(true)}
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-amber-500/15 border border-amber-400/40 text-amber-300 text-[11px] sm:text-xs font-black shrink-0 animate-pulse cursor-pointer"
+              >
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden />
+                <span className="tabular-nums">
+                  {t.lockedPageInPrefix} {subEval.daysRemaining}{' '}
+                  {t.lockedPageInSuffix}
+                </span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label={t.themeToggle}
+              className="w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] transition cursor-pointer shrink-0"
+            >
+              {theme === 'dark' ? (
+                <Sun className="w-4 h-4" aria-hidden />
+              ) : (
+                <Moon className="w-4 h-4" aria-hidden />
+              )}
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {subscriptionLocked ? (
+        <main className="mx-auto w-full max-w-2xl px-4 py-12 sm:py-16">
+          <section
+            role="alert"
+            className="rounded-3xl border border-rose-500/35 bg-[rgb(var(--panel))] p-6 sm:p-8 shadow-2xl space-y-6"
+          >
+            <div className="flex items-start gap-4">
+              <div className="w-12 h-12 rounded-2xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center shrink-0">
+                <Lock className="w-6 h-6 text-rose-400" aria-hidden />
               </div>
-            ) : (
-              <form onSubmit={handleSave} className="space-y-5 sm:space-y-6">
-                <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-4 min-w-0">
-                  <h2 className="text-sm font-black">{t.restaurantIdentity}</h2>
+              <div className="space-y-1.5 min-w-0">
+                <h2 className="text-lg sm:text-2xl font-black text-rose-400">
+                  {t.lockedTitle}
+                </h2>
+                <p className="text-xs sm:text-sm text-[rgb(var(--muted))] leading-relaxed">
+                  {t.lockedSubtitle}
+                </p>
+              </div>
+            </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
-                    <div className="min-w-0">
-                      <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1.5">
-                        {t.restaurantName}
-                      </label>
-                      <input
-                        required
-                        value={name}
-                        onChange={(e) => setName(e.target.value)}
-                        placeholder={t.restaurantNamePlaceholder}
-                        className={inputCls}
-                      />
-                    </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] p-3.5">
+                <span className="block text-[rgb(var(--muted))] font-bold mb-1">
+                  {t.lockedReasonLabel}
+                </span>
+                <span
+                  className="font-black text-rose-400 uppercase notranslate"
+                  translate="no"
+                >
+                  {subEval.status}
+                </span>
+              </div>
+              <div className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] p-3.5">
+                <span className="block text-[rgb(var(--muted))] font-bold mb-1">
+                  {t.lockedGraceDateLabel}
+                </span>
+                <span
+                  className="font-black tabular-nums flex items-center gap-1.5 notranslate"
+                  translate="no"
+                >
+                  <Calendar className="w-3.5 h-3.5 text-rose-400" aria-hidden />
+                  {subEval.graceLabel || '—'}
+                </span>
+              </div>
+            </div>
 
-                    <div className="min-w-0">
-                      <label className="flex items-center gap-1.5 text-xs font-bold text-[rgb(var(--muted))] mb-1.5">
-                        <Languages
-                          className="w-3.5 h-3.5 text-indigo-500 shrink-0"
-                          aria-hidden
-                        />
-                        <span>{t.preferredLanguage}</span>
-                      </label>
-                      <select
-                        value={restaurantLang}
-                        onChange={(e) =>
-                          handlePreferredLanguageChange(e.target.value)
-                        }
-                        className={inputCls}
-                      >
-                        {LANGUAGE_OPTIONS.map((opt) => (
-                          <option key={opt.code} value={opt.code}>
-                            {opt.label}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
+            <div className="rounded-2xl bg-indigo-500/10 border border-indigo-500/25 p-4 sm:p-5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2 text-xs sm:text-sm font-black text-indigo-300">
+                  <ShieldCheck className="w-4 h-4 shrink-0" aria-hidden />
+                  <span>{t.lockedProofStepTitle}</span>
+                </div>
+                {subEval.hasProof && (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[11px] font-bold">
+                    <ImagePlus className="w-3.5 h-3.5" aria-hidden />
+                    {t.proofUploadedBadge}
+                  </span>
+                )}
+              </div>
+              <p className="text-xs sm:text-sm text-[rgb(var(--muted))] leading-relaxed">
+                {t.lockedProofStepBody}
+              </p>
+            </div>
 
-                  <div className="space-y-2">
-                    <label className="block text-xs font-bold text-[rgb(var(--muted))]">
-                      {t.logo}
+            <div className="pt-1 flex flex-col sm:flex-row gap-3">
+              <Link
+                href={paymentHref}
+                className="flex-1 inline-flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white font-black py-3.5 px-5 text-sm shadow-lg shadow-indigo-600/30 transition"
+              >
+                <CreditCard className="w-4 h-4 shrink-0" aria-hidden />
+                <span>{t.openPaymentPageBtn}</span>
+              </Link>
+
+              <button
+                type="button"
+                onClick={handleLogout}
+                disabled={loggingOut}
+                className="inline-flex items-center justify-center gap-2 rounded-2xl bg-rose-500/10 border border-rose-500/25 text-rose-400 hover:bg-rose-500/20 font-black py-3.5 px-5 text-sm transition cursor-pointer disabled:opacity-60"
+              >
+                {loggingOut ? (
+                  <Loader2 className="w-4 h-4 animate-spin" aria-hidden />
+                ) : (
+                  <LogOut className="w-4 h-4" aria-hidden />
+                )}
+                <span>{loggingOut ? t.loggingOut : t.logout}</span>
+              </button>
+            </div>
+          </section>
+        </main>
+      ) : (
+        <main className="max-w-4xl mx-auto px-3 sm:px-6 py-5 sm:py-8 space-y-5 sm:space-y-6">
+          {feedback && (
+            <div
+              role="status"
+              className={`flex items-center gap-2.5 rounded-2xl px-4 py-3 text-xs font-bold border ${
+                feedback.type === 'success'
+                  ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-500'
+                  : 'bg-rose-500/10 border-rose-500/25 text-rose-500'
+              }`}
+            >
+              {feedback.type === 'success' ? (
+                <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden />
+              ) : (
+                <AlertCircle className="w-4 h-4 shrink-0" aria-hidden />
+              )}
+              <span className="break-words">{feedback.text}</span>
+            </div>
+          )}
+
+          {loading ? (
+            <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-12 flex items-center justify-center gap-3 text-sm font-bold text-[rgb(var(--muted))]">
+              <Loader2
+                className="w-5 h-5 animate-spin text-indigo-500"
+                aria-hidden
+              />
+              <span>{t.loading}</span>
+            </div>
+          ) : (
+            <form onSubmit={handleSave} className="space-y-5 sm:space-y-6">
+              <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-4 min-w-0">
+                <h2 className="text-sm font-black">{t.restaurantIdentity}</h2>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
+                  <div className="min-w-0">
+                    <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1.5">
+                      {t.restaurantName}
                     </label>
-                    <div className="flex items-start gap-2 p-3 rounded-2xl bg-indigo-500/10 border border-indigo-500/25 text-xs font-bold text-indigo-400">
-                      <Info className="w-4 h-4 shrink-0 mt-0.5" aria-hidden />
-                      <span>{t.logoNotice}</span>
-                    </div>
-                    <div className="flex items-center gap-3 flex-wrap">
-                      <MenuImageUploader
-                        restaurantId={activeRestaurantId}
-                        currentImageUrl={logoUrl}
-                        onImageChange={setLogoUrl}
-                        bucket={STORAGE_BUCKET}
-                        folder={LOGO_FOLDER}
-                        rtl={isRtl}
-                      />
-                      {logoUrl && (
-                        <button
-                          type="button"
-                          onClick={() => setLogoUrl(null)}
-                          className="inline-flex items-center gap-1 px-3 py-2 rounded-xl text-xs font-bold text-rose-500 bg-rose-500/10 hover:bg-rose-500/15 transition cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" aria-hidden />
-                          <span>{t.removeLogo}</span>
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                </section>
-
-                <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-4 min-w-0">
-                  <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <h2 className="text-sm font-black">{t.regionSection}</h2>
-                    <span className="text-xs font-mono font-bold px-3 py-1 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] text-indigo-400 tabular-nums">
-                      {t.localTime} {liveLocalClock}
-                    </span>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-                    <div className="min-w-0">
-                      <label className="flex items-center gap-1.5 text-xs font-bold text-[rgb(var(--muted))] mb-1.5">
-                        <Globe
-                          className="w-3.5 h-3.5 text-indigo-500 shrink-0"
-                          aria-hidden
-                        />
-                        <span>{t.country}</span>
-                      </label>
-                      <select
-                        value={countryCode}
-                        onChange={(e) => handleCountryChange(e.target.value)}
-                        className={inputCls}
-                      >
-                        {COUNTRIES.map((c) => (
-                          <option key={c.code} value={c.code}>
-                            {c.names[uiLang]}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div className="min-w-0">
-                      <label className="flex items-center gap-1.5 text-xs font-bold text-[rgb(var(--muted))] mb-1.5">
-                        <Coins
-                          className="w-3.5 h-3.5 text-indigo-500 shrink-0"
-                          aria-hidden
-                        />
-                        <span>{t.currency}</span>
-                      </label>
-                      <select
-                        value={currencyCode}
-                        onChange={(e) => setCurrencyCode(e.target.value)}
-                        className={inputCls}
-                      >
-                        {CURRENCIES.map((curr) => (
-                          <option key={curr.code} value={curr.code}>
-                            {curr.label}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div className="min-w-0">
-                      <label className="flex items-center gap-1.5 text-xs font-bold text-[rgb(var(--muted))] mb-1.5">
-                        <Timer
-                          className="w-3.5 h-3.5 text-indigo-500 shrink-0"
-                          aria-hidden
-                        />
-                        <span>{t.timezone}</span>
-                      </label>
-                      <select
-                        value={timezone}
-                        onChange={(e) => setTimezone(e.target.value)}
-                        className={inputCls}
-                      >
-                        {TIMEZONES.map((tz) => (
-                          <option key={tz.value} value={tz.value}>
-                            {tz.label}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div className="min-w-0">
-                      <label className="flex items-center gap-1.5 text-xs font-bold text-[rgb(var(--muted))] mb-1.5">
-                        <Radar
-                          className="w-3.5 h-3.5 text-indigo-500 shrink-0"
-                          aria-hidden
-                        />
-                        <span>{t.rangeMeters}</span>
-                      </label>
-                      <input
-                        type="number"
-                        min={1}
-                        max={10000}
-                        required
-                        value={checkinRangeMeters}
-                        onChange={(e) => setCheckinRangeMeters(e.target.value)}
-                        className={inputCls}
-                      />
-                    </div>
-                  </div>
-                </section>
-
-                <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-4 min-w-0">
-                  <h2 className="text-sm font-black flex items-center gap-2">
-                    <MessageCircle
-                      className="w-4 h-4 text-emerald-500 shrink-0"
-                      aria-hidden
+                    <input
+                      required
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      placeholder={t.restaurantNamePlaceholder}
+                      className={`${inputCls} notranslate`}
                     />
-                    <span>{t.ordersSection}</span>
-                  </h2>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div className="flex items-start justify-between gap-3 p-3.5 rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)]">
-                      <div className="space-y-1 min-w-0">
-                        <div className="text-xs font-black">
-                          {t.acceptsWhatsappOrders}
-                        </div>
-                        <span
-                          className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-black ${
-                            acceptsWhatsappOrders
-                              ? 'bg-emerald-500/15 text-emerald-500'
-                              : 'bg-rose-500/15 text-rose-500'
-                          }`}
-                        >
-                          {acceptsWhatsappOrders
-                            ? t.readyToAcceptOrder
-                            : t.busyStatus}
-                        </span>
-                        <p className="text-[11px] text-[rgb(var(--muted))] leading-snug">
-                          {t.acceptsWhatsappOrdersHint}
-                        </p>
-                      </div>
-                      <SlideToggle
-                        checked={acceptsWhatsappOrders}
-                        onChange={setAcceptsWhatsappOrders}
-                        ariaLabel={t.acceptsWhatsappOrders}
-                        activeColorClass="bg-emerald-500"
-                      />
-                    </div>
-
-                    <div className="flex items-start justify-between gap-3 p-3.5 rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)]">
-                      <div className="space-y-1 min-w-0">
-                        <div className="text-xs font-black flex items-center gap-1.5">
-                          <Bike className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
-                          <span>{t.hasCompanyDelivery}</span>
-                        </div>
-                        <span
-                          className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-black ${
-                            hasCompanyDelivery
-                              ? 'bg-emerald-500/15 text-emerald-500'
-                              : 'bg-rose-500/15 text-rose-500'
-                          }`}
-                        >
-                          {hasCompanyDelivery ? t.onLabel : t.offLabel}
-                        </span>
-                        <p className="text-[11px] text-[rgb(var(--muted))] leading-snug">
-                          {t.hasCompanyDeliveryHint}
-                        </p>
-                      </div>
-                      <SlideToggle
-                        checked={hasCompanyDelivery}
-                        onChange={setHasCompanyDelivery}
-                        ariaLabel={t.hasCompanyDelivery}
-                        activeColorClass="bg-emerald-500"
-                      />
-                    </div>
                   </div>
 
-                  <div className="grid grid-cols-1 gap-3 sm:gap-4">
-                    <div className="min-w-0">
-                      <label className="flex items-center gap-1.5 text-xs font-bold text-[rgb(var(--muted))] mb-1.5">
-                        <Phone
-                          className="w-3.5 h-3.5 text-emerald-500 shrink-0"
-                          aria-hidden
-                        />
-                        <span>{t.whatsappPhone}</span>
-                      </label>
-                      <input
-                        type="tel"
-                        value={whatsappPhone}
-                        onChange={(e) => setWhatsappPhone(e.target.value)}
-                        placeholder={t.whatsappPhonePlaceholder}
-                        className={inputCls}
+                  <div className="min-w-0">
+                    <label className="flex items-center gap-1.5 text-xs font-bold text-[rgb(var(--muted))] mb-1.5">
+                      <Languages
+                        className="w-3.5 h-3.5 text-indigo-500 shrink-0"
+                        aria-hidden
                       />
-                    </div>
+                      <span>{t.preferredLanguage}</span>
+                    </label>
+                    <select
+                      value={restaurantLang}
+                      onChange={(e) =>
+                        setRestaurantLang(normalizeAppLanguage(e.target.value))
+                      }
+                      className={inputCls}
+                    >
+                      {LANGUAGE_OPTIONS.map((opt) => (
+                        <option key={opt.code} value={opt.code}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  <label className="block text-xs font-bold text-[rgb(var(--muted))]">
+                    {t.logo}
+                  </label>
+                  <div className="flex items-start gap-2 p-3 rounded-2xl bg-indigo-500/10 border border-indigo-500/25 text-xs font-bold text-indigo-400">
+                    <Info className="w-4 h-4 shrink-0 mt-0.5" aria-hidden />
+                    <span>{t.logoNotice}</span>
+                  </div>
+                  <div className="flex items-center gap-3 flex-wrap">
+                    <MenuImageUploader
+                      restaurantId={activeRestaurantId}
+                      currentImageUrl={logoUrl}
+                      onImageChange={setLogoUrl}
+                      bucket={STORAGE_BUCKET}
+                      folder={LOGO_FOLDER}
+                      rtl={isRtl}
+                    />
+                    {logoUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setLogoUrl(null)}
+                        className="inline-flex items-center gap-1 px-3 py-2 rounded-xl text-xs font-bold text-rose-500 bg-rose-500/10 hover:bg-rose-500/15 transition cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" aria-hidden />
+                        <span>{t.removeLogo}</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </section>
+
+              <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-4 min-w-0">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <h2 className="text-sm font-black">{t.regionSection}</h2>
+                  <span
+                    className="text-xs font-mono font-bold px-3 py-1 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] text-indigo-400 tabular-nums notranslate"
+                    translate="no"
+                  >
+                    {t.localTime} {liveLocalClock}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+                  <div className="min-w-0">
+                    <label className="flex items-center gap-1.5 text-xs font-bold text-[rgb(var(--muted))] mb-1.5">
+                      <Globe
+                        className="w-3.5 h-3.5 text-indigo-500 shrink-0"
+                        aria-hidden
+                      />
+                      <span>{t.country}</span>
+                    </label>
+                    <select
+                      value={countryCode}
+                      onChange={(e) => handleCountryChange(e.target.value)}
+                      className={inputCls}
+                    >
+                      {COUNTRIES.map((c) => (
+                        <option key={c.code} value={c.code}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
                   </div>
 
-                  {!hasCompanyDelivery && (
-                    <div className="space-y-3 pt-1">
-                      <div className="flex items-center justify-between gap-2 flex-wrap">
-                        <h3 className="text-xs font-black text-[rgb(var(--muted))]">
-                          {t.deliveryPlatformsTitle}
-                        </h3>
+                  <div className="min-w-0">
+                    <label className="flex items-center gap-1.5 text-xs font-bold text-[rgb(var(--muted))] mb-1.5">
+                      <Coins
+                        className="w-3.5 h-3.5 text-indigo-500 shrink-0"
+                        aria-hidden
+                      />
+                      <span>{t.currency}</span>
+                    </label>
+                    <select
+                      value={currencyCode}
+                      onChange={(e) => setCurrencyCode(e.target.value)}
+                      className={`${inputCls} notranslate`}
+                    >
+                      {CURRENCIES.map((curr) => (
+                        <option key={curr.code} value={curr.code}>
+                          {curr.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="min-w-0">
+                    <label className="flex items-center gap-1.5 text-xs font-bold text-[rgb(var(--muted))] mb-1.5">
+                      <Timer
+                        className="w-3.5 h-3.5 text-indigo-500 shrink-0"
+                        aria-hidden
+                      />
+                      <span>{t.timezone}</span>
+                    </label>
+                    <select
+                      value={timezone}
+                      onChange={(e) => setTimezone(e.target.value)}
+                      className={`${inputCls} notranslate`}
+                    >
+                      {TIMEZONES.map((tz) => (
+                        <option key={tz.value} value={tz.value}>
+                          {tz.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="min-w-0">
+                    <label className="flex items-center gap-1.5 text-xs font-bold text-[rgb(var(--muted))] mb-1.5">
+                      <Radar
+                        className="w-3.5 h-3.5 text-indigo-500 shrink-0"
+                        aria-hidden
+                      />
+                      <span>{t.rangeMeters}</span>
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={10000}
+                      required
+                      value={checkinRangeMeters}
+                      onChange={(e) => setCheckinRangeMeters(e.target.value)}
+                      className={`${inputCls} notranslate`}
+                    />
+                  </div>
+                </div>
+              </section>
+
+              <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-4 min-w-0">
+                <h2 className="text-sm font-black flex items-center gap-2">
+                  <MessageCircle
+                    className="w-4 h-4 text-emerald-500 shrink-0"
+                    aria-hidden
+                  />
+                  <span>{t.ordersSection}</span>
+                </h2>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="flex items-start justify-between gap-3 p-3.5 rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)]">
+                    <div className="space-y-1 min-w-0">
+                      <div className="text-xs font-black">
+                        {t.acceptsWhatsappOrders}
+                      </div>
+                      <span
+                        className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-black ${
+                          acceptsWhatsappOrders
+                            ? 'bg-emerald-500/15 text-emerald-500'
+                            : 'bg-rose-500/15 text-rose-500'
+                        }`}
+                      >
+                        {acceptsWhatsappOrders
+                          ? t.readyToAcceptOrder
+                          : t.busyStatus}
+                      </span>
+                      <p className="text-[11px] text-[rgb(var(--muted))] leading-snug">
+                        {t.acceptsWhatsappOrdersHint}
+                      </p>
+                    </div>
+                    <SlideToggle
+                      checked={acceptsWhatsappOrders}
+                      onChange={setAcceptsWhatsappOrders}
+                      ariaLabel={t.acceptsWhatsappOrders}
+                      activeColorClass="bg-emerald-500"
+                    />
+                  </div>
+
+                  <div className="flex items-start justify-between gap-3 p-3.5 rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)]">
+                    <div className="space-y-1 min-w-0">
+                      <div className="text-xs font-black flex items-center gap-1.5">
+                        <Bike className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+                        <span>{t.hasCompanyDelivery}</span>
+                      </div>
+                      <span
+                        className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-black ${
+                          hasCompanyDelivery
+                            ? 'bg-emerald-500/15 text-emerald-500'
+                            : 'bg-rose-500/15 text-rose-500'
+                        }`}
+                      >
+                        {hasCompanyDelivery ? t.onLabel : t.offLabel}
+                      </span>
+                      <p className="text-[11px] text-[rgb(var(--muted))] leading-snug">
+                        {t.hasCompanyDeliveryHint}
+                      </p>
+                    </div>
+                    <SlideToggle
+                      checked={hasCompanyDelivery}
+                      onChange={setHasCompanyDelivery}
+                      ariaLabel={t.hasCompanyDelivery}
+                      activeColorClass="bg-emerald-500"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:gap-4">
+                  <div className="min-w-0">
+                    <label className="flex items-center gap-1.5 text-xs font-bold text-[rgb(var(--muted))] mb-1.5">
+                      <Phone
+                        className="w-3.5 h-3.5 text-emerald-500 shrink-0"
+                        aria-hidden
+                      />
+                      <span>{t.whatsappPhone}</span>
+                    </label>
+                    <input
+                      type="tel"
+                      value={whatsappPhone}
+                      onChange={(e) => setWhatsappPhone(e.target.value)}
+                      placeholder={t.whatsappPhonePlaceholder}
+                      className={`${inputCls} notranslate`}
+                    />
+                  </div>
+                </div>
+
+                {!hasCompanyDelivery && (
+                  <div className="space-y-3 pt-1">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <h3 className="text-xs font-black text-[rgb(var(--muted))]">
+                        {t.deliveryPlatformsTitle}
+                      </h3>
+                      <button
+                        type="button"
+                        onClick={handleAddDeliveryPlatform}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black transition cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" aria-hidden />
+                        <span>{t.addDeliveryPlatform}</span>
+                      </button>
+                    </div>
+
+                    {deliveryPlatforms.length === 0 ? (
+                      <div className="rounded-2xl border border-dashed border-[rgb(var(--line)/0.16)] p-4 text-center text-xs text-[rgb(var(--muted))]">
                         <button
                           type="button"
                           onClick={handleAddDeliveryPlatform}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black transition cursor-pointer"
+                          className="inline-flex items-center gap-1.5 text-indigo-400 font-black hover:underline cursor-pointer"
                         >
                           <Plus className="w-3.5 h-3.5" aria-hidden />
                           <span>{t.addDeliveryPlatform}</span>
                         </button>
                       </div>
-
-                      {deliveryPlatforms.length === 0 ? (
-                        <div className="rounded-2xl border border-dashed border-[rgb(var(--line)/0.16)] p-4 text-center text-xs text-[rgb(var(--muted))]">
-                          <button
-                            type="button"
-                            onClick={handleAddDeliveryPlatform}
-                            className="inline-flex items-center gap-1.5 text-indigo-400 font-black hover:underline cursor-pointer"
+                    ) : (
+                      <div className="space-y-2.5">
+                        {deliveryPlatforms.map((platform) => (
+                          <div
+                            key={platform.id}
+                            className="grid grid-cols-1 sm:grid-cols-[1fr_1.4fr_auto] gap-2.5 p-3 rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)] items-end"
                           >
-                            <Plus className="w-3.5 h-3.5" aria-hidden />
-                            <span>{t.addDeliveryPlatform}</span>
-                          </button>
-                        </div>
-                      ) : (
-                        <div className="space-y-2.5">
-                          {deliveryPlatforms.map((platform) => (
-                            <div
-                              key={platform.id}
-                              className="grid grid-cols-1 sm:grid-cols-[1fr_1.4fr_auto] gap-2.5 p-3 rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)] items-end"
-                            >
-                              <div className="min-w-0">
-                                <label className="flex items-center gap-1 text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                                  <Bike
-                                    className="w-3 h-3 text-indigo-500 shrink-0"
-                                    aria-hidden
-                                  />
-                                  <span>{t.deliveryPlatformName}</span>
-                                </label>
-                                <input
-                                  type="text"
-                                  value={platform.name}
-                                  onChange={(e) =>
-                                    handleUpdateDeliveryPlatform(platform.id, {
-                                      name: e.target.value,
-                                    })
-                                  }
-                                  placeholder={
-                                    t.deliveryPlatformNamePlaceholder
-                                  }
-                                  className={inputCls}
+                            <div className="min-w-0">
+                              <label className="flex items-center gap-1 text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                                <Bike
+                                  className="w-3 h-3 text-indigo-500 shrink-0"
+                                  aria-hidden
                                 />
-                              </div>
-
-                              <div className="min-w-0">
-                                <label className="flex items-center gap-1 text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                                  <ExternalLink
-                                    className="w-3 h-3 text-indigo-500 shrink-0"
-                                    aria-hidden
-                                  />
-                                  <span>{t.deliveryPlatformUrl}</span>
-                                </label>
-                                <input
-                                  type="url"
-                                  value={platform.url}
-                                  onChange={(e) =>
-                                    handleUpdateDeliveryPlatform(platform.id, {
-                                      url: e.target.value,
-                                    })
-                                  }
-                                  placeholder={
-                                    t.deliveryPlatformUrlPlaceholder
-                                  }
-                                  className={inputCls}
-                                />
-                              </div>
-
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  handleRemoveDeliveryPlatform(platform.id)
+                                <span>{t.deliveryPlatformName}</span>
+                              </label>
+                              <input
+                                type="text"
+                                value={platform.name}
+                                onChange={(e) =>
+                                  handleUpdateDeliveryPlatform(platform.id, {
+                                    name: e.target.value,
+                                  })
                                 }
-                                aria-label={t.removePlatform}
-                                className="h-[42px] px-3 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-500 text-xs font-bold inline-flex items-center justify-center gap-1 transition cursor-pointer shrink-0"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" aria-hidden />
-                                <span className="sm:hidden">
-                                  {t.removePlatform}
-                                </span>
-                              </button>
+                                placeholder={
+                                  t.deliveryPlatformNamePlaceholder
+                                }
+                                className={`${inputCls} notranslate`}
+                              />
                             </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </section>
 
-                <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-4 min-w-0">
-                  <div className="flex items-center justify-between gap-3 flex-wrap">
-                    <div className="space-y-1 min-w-0">
-                      <h2 className="text-sm font-black flex items-center gap-2">
-                        <KeyRound
-                          className="w-4 h-4 text-amber-500 shrink-0"
-                          aria-hidden
-                        />
-                        <span>{t.editVoidSection}</span>
-                      </h2>
-                      <p className="text-xs text-[rgb(var(--muted))]">
-                        {t.defaultPasswordNotice}
-                      </p>
-                    </div>
+                            <div className="min-w-0">
+                              <label className="flex items-center gap-1 text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                                <ExternalLink
+                                  className="w-3 h-3 text-indigo-500 shrink-0"
+                                  aria-hidden
+                                />
+                                <span>{t.deliveryPlatformUrl}</span>
+                              </label>
+                              <input
+                                type="url"
+                                value={platform.url}
+                                onChange={(e) =>
+                                  handleUpdateDeliveryPlatform(platform.id, {
+                                    url: e.target.value,
+                                  })
+                                }
+                                placeholder={
+                                  t.deliveryPlatformUrlPlaceholder
+                                }
+                                className={`${inputCls} notranslate`}
+                              />
+                            </div>
 
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setPasswordFeedback(null);
-                        setPasswordEditorOpen((prev) => !prev);
-                      }}
-                      className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-400 text-xs font-black transition cursor-pointer"
-                    >
-                      <KeyRound className="w-3.5 h-3.5" aria-hidden />
-                      <span>{t.editVoidPasswordBtn}</span>
-                    </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleRemoveDeliveryPlatform(platform.id)
+                              }
+                              aria-label={t.removePlatform}
+                              className="h-[42px] px-3 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-500 text-xs font-bold inline-flex items-center justify-center gap-1 transition cursor-pointer shrink-0"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" aria-hidden />
+                              <span className="sm:hidden">
+                                {t.removePlatform}
+                              </span>
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </section>
+
+              <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-4 min-w-0">
+                <div className="flex items-center justify-between gap-3 flex-wrap">
+                  <div className="space-y-1 min-w-0">
+                    <h2 className="text-sm font-black flex items-center gap-2">
+                      <KeyRound
+                        className="w-4 h-4 text-amber-500 shrink-0"
+                        aria-hidden
+                      />
+                      <span>{t.editVoidSection}</span>
+                    </h2>
+                    <p className="text-xs text-[rgb(var(--muted))]">
+                      {t.defaultPasswordNotice}
+                    </p>
                   </div>
 
-                  {passwordFeedback && (
-                    <div
-                      role="status"
-                      className={`flex items-center gap-2 rounded-2xl px-3.5 py-2.5 text-xs font-bold border ${
-                        passwordFeedback.type === 'success'
-                          ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-500'
-                          : 'bg-rose-500/10 border-rose-500/25 text-rose-500'
-                      }`}
-                    >
-                      {passwordFeedback.type === 'success' ? (
-                        <CheckCircle2
-                          className="w-4 h-4 shrink-0"
-                          aria-hidden
-                        />
-                      ) : (
-                        <AlertCircle className="w-4 h-4 shrink-0" aria-hidden />
-                      )}
-                      <span>{passwordFeedback.text}</span>
-                    </div>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPasswordFeedback(null);
+                      setPasswordEditorOpen((prev) => !prev);
+                    }}
+                    className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-400 text-xs font-black transition cursor-pointer"
+                  >
+                    <KeyRound className="w-3.5 h-3.5" aria-hidden />
+                    <span>{t.editVoidPasswordBtn}</span>
+                  </button>
+                </div>
 
-                  {passwordEditorOpen && (
-                    <div className="rounded-2xl bg-[rgb(var(--panel-2))] border border-amber-500/25 p-4 space-y-3.5">
-                      <div className="flex items-center justify-between gap-2 flex-wrap">
-                        <div className="flex items-center gap-2 text-xs font-black text-amber-400">
-                          <Info className="w-4 h-4 shrink-0" aria-hidden />
-                          <span>{t.defaultPasswordNotice}</span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setShowPasswords((s) => !s)}
-                          className="inline-flex items-center gap-1 text-[11px] font-bold text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] cursor-pointer"
-                        >
-                          {showPasswords ? (
-                            <EyeOff className="w-3.5 h-3.5" aria-hidden />
-                          ) : (
-                            <Eye className="w-3.5 h-3.5" aria-hidden />
-                          )}
-                          <span>
-                            {showPasswords ? t.hidePassword : t.showPassword}
-                          </span>
-                        </button>
-                      </div>
+                {passwordFeedback && (
+                  <div
+                    role="status"
+                    className={`flex items-center gap-2 rounded-2xl px-3.5 py-2.5 text-xs font-bold border ${
+                      passwordFeedback.type === 'success'
+                        ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-500'
+                        : 'bg-rose-500/10 border-rose-500/25 text-rose-500'
+                    }`}
+                  >
+                    {passwordFeedback.type === 'success' ? (
+                      <CheckCircle2
+                        className="w-4 h-4 shrink-0"
+                        aria-hidden
+                      />
+                    ) : (
+                      <AlertCircle className="w-4 h-4 shrink-0" aria-hidden />
+                    )}
+                    <span>{passwordFeedback.text}</span>
+                  </div>
+                )}
 
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                        <div className="min-w-0">
-                          <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                            {t.currentPassword}
-                          </label>
-                          <input
-                            type={showPasswords ? 'text' : 'password'}
-                            value={currentPasswordInput}
-                            onChange={(e) =>
-                              setCurrentPasswordInput(e.target.value)
-                            }
-                            placeholder={DEFAULT_EDIT_VOID_PASSWORD}
-                            className={inputCls}
-                          />
-                        </div>
-
-                        <div className="min-w-0">
-                          <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                            {t.newPassword}
-                          </label>
-                          <input
-                            type={showPasswords ? 'text' : 'password'}
-                            value={newPasswordInput}
-                            onChange={(e) => setNewPasswordInput(e.target.value)}
-                            placeholder="••••"
-                            className={inputCls}
-                          />
-                        </div>
-
-                        <div className="min-w-0">
-                          <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                            {t.confirmNewPassword}
-                          </label>
-                          <input
-                            type={showPasswords ? 'text' : 'password'}
-                            value={confirmPasswordInput}
-                            onChange={(e) =>
-                              setConfirmPasswordInput(e.target.value)
-                            }
-                            placeholder="••••"
-                            className={inputCls}
-                          />
-                        </div>
-                      </div>
-
-                      <div className="flex justify-end">
-                        <button
-                          type="button"
-                          disabled={savingPassword}
-                          onClick={() => {
-                            void handleSaveEditVoidPassword();
-                          }}
-                          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black transition cursor-pointer disabled:opacity-60"
-                        >
-                          {savingPassword ? (
-                            <Loader2
-                              className="w-3.5 h-3.5 animate-spin"
-                              aria-hidden
-                            />
-                          ) : (
-                            <Save className="w-3.5 h-3.5" aria-hidden />
-                          )}
-                          <span>{t.savePasswordBtn}</span>
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </section>
-
-                <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-3.5 min-w-0">
-                  <h2 className="text-sm font-black flex items-center gap-2">
-                    <MapPin
-                      className="w-4 h-4 text-indigo-500 shrink-0"
-                      aria-hidden
-                    />
-                    <span>{t.restaurantLocation}</span>
-                  </h2>
-
-                  <div className="space-y-2.5">
+                {passwordEditorOpen && (
+                  <div className="rounded-2xl bg-[rgb(var(--panel-2))] border border-amber-500/25 p-4 space-y-3.5">
                     <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div className="flex items-center gap-2 text-xs font-black text-amber-400">
+                        <Info className="w-4 h-4 shrink-0" aria-hidden />
+                        <span>{t.defaultPasswordNotice}</span>
+                      </div>
                       <button
                         type="button"
-                        onClick={handleLocateMyRestaurant}
-                        disabled={locatingGps}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black transition cursor-pointer disabled:opacity-60"
+                        onClick={() => setShowPasswords((s) => !s)}
+                        className="inline-flex items-center gap-1 text-[11px] font-bold text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] cursor-pointer"
                       >
-                        {locatingGps ? (
+                        {showPasswords ? (
+                          <EyeOff className="w-3.5 h-3.5" aria-hidden />
+                        ) : (
+                          <Eye className="w-3.5 h-3.5" aria-hidden />
+                        )}
+                        <span>
+                          {showPasswords ? t.hidePassword : t.showPassword}
+                        </span>
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div className="min-w-0">
+                        <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                          {t.currentPassword}
+                        </label>
+                        <input
+                          type={showPasswords ? 'text' : 'password'}
+                          value={currentPasswordInput}
+                          onChange={(e) =>
+                            setCurrentPasswordInput(e.target.value)
+                          }
+                          placeholder={DEFAULT_EDIT_VOID_PASSWORD}
+                          className={`${inputCls} notranslate`}
+                        />
+                      </div>
+
+                      <div className="min-w-0">
+                        <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                          {t.newPassword}
+                        </label>
+                        <input
+                          type={showPasswords ? 'text' : 'password'}
+                          value={newPasswordInput}
+                          onChange={(e) => setNewPasswordInput(e.target.value)}
+                          placeholder="••••"
+                          className={`${inputCls} notranslate`}
+                        />
+                      </div>
+
+                      <div className="min-w-0">
+                        <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                          {t.confirmNewPassword}
+                        </label>
+                        <input
+                          type={showPasswords ? 'text' : 'password'}
+                          value={confirmPasswordInput}
+                          onChange={(e) =>
+                            setConfirmPasswordInput(e.target.value)
+                          }
+                          placeholder="••••"
+                          className={`${inputCls} notranslate`}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        disabled={savingPassword}
+                        onClick={() => {
+                          void handleSaveEditVoidPassword();
+                        }}
+                        className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black transition cursor-pointer disabled:opacity-60"
+                      >
+                        {savingPassword ? (
                           <Loader2
                             className="w-3.5 h-3.5 animate-spin"
                             aria-hidden
                           />
                         ) : (
-                          <Crosshair className="w-3.5 h-3.5" aria-hidden />
+                          <Save className="w-3.5 h-3.5" aria-hidden />
                         )}
-                        <span>{t.locateMyRestaurant}</span>
+                        <span>{t.savePasswordBtn}</span>
                       </button>
+                    </div>
+                  </div>
+                )}
+              </section>
 
-                      <span className="text-[11px] font-mono text-[rgb(var(--muted))] tabular-nums break-all">
-                        {coords
-                          ? `Lat: ${coords.lat.toFixed(6)} | Lng: ${coords.lng.toFixed(6)}`
-                          : t.dragHint}
-                      </span>
+              <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-3.5 min-w-0">
+                <h2 className="text-sm font-black flex items-center gap-2">
+                  <MapPin
+                    className="w-4 h-4 text-indigo-500 shrink-0"
+                    aria-hidden
+                  />
+                  <span>{t.restaurantLocation}</span>
+                </h2>
+
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={handleLocateMyRestaurant}
+                      disabled={locatingGps}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black transition cursor-pointer disabled:opacity-60"
+                    >
+                      {locatingGps ? (
+                        <Loader2
+                          className="w-3.5 h-3.5 animate-spin"
+                          aria-hidden
+                        />
+                      ) : (
+                        <Crosshair className="w-3.5 h-3.5" aria-hidden />
+                      )}
+                      <span>{t.locateMyRestaurant}</span>
+                    </button>
+
+                    <span
+                      className="text-[11px] font-mono text-[rgb(var(--muted))] tabular-nums break-all notranslate"
+                      translate="no"
+                    >
+                      {coords
+                        ? `Lat: ${coords.lat.toFixed(6)} | Lng: ${coords.lng.toFixed(6)}`
+                        : t.dragHint}
+                    </span>
+                  </div>
+
+                  <div
+                    onPointerDown={handleMapPointerDown}
+                    onPointerMove={handleMapPointerMove}
+                    onPointerUp={handleMapPointerUp}
+                    onPointerCancel={handleMapPointerUp}
+                    style={{ touchAction: 'none' }}
+                    className="relative h-60 sm:h-72 w-full rounded-2xl overflow-hidden border border-[rgb(var(--line)/0.14)] bg-[rgb(var(--panel-2))] select-none cursor-grab active:cursor-grabbing"
+                  >
+                    <div className="absolute inset-0">
+                      {mapTiles.map((tile) => (
+                        <img
+                          key={tile.key}
+                          src={tile.src}
+                          alt=""
+                          draggable={false}
+                          style={{
+                            position: 'absolute',
+                            left: `calc(50% + ${tile.offsetX}px)`,
+                            top: `calc(50% + ${tile.offsetY}px)`,
+                            width: '256px',
+                            height: '256px',
+                            maxWidth: 'none',
+                          }}
+                          className="pointer-events-none"
+                        />
+                      ))}
+                    </div>
+
+                    <div className="pointer-events-none absolute inset-0 flex items-center justify-center z-10">
+                      <div className="flex flex-col items-center -translate-y-4">
+                        <span className="px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-[10px] font-black shadow-lg mb-1 max-w-[180px] truncate notranslate">
+                          {name.trim() || t.defaultPinLabel}
+                        </span>
+                        <div className="w-5 h-5 rounded-full bg-indigo-600 border-2 border-white shadow-xl flex items-center justify-center">
+                          <div className="w-2 h-2 rounded-full bg-white" />
+                        </div>
+                      </div>
                     </div>
 
                     <div
-                      onPointerDown={handleMapPointerDown}
-                      onPointerMove={handleMapPointerMove}
-                      onPointerUp={handleMapPointerUp}
-                      onPointerCancel={handleMapPointerUp}
-                      style={{ touchAction: 'none' }}
-                      className="relative h-60 sm:h-72 w-full rounded-2xl overflow-hidden border border-[rgb(var(--line)/0.14)] bg-[rgb(var(--panel-2))] select-none cursor-grab active:cursor-grabbing"
+                      onPointerDown={(e) => e.stopPropagation()}
+                      className="absolute bottom-3 end-3 z-20 flex flex-col gap-1.5"
                     >
-                      <div className="absolute inset-0">
-                        {mapTiles.map((tile) => (
-                          <img
-                            key={tile.key}
-                            src={tile.src}
-                            alt=""
-                            draggable={false}
-                            style={{
-                              position: 'absolute',
-                              left: `calc(50% + ${tile.offsetX}px)`,
-                              top: `calc(50% + ${tile.offsetY}px)`,
-                              width: '256px',
-                              height: '256px',
-                              maxWidth: 'none',
-                            }}
-                            className="pointer-events-none"
-                          />
-                        ))}
-                      </div>
-
-                      <div className="pointer-events-none absolute inset-0 flex items-center justify-center z-10">
-                        <div className="flex flex-col items-center -translate-y-4">
-                          <span className="px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-[10px] font-black shadow-lg mb-1 max-w-[180px] truncate">
-                            {name.trim() || t.defaultPinLabel}
-                          </span>
-                          <div className="w-5 h-5 rounded-full bg-indigo-600 border-2 border-white shadow-xl flex items-center justify-center">
-                            <div className="w-2 h-2 rounded-full bg-white" />
-                          </div>
-                        </div>
-                      </div>
-
-                      <div
-                        onPointerDown={(e) => e.stopPropagation()}
-                        className="absolute bottom-3 end-3 z-20 flex flex-col gap-1.5"
+                      <button
+                        type="button"
+                        onClick={() => setMapZoom((z) => Math.min(19, z + 1))}
+                        aria-label={t.zoomIn}
+                        className="w-8 h-8 rounded-xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] flex items-center justify-center shadow cursor-pointer"
                       >
-                        <button
-                          type="button"
-                          onClick={() => setMapZoom((z) => Math.min(19, z + 1))}
-                          aria-label={t.zoomIn}
-                          className="w-8 h-8 rounded-xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] flex items-center justify-center shadow cursor-pointer"
-                        >
-                          <Plus className="w-4 h-4" aria-hidden />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setMapZoom((z) => Math.max(4, z - 1))}
-                          aria-label={t.zoomOut}
-                          className="w-8 h-8 rounded-xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] flex items-center justify-center shadow cursor-pointer"
-                        >
-                          <Minus className="w-4 h-4" aria-hidden />
-                        </button>
-                      </div>
+                        <Plus className="w-4 h-4" aria-hidden />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setMapZoom((z) => Math.max(4, z - 1))}
+                        aria-label={t.zoomOut}
+                        className="w-8 h-8 rounded-xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] flex items-center justify-center shadow cursor-pointer"
+                      >
+                        <Minus className="w-4 h-4" aria-hidden />
+                      </button>
                     </div>
                   </div>
-                </section>
+                </div>
+              </section>
 
-                <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-4 min-w-0">
-                  <h2 className="text-sm font-black flex items-center gap-2">
-                    <Clock
-                      className="w-4 h-4 text-indigo-500 shrink-0"
-                      aria-hidden
-                    />
-                    <span>{t.workingHours}</span>
-                  </h2>
+              <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-4 min-w-0">
+                <h2 className="text-sm font-black flex items-center gap-2">
+                  <Clock
+                    className="w-4 h-4 text-indigo-500 shrink-0"
+                    aria-hidden
+                  />
+                  <span>{t.workingHours}</span>
+                </h2>
 
-                  <div className="space-y-2.5">
-                    {ORDERED_DAYS.map((dayKey) => {
-                      const slot = workingHours[dayKey];
-                      return (
-                        <div
-                          key={dayKey}
-                          className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 p-3 rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)]"
-                        >
-                          <label className="flex items-center gap-2.5 text-xs font-black cursor-pointer min-w-[110px]">
+                <div className="space-y-2.5">
+                  {ORDERED_DAYS.map((dayKey) => {
+                    const slot = workingHours[dayKey];
+                    return (
+                      <div
+                        key={dayKey}
+                        className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 p-3 rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)]"
+                      >
+                        <label className="flex items-center gap-2.5 text-xs font-black cursor-pointer min-w-[110px]">
+                          <input
+                            type="checkbox"
+                            checked={slot.is_open}
+                            onChange={(e) =>
+                              updateDayHour(dayKey, {
+                                is_open: e.target.checked,
+                              })
+                            }
+                            className="accent-indigo-600"
+                          />
+                          <span>{DAY_LABELS[dayKey]}</span>
+                        </label>
+
+                        {slot.is_open ? (
+                          <div className="flex items-center gap-2 flex-wrap">
                             <input
-                              type="checkbox"
-                              checked={slot.is_open}
+                              type="time"
+                              value={slot.open}
                               onChange={(e) =>
                                 updateDayHour(dayKey, {
-                                  is_open: e.target.checked,
+                                  open: e.target.value,
                                 })
                               }
-                              className="accent-indigo-600"
+                              className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-xl px-2.5 sm:px-3 py-1.5 text-xs font-bold notranslate"
                             />
-                            <span>{DAY_LABELS[dayKey][uiLang]}</span>
-                          </label>
-
-                          {slot.is_open ? (
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <input
-                                type="time"
-                                value={slot.open}
-                                onChange={(e) =>
-                                  updateDayHour(dayKey, {
-                                    open: e.target.value,
-                                  })
-                                }
-                                className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-xl px-2.5 sm:px-3 py-1.5 text-xs font-bold"
-                              />
-                              <span className="text-xs font-bold text-[rgb(var(--muted))]">
-                                —
-                              </span>
-                              <input
-                                type="time"
-                                value={slot.close}
-                                onChange={(e) =>
-                                  updateDayHour(dayKey, {
-                                    close: e.target.value,
-                                  })
-                                }
-                                className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-xl px-2.5 sm:px-3 py-1.5 text-xs font-bold"
-                              />
-                            </div>
-                          ) : (
-                            <span className="text-xs font-bold text-rose-500">
-                              {t.closed}
+                            <span className="text-xs font-bold text-[rgb(var(--muted))]">
+                              —
                             </span>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                </section>
+                            <input
+                              type="time"
+                              value={slot.close}
+                              onChange={(e) =>
+                                updateDayHour(dayKey, {
+                                  close: e.target.value,
+                                })
+                              }
+                              className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-xl px-2.5 sm:px-3 py-1.5 text-xs font-bold notranslate"
+                            />
+                          </div>
+                        ) : (
+                          <span className="text-xs font-bold text-rose-500">
+                            {t.closed}
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
 
-                <button
-                  type="submit"
-                  disabled={saving}
-                  className="w-full bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white py-3.5 rounded-2xl text-sm font-black shadow-lg shadow-indigo-600/25 transition cursor-pointer flex items-center justify-center gap-2 disabled:opacity-60"
-                >
-                  {saving ? (
-                    <Loader2 className="w-4 h-4 animate-spin" aria-hidden />
-                  ) : (
-                    <Save className="w-4 h-4" aria-hidden />
-                  )}
-                  <span>{t.saveSettings}</span>
-                </button>
-              </form>
-            )}
-          </main>
-        )}
-      </SubscriptionGate>
+              <button
+                type="submit"
+                disabled={saving}
+                className="w-full bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white py-3.5 rounded-2xl text-sm font-black shadow-lg shadow-indigo-600/25 transition cursor-pointer flex items-center justify-center gap-2 disabled:opacity-60"
+              >
+                {saving ? (
+                  <Loader2 className="w-4 h-4 animate-spin" aria-hidden />
+                ) : (
+                  <Save className="w-4 h-4" aria-hidden />
+                )}
+                <span>{t.saveSettings}</span>
+              </button>
+            </form>
+          )}
+        </main>
+      )}
+
+      {/* GRACE PERIOD MODAL */}
+      {graceModalOpen && !subscriptionLocked && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          dir={dir}
+          onClick={() => setGraceModalOpen(false)}
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-3xl border border-amber-400/35 bg-[#0d1019] p-5 sm:p-6 shadow-2xl space-y-4 text-[#f4f6fa]"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-2xl bg-amber-500/15 border border-amber-400/35 flex items-center justify-center shrink-0">
+                  <AlertTriangle
+                    className="w-5 h-5 text-amber-300"
+                    aria-hidden
+                  />
+                </div>
+                <h2 className="text-base font-black text-amber-300">
+                  {t.graceTitle}
+                </h2>
+              </div>
+              <button
+                type="button"
+                aria-label={t.close}
+                onClick={() => setGraceModalOpen(false)}
+                className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/15 flex items-center justify-center cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" aria-hidden />
+              </button>
+            </div>
+
+            <p className="text-xs sm:text-sm text-[#98a1b2] leading-relaxed">
+              {graceSubtitleText}
+            </p>
+
+            <div className="rounded-2xl bg-[#131724] border border-white/10 p-3.5 space-y-2 text-xs">
+              {subEval.expiresLabel && (
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[#98a1b2] font-bold">
+                    {t.graceExpiresLabel}
+                  </span>
+                  <span
+                    className="font-black tabular-nums notranslate"
+                    translate="no"
+                  >
+                    {subEval.expiresLabel}
+                  </span>
+                </div>
+              )}
+              {subEval.graceLabel && (
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-amber-300 font-bold">
+                    {t.graceEndsLabel}
+                  </span>
+                  <span
+                    className="font-black text-amber-300 tabular-nums notranslate"
+                    translate="no"
+                  >
+                    {subEval.graceLabel}
+                  </span>
+                </div>
+              )}
+              {subEval.daysRemaining !== null && (
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[#98a1b2] font-bold">
+                    {t.graceDaysLeftLabel}
+                  </span>
+                  <span className="font-black tabular-nums">
+                    {subEval.daysRemaining} {t.lockedPageInSuffix}
+                  </span>
+                </div>
+              )}
+            </div>
+
+            <div className="rounded-2xl bg-rose-500/10 border border-rose-500/25 p-3 text-xs text-rose-300 leading-relaxed font-semibold">
+              {t.graceWarningNote}
+            </div>
+
+            <div className="flex flex-col sm:flex-row gap-2 pt-1">
+              <Link
+                href={paymentHref}
+                className="flex-1 inline-flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white font-black py-3 px-4 text-xs sm:text-sm transition"
+              >
+                <CreditCard className="w-4 h-4 shrink-0" aria-hidden />
+                <span>{t.goToPaymentBtn}</span>
+              </Link>
+              <button
+                type="button"
+                onClick={() => setGraceModalOpen(false)}
+                className="rounded-2xl bg-white/10 hover:bg-white/15 font-bold py-3 px-4 text-xs sm:text-sm transition cursor-pointer"
+              >
+                {t.continueBtn}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

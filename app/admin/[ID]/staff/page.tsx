@@ -9,6 +9,7 @@ import {
   type FormEvent,
   type ChangeEvent,
 } from 'react';
+import Link from 'next/link';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { useParams, usePathname, useRouter } from 'next/navigation';
 import ExcelJS from 'exceljs';
@@ -52,10 +53,11 @@ import {
   LogOut,
   ShieldAlert,
   Camera,
+  AlertTriangle,
+  Calendar,
+  ImagePlus,
+  ShieldCheck,
 } from 'lucide-react';
-import { useI18n } from '@/i18n/provider';
-import { normalizeLanguage as normalizeAppLanguage } from '@/i18n/detect';
-import type { AppLanguage } from '@/i18n/types';
 
 type StaffRole =
   | 'chef'
@@ -70,7 +72,7 @@ type AttendanceStatus = 'present' | 'late' | 'absent' | 'off' | 'overtime';
 type DayNoteType = 'none' | 'vacation' | 'holiday' | 'day_off';
 type LeaveType = 'holiday' | 'vacation';
 type ApprovalStatus = 'pending' | 'approved' | 'rejected';
-type PreferredLanguage = AppLanguage;
+type PreferredLanguage = 'en' | 'fr' | 'es' | 'ru' | 'ar';
 type ExportRangeMode = 'month' | 'next_week' | 'custom';
 type ExportFormat = 'pdf' | 'excel';
 type TemplateRangeMode =
@@ -95,14 +97,500 @@ type WeekDayKey =
   | 'saturday'
   | 'sunday';
 
-type SubscriptionAccessMode = 'loading' | 'active' | 'grace' | 'locked';
+export type SubscriptionDbStatus = 'paid' | 'unpaid' | 'suspended';
+export type SubscriptionPhase = 'active' | 'grace' | 'locked';
 
-interface SubscriptionStatusState {
-  mode: SubscriptionAccessMode;
-  expiresAt: string | null;
-  graceStartedAt: string | null;
-  timezone: string;
-  showGraceModal: boolean;
+export interface RestaurantSubscriptionInput {
+  timezone?: string | null;
+  subscription_status?: string | null;
+  subscription_expires_at?: string | null;
+  grace_period_started_at?: string | null;
+  payment_proof_url?: string | null;
+}
+
+export interface SubscriptionEvaluation {
+  phase: SubscriptionPhase;
+  isActive: boolean;
+  isInGrace: boolean;
+  isLocked: boolean;
+  status: SubscriptionDbStatus;
+  currentDayKey: string | null;
+  expiresDayKey: string | null;
+  graceDayKey: string | null;
+  daysRemaining: number | null;
+  expiresLabel: string | null;
+  graceLabel: string | null;
+  hasProof: boolean;
+}
+
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+const LANGUAGE_COOKIE_NAME = 'restaurant_preferred_lang';
+
+const SUBSCRIPTION_TEXT = {
+  lockedPageInPrefix: 'locked page in',
+  lockedPageInSuffix: 'days',
+  graceTitle: 'Your Subscription Has Expired',
+  graceSubtitle:
+    'Your subscription expired on {expiresDate}. You can continue working until {graceDate} (grace period end).',
+  graceExpiresLabel: 'Subscription expired at',
+  graceEndsLabel: 'Grace period ends at',
+  graceDaysLeftLabel: 'Days remaining',
+  graceWarningNote:
+    'Important: If the grace period passes without renewal, customers will no longer see your restaurant and your account will be frozen.',
+  continueBtn: 'Continue',
+  goToPaymentBtn: 'Go to Payment',
+  lockedTitle: 'Account & Modules Locked',
+  lockedSubtitle:
+    'You have passed the allowed renewal date and exceeded the grace period. All modules and workspace controls are locked except Payment and Logout.',
+  lockedReasonLabel: 'Status',
+  lockedGraceDateLabel: 'Grace period ended on',
+  lockedProofStepTitle: 'How to unlock your modules',
+  lockedProofStepBody:
+    'Once you complete payment, attach your payment screenshot on the Payment page. Our team will review and verify it, then unlock all modules for your restaurant.',
+  proofUploadedBadge: 'Payment proof attached',
+  openPaymentPageBtn: 'Payment Page',
+  logout: 'Logout',
+  loggingOut: 'Logging out...',
+  close: 'Close',
+} as const;
+
+function normalizeSubscriptionStatus(val: unknown): SubscriptionDbStatus {
+  if (val === 'paid' || val === 'unpaid' || val === 'suspended') {
+    return val;
+  }
+  return 'paid';
+}
+
+function getSafeTimezone(timeZone?: string | null): string {
+  const clean = typeof timeZone === 'string' ? timeZone.trim() : '';
+  return clean || 'Africa/Casablanca';
+}
+
+function getCalendarDayKeyInTimezone(
+  isoOrDate: string | Date | null | undefined,
+  timeZone?: string | null
+): string | null {
+  if (!isoOrDate) return null;
+  const raw = typeof isoOrDate === 'string' ? isoOrDate.trim() : '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
+
+  const date = typeof isoOrDate === 'string' ? new Date(raw) : isoOrDate;
+  if (Number.isNaN(date.getTime())) return null;
+
+  const safeTz = getSafeTimezone(timeZone);
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: safeTz,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(date);
+
+    const year = parts.find((p) => p.type === 'year')?.value;
+    const month = parts.find((p) => p.type === 'month')?.value;
+    const day = parts.find((p) => p.type === 'day')?.value;
+    if (year && month && day) return `${year}-${month}-${day}`;
+  } catch {
+    // fallback to UTC
+  }
+  return date.toISOString().slice(0, 10);
+}
+
+function dayKeyToUtcMs(dayKey: string): number {
+  const [y, m, d] = dayKey.split('-').map(Number);
+  return Date.UTC(y, (m || 1) - 1, d || 1);
+}
+
+function formatSubscriptionDateLabel(
+  iso: string | null | undefined,
+  timeZone?: string | null
+): string | null {
+  const dayKey = getCalendarDayKeyInTimezone(iso, timeZone);
+  if (!dayKey) return null;
+  const parsed = new Date(`${dayKey}T00:00:00.000Z`);
+  if (Number.isNaN(parsed.getTime())) return dayKey;
+  try {
+    return new Intl.DateTimeFormat('en-US', {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+      timeZone: 'UTC',
+    }).format(parsed);
+  } catch {
+    return dayKey;
+  }
+}
+
+export function evaluateSubscription(
+  restaurant: RestaurantSubscriptionInput | null | undefined,
+  options?: {
+    now?: Date | string | number;
+    lockOnSuspended?: boolean;
+  }
+): SubscriptionEvaluation {
+  const tz = getSafeTimezone(restaurant?.timezone);
+  const status = normalizeSubscriptionStatus(restaurant?.subscription_status);
+
+  const nowInput = options?.now ?? new Date();
+  const nowDate = nowInput instanceof Date ? nowInput : new Date(nowInput);
+
+  const currentDayKey = getCalendarDayKeyInTimezone(nowDate, tz);
+  const expiresDayKey = getCalendarDayKeyInTimezone(
+    restaurant?.subscription_expires_at,
+    tz
+  );
+  const graceDayKey = getCalendarDayKeyInTimezone(
+    restaurant?.grace_period_started_at,
+    tz
+  );
+
+  const isLockedByGraceDate = Boolean(
+    currentDayKey && graceDayKey && currentDayKey >= graceDayKey
+  );
+  const isLockedByStatus = Boolean(
+    options?.lockOnSuspended && status === 'suspended'
+  );
+  const isLocked = isLockedByGraceDate || isLockedByStatus;
+
+  const isInGrace =
+    !isLocked &&
+    Boolean(currentDayKey && expiresDayKey && currentDayKey >= expiresDayKey);
+
+  const phase: SubscriptionPhase = isLocked
+    ? 'locked'
+    : isInGrace
+    ? 'grace'
+    : 'active';
+
+  const daysRemaining =
+    currentDayKey && graceDayKey
+      ? Math.max(
+          0,
+          Math.round(
+            (dayKeyToUtcMs(graceDayKey) - dayKeyToUtcMs(currentDayKey)) /
+              MS_PER_DAY
+          )
+        )
+      : null;
+
+  return {
+    phase,
+    isActive: phase === 'active',
+    isInGrace,
+    isLocked,
+    status,
+    currentDayKey,
+    expiresDayKey,
+    graceDayKey,
+    daysRemaining,
+    expiresLabel: formatSubscriptionDateLabel(
+      restaurant?.subscription_expires_at,
+      tz
+    ),
+    graceLabel: formatSubscriptionDateLabel(
+      restaurant?.grace_period_started_at,
+      tz
+    ),
+    hasProof: Boolean(
+      restaurant?.payment_proof_url && restaurant.payment_proof_url.trim()
+    ),
+  };
+}
+
+function normalizeDbLanguage(val: unknown): PreferredLanguage {
+  if (typeof val !== 'string') return 'en';
+  const cleaned = val.trim().toLowerCase().slice(0, 2);
+  if (
+    cleaned === 'en' ||
+    cleaned === 'fr' ||
+    cleaned === 'es' ||
+    cleaned === 'ru' ||
+    cleaned === 'ar'
+  ) {
+    return cleaned;
+  }
+  return 'en';
+}
+
+function readLanguageCookie(): PreferredLanguage | null {
+  if (typeof document === 'undefined') return null;
+  const match = document.cookie
+    .split('; ')
+    .find((row) => row.startsWith(`${LANGUAGE_COOKIE_NAME}=`));
+  if (!match) return null;
+  const raw = decodeURIComponent(match.split('=').slice(1).join('='));
+  return normalizeDbLanguage(raw);
+}
+
+function syncTranslationCookies(lang: PreferredLanguage): void {
+  if (typeof document === 'undefined') return;
+  const maxAge = 60 * 60 * 24 * 365;
+  document.cookie = `${LANGUAGE_COOKIE_NAME}=${encodeURIComponent(
+    lang
+  )}; path=/; max-age=${maxAge}; SameSite=Lax`;
+
+  if (lang === 'en') {
+    document.cookie = 'googtrans=; path=/; max-age=0; SameSite=Lax';
+    document.cookie = `googtrans=; path=/; domain=${window.location.hostname}; max-age=0; SameSite=Lax`;
+  } else {
+    const googValue = `/en/${lang}`;
+    document.cookie = `googtrans=${googValue}; path=/; max-age=${maxAge}; SameSite=Lax`;
+    document.cookie = `googtrans=${googValue}; path=/; domain=${window.location.hostname}; max-age=${maxAge}; SameSite=Lax`;
+  }
+
+  document.documentElement.lang = lang;
+  document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
+}
+
+function SubscriptionBadge({
+  evaluation,
+  onClick,
+}: {
+  evaluation: SubscriptionEvaluation;
+  onClick?: () => void;
+}) {
+  if (!evaluation.isInGrace || evaluation.daysRemaining === null) return null;
+
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-amber-500/15 border border-amber-400/40 text-amber-300 text-[11px] sm:text-xs font-black shrink-0 animate-pulse cursor-pointer"
+    >
+      <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden />
+      <span className="tabular-nums">
+        {SUBSCRIPTION_TEXT.lockedPageInPrefix} {evaluation.daysRemaining}{' '}
+        {SUBSCRIPTION_TEXT.lockedPageInSuffix}
+      </span>
+    </button>
+  );
+}
+
+function SubscriptionGraceModal({
+  open,
+  evaluation,
+  paymentHref,
+  onClose,
+  dir = 'ltr',
+}: {
+  open: boolean;
+  evaluation: SubscriptionEvaluation;
+  paymentHref: string;
+  onClose: () => void;
+  dir?: 'ltr' | 'rtl';
+}) {
+  useEffect(() => {
+    if (!open) return;
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onEsc);
+    return () => window.removeEventListener('keydown', onEsc);
+  }, [open, onClose]);
+
+  if (!open || !evaluation.isInGrace) return null;
+
+  const subtitle = SUBSCRIPTION_TEXT.graceSubtitle
+    .replace('{expiresDate}', evaluation.expiresLabel || '—')
+    .replace('{graceDate}', evaluation.graceLabel || '—');
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      dir={dir}
+      onClick={onClose}
+      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-md rounded-3xl border border-amber-400/35 bg-[#0d1019] p-5 sm:p-6 shadow-2xl space-y-4 text-[#f4f6fa]"
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-2xl bg-amber-500/15 border border-amber-400/35 flex items-center justify-center shrink-0">
+              <AlertTriangle className="w-5 h-5 text-amber-300" aria-hidden />
+            </div>
+            <h2 className="text-base font-black text-amber-300">
+              {SUBSCRIPTION_TEXT.graceTitle}
+            </h2>
+          </div>
+          <button
+            type="button"
+            aria-label={SUBSCRIPTION_TEXT.close}
+            onClick={onClose}
+            className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/15 flex items-center justify-center cursor-pointer shrink-0"
+          >
+            <X className="w-4 h-4" aria-hidden />
+          </button>
+        </div>
+
+        <p className="text-xs sm:text-sm text-[#98a1b2] leading-relaxed">
+          {subtitle}
+        </p>
+
+        <div className="rounded-2xl bg-[#131724] border border-white/10 p-3.5 space-y-2 text-xs">
+          {evaluation.expiresLabel && (
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[#98a1b2] font-bold">
+                {SUBSCRIPTION_TEXT.graceExpiresLabel}
+              </span>
+              <span className="font-black tabular-nums">
+                {evaluation.expiresLabel}
+              </span>
+            </div>
+          )}
+          {evaluation.graceLabel && (
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-amber-300 font-bold">
+                {SUBSCRIPTION_TEXT.graceEndsLabel}
+              </span>
+              <span className="font-black text-amber-300 tabular-nums">
+                {evaluation.graceLabel}
+              </span>
+            </div>
+          )}
+          {evaluation.daysRemaining !== null && (
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[#98a1b2] font-bold">
+                {SUBSCRIPTION_TEXT.graceDaysLeftLabel}
+              </span>
+              <span className="font-black tabular-nums">
+                {evaluation.daysRemaining} {SUBSCRIPTION_TEXT.lockedPageInSuffix}
+              </span>
+            </div>
+          )}
+        </div>
+
+        <div className="rounded-2xl bg-rose-500/10 border border-rose-500/25 p-3 text-xs text-rose-300 leading-relaxed font-semibold">
+          {SUBSCRIPTION_TEXT.graceWarningNote}
+        </div>
+
+        <div className="flex flex-col sm:flex-row gap-2 pt-1">
+          <Link
+            href={paymentHref}
+            className="flex-1 inline-flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white font-black py-3 px-4 text-xs sm:text-sm transition"
+          >
+            <CreditCard className="w-4 h-4 shrink-0" aria-hidden />
+            <span>{SUBSCRIPTION_TEXT.goToPaymentBtn}</span>
+          </Link>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-2xl bg-white/10 hover:bg-white/15 font-bold py-3 px-4 text-xs sm:text-sm transition cursor-pointer"
+          >
+            {SUBSCRIPTION_TEXT.continueBtn}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function SubscriptionLockedScreen({
+  evaluation,
+  paymentHref,
+  onLogout,
+  loggingOut = false,
+  dir = 'ltr',
+}: {
+  evaluation: SubscriptionEvaluation;
+  paymentHref: string;
+  onLogout: () => void;
+  loggingOut?: boolean;
+  dir?: 'ltr' | 'rtl';
+}) {
+  return (
+    <main
+      dir={dir}
+      className="mx-auto w-full max-w-2xl px-4 py-12 sm:py-16 text-[#f4f6fa]"
+    >
+      <section
+        role="alert"
+        className="rounded-3xl border border-rose-500/35 bg-[#0d1019] p-6 sm:p-8 shadow-2xl space-y-6"
+      >
+        <div className="flex items-start gap-4">
+          <div className="w-12 h-12 rounded-2xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center shrink-0">
+            <Lock className="w-6 h-6 text-rose-400" aria-hidden />
+          </div>
+          <div className="space-y-1.5 min-w-0">
+            <h1 className="text-lg sm:text-2xl font-black text-rose-400">
+              {SUBSCRIPTION_TEXT.lockedTitle}
+            </h1>
+            <p className="text-xs sm:text-sm text-[#98a1b2] leading-relaxed">
+              {SUBSCRIPTION_TEXT.lockedSubtitle}
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+          <div className="rounded-2xl bg-[#131724] border border-white/10 p-3.5">
+            <span className="block text-[#98a1b2] font-bold mb-1">
+              {SUBSCRIPTION_TEXT.lockedReasonLabel}
+            </span>
+            <span className="font-black text-rose-400 uppercase notranslate">
+              {evaluation.status}
+            </span>
+          </div>
+          <div className="rounded-2xl bg-[#131724] border border-white/10 p-3.5">
+            <span className="block text-[#98a1b2] font-bold mb-1">
+              {SUBSCRIPTION_TEXT.lockedGraceDateLabel}
+            </span>
+            <span className="font-black tabular-nums flex items-center gap-1.5">
+              <Calendar className="w-3.5 h-3.5 text-rose-400" aria-hidden />
+              {evaluation.graceLabel || '—'}
+            </span>
+          </div>
+        </div>
+
+        <div className="rounded-2xl bg-indigo-500/10 border border-indigo-500/25 p-4 sm:p-5 space-y-2.5">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-2 text-xs sm:text-sm font-black text-indigo-300">
+              <ShieldCheck className="w-4 h-4 shrink-0" aria-hidden />
+              <span>{SUBSCRIPTION_TEXT.lockedProofStepTitle}</span>
+            </div>
+            {evaluation.hasProof && (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[11px] font-bold">
+                <ImagePlus className="w-3.5 h-3.5" aria-hidden />
+                {SUBSCRIPTION_TEXT.proofUploadedBadge}
+              </span>
+            )}
+          </div>
+          <p className="text-xs sm:text-sm text-[#98a1b2] leading-relaxed">
+            {SUBSCRIPTION_TEXT.lockedProofStepBody}
+          </p>
+        </div>
+
+        <div className="pt-1 flex flex-col sm:flex-row gap-3">
+          <Link
+            href={paymentHref}
+            className="flex-1 inline-flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white font-black py-3.5 px-5 text-sm shadow-lg shadow-indigo-600/30 transition"
+          >
+            <CreditCard className="w-4 h-4 shrink-0" aria-hidden />
+            <span>{SUBSCRIPTION_TEXT.openPaymentPageBtn}</span>
+          </Link>
+
+          <button
+            type="button"
+            onClick={onLogout}
+            disabled={loggingOut}
+            className="inline-flex items-center justify-center gap-2 rounded-2xl bg-rose-500/10 border border-rose-500/25 text-rose-400 hover:bg-rose-500/20 font-black py-3.5 px-5 text-sm transition cursor-pointer disabled:opacity-60"
+          >
+            {loggingOut ? (
+              <Loader2 className="w-4 h-4 animate-spin" aria-hidden />
+            ) : (
+              <LogOut className="w-4 h-4" aria-hidden />
+            )}
+            <span>
+              {loggingOut
+                ? SUBSCRIPTION_TEXT.loggingOut
+                : SUBSCRIPTION_TEXT.logout}
+            </span>
+          </button>
+        </div>
+      </section>
+    </main>
+  );
 }
 
 interface WorkingDayConfig {
@@ -117,8 +605,10 @@ interface RestaurantMeta {
   timezone: string;
   preferred_language: PreferredLanguage;
   working_hours?: Partial<Record<WeekDayKey, WorkingDayConfig>> | null;
+  subscription_status?: SubscriptionDbStatus;
   subscription_expires_at?: string | null;
   grace_period_started_at?: string | null;
+  payment_proof_url?: string | null;
 }
 
 interface StaffMember {
@@ -278,13 +768,12 @@ function parseTimestampMs(raw: string | null | undefined): number | null {
 
 function formatZonedTimestamp(
   raw: string | null | undefined,
-  timeZone: string,
-  lang: PreferredLanguage
+  timeZone: string
 ): string {
   const ms = parseTimestampMs(raw);
   if (ms === null) return '—';
   try {
-    return new Intl.DateTimeFormat(getLocaleForLang(lang), {
+    return new Intl.DateTimeFormat('en-US', {
       timeZone: timeZone || 'Africa/Casablanca',
       dateStyle: 'medium',
       timeStyle: 'short',
@@ -294,1338 +783,225 @@ function formatZonedTimestamp(
   }
 }
 
-function evaluateRestaurantSubscription(params: {
-  expiresAt?: string | null;
-  graceStartedAt?: string | null;
-  timeZone?: string;
-}): Omit<SubscriptionStatusState, 'showGraceModal'> {
-  const tz = params.timeZone || 'Africa/Casablanca';
-  const nowMs = Date.now();
-  const graceMs = parseTimestampMs(params.graceStartedAt);
-  const expiresMs = parseTimestampMs(params.expiresAt);
+const UI_COPY = {
+  pageTitle: 'Staff Management',
+  back: 'Back',
+  teamPortalLink: 'Copy Team Portal Link',
+  teamPortal: 'Team Portal',
+  addTeam: 'Add Team Member',
+  staffTab: 'Staff Management',
+  scheduleSuffix: 'Schedule',
+  addScheduleBtn: 'Add Schedule',
+  addingScheduleBtn: 'Creating Schedule...',
+  scheduleCreatedForAll:
+    'Full schedule created in the database for all staff in this restaurant.',
+  backupModalTitle: 'Monthly Backup Reminder',
+  backupModalBody:
+    'Important: After the 8th of every month, previous month data is automatically deleted from the database, so you must keep a backup of your Schedule and Attendance.',
+  backupDownloadSchedule: 'Download Schedule (Excel)',
+  backupDownloadAttendancePdf: 'Download Attendance (PDF)',
+  backupDownloadAttendanceExcel: 'Download Attendance (Excel)',
+  generatingNextMonth: 'Generating...',
+  nextMonthGenerated:
+    'Next month schedule created for all staff in the database.',
+  attendanceTab: 'Attendance',
+  leavesTab: 'Leaves & Holidays',
+  overtimeTab: 'Extra time Approval',
+  overtimeTitle: 'Extra time Approval',
+  overtimeSubtitle:
+    'Staff and dates where check-out exceeded the scheduled shift end.',
+  noOvertime: 'No overtime records pending review.',
+  scheduledEnd: 'Scheduled End',
+  actualCheckOut: 'Actual Check-out',
+  extraTime: 'Extra Time',
+  approvedExtraHour: 'Approved extra hour',
+  declinedExtraHours: 'Declined extra hours',
+  overtimeApprovedMsg: 'Extra time approved without changing check-out.',
+  overtimeDeclinedMsg:
+    'Extra time declined and check-out reset to scheduled end.',
+  overtimeDecisionApproved: 'Approved',
+  overtimeDecisionDeclined: 'Declined',
+  overtimeDecisionPending: 'Pending decision',
+  overtimeUpdateFailedError: 'Failed to update overtime status.',
+  statusPresent: 'Present',
+  statusLate: 'Late',
+  statusAbsent: 'Absent',
+  statusOff: 'Off',
+  statusOvertime: 'Overtime',
+  loading: 'Loading records...',
+  teamMembers: 'Team Members',
+  searchStaffPlaceholder: 'Search staff (name, role, username...)',
+  noStaff: 'No matching staff members.',
+  staffId: 'Staff ID',
+  copyId: 'Copy ID',
+  idCopied: 'Staff ID copied.',
+  role: 'Role',
+  username: 'Username',
+  password: 'Password',
+  phoneNumber: 'Phone number',
+  active: 'Active',
+  inactive: 'Inactive',
+  edit: 'Edit',
+  remove: 'Remove',
+  confirmRemove: 'Are you sure you want to remove this staff member?',
+  showPassword: 'Show password',
+  hidePassword: 'Hide password',
+  scheduleHint: '',
+  downloadTemplate: 'Download Excel Template',
+  uploadSchedule: 'Upload Schedule',
+  uploadingSchedule: 'Importing & saving...',
+  templateModalTitle: 'Download Excel Template',
+  templateCurrentWeek: 'Current Week (Mon → Sun)',
+  templateNextWeek: 'Next Week (Mon → Sun)',
+  downloadSchedule: 'Download Schedule',
+  saveMonthlySchedule: 'Save Schedule',
+  saveScheduleReminder:
+    'After updating the schedule, please click Save Schedule.',
+  pastOrTodayLockedMsg:
+    'Past dates and today cannot be modified; changes are allowed for upcoming days only.',
+  name: 'Name',
+  start: 'Start',
+  finish: 'Finish',
+  attendanceTitle: 'Monthly Attendance',
+  attendanceHint: '',
+  downloadPdf: 'Download PDF',
+  downloadExcel: 'Download Excel',
+  allStaff: 'All Staff',
+  days: 'Days',
+  late: 'Late',
+  early: 'Early',
+  hours: 'Hours',
+  dayOffOrLeaveCol: 'Day Off / Leave',
+  yesLabel: 'Yes',
+  noLabel: 'No',
+  leavesTitle: 'Leaves & Holidays (Pending)',
+  leavesHint: 'Showing pending requests exclusively.',
+  pending: 'Pending',
+  approved: 'Approved',
+  rejected: 'Rejected',
+  vacation: 'Vacation',
+  holiday: 'Holiday',
+  addRequest: 'Add Request',
+  reasonPlaceholder: 'Reason (optional)',
+  approve: 'Approve',
+  reject: 'Reject',
+  status: 'Status',
+  noLeaves: 'No pending leaves or holidays.',
+  editMember: 'Edit Team Member',
+  fullName: 'Full Name',
+  activeAccount: 'Active account',
+  cancel: 'Cancel',
+  updateMember: 'Update Member',
+  saveMember: 'Save Member',
+  saveAttendance: 'Save Attendance',
+  checkIn: 'Check-in',
+  checkOut: 'Check-out',
+  breakMin: 'Break Duration (minutes)',
+  note: 'Note',
+  dayOffRed: 'Day Off / Leave (Red)',
+  leaveType: 'Leave / Day Off Type',
+  dayOffOption: 'Day Off',
+  vacationOption: 'Vacation',
+  holidayOption: 'Holiday',
+  apply: 'Apply',
+  copied: 'Team Portal Link copied.',
+  copyFailed: 'Could not copy link.',
+  savedSchedule: 'Full schedule saved.',
+  previousMonthPurged:
+    'Previous month schedule automatically purged (Day 8+).',
+  leaveApprovedSynced: 'Leave approved and synced to Monthly Schedule.',
+  leaveRejected: 'Leave request rejected.',
+  leaveSaved: 'Leave request saved.',
+  memberAdded: 'Team member added and schedule created automatically.',
+  memberUpdated: 'Team member updated successfully.',
+  memberDeleted: 'Team member deleted.',
+  attendanceSaved: 'Attendance record saved.',
+  exportTitle: 'Download Schedule (PDF)',
+  exportRange: 'Date Range',
+  exportRoles: 'Roles / Categories',
+  exportAllRoles: 'All',
+  exportFullMonth: 'Full Month',
+  exportNextWeek: 'Next Week (Mon → Sun)',
+  exportCustom: 'Custom (From → To)',
+  exportFrom: 'From',
+  exportTo: 'To',
+  exportAction: 'Download PDF',
+  exportSuccess: 'Report generated successfully.',
+  popupBlocked: 'Please allow pop-ups to print or export PDF.',
+  printedAt: 'Printed At',
+  reportScheduleTitle: 'Schedule',
+  reportAttendanceTitle: 'Monthly Attendance Report',
+  uploadModalTitle: 'Excel Schedule Import Report',
+  uploadAppliedCardTitle: 'Updates Applied',
+  uploadFailedCardTitle: 'Updates Not Applied',
+  uploadNoApplied: 'No updates were applied.',
+  uploadReasonPastOrToday: 'Past dates and today are locked for editing',
+  uploadReasonApprovedLeave: 'Locked by an approved leave or holiday',
+  uploadReasonInvalidShift: 'Invalid shift time format',
+  uploadLockedListTitle: 'Approved Leaves / Holidays',
+  uploadNoLocked: 'No conflicting approved leaves or holidays.',
+  close: 'Close',
+  excelNoticesTitle: 'Approved Leaves & Holidays Notices',
+  excelReasonPrefix: 'Reason',
+  excelFileReadError: 'Failed to read Excel file.',
+  excelSheetError: 'Workbook does not contain a valid worksheet.',
+  excelHeaderError:
+    'Could not detect column headers or dates in Excel file.',
+  excelExportError: 'Failed to generate Excel file.',
+  missingSupabaseError: 'Database environment variables are missing.',
+  loadFailedError: 'Failed to load staff data.',
+  endAfterStartError: 'End time must be later than start time.',
+  requiredStaffFieldsError:
+    'Please fill full name, username, and password.',
+  saveScheduleFailedError: 'Failed to save monthly schedule.',
+  saveLeaveFailedError: 'Failed to save leave.',
+  updateLeaveFailedError: 'Failed to update leave status.',
+  addMemberFailedError: 'Failed to add team member.',
+  updateMemberFailedError: 'Failed to update team member.',
+  deleteMemberFailedError: 'Failed to delete member.',
+  saveAttendanceFailedError: 'Failed to save attendance.',
+  invalidDateRangeError: 'Invalid custom date range.',
+  dayLabel: 'Day',
+  dateLabel: 'Date',
+  toggleThemeAria: 'Toggle theme',
+  sectionsNavAria: 'Sections',
+  filterAttendanceAria: 'Filter attendance by staff',
+  roleChef: 'Chef',
+  roleWaiter: 'Waiter',
+  roleCashier: 'Cashier',
+  roleBar: 'Bar',
+  roleManager: 'Manager',
+  roleDelivery: 'Delivery Driver',
+  roleCleaner: 'Cleaner',
+  roleHostess: 'Hostess',
+  graceTitle: 'Subscription Grace Period Notice',
+  graceFreezeWarning:
+    'Freeze warning: The restaurant subscription is in its grace period and will be frozen/locked once the grace period start date is reached.',
+  subscriptionExpiresLabel: 'Subscription Expires At',
+  graceStartedLabel: 'Grace Period / Freeze Date',
+  timezoneLabel: 'Restaurant Timezone',
+  continueBtn: 'Continue',
+  paymentBtn: 'Payment',
+  paymentPageBtn: 'Payment Page',
+  logoutBtn: 'Logout',
+  lockedTitle: 'Subscription Frozen & Page Locked',
+  lockedDesc:
+    'The grace period start date has been reached or passed according to the restaurant timezone. Please complete payment on the Payment Page to restore access.',
+  paymentScreenshotHint:
+    'On the Payment Page, please attach a clear payment screenshot/receipt so your subscription can be reviewed and reactivated.',
+} as const;
 
-  if (graceMs !== null && nowMs >= graceMs) {
-    return {
-      mode: 'locked',
-      expiresAt: params.expiresAt ?? null,
-      graceStartedAt: params.graceStartedAt ?? null,
-      timezone: tz,
-    };
-  }
+type UiCopy = typeof UI_COPY;
 
-  if (graceMs !== null || (expiresMs !== null && nowMs >= expiresMs)) {
-    return {
-      mode: 'grace',
-      expiresAt: params.expiresAt ?? null,
-      graceStartedAt: params.graceStartedAt ?? null,
-      timezone: tz,
-    };
-  }
-
-  return {
-    mode: 'active',
-    expiresAt: params.expiresAt ?? null,
-    graceStartedAt: params.graceStartedAt ?? null,
-    timezone: tz,
-  };
-}
-
-interface UiCopy {
-  pageTitle: string;
-  back: string;
-  teamPortalLink: string;
-  teamPortal: string;
-  addTeam: string;
-  staffTab: string;
-  scheduleSuffix: string;
-  addScheduleBtn: string;
-  addingScheduleBtn: string;
-  scheduleCreatedForAll: string;
-  backupModalTitle: string;
-  backupModalBody: string;
-  backupDownloadSchedule: string;
-  backupDownloadAttendancePdf: string;
-  backupDownloadAttendanceExcel: string;
-  generateNextMonth: string;
-  generatingNextMonth: string;
-  nextMonthGenerated: string;
-  attendanceTab: string;
-  leavesTab: string;
-  overtimeTab: string;
-  overtimeTitle: string;
-  overtimeSubtitle: string;
-  noOvertime: string;
-  scheduledEnd: string;
-  actualCheckOut: string;
-  extraTime: string;
-  approvedExtraHour: string;
-  declinedExtraHours: string;
-  overtimeApprovedMsg: string;
-  overtimeDeclinedMsg: string;
-  overtimeDecisionApproved: string;
-  overtimeDecisionDeclined: string;
-  overtimeDecisionPending: string;
-  overtimeUpdateFailedError: string;
-  statusPresent: string;
-  statusLate: string;
-  statusAbsent: string;
-  statusOff: string;
-  statusOvertime: string;
-  loading: string;
-  teamMembers: string;
-  searchStaffPlaceholder: string;
-  noStaff: string;
-  staffId: string;
-  copyId: string;
-  idCopied: string;
-  role: string;
-  username: string;
-  password: string;
-  phoneNumber: string;
-  active: string;
-  inactive: string;
-  edit: string;
-  remove: string;
-  confirmRemove: string;
-  showPassword: string;
-  hidePassword: string;
-  scheduleHint: string;
-  downloadTemplate: string;
-  uploadSchedule: string;
-  uploadingSchedule: string;
-  templateModalTitle: string;
-  templateCurrentWeek: string;
-  templateNextWeek: string;
-  downloadSchedule: string;
-  saveMonthlySchedule: string;
-  saveScheduleReminder: string;
-  pastOrTodayLockedMsg: string;
-  name: string;
-  start: string;
-  finish: string;
-  attendanceTitle: string;
-  attendanceHint: string;
-  downloadPdf: string;
-  downloadExcel: string;
-  allStaff: string;
-  days: string;
-  late: string;
-  early: string;
-  hours: string;
-  dayOffOrLeaveCol: string;
-  yesLabel: string;
-  noLabel: string;
-  leavesTitle: string;
-  leavesHint: string;
-  all: string;
-  pending: string;
-  approved: string;
-  rejected: string;
-  vacation: string;
-  holiday: string;
-  addRequest: string;
-  reasonPlaceholder: string;
-  approve: string;
-  reject: string;
-  status: string;
-  noLeaves: string;
-  editMember: string;
-  fullName: string;
-  activeAccount: string;
-  cancel: string;
-  updateMember: string;
-  saveMember: string;
-  saveAttendance: string;
-  checkIn: string;
-  checkOut: string;
-  breakMin: string;
-  note: string;
-  dayOffRed: string;
-  leaveType: string;
-  dayOffOption: string;
-  vacationOption: string;
-  holidayOption: string;
-  apply: string;
-  copied: string;
-  copyFailed: string;
-  savedSchedule: string;
-  previousMonthPurged: string;
-  leaveApprovedSynced: string;
-  leaveRejected: string;
-  leaveSaved: string;
-  memberAdded: string;
-  memberUpdated: string;
-  memberDeleted: string;
-  attendanceSaved: string;
-  exportTitle: string;
-  exportRange: string;
-  exportRoles: string;
-  exportAllRoles: string;
-  exportFullMonth: string;
-  exportNextWeek: string;
-  exportCustom: string;
-  exportFrom: string;
-  exportTo: string;
-  exportFormat: string;
-  exportAction: string;
-  exportSuccess: string;
-  popupBlocked: string;
-  printedAt: string;
-  reportScheduleTitle: string;
-  reportAttendanceTitle: string;
-  uploadModalTitle: string;
-  uploadAppliedCardTitle: string;
-  uploadFailedCardTitle: string;
-  uploadNoApplied: string;
-  uploadReasonPastOrToday: string;
-  uploadReasonApprovedLeave: string;
-  uploadReasonInvalidShift: string;
-  uploadLockedListTitle: string;
-  uploadNoLocked: string;
-  close: string;
-  excelNoticesTitle: string;
-  excelNoticeSubtitle: string;
-  excelNoLeavesInRange: string;
-  excelStaffHasLeave: string;
-  excelReasonPrefix: string;
-  excelSyncedBadge: string;
-  excelFileReadError: string;
-  excelSheetError: string;
-  excelHeaderError: string;
-  excelExportError: string;
-  missingSupabaseError: string;
-  loadFailedError: string;
-  endAfterStartError: string;
-  requiredStaffFieldsError: string;
-  saveScheduleFailedError: string;
-  saveLeaveFailedError: string;
-  updateLeaveFailedError: string;
-  addMemberFailedError: string;
-  updateMemberFailedError: string;
-  deleteMemberFailedError: string;
-  saveAttendanceFailedError: string;
-  invalidDateRangeError: string;
-  dayLabel: string;
-  dateLabel: string;
-  toggleThemeAria: string;
-  sectionsNavAria: string;
-  filterAttendanceAria: string;
-  roleChef: string;
-  roleWaiter: string;
-  roleCashier: string;
-  roleBar: string;
-  roleManager: string;
-  roleDelivery: string;
-  roleCleaner: string;
-  roleHostess: string;
-  graceTitle: string;
-  graceFreezeWarning: string;
-  subscriptionExpiresLabel: string;
-  graceStartedLabel: string;
-  timezoneLabel: string;
-  continueBtn: string;
-  paymentBtn: string;
-  paymentPageBtn: string;
-  logoutBtn: string;
-  lockedTitle: string;
-  lockedDesc: string;
-  paymentScreenshotHint: string;
-}
-
-const UI_COPY: Record<PreferredLanguage, UiCopy> = {
-  ar: {
-    pageTitle: 'إدارة الموظفين',
-    back: 'رجوع',
-    teamPortalLink: 'نسخ رابط بوابة الفريق',
-    teamPortal: 'بوابة الفريق',
-    addTeam: 'إضافة عضو فريق',
-    staffTab: 'إدارة الموظفين',
-    scheduleSuffix: 'الجدول',
-    addScheduleBtn: 'Add Schedule',
-    addingScheduleBtn: 'جاري إنشاء الجدول...',
-    scheduleCreatedForAll:
-      'تم إنشاء جدول كامل في قاعدة البيانات لجميع الموظفين التابعين للمطعم.',
-    backupModalTitle: 'تنبيه النسخ الاحتياطي الشهري (Backup)',
-    backupModalBody:
-      'تنبيه مهم: بعد اليوم الثامن من كل شهر يتم حذف بيانات الشهر السابق تلقائياً من قاعدة البيانات، فمن الواجب أن يكون لديك نسخة احتياطية (Backup) للجدول والحضور.',
-    backupDownloadSchedule: 'تحميل Schedule (Excel)',
-    backupDownloadAttendancePdf: 'تحميل Attendance (PDF)',
-    backupDownloadAttendanceExcel: 'تحميل Attendance (Excel)',
-    generateNextMonth: 'إنشاء جدول الشهر القادم',
-    generatingNextMonth: 'جاري إنشاء الجدول...',
-    nextMonthGenerated:
-      'تم إنشاء جدول الشهر القادم لجميع الموظفين في قاعدة البيانات.',
-    attendanceTab: 'الحضور',
-    leavesTab: 'الإجازات والعطل',
-    overtimeTab: 'اعتماد الوقت الإضافي',
-    overtimeTitle: 'اعتماد الوقت الإضافي',
-    overtimeSubtitle:
-      'الموظفون والأيام التي تجاوز فيها وقت الخروج نهاية المناوبة المبرمجة.',
-    noOvertime: 'لا توجد سجلات وقت إضافي بانتظار المراجعة.',
-    scheduledEnd: 'نهاية المناوبة المبرمجة',
-    actualCheckOut: 'وقت الخروج الفعلي',
-    extraTime: 'الوقت الإضافي',
-    approvedExtraHour: 'اعتماد الساعة الإضافية',
-    declinedExtraHours: 'رفض الساعات الإضافية',
-    overtimeApprovedMsg: 'تم اعتماد الوقت الإضافي دون تعديل وقت الخروج.',
-    overtimeDeclinedMsg:
-      'تم رفض الوقت الإضافي وإرجاع وقت الخروج إلى نهاية المناوبة المبرمجة.',
-    overtimeDecisionApproved: 'معتمد',
-    overtimeDecisionDeclined: 'مرفوض',
-    overtimeDecisionPending: 'بانتظار القرار',
-    overtimeUpdateFailedError: 'تعذر تحديث حالة الوقت الإضافي.',
-    statusPresent: 'حاضر',
-    statusLate: 'متأخر',
-    statusAbsent: 'غائب',
-    statusOff: 'راحة',
-    statusOvertime: 'وقت إضافي',
-    loading: 'جاري تحميل السجلات...',
-    teamMembers: 'أعضاء الفريق',
-    searchStaffPlaceholder: 'ابحث عن موظف (الاسم، الدور، المستخدم...)',
-    noStaff: 'لا يوجد موظفون مطابقون.',
-    staffId: 'معرف الموظف',
-    copyId: 'نسخ المعرف',
-    idCopied: 'تم نسخ معرف الموظف.',
-    role: 'الدور',
-    username: 'اسم المستخدم',
-    password: 'كلمة المرور',
-    phoneNumber: 'رقم الهاتف',
-    active: 'نشط',
-    inactive: 'غير نشط',
-    edit: 'تعديل',
-    remove: 'حذف',
-    confirmRemove: 'هل أنت متأكد من حذف هذا الموظف؟',
-    showPassword: 'إظهار كلمة المرور',
-    hidePassword: 'إخفاء كلمة المرور',
-    scheduleHint: '',
-    downloadTemplate: 'تحميل قالب إكسل',
-    uploadSchedule: 'رفع الجدول',
-    uploadingSchedule: 'جاري الاستيراد والحفظ...',
-    templateModalTitle: 'تحميل قالب إكسل',
-    templateCurrentWeek: 'الأسبوع الحالي (الإثنين ← الأحد)',
-    templateNextWeek: 'الأسبوع المقبل (الإثنين ← الأحد)',
-    downloadSchedule: 'تحميل الجدول',
-    saveMonthlySchedule: 'حفظ الجدول',
-    saveScheduleReminder: 'بعد التحديثات، يجب الضغط على زر حفظ الجدول.',
-    pastOrTodayLockedMsg:
-      'لا يمكن تعديل أيام سابقة أو اليوم؛ التعديلات مسموحة للأيام القادمة فقط.',
-    name: 'الاسم',
-    start: 'البداية',
-    finish: 'النهاية',
-    attendanceTitle: 'حضور الشهر',
-    attendanceHint: '',
-    downloadPdf: 'تصدير PDF',
-    downloadExcel: 'تصدير إكسل',
-    allStaff: 'كل الموظفين',
-    days: 'أيام',
-    late: 'تأخير',
-    early: 'مبكر',
-    hours: 'الساعات',
-    dayOffOrLeaveCol: 'راحة / إجازة',
-    yesLabel: 'نعم',
-    noLabel: 'لا',
-    leavesTitle: 'الإجازات والعطل (قيد الانتظار)',
-    leavesHint: 'يتم عرض الطلبات ذات الحالة قيد الانتظار حصراً.',
-    all: 'الكل',
-    pending: 'قيد الانتظار',
-    approved: 'مقبول',
-    rejected: 'مرفوض',
-    vacation: 'إجازة',
-    holiday: 'عطلة',
-    addRequest: 'إضافة طلب',
-    reasonPlaceholder: 'السبب (اختياري)',
-    approve: 'قبول',
-    reject: 'رفض',
-    status: 'الحالة',
-    noLeaves: 'لا توجد إجازات أو عطل قيد الانتظار حالياً.',
-    editMember: 'تعديل بيانات الموظف',
-    fullName: 'الاسم الكامل',
-    activeAccount: 'حساب نشط',
-    cancel: 'إلغاء',
-    updateMember: 'تحديث الموظف',
-    saveMember: 'حفظ الموظف',
-    saveAttendance: 'حفظ الحضور',
-    checkIn: 'وقت الدخول',
-    checkOut: 'وقت الخروج',
-    breakMin: 'مدة الاستراحة (دقائق)',
-    note: 'ملاحظة',
-    dayOffRed: 'يوم راحة / إجازة (أحمر)',
-    leaveType: 'نوع الإجازة / الراحة',
-    dayOffOption: 'راحة',
-    vacationOption: 'إجازة',
-    holidayOption: 'عطلة',
-    apply: 'تطبيق',
-    copied: 'تم نسخ رابط بوابة الفريق.',
-    copyFailed: 'تعذر نسخ الرابط.',
-    savedSchedule: 'تم حفظ الجدول الكامل.',
-    previousMonthPurged:
-      'تم حذف جدول الشهر السابق تلقائياً (ابتداءً من اليوم 8).',
-    leaveApprovedSynced: 'تم قبول الطلب ومزامنته مع الجدول الشهري.',
-    leaveRejected: 'تم رفض الطلب.',
-    leaveSaved: 'تم حفظ الطلب بنجاح.',
-    memberAdded: 'تمت إضافة الموظف وإنشاء جدوله تلقائياً.',
-    memberUpdated: 'تم تحديث بيانات الموظف.',
-    memberDeleted: 'تم حذف الموظف.',
-    attendanceSaved: 'تم حفظ سجل الحضور.',
-    exportTitle: 'تحميل الجدول (PDF)',
-    exportRange: 'نطاق الفترة',
-    exportRoles: 'الفئات / الأدوار',
-    exportAllRoles: 'الكل',
-    exportFullMonth: 'الشهر الكامل',
-    exportNextWeek: 'الأسبوع المقبل (الإثنين ← الأحد)',
-    exportCustom: 'مخصص (من تاريخ إلى تاريخ)',
-    exportFrom: 'من تاريخ',
-    exportTo: 'إلى تاريخ',
-    exportFormat: 'صيغة الملف',
-    exportAction: 'تحميل PDF',
-    exportSuccess: 'تم تجهيز التقرير بنجاح.',
-    popupBlocked: 'يرجى السماح بالنوافذ المنبثقة لطباعة/تصدير PDF.',
-    printedAt: 'وقت الطبع',
-    reportScheduleTitle: 'الجدول',
-    reportAttendanceTitle: 'تقرير الحضور الشهري',
-    uploadModalTitle: 'تقرير استيراد الجدول من إكسل',
-    uploadAppliedCardTitle: 'التحديثات التي تمت',
-    uploadFailedCardTitle: 'التحديثات التي لم تتم',
-    uploadNoApplied: 'لم يتم تطبيق أي تحديثات جديدة.',
-    uploadReasonPastOrToday: 'الأيام الماضية أو اليوم مقفولة للتعديل',
-    uploadReasonApprovedLeave: 'مقفول بسبب إجازة أو عطلة معتمدة',
-    uploadReasonInvalidShift: 'صيغة أوقات المناوبة غير صالحة',
-    uploadLockedListTitle: 'Approved Leaves / Holidays',
-    uploadNoLocked: 'لا توجد إجازات أو عطل معتمدة متعارضة.',
-    close: 'إغلاق',
-    excelNoticesTitle: 'إشعارات العطل والإجازات المعتمدة',
-    excelNoticeSubtitle:
-      'يرجى مراعاة الأيام التالية عند تعديل الجدول لأنها مقفولة بموجب طلبات معتمدة:',
-    excelNoLeavesInRange: 'لا توجد إجازات أو عطل معتمدة ضمن هذا النطاق.',
-    excelStaffHasLeave: 'الموظف لديه',
-    excelReasonPrefix: 'السبب',
-    excelSyncedBadge: 'العطل والإجازات المعتمدة مدمجة',
-    excelFileReadError: 'تعذر قراءة ملف إكسل.',
-    excelSheetError: 'الملف لا يحتوي على ورقة عمل صالحة.',
-    excelHeaderError: 'تعذر التعرف على رؤوس الأعمدة أو التواريخ في ملف إكسل.',
-    excelExportError: 'تعذر توليد ملف إكسل.',
-    missingSupabaseError: 'إعدادات قاعدة البيانات غير متوفرة.',
-    loadFailedError: 'تعذر تحميل بيانات الموظفين.',
-    endAfterStartError: 'يجب أن يكون وقت النهاية بعد وقت البداية.',
-    requiredStaffFieldsError:
-      'يرجى إدخال الاسم الكامل واسم المستخدم وكلمة المرور.',
-    saveScheduleFailedError: 'تعذر حفظ الجدول الشهري.',
-    saveLeaveFailedError: 'تعذر حفظ الطلب.',
-    updateLeaveFailedError: 'تعذر تحديث حالة الطلب.',
-    addMemberFailedError: 'تعذر إضافة الموظف.',
-    updateMemberFailedError: 'تعذر تحديث بيانات الموظف.',
-    deleteMemberFailedError: 'تعذر حذف الموظف.',
-    saveAttendanceFailedError: 'تعذر حفظ سجل الحضور.',
-    invalidDateRangeError: 'نطاق التاريخ المخصص غير صالح.',
-    dayLabel: 'اليوم',
-    dateLabel: 'التاريخ',
-    toggleThemeAria: 'تبديل المظهر',
-    sectionsNavAria: 'الأقسام',
-    filterAttendanceAria: 'تصفية الحضور حسب الموظف',
-    roleChef: 'طاهٍ',
-    roleWaiter: 'نادل',
-    roleCashier: 'أمين صندوق',
-    roleBar: 'باريستا / بار',
-    roleManager: 'مدير',
-    roleDelivery: 'سائق توصيل',
-    roleCleaner: 'عامل نظافة',
-    roleHostess: 'مضيفة / استقبال',
-    graceTitle: 'تنبيه فترة السماح للاشتراك',
-    graceFreezeWarning:
-      'تحذير التجميد: اشتراك المطعم في فترة السماح وسيتم تجميد الحساب وقفل لوحة الإدارة بالكامل عند الوصول إلى موعد بدء التجميد.',
-    subscriptionExpiresLabel: 'تاريخ انتهاء الاشتراك',
-    graceStartedLabel: 'موعد بدء التجميد / فترة السماح',
-    timezoneLabel: 'المنطقة الزمنية للمطعم',
-    continueBtn: 'Continue',
-    paymentBtn: 'Payment',
-    paymentPageBtn: 'Payment Page',
-    logoutBtn: 'Logout',
-    lockedTitle: 'تم تجميد الاشتراك وقفل الصفحة',
-    lockedDesc:
-      'تم الوصول إلى موعد بدء فترة السماح أو تجاوزه حسب توقيت المطعم. يرجى إتمام الدفع عبر صفحة الدفع لإعادة تفعيل الحساب.',
-    paymentScreenshotHint:
-      'في صفحة الدفع، يرجى إرفاق لقطة شاشة واضحة لإيصال أو تأكيد الدفع (Payment Screenshot) ليتم مراجعتها وتفعيل الاشتراك.',
-  },
-  en: {
-    pageTitle: 'Staff Management',
-    back: 'Back',
-    teamPortalLink: 'Copy Team Portal Link',
-    teamPortal: 'Team Portal',
-    addTeam: 'Add Team Member',
-    staffTab: 'Staff Management',
-    scheduleSuffix: 'Schedule',
-    addScheduleBtn: 'Add Schedule',
-    addingScheduleBtn: 'Creating Schedule...',
-    scheduleCreatedForAll:
-      'Full schedule created in the database for all staff in this restaurant.',
-    backupModalTitle: 'Monthly Backup Reminder',
-    backupModalBody:
-      'Important: After the 8th of every month, previous month data is automatically deleted from the database, so you must keep a backup of your Schedule and Attendance.',
-    backupDownloadSchedule: 'Download Schedule (Excel)',
-    backupDownloadAttendancePdf: 'Download Attendance (PDF)',
-    backupDownloadAttendanceExcel: 'Download Attendance (Excel)',
-    generateNextMonth: 'Generate Next Month Schedule',
-    generatingNextMonth: 'Generating...',
-    nextMonthGenerated:
-      'Next month schedule created for all staff in the database.',
-    attendanceTab: 'Attendance',
-    leavesTab: 'Leaves & Holidays',
-    overtimeTab: 'Extra time Approval',
-    overtimeTitle: 'Extra time Approval',
-    overtimeSubtitle:
-      'Staff and dates where check-out exceeded the scheduled shift end.',
-    noOvertime: 'No overtime records pending review.',
-    scheduledEnd: 'Scheduled End',
-    actualCheckOut: 'Actual Check-out',
-    extraTime: 'Extra Time',
-    approvedExtraHour: 'Approved extra hour',
-    declinedExtraHours: 'Declined extra hours',
-    overtimeApprovedMsg: 'Extra time approved without changing check-out.',
-    overtimeDeclinedMsg:
-      'Extra time declined and check-out reset to scheduled end.',
-    overtimeDecisionApproved: 'Approved',
-    overtimeDecisionDeclined: 'Declined',
-    overtimeDecisionPending: 'Pending decision',
-    overtimeUpdateFailedError: 'Failed to update overtime status.',
-    statusPresent: 'Present',
-    statusLate: 'Late',
-    statusAbsent: 'Absent',
-    statusOff: 'Off',
-    statusOvertime: 'Overtime',
-    loading: 'Loading records...',
-    teamMembers: 'Team Members',
-    searchStaffPlaceholder: 'Search staff (name, role, username...)',
-    noStaff: 'No matching staff members.',
-    staffId: 'Staff ID',
-    copyId: 'Copy ID',
-    idCopied: 'Staff ID copied.',
-    role: 'Role',
-    username: 'Username',
-    password: 'Password',
-    phoneNumber: 'Phone number',
-    active: 'Active',
-    inactive: 'Inactive',
-    edit: 'Edit',
-    remove: 'Remove',
-    confirmRemove: 'Are you sure you want to remove this staff member?',
-    showPassword: 'Show password',
-    hidePassword: 'Hide password',
-    scheduleHint: '',
-    downloadTemplate: 'Download Excel Template',
-    uploadSchedule: 'Upload Schedule',
-    uploadingSchedule: 'Importing & saving...',
-    templateModalTitle: 'Download Excel Template',
-    templateCurrentWeek: 'Current Week (Mon → Sun)',
-    templateNextWeek: 'Next Week (Mon → Sun)',
-    downloadSchedule: 'Download Schedule',
-    saveMonthlySchedule: 'Save Schedule',
-    saveScheduleReminder:
-      'After updating the schedule, please click Save Schedule.',
-    pastOrTodayLockedMsg:
-      'Past dates and today cannot be modified; changes are allowed for upcoming days only.',
-    name: 'Name',
-    start: 'Start',
-    finish: 'Finish',
-    attendanceTitle: 'Monthly Attendance',
-    attendanceHint: '',
-    downloadPdf: 'Download PDF',
-    downloadExcel: 'Download Excel',
-    allStaff: 'All Staff',
-    days: 'Days',
-    late: 'Late',
-    early: 'Early',
-    hours: 'Hours',
-    dayOffOrLeaveCol: 'Day Off / Leave',
-    yesLabel: 'Yes',
-    noLabel: 'No',
-    leavesTitle: 'Leaves & Holidays (Pending)',
-    leavesHint: 'Showing pending requests exclusively.',
-    all: 'All',
-    pending: 'Pending',
-    approved: 'Approved',
-    rejected: 'Rejected',
-    vacation: 'Vacation',
-    holiday: 'Holiday',
-    addRequest: 'Add Request',
-    reasonPlaceholder: 'Reason (optional)',
-    approve: 'Approve',
-    reject: 'Reject',
-    status: 'Status',
-    noLeaves: 'No pending leaves or holidays.',
-    editMember: 'Edit Team Member',
-    fullName: 'Full Name',
-    activeAccount: 'Active account',
-    cancel: 'Cancel',
-    updateMember: 'Update Member',
-    saveMember: 'Save Member',
-    saveAttendance: 'Save Attendance',
-    checkIn: 'Check-in',
-    checkOut: 'Check-out',
-    breakMin: 'Break Duration (minutes)',
-    note: 'Note',
-    dayOffRed: 'Day Off / Leave (Red)',
-    leaveType: 'Leave / Day Off Type',
-    dayOffOption: 'Day Off',
-    vacationOption: 'Vacation',
-    holidayOption: 'Holiday',
-    apply: 'Apply',
-    copied: 'Team Portal Link copied.',
-    copyFailed: 'Could not copy link.',
-    savedSchedule: 'Full schedule saved.',
-    previousMonthPurged:
-      'Previous month schedule automatically purged (Day 8+).',
-    leaveApprovedSynced: 'Leave approved and synced to Monthly Schedule.',
-    leaveRejected: 'Leave request rejected.',
-    leaveSaved: 'Leave request saved.',
-    memberAdded: 'Team member added and schedule created automatically.',
-    memberUpdated: 'Team member updated successfully.',
-    memberDeleted: 'Team member deleted.',
-    attendanceSaved: 'Attendance record saved.',
-    exportTitle: 'Download Schedule (PDF)',
-    exportRange: 'Date Range',
-    exportRoles: 'Roles / Categories',
-    exportAllRoles: 'All',
-    exportFullMonth: 'Full Month',
-    exportNextWeek: 'Next Week (Mon → Sun)',
-    exportCustom: 'Custom (From → To)',
-    exportFrom: 'From',
-    exportTo: 'To',
-    exportFormat: 'File Format',
-    exportAction: 'Download PDF',
-    exportSuccess: 'Report generated successfully.',
-    popupBlocked: 'Please allow pop-ups to print or export PDF.',
-    printedAt: 'Printed At',
-    reportScheduleTitle: 'Schedule',
-    reportAttendanceTitle: 'Monthly Attendance Report',
-    uploadModalTitle: 'Excel Schedule Import Report',
-    uploadAppliedCardTitle: 'Updates Applied',
-    uploadFailedCardTitle: 'Updates Not Applied',
-    uploadNoApplied: 'No updates were applied.',
-    uploadReasonPastOrToday: 'Past dates and today are locked for editing',
-    uploadReasonApprovedLeave: 'Locked by an approved leave or holiday',
-    uploadReasonInvalidShift: 'Invalid shift time format',
-    uploadLockedListTitle: 'Approved Leaves / Holidays',
-    uploadNoLocked: 'No conflicting approved leaves or holidays.',
-    close: 'Close',
-    excelNoticesTitle: 'Approved Leaves & Holidays Notices',
-    excelNoticeSubtitle:
-      'Please note that these dates are locked by approved leave/holiday requests:',
-    excelNoLeavesInRange: 'No approved leaves or holidays in this range.',
-    excelStaffHasLeave: 'Staff has',
-    excelReasonPrefix: 'Reason',
-    excelSyncedBadge: 'Approved Leaves & Holidays Synced',
-    excelFileReadError: 'Failed to read Excel file.',
-    excelSheetError: 'Workbook does not contain a valid worksheet.',
-    excelHeaderError:
-      'Could not detect column headers or dates in Excel file.',
-    excelExportError: 'Failed to generate Excel file.',
-    missingSupabaseError: 'Database environment variables are missing.',
-    loadFailedError: 'Failed to load staff data.',
-    endAfterStartError: 'End time must be later than start time.',
-    requiredStaffFieldsError:
-      'Please fill full name, username, and password.',
-    saveScheduleFailedError: 'Failed to save monthly schedule.',
-    saveLeaveFailedError: 'Failed to save leave.',
-    updateLeaveFailedError: 'Failed to update leave status.',
-    addMemberFailedError: 'Failed to add team member.',
-    updateMemberFailedError: 'Failed to update team member.',
-    deleteMemberFailedError: 'Failed to delete member.',
-    saveAttendanceFailedError: 'Failed to save attendance.',
-    invalidDateRangeError: 'Invalid custom date range.',
-    dayLabel: 'Day',
-    dateLabel: 'Date',
-    toggleThemeAria: 'Toggle theme',
-    sectionsNavAria: 'Sections',
-    filterAttendanceAria: 'Filter attendance by staff',
-    roleChef: 'Chef',
-    roleWaiter: 'Waiter',
-    roleCashier: 'Cashier',
-    roleBar: 'Bar',
-    roleManager: 'Manager',
-    roleDelivery: 'Delivery Driver',
-    roleCleaner: 'Cleaner',
-    roleHostess: 'Hostess',
-    graceTitle: 'Subscription Grace Period Notice',
-    graceFreezeWarning:
-      'Freeze warning: The restaurant subscription is in its grace period and will be frozen/locked once the grace period start date is reached.',
-    subscriptionExpiresLabel: 'Subscription Expires At',
-    graceStartedLabel: 'Grace Period / Freeze Date',
-    timezoneLabel: 'Restaurant Timezone',
-    continueBtn: 'Continue',
-    paymentBtn: 'Payment',
-    paymentPageBtn: 'Payment Page',
-    logoutBtn: 'Logout',
-    lockedTitle: 'Subscription Frozen & Page Locked',
-    lockedDesc:
-      'The grace period start date has been reached or passed according to the restaurant timezone. Please complete payment on the Payment Page to restore access.',
-    paymentScreenshotHint:
-      'On the Payment Page, please attach a clear payment screenshot/receipt so your subscription can be reviewed and reactivated.',
-  },
-  fr: {
-    pageTitle: 'Gestion du personnel',
-    back: 'Retour',
-    teamPortalLink: 'Copier le lien du portail',
-    teamPortal: 'Portail équipe',
-    addTeam: 'Ajouter un membre',
-    staffTab: 'Personnel',
-    scheduleSuffix: 'Planning',
-    addScheduleBtn: 'Add Schedule',
-    addingScheduleBtn: 'Création du planning...',
-    scheduleCreatedForAll:
-      'Planning complet créé dans la base pour tout le personnel du restaurant.',
-    backupModalTitle: 'Rappel de sauvegarde mensuelle (Backup)',
-    backupModalBody:
-      'Important : après le 8 de chaque mois, les données du mois précédent sont supprimées automatiquement de la base ; gardez une sauvegarde du planning et de la présence.',
-    backupDownloadSchedule: 'Télécharger Schedule (Excel)',
-    backupDownloadAttendancePdf: 'Télécharger Attendance (PDF)',
-    backupDownloadAttendanceExcel: 'Télécharger Attendance (Excel)',
-    generateNextMonth: 'Générer planning mois prochain',
-    generatingNextMonth: 'Génération...',
-    nextMonthGenerated:
-      'Planning du mois prochain créé pour tout le personnel.',
-    attendanceTab: 'Présence',
-    leavesTab: 'Congés & Jours fériés',
-    overtimeTab: 'Validation heures sup',
-    overtimeTitle: 'Validation des heures supplémentaires',
-    overtimeSubtitle:
-      'Employés et dates où le départ a dépassé la fin prévue.',
-    noOvertime: 'Aucun dépassement d’horaire en attente.',
-    scheduledEnd: 'Fin prévue',
-    actualCheckOut: 'Départ réel',
-    extraTime: 'Temps sup',
-    approvedExtraHour: 'Heure sup approuvée',
-    declinedExtraHours: 'Heures sup refusées',
-    overtimeApprovedMsg:
-      'Heure supplémentaire approuvée sans modifier le départ.',
-    overtimeDeclinedMsg:
-      'Heures supplémentaires refusées et départ réinitialisé.',
-    overtimeDecisionApproved: 'Approuvé',
-    overtimeDecisionDeclined: 'Refusé',
-    overtimeDecisionPending: 'En attente',
-    overtimeUpdateFailedError: 'Échec de la mise à jour des heures sup.',
-    statusPresent: 'Présent',
-    statusLate: 'En retard',
-    statusAbsent: 'Absent',
-    statusOff: 'Repos',
-    statusOvertime: 'Heures sup',
-    loading: 'Chargement...',
-    teamMembers: 'Membres de l’équipe',
-    searchStaffPlaceholder: 'Rechercher un membre...',
-    noStaff: 'Aucun membre correspondant.',
-    staffId: 'ID employé',
-    copyId: 'Copier ID',
-    idCopied: 'ID copié.',
-    role: 'Rôle',
-    username: 'Identifiant',
-    password: 'Mot de passe',
-    phoneNumber: 'Téléphone',
-    active: 'Actif',
-    inactive: 'Inactif',
-    edit: 'Modifier',
-    remove: 'Supprimer',
-    confirmRemove: 'Supprimer ce membre de l’équipe ?',
-    showPassword: 'Afficher le mot de passe',
-    hidePassword: 'Masquer le mot de passe',
-    scheduleHint: '',
-    downloadTemplate: 'Télécharger modèle Excel',
-    uploadSchedule: 'Importer planning',
-    uploadingSchedule: 'Import et sauvegarde...',
-    templateModalTitle: 'Télécharger modèle Excel',
-    templateCurrentWeek: 'Semaine actuelle (Lun → Dim)',
-    templateNextWeek: 'Semaine prochaine (Lun → Dim)',
-    downloadSchedule: 'Télécharger planning',
-    saveMonthlySchedule: 'Enregistrer le planning',
-    saveScheduleReminder:
-      'Après les mises à jour, veuillez cliquer sur Enregistrer le planning.',
-    pastOrTodayLockedMsg:
-      'Les jours passés et aujourd’hui ne peuvent pas être modifiés ; seules les dates futures sont autorisées.',
-    name: 'Nom',
-    start: 'Début',
-    finish: 'Fin',
-    attendanceTitle: 'Présence mensuelle',
-    attendanceHint: '',
-    downloadPdf: 'Télécharger PDF',
-    downloadExcel: 'Télécharger Excel',
-    allStaff: 'Tout le personnel',
-    days: 'Jours',
-    late: 'Retard',
-    early: 'Départ',
-    hours: 'Heures',
-    dayOffOrLeaveCol: 'Repos / Congé',
-    yesLabel: 'Oui',
-    noLabel: 'Non',
-    leavesTitle: 'Congés & Jours fériés (En attente)',
-    leavesHint: 'Affichage des demandes en attente uniquement.',
-    all: 'Tous',
-    pending: 'En attente',
-    approved: 'Approuvé',
-    rejected: 'Refusé',
-    vacation: 'Congé',
-    holiday: 'Jour férié',
-    addRequest: 'Ajouter',
-    reasonPlaceholder: 'Motif (optionnel)',
-    approve: 'Approuver',
-    reject: 'Refuser',
-    status: 'Statut',
-    noLeaves: 'Aucune demande en attente.',
-    editMember: 'Modifier le membre',
-    fullName: 'Nom complet',
-    activeAccount: 'Compte actif',
-    cancel: 'Annuler',
-    updateMember: 'Mettre à jour',
-    saveMember: 'Enregistrer',
-    saveAttendance: 'Enregistrer présence',
-    checkIn: 'Arrivée',
-    checkOut: 'Départ',
-    breakMin: 'Pause (minutes)',
-    note: 'Note',
-    dayOffRed: 'Repos / Congé (Rouge)',
-    leaveType: 'Type de congé',
-    dayOffOption: 'Repos',
-    vacationOption: 'Congé',
-    holidayOption: 'Jour férié',
-    apply: 'Appliquer',
-    copied: 'Lien copié.',
-    copyFailed: 'Impossible de copier le lien.',
-    savedSchedule: 'Planning enregistré.',
-    previousMonthPurged:
-      'Planning du mois précédent supprimé automatiquement (Jour 8+).',
-    leaveApprovedSynced: 'Congé approuvé et synchronisé.',
-    leaveRejected: 'Demande refusée.',
-    leaveSaved: 'Demande enregistrée.',
-    memberAdded: 'Membre ajouté et planning créé automatiquement.',
-    memberUpdated: 'Membre mis à jour.',
-    memberDeleted: 'Membre supprimé.',
-    attendanceSaved: 'Présence enregistrée.',
-    exportTitle: 'Télécharger planning (PDF)',
-    exportRange: 'Période',
-    exportRoles: 'Rôles',
-    exportAllRoles: 'Tous',
-    exportFullMonth: 'Mois complet',
-    exportNextWeek: 'Semaine prochaine (Lun → Dim)',
-    exportCustom: 'Personnalisé',
-    exportFrom: 'Du',
-    exportTo: 'Au',
-    exportFormat: 'Format',
-    exportAction: 'Télécharger PDF',
-    exportSuccess: 'Rapport généré.',
-    popupBlocked: 'Autorisez les pop-ups pour exporter PDF.',
-    printedAt: 'Imprimé le',
-    reportScheduleTitle: 'Planning',
-    reportAttendanceTitle: 'Rapport Présence Mensuelle',
-    uploadModalTitle: 'Rapport d’import Excel',
-    uploadAppliedCardTitle: 'Mises à jour appliquées',
-    uploadFailedCardTitle: 'Mises à jour non appliquées',
-    uploadNoApplied: 'Aucune mise à jour appliquée.',
-    uploadReasonPastOrToday:
-      'Les jours passés et aujourd’hui sont verrouillés',
-    uploadReasonApprovedLeave:
-      'Verrouillé par un congé ou jour férié approuvé',
-    uploadReasonInvalidShift: 'Format d’horaire invalide',
-    uploadLockedListTitle: 'Approved Leaves / Holidays',
-    uploadNoLocked: 'Aucun congé ou jour férié approuvé en conflit.',
-    close: 'Fermer',
-    excelNoticesTitle: 'Avis congés & jours fériés approuvés',
-    excelNoticeSubtitle:
-      'Ces dates sont verrouillées par des demandes approuvées :',
-    excelNoLeavesInRange:
-      'Aucun congé ou jour férié approuvé dans cette plage.',
-    excelStaffHasLeave: 'L’employé a',
-    excelReasonPrefix: 'Motif',
-    excelSyncedBadge: 'Congés & Jours fériés synchronisés',
-    excelFileReadError: 'Impossible de lire le fichier Excel.',
-    excelSheetError: 'Le classeur ne contient pas de feuille valide.',
-    excelHeaderError:
-      'Impossible de détecter les en-têtes ou dates dans Excel.',
-    excelExportError: 'Impossible de générer le fichier Excel.',
-    missingSupabaseError: 'Variables de base de données manquantes.',
-    loadFailedError: 'Échec du chargement du personnel.',
-    endAfterStartError:
-      'L’heure de fin doit être après l’heure de début.',
-    requiredStaffFieldsError:
-      'Veuillez remplir le nom, l’identifiant et le mot de passe.',
-    saveScheduleFailedError: 'Échec de l’enregistrement du planning.',
-    saveLeaveFailedError: 'Échec de l’enregistrement de la demande.',
-    updateLeaveFailedError: 'Échec de la mise à jour de la demande.',
-    addMemberFailedError: 'Échec de l’ajout du membre.',
-    updateMemberFailedError: 'Échec de la mise à jour du membre.',
-    deleteMemberFailedError: 'Échec de la suppression du membre.',
-    saveAttendanceFailedError: 'Échec de l’enregistrement de la présence.',
-    invalidDateRangeError: 'Plage de dates personnalisée invalide.',
-    dayLabel: 'Jour',
-    dateLabel: 'Date',
-    toggleThemeAria: 'Changer le thème',
-    sectionsNavAria: 'Sections',
-    filterAttendanceAria: 'Filtrer la présence par employé',
-    roleChef: 'Chef',
-    roleWaiter: 'Serveur',
-    roleCashier: 'Caissier',
-    roleBar: 'Bar',
-    roleManager: 'Manager',
-    roleDelivery: 'Livreur',
-    roleCleaner: 'Agent d’entretien',
-    roleHostess: 'Hôtesse / Accueil',
-    graceTitle: 'Avis de période de grâce',
-    graceFreezeWarning:
-      'Avertissement de gel : l’abonnement est en période de grâce et sera verrouillé à la date de début de grâce.',
-    subscriptionExpiresLabel: 'Expiration de l’abonnement',
-    graceStartedLabel: 'Début de période de grâce / gel',
-    timezoneLabel: 'Fuseau horaire',
-    continueBtn: 'Continue',
-    paymentBtn: 'Payment',
-    paymentPageBtn: 'Payment Page',
-    logoutBtn: 'Logout',
-    lockedTitle: 'Abonnement gelé et page verrouillée',
-    lockedDesc:
-      'La date de début de période de grâce est atteinte ou dépassée. Veuillez effectuer le paiement sur la page de paiement.',
-    paymentScreenshotHint:
-      'Sur la page de paiement, veuillez joindre une capture d’écran claire du paiement pour validation.',
-  },
-  es: {
-    pageTitle: 'Gestión de personal',
-    back: 'Volver',
-    teamPortalLink: 'Copiar enlace del portal',
-    teamPortal: 'Portal equipo',
-    addTeam: 'Añadir miembro',
-    staffTab: 'Personal',
-    scheduleSuffix: 'Horario',
-    addScheduleBtn: 'Add Schedule',
-    addingScheduleBtn: 'Creando horario...',
-    scheduleCreatedForAll:
-      'Horario completo creado en la base de datos para todo el personal.',
-    backupModalTitle: 'Recordatorio de copia de seguridad (Backup)',
-    backupModalBody:
-      'Importante: después del día 8 de cada mes los datos del mes anterior se eliminan automáticamente de la base de datos; ten una copia de seguridad.',
-    backupDownloadSchedule: 'Descargar Schedule (Excel)',
-    backupDownloadAttendancePdf: 'Descargar Attendance (PDF)',
-    backupDownloadAttendanceExcel: 'Descargar Attendance (Excel)',
-    generateNextMonth: 'Generar horario próximo mes',
-    generatingNextMonth: 'Generando...',
-    nextMonthGenerated:
-      'Horario del próximo mes creado para todo el personal.',
-    attendanceTab: 'Asistencia',
-    leavesTab: 'Permisos y festivos',
-    overtimeTab: 'Aprobación horas extra',
-    overtimeTitle: 'Aprobación de horas extra',
-    overtimeSubtitle:
-      'Empleados y fechas donde la salida superó el fin programado.',
-    noOvertime: 'No hay horas extra pendientes de revisión.',
-    scheduledEnd: 'Fin programada',
-    actualCheckOut: 'Salida real',
-    extraTime: 'Tiempo extra',
-    approvedExtraHour: 'Hora extra aprobada',
-    declinedExtraHours: 'Horas extra rechazadas',
-    overtimeApprovedMsg: 'Hora extra aprobada sin cambiar la salida.',
-    overtimeDeclinedMsg:
-      'Horas extra rechazadas y salida restablecida.',
-    overtimeDecisionApproved: 'Aprobado',
-    overtimeDecisionDeclined: 'Rechazado',
-    overtimeDecisionPending: 'Pendiente',
-    overtimeUpdateFailedError: 'Error al actualizar las horas extra.',
-    statusPresent: 'Presente',
-    statusLate: 'Tarde',
-    statusAbsent: 'Ausente',
-    statusOff: 'Libre',
-    statusOvertime: 'Extra',
-    loading: 'Cargando...',
-    teamMembers: 'Miembros del equipo',
-    searchStaffPlaceholder: 'Buscar personal...',
-    noStaff: 'No hay miembros coincidentes.',
-    staffId: 'ID empleado',
-    copyId: 'Copiar ID',
-    idCopied: 'ID copiado.',
-    role: 'Rol',
-    username: 'Usuario',
-    password: 'Contraseña',
-    phoneNumber: 'Teléfono',
-    active: 'Activo',
-    inactive: 'Inactivo',
-    edit: 'Editar',
-    remove: 'Eliminar',
-    confirmRemove: '¿Eliminar este miembro del equipo?',
-    showPassword: 'Mostrar contraseña',
-    hidePassword: 'Ocultar contraseña',
-    scheduleHint: '',
-    downloadTemplate: 'Descargar plantilla Excel',
-    uploadSchedule: 'Subir horario',
-    uploadingSchedule: 'Importando y guardando...',
-    templateModalTitle: 'Descargar plantilla Excel',
-    templateCurrentWeek: 'Semana actual (Lun → Dom)',
-    templateNextWeek: 'Próxima semana (Lun → Dom)',
-    downloadSchedule: 'Descargar horario',
-    saveMonthlySchedule: 'Guardar horario',
-    saveScheduleReminder:
-      'Después de actualizar el horario, haz clic en Guardar horario.',
-    pastOrTodayLockedMsg:
-      'No se pueden modificar días pasados ni hoy; solo se permiten días futuros.',
-    name: 'Nombre',
-    start: 'Inicio',
-    finish: 'Fin',
-    attendanceTitle: 'Asistencia mensual',
-    attendanceHint: '',
-    downloadPdf: 'Descargar PDF',
-    downloadExcel: 'Descargar Excel',
-    allStaff: 'Todo el personal',
-    days: 'Días',
-    late: 'Tarde',
-    early: 'Salida',
-    hours: 'Horas',
-    dayOffOrLeaveCol: 'Libre / Permiso',
-    yesLabel: 'Sí',
-    noLabel: 'No',
-    leavesTitle: 'Permisos y festivos (Pendientes)',
-    leavesHint: 'Mostrando solicitudes pendientes exclusivamente.',
-    all: 'Todos',
-    pending: 'Pendiente',
-    approved: 'Aprobado',
-    rejected: 'Rechazado',
-    vacation: 'Vacaciones',
-    holiday: 'Festivo',
-    addRequest: 'Añadir',
-    reasonPlaceholder: 'Motivo (opcional)',
-    approve: 'Aprobar',
-    reject: 'Rechazar',
-    status: 'Estado',
-    noLeaves: 'No hay solicitudes pendientes.',
-    editMember: 'Editar miembro',
-    fullName: 'Nombre completo',
-    activeAccount: 'Cuenta activa',
-    cancel: 'Cancelar',
-    updateMember: 'Actualizar',
-    saveMember: 'Guardar',
-    saveAttendance: 'Guardar asistencia',
-    checkIn: 'Entrada',
-    checkOut: 'Salida',
-    breakMin: 'Descanso (minutos)',
-    note: 'Nota',
-    dayOffRed: 'Libre / Permiso (Rojo)',
-    leaveType: 'Tipo de permiso',
-    dayOffOption: 'Libre',
-    vacationOption: 'Vacaciones',
-    holidayOption: 'Festivo',
-    apply: 'Aplicar',
-    copied: 'Enlace copiado.',
-    copyFailed: 'No se pudo copiar.',
-    savedSchedule: 'Horario guardado.',
-    previousMonthPurged:
-      'Horario del mes anterior eliminado automáticamente (Día 8+).',
-    leaveApprovedSynced: 'Permiso aprobado y sincronizado.',
-    leaveRejected: 'Solicitud rechazada.',
-    leaveSaved: 'Solicitud guardada.',
-    memberAdded: 'Miembro añadido y horario creado automáticamente.',
-    memberUpdated: 'Miembro actualizado.',
-    memberDeleted: 'Miembro eliminado.',
-    attendanceSaved: 'Asistencia guardada.',
-    exportTitle: 'Descargar horario (PDF)',
-    exportRange: 'Rango',
-    exportRoles: 'Roles',
-    exportAllRoles: 'Todos',
-    exportFullMonth: 'Mes completo',
-    exportNextWeek: 'Próxima semana (Lun → Dom)',
-    exportCustom: 'Personalizado',
-    exportFrom: 'Desde',
-    exportTo: 'Hasta',
-    exportFormat: 'Formato',
-    exportAction: 'Descargar PDF',
-    exportSuccess: 'Informe generado.',
-    popupBlocked: 'Permite ventanas emergentes para exportar PDF.',
-    printedAt: 'Impreso el',
-    reportScheduleTitle: 'Horario',
-    reportAttendanceTitle: 'Informe de Asistencia Mensual',
-    uploadModalTitle: 'Informe de importación Excel',
-    uploadAppliedCardTitle: 'Actualizaciones aplicadas',
-    uploadFailedCardTitle: 'Actualizaciones no aplicadas',
-    uploadNoApplied: 'No se aplicaron actualizaciones.',
-    uploadReasonPastOrToday: 'Los días pasados y hoy están bloqueados',
-    uploadReasonApprovedLeave: 'Bloqueado por permiso o festivo aprobado',
-    uploadReasonInvalidShift: 'Formato de horario no válido',
-    uploadLockedListTitle: 'Approved Leaves / Holidays',
-    uploadNoLocked: 'No hay permisos o festivos aprobados en conflicto.',
-    close: 'Cerrar',
-    excelNoticesTitle: 'Avisos de permisos y festivos aprobados',
-    excelNoticeSubtitle:
-      'Estas fechas están bloqueadas por solicitudes aprobadas:',
-    excelNoLeavesInRange: 'No hay permisos o festivos aprobados en este rango.',
-    excelStaffHasLeave: 'El empleado tiene',
-    excelReasonPrefix: 'Motivo',
-    excelSyncedBadge: 'Permisos y festivos sincronizados',
-    excelFileReadError: 'No se pudo leer el archivo Excel.',
-    excelSheetError: 'El libro no contiene una hoja válida.',
-    excelHeaderError:
-      'No se detectaron encabezados o fechas en Excel.',
-    excelExportError: 'No se pudo generar el archivo Excel.',
-    missingSupabaseError: 'Faltan variables de base de datos.',
-    loadFailedError: 'Error al cargar el personal.',
-    endAfterStartError:
-      'La hora de fin debe ser posterior a la de inicio.',
-    requiredStaffFieldsError: 'Completa nombre, usuario y contraseña.',
-    saveScheduleFailedError: 'Error al guardar el horario.',
-    saveLeaveFailedError: 'Error al guardar la solicitud.',
-    updateLeaveFailedError: 'Error al actualizar la solicitud.',
-    addMemberFailedError: 'Error al añadir el miembro.',
-    updateMemberFailedError: 'Error al actualizar el miembro.',
-    deleteMemberFailedError: 'Error al eliminar el miembro.',
-    saveAttendanceFailedError: 'Error al guardar la asistencia.',
-    invalidDateRangeError: 'Rango de fechas personalizado no válido.',
-    dayLabel: 'Día',
-    dateLabel: 'Fecha',
-    toggleThemeAria: 'Cambiar tema',
-    sectionsNavAria: 'Secciones',
-    filterAttendanceAria: 'Filtrar asistencia por empleado',
-    roleChef: 'Chef',
-    roleWaiter: 'Camarero',
-    roleCashier: 'Cajero',
-    roleBar: 'Barra',
-    roleManager: 'Gerente',
-    roleDelivery: 'Repartidor',
-    roleCleaner: 'Limpieza',
-    roleHostess: 'Anfitriona',
-    graceTitle: 'Aviso de período de gracia',
-    graceFreezeWarning:
-      'Advertencia de congelación: la suscripción está en período de gracia y se bloqueará al llegar la fecha de inicio.',
-    subscriptionExpiresLabel: 'Vencimiento de suscripción',
-    graceStartedLabel: 'Inicio de período de gracia / bloqueo',
-    timezoneLabel: 'Zona horaria',
-    continueBtn: 'Continue',
-    paymentBtn: 'Payment',
-    paymentPageBtn: 'Payment Page',
-    logoutBtn: 'Logout',
-    lockedTitle: 'Suscripción bloqueada',
-    lockedDesc:
-      'Se alcanzó o superó la fecha de inicio del período de gracia. Completa el pago en la página de pago.',
-    paymentScreenshotHint:
-      'En la página de pago, adjunta una captura de pantalla del comprobante para validar tu suscripción.',
-  },
-  ru: {
-    pageTitle: 'Управление персоналом',
-    back: 'Назад',
-    teamPortalLink: 'Копировать ссылку портала',
-    teamPortal: 'Портал команды',
-    addTeam: 'Добавить сотрудника',
-    staffTab: 'Персонал',
-    scheduleSuffix: 'График',
-    addScheduleBtn: 'Add Schedule',
-    addingScheduleBtn: 'Создание графика...',
-    scheduleCreatedForAll:
-      'Полный график создан в базе данных для всех сотрудников ресторана.',
-    backupModalTitle: 'Напоминание о резервном копировании (Backup)',
-    backupModalBody:
-      'Важно: после 8-го числа каждого месяца данные прошлого месяца автоматически удаляются из базы данных; обязательно делайте резервную копию.',
-    backupDownloadSchedule: 'Скачать Schedule (Excel)',
-    backupDownloadAttendancePdf: 'Скачать Attendance (PDF)',
-    backupDownloadAttendanceExcel: 'Скачать Attendance (Excel)',
-    generateNextMonth: 'Создать график след. месяца',
-    generatingNextMonth: 'Создание...',
-    nextMonthGenerated:
-      'График следующего месяца создан для всех сотрудников.',
-    attendanceTab: 'Посещаемость',
-    leavesTab: 'Отпуска и праздники',
-    overtimeTab: 'Согласование переработок',
-    overtimeTitle: 'Согласование переработок',
-    overtimeSubtitle:
-      'Сотрудники и даты, когда уход превысил конец смены по графику.',
-    noOvertime: 'Нет переработок, ожидающих проверки.',
-    scheduledEnd: 'Конец по графику',
-    actualCheckOut: 'Факт. уход',
-    extraTime: 'Переработка',
-    approvedExtraHour: 'Переработка одобрена',
-    declinedExtraHours: 'Переработка отклонена',
-    overtimeApprovedMsg:
-      'Переработка одобрена без изменения времени ухода.',
-    overtimeDeclinedMsg:
-      'Переработка отклонена, время ухода возвращено к концу смены.',
-    overtimeDecisionApproved: 'Одобрено',
-    overtimeDecisionDeclined: 'Отклонено',
-    overtimeDecisionPending: 'Ожидает решения',
-    overtimeUpdateFailedError: 'Не удалось обновить статус переработки.',
-    statusPresent: 'На месте',
-    statusLate: 'Опоздание',
-    statusAbsent: 'Отсутствует',
-    statusOff: 'Выходной',
-    statusOvertime: 'Переработка',
-    loading: 'Загрузка...',
-    teamMembers: 'Сотрудники',
-    searchStaffPlaceholder: 'Поиск сотрудника...',
-    noStaff: 'Совпадений не найдено.',
-    staffId: 'ID сотрудника',
-    copyId: 'Копировать ID',
-    idCopied: 'ID скопирован.',
-    role: 'Роль',
-    username: 'Логин',
-    password: 'Пароль',
-    phoneNumber: 'Телефон',
-    active: 'Активен',
-    inactive: 'Неактивен',
-    edit: 'Изменить',
-    remove: 'Удалить',
-    confirmRemove: 'Удалить этого сотрудника?',
-    showPassword: 'Показать пароль',
-    hidePassword: 'Скрыть пароль',
-    scheduleHint: '',
-    downloadTemplate: 'Скачать шаблон Excel',
-    uploadSchedule: 'Загрузить график',
-    uploadingSchedule: 'Импорт и сохранение...',
-    templateModalTitle: 'Скачать шаблон Excel',
-    templateCurrentWeek: 'Текущая неделя (Пн → Вс)',
-    templateNextWeek: 'След. неделя (Пн → Вс)',
-    downloadSchedule: 'Скачать график',
-    saveMonthlySchedule: 'Сохранить график',
-    saveScheduleReminder:
-      'После обновления графика нажмите Сохранить график.',
-    pastOrTodayLockedMsg:
-      'Прошедшие дни и сегодня нельзя изменять; доступны только будущие дни.',
-    name: 'Имя',
-    start: 'Начало',
-    finish: 'Конец',
-    attendanceTitle: 'Посещаемость за месяц',
-    attendanceHint: '',
-    downloadPdf: 'Скачать PDF',
-    downloadExcel: 'Скачать Excel',
-    allStaff: 'Все сотрудники',
-    days: 'Дни',
-    late: 'Опозд.',
-    early: 'Ранний',
-    hours: 'Часы',
-    dayOffOrLeaveCol: 'Выходной / Отпуск',
-    yesLabel: 'Да',
-    noLabel: 'Нет',
-    leavesTitle: 'Отпуска и праздники (Ожидание)',
-    leavesHint: 'Отображаются только заявки в статусе ожидания.',
-    all: 'Все',
-    pending: 'Ожидание',
-    approved: 'Одобрено',
-    rejected: 'Отклонено',
-    vacation: 'Отпуск',
-    holiday: 'Праздник',
-    addRequest: 'Добавить',
-    reasonPlaceholder: 'Причина (необязательно)',
-    approve: 'Одобрить',
-    reject: 'Отклонить',
-    status: 'Статус',
-    noLeaves: 'Нет заявок в ожидании.',
-    editMember: 'Редактировать сотрудника',
-    fullName: 'Полное имя',
-    activeAccount: 'Активный аккаунт',
-    cancel: 'Отмена',
-    updateMember: 'Обновить',
-    saveMember: 'Сохранить',
-    saveAttendance: 'Сохранить учёт',
-    checkIn: 'Приход',
-    checkOut: 'Уход',
-    breakMin: 'Перерыв (минуты)',
-    note: 'Заметка',
-    dayOffRed: 'Выходной / Отпуск',
-    leaveType: 'Тип дня',
-    dayOffOption: 'Выходной',
-    vacationOption: 'Отпуск',
-    holidayOption: 'Праздник',
-    apply: 'Применить',
-    copied: 'Ссылка скопирована.',
-    copyFailed: 'Не удалось скопировать.',
-    savedSchedule: 'График сохранён.',
-    previousMonthPurged:
-      'График прошлого месяца удалён автоматически (8-е число+).',
-    leaveApprovedSynced: 'Заявка одобрена и синхронизирована.',
-    leaveRejected: 'Заявка отклонена.',
-    leaveSaved: 'Заявка сохранена.',
-    memberAdded: 'Сотрудник добавлен и график создан автоматически.',
-    memberUpdated: 'Данные обновлены.',
-    memberDeleted: 'Сотрудник удалён.',
-    attendanceSaved: 'Посещаемость сохранена.',
-    exportTitle: 'Скачать график (PDF)',
-    exportRange: 'Период',
-    exportRoles: 'Роли',
-    exportAllRoles: 'Все',
-    exportFullMonth: 'Весь месяц',
-    exportNextWeek: 'След. неделя (Пн → Вс)',
-    exportCustom: 'Произвольный',
-    exportFrom: 'С',
-    exportTo: 'По',
-    exportFormat: 'Формат',
-    exportAction: 'Скачать PDF',
-    exportSuccess: 'Отчёт готов.',
-    popupBlocked: 'Разрешите всплывающие окна для экспорта PDF.',
-    printedAt: 'Время печати',
-    reportScheduleTitle: 'График',
-    reportAttendanceTitle: 'Табель посещаемости',
-    uploadModalTitle: 'Отчёт импорта Excel',
-    uploadAppliedCardTitle: 'Выполненные обновления',
-    uploadFailedCardTitle: 'Невыполненные обновления',
-    uploadNoApplied: 'Обновления не применены.',
-    uploadReasonPastOrToday: 'Прошедшие дни и сегодня закрыты для изменения',
-    uploadReasonApprovedLeave:
-      'Заблокировано утверждённым отпуском или праздником',
-    uploadReasonInvalidShift: 'Неверный формат времени смены',
-    uploadLockedListTitle: 'Approved Leaves / Holidays',
-    uploadNoLocked: 'Нет конфликтующих утверждённых отпусков или праздников.',
-    close: 'Закрыть',
-    excelNoticesTitle: 'Уведомления об отпусках и праздниках',
-    excelNoticeSubtitle:
-      'Эти даты заблокированы утверждёнными заявками:',
-    excelNoLeavesInRange:
-      'Нет утверждённых отпусков или праздников в диапазоне.',
-    excelStaffHasLeave: 'У сотрудника',
-    excelReasonPrefix: 'Причина',
-    excelSyncedBadge: 'Отпуска и праздники синхронизированы',
-    excelFileReadError: 'Не удалось прочитать файл Excel.',
-    excelSheetError: 'Книга не содержит допустимого листа.',
-    excelHeaderError:
-      'Не удалось определить заголовки или даты в Excel.',
-    excelExportError: 'Не удалось создать файл Excel.',
-    missingSupabaseError: 'Отсутствуют переменные базы данных.',
-    loadFailedError: 'Не удалось загрузить данные сотрудников.',
-    endAfterStartError:
-      'Время окончания должно быть позже времени начала.',
-    requiredStaffFieldsError: 'Заполните имя, логин и пароль.',
-    saveScheduleFailedError: 'Не удалось сохранить график.',
-    saveLeaveFailedError: 'Не удалось сохранить заявку.',
-    updateLeaveFailedError: 'Не удалось обновить статус заявки.',
-    addMemberFailedError: 'Не удалось добавить сотрудника.',
-    updateMemberFailedError: 'Не удалось обновить сотрудника.',
-    deleteMemberFailedError: 'Не удалось удалить сотрудника.',
-    saveAttendanceFailedError: 'Не удалось сохранить посещаемость.',
-    invalidDateRangeError: 'Недопустимый диапазон дат.',
-    dayLabel: 'День',
-    dateLabel: 'Дата',
-    toggleThemeAria: 'Переключить тему',
-    sectionsNavAria: 'Разделы',
-    filterAttendanceAria: 'Фильтр посещаемости по сотруднику',
-    roleChef: 'Повар',
-    roleWaiter: 'Официант',
-    roleCashier: 'Кассир',
-    roleBar: 'Бармен',
-    roleManager: 'Менеджер',
-    roleDelivery: 'Курьер',
-    roleCleaner: 'Уборщик',
-    roleHostess: 'Хостес',
-    graceTitle: 'Уведомление о льготном периоде',
-    graceFreezeWarning:
-      'Предупреждение о заморозке: подписка в льготном периоде и будет заблокирована с даты начала периода.',
-    subscriptionExpiresLabel: 'Окончание подписки',
-    graceStartedLabel: 'Начало льготного периода / блокировки',
-    timezoneLabel: 'Часовой пояс',
-    continueBtn: 'Continue',
-    paymentBtn: 'Payment',
-    paymentPageBtn: 'Payment Page',
-    logoutBtn: 'Logout',
-    lockedTitle: 'Подписка заморожена',
-    lockedDesc:
-      'Дата начала льготного периода наступила или прошла. Оплатите подписку на странице оплаты.',
-    paymentScreenshotHint:
-      'На странице оплаты прикрепите скриншот подтверждения платежа для активации.',
-  },
-};
-
-const WEEK_DAYS: { key: WeekDayKey; short: Record<PreferredLanguage, string> }[] =
-  [
-    { key: 'monday', short: { ar: 'إثنين', en: 'Mon', fr: 'Lun', es: 'Lun', ru: 'Пн' } },
-    { key: 'tuesday', short: { ar: 'ثلاثاء', en: 'Tue', fr: 'Mar', es: 'Mar', ru: 'Вт' } },
-    { key: 'wednesday', short: { ar: 'أربعاء', en: 'Wed', fr: 'Mer', es: 'Mié', ru: 'Ср' } },
-    { key: 'thursday', short: { ar: 'خميس', en: 'Thu', fr: 'Jeu', es: 'Jue', ru: 'Чт' } },
-    { key: 'friday', short: { ar: 'جمعة', en: 'Fri', fr: 'Ven', es: 'Vie', ru: 'Пт' } },
-    { key: 'saturday', short: { ar: 'سبت', en: 'Sat', fr: 'Sam', es: 'Sáb', ru: 'Сб' } },
-    { key: 'sunday', short: { ar: 'أحد', en: 'Sun', fr: 'Dim', es: 'Dom', ru: 'Вс' } },
-  ];
+const WEEK_DAYS: { key: WeekDayKey; short: string }[] = [
+  { key: 'monday', short: 'Mon' },
+  { key: 'tuesday', short: 'Tue' },
+  { key: 'wednesday', short: 'Wed' },
+  { key: 'thursday', short: 'Thu' },
+  { key: 'friday', short: 'Fri' },
+  { key: 'saturday', short: 'Sat' },
+  { key: 'sunday', short: 'Sun' },
+];
 
 type GlobalWithSupabase = typeof globalThis & {
   __allinone_supabase__?: SupabaseClient;
@@ -1651,22 +1027,6 @@ function getSupabaseClient(): SupabaseClient | null {
   return client;
 }
 
-function normalizeLanguage(lang: unknown): PreferredLanguage {
-  return normalizeAppLanguage(lang) ?? 'ar';
-}
-
-function getLocaleForLang(lang: PreferredLanguage): string {
-  return lang === 'ar'
-    ? 'ar-MA'
-    : lang === 'fr'
-    ? 'fr-FR'
-    : lang === 'es'
-    ? 'es-ES'
-    : lang === 'ru'
-    ? 'ru-RU'
-    : 'en-US';
-}
-
 function getRoleLabel(role: StaffRole, t: UiCopy): string {
   const normalized = normalizeStaffRole(role);
   if (normalized === 'manager') return t.roleManager;
@@ -1687,13 +1047,9 @@ function getStatusLabel(status: AttendanceStatus, t: UiCopy): string {
   return t.statusOvertime;
 }
 
-function getMonthTitleLocalized(
-  year: number,
-  month: number,
-  lang: PreferredLanguage
-): string {
+function getMonthTitleEnglish(year: number, month: number): string {
   try {
-    return new Intl.DateTimeFormat(getLocaleForLang(lang), {
+    return new Intl.DateTimeFormat('en-US', {
       timeZone: 'UTC',
       month: 'long',
       year: 'numeric',
@@ -1703,13 +1059,9 @@ function getMonthTitleLocalized(
   }
 }
 
-function getMonthNameLocalized(
-  year: number,
-  month: number,
-  lang: PreferredLanguage
-): string {
+function getMonthNameEnglish(year: number, month: number): string {
   try {
-    return new Intl.DateTimeFormat(getLocaleForLang(lang), {
+    return new Intl.DateTimeFormat('en-US', {
       timeZone: 'UTC',
       month: 'long',
     }).format(new Date(Date.UTC(year, month - 1, 1)));
@@ -1718,10 +1070,10 @@ function getMonthNameLocalized(
   }
 }
 
-function formatLongDate(isoDate: string, lang: PreferredLanguage): string {
+function formatLongDate(isoDate: string): string {
   try {
     const dt = new Date(`${isoDate}T00:00:00Z`);
-    return new Intl.DateTimeFormat(getLocaleForLang(lang), {
+    return new Intl.DateTimeFormat('en-US', {
       timeZone: 'UTC',
       weekday: 'long',
       month: 'long',
@@ -1733,15 +1085,15 @@ function formatLongDate(isoDate: string, lang: PreferredLanguage): string {
   }
 }
 
-function formatShortDayHeader(isoDate: string, lang: PreferredLanguage): string {
+function formatShortDayHeader(isoDate: string): string {
   try {
     const dt = new Date(`${isoDate}T00:00:00Z`);
-    const weekday = new Intl.DateTimeFormat(getLocaleForLang(lang), {
+    const weekday = new Intl.DateTimeFormat('en-US', {
       timeZone: 'UTC',
       weekday: 'long',
     }).format(dt);
     const day = dt.getUTCDate();
-    const month = new Intl.DateTimeFormat(getLocaleForLang(lang), {
+    const month = new Intl.DateTimeFormat('en-US', {
       timeZone: 'UTC',
       month: 'short',
     }).format(dt);
@@ -1809,11 +1161,7 @@ function getZonedDateParts(timeZone: string): {
   }
 }
 
-function buildMonthDays(
-  year: number,
-  month: number,
-  lang: PreferredLanguage
-): MonthDayMeta[] {
+function buildMonthDays(year: number, month: number): MonthDayMeta[] {
   const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
   const list: MonthDayMeta[] = [];
 
@@ -1830,7 +1178,7 @@ function buildMonthDays(
       )}`,
       dayOfMonth: d,
       dayKey: dayMeta.key,
-      shortLabel: dayMeta.short[lang],
+      shortLabel: dayMeta.short,
     });
   }
   return list;
@@ -1858,11 +1206,7 @@ function enumerateIsoDatesInRange(
   return result;
 }
 
-function enumerateDaysBetween(
-  fromIso: string,
-  toIso: string,
-  lang: PreferredLanguage
-): MonthDayMeta[] {
+function enumerateDaysBetween(fromIso: string, toIso: string): MonthDayMeta[] {
   return enumerateIsoDatesInRange(fromIso, toIso).map((item) => {
     const dayOfMonth = Number(item.isoDate.slice(8, 10)) || 1;
     const meta = WEEK_DAYS.find((w) => w.key === item.dayKey) ?? WEEK_DAYS[0];
@@ -1870,7 +1214,7 @@ function enumerateDaysBetween(
       isoDate: item.isoDate,
       dayOfMonth,
       dayKey: meta.key,
-      shortLabel: meta.short[lang],
+      shortLabel: meta.short,
     };
   });
 }
@@ -1977,12 +1321,9 @@ function escapeHtml(value: string): string {
     .replace(/'/g, '&#39;');
 }
 
-function formatPrintTimestamp(
-  timeZone: string,
-  lang: PreferredLanguage
-): string {
+function formatPrintTimestamp(timeZone: string): string {
   try {
-    return new Intl.DateTimeFormat(getLocaleForLang(lang), {
+    return new Intl.DateTimeFormat('en-US', {
       timeZone: timeZone || 'Africa/Casablanca',
       dateStyle: 'full',
       timeStyle: 'medium',
@@ -2000,7 +1341,6 @@ async function downloadHorizontalScheduleXlsx(params: {
   scheduleDrafts: Record<string, Record<string, CellDraft>>;
   approvedLeaveLocksByStaffDate: Map<string, ApprovedLeaveLock>;
   leavesList: LeaveHolidayRow[];
-  lang: PreferredLanguage;
   t: UiCopy;
 }) {
   const {
@@ -2011,14 +1351,12 @@ async function downloadHorizontalScheduleXlsx(params: {
     scheduleDrafts,
     approvedLeaveLocksByStaffDate,
     leavesList,
-    lang,
     t,
   } = params;
 
-  const isRtl = lang === 'ar';
   const workbook = new ExcelJS.Workbook();
   const sheet = workbook.addWorksheet('Schedule', {
-    views: [{ state: 'frozen', xSplit: 3, ySplit: 6, rightToLeft: isRtl }],
+    views: [{ state: 'frozen', xSplit: 3, ySplit: 6 }],
   });
 
   const totalCols = 3 + days.length * 2;
@@ -2078,7 +1416,7 @@ async function downloadHorizontalScheduleXlsx(params: {
   if (fromValEnd >= fromValStart) {
     sheet.mergeCells(3, fromValStart, 3, fromValEnd);
     const fromValCell = sheet.getCell(3, fromValStart);
-    fromValCell.value = formatLongDate(fromIso, lang);
+    fromValCell.value = formatLongDate(fromIso);
     fromValCell.font = { bold: true, size: 10, color: { argb: 'FF000000' } };
     fromValCell.alignment = { horizontal: 'center', vertical: 'middle' };
     for (let c = fromValStart; c <= fromValEnd; c++) {
@@ -2106,7 +1444,7 @@ async function downloadHorizontalScheduleXlsx(params: {
     if (toValEnd >= toValStart) {
       sheet.mergeCells(3, toValStart, 3, toValEnd);
       const toValCell = sheet.getCell(3, toValStart);
-      toValCell.value = formatLongDate(toIso, lang);
+      toValCell.value = formatLongDate(toIso);
       toValCell.font = { bold: true, size: 10, color: { argb: 'FF000000' } };
       toValCell.alignment = { horizontal: 'center', vertical: 'middle' };
       for (let c = toValStart; c <= toValEnd; c++) {
@@ -2163,7 +1501,7 @@ async function downloadHorizontalScheduleXlsx(params: {
 
     sheet.mergeCells(5, startCol, 5, endCol);
     const dayCell = sheet.getCell(5, startCol);
-    dayCell.value = formatShortDayHeader(day.isoDate, lang);
+    dayCell.value = formatShortDayHeader(day.isoDate);
     dayCell.font = { bold: true, size: 10, color: { argb: 'FF000000' } };
     dayCell.alignment = { horizontal: 'center', vertical: 'middle' };
     dayCell.fill = {
@@ -2368,10 +1706,7 @@ async function downloadHorizontalScheduleXlsx(params: {
     const nTitle = sheet.getCell(currentRow, 1);
     nTitle.value = t.excelNoticesTitle;
     nTitle.font = { bold: true, size: 11, color: { argb: 'FF9F1239' } };
-    nTitle.alignment = {
-      horizontal: isRtl ? 'right' : 'left',
-      vertical: 'middle',
-    };
+    nTitle.alignment = { horizontal: 'left', vertical: 'middle' };
     currentRow++;
 
     relevantLeaves.forEach((lv) => {
@@ -2391,10 +1726,7 @@ async function downloadHorizontalScheduleXlsx(params: {
         pattern: 'solid',
         fgColor: { argb: 'FFFFF1F2' },
       };
-      c.alignment = {
-        horizontal: isRtl ? 'right' : 'left',
-        vertical: 'middle',
-      };
+      c.alignment = { horizontal: 'left', vertical: 'middle' };
       for (let col = 1; col <= noticeEndCol; col++) {
         sheet.getCell(currentRow, col).border = thinBorder;
       }
@@ -2521,7 +1853,6 @@ function openPrintablePdfReport(options: {
   logoUrl: string | null;
   reportTitle: string;
   rangeLabel: string;
-  printedAtLabel?: string;
   printedAt?: string;
   hideHeaderMeta?: boolean;
   hideFooterMeta?: boolean;
@@ -2541,7 +1872,7 @@ function openPrintablePdfReport(options: {
   const contentHtml = options.bodyHtml ?? options.tableHtml ?? '';
 
   const html = `<!doctype html>
-<html dir="${options.dir}">
+<html dir="${options.dir}" translate="yes">
 <head>
   <meta charset="utf-8" />
   <title>${escapeHtml(options.reportTitle)} - ${escapeHtml(
@@ -2640,12 +1971,12 @@ function openPrintablePdfReport(options: {
       ${
         options.logoUrl
           ? `<img src="${escapeHtml(options.logoUrl)}" alt="Logo" />`
-          : `<div class="brand-placeholder">${escapeHtml(
+          : `<div class="brand-placeholder notranslate">${escapeHtml(
               (options.restaurantName || 'R').slice(0, 1).toUpperCase()
             )}</div>`
       }
       <div>
-        <h1 class="title">${escapeHtml(options.restaurantName)}</h1>
+        <h1 class="title notranslate">${escapeHtml(options.restaurantName)}</h1>
         <p class="sub">${escapeHtml(options.reportTitle)}</p>
       </div>
     </div>
@@ -2665,7 +1996,7 @@ function openPrintablePdfReport(options: {
     options.hideFooterMeta
       ? ''
       : `<div class="footer">
-    <span>${escapeHtml(options.restaurantName)}</span>
+    <span class="notranslate">${escapeHtml(options.restaurantName)}</span>
     <span>${escapeHtml(options.printedAt || '')}</span>
   </div>`
   }
@@ -2844,7 +2175,7 @@ export default function StaffManagementPage() {
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
   const loadRequestRef = useRef<number>(0);
 
-  const { lang: providerLang, dict, syncRestaurantLanguage } = useI18n();
+  const t = UI_COPY;
 
   const restaurantId = useMemo(() => {
     const rawParam = params?.ID ?? params?.id;
@@ -2874,26 +2205,26 @@ export default function StaffManagementPage() {
     name: '',
     logo_url: null,
     timezone: 'Africa/Casablanca',
-    preferred_language: normalizeLanguage(providerLang),
+    preferred_language: 'en',
     working_hours: null,
+    subscription_status: 'paid',
     subscription_expires_at: null,
     grace_period_started_at: null,
+    payment_proof_url: null,
   });
 
-  const [subscriptionStatus, setSubscriptionStatus] =
-    useState<SubscriptionStatusState>({
-      mode: 'loading',
-      expiresAt: null,
-      graceStartedAt: null,
-      timezone: 'Africa/Casablanca',
-      showGraceModal: false,
-    });
+  const [graceModalOpen, setGraceModalOpen] = useState<boolean>(false);
+  const [graceShownOnceRefState, setGraceShownOnce] = useState<boolean>(false);
+  const [loggingOut, setLoggingOut] = useState<boolean>(false);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
-  const lang: PreferredLanguage = useMemo(
-    () => normalizeLanguage(restaurantMeta.preferred_language || providerLang),
-    [restaurantMeta.preferred_language, providerLang]
-  );
-  const dir: 'rtl' | 'ltr' = lang === 'ar' ? 'rtl' : 'ltr';
+  const effectiveLang: PreferredLanguage = useMemo(() => {
+    const dbLang = normalizeDbLanguage(restaurantMeta.preferred_language);
+    if (dbLang !== 'en') return dbLang;
+    return readLanguageCookie() ?? 'en';
+  }, [restaurantMeta.preferred_language]);
+
+  const dir: 'rtl' | 'ltr' = effectiveLang === 'ar' ? 'rtl' : 'ltr';
 
   const [activeSection, setActiveSection] = useState<ActiveSection>('staff');
 
@@ -3014,42 +2345,23 @@ export default function StaffManagementPage() {
     text: string;
   } | null>(null);
 
-  const t = useMemo<UiCopy>(() => {
-    const base = UI_COPY[lang] ?? UI_COPY.ar;
-    const useProviderDict = providerLang === lang;
-    return {
-      ...base,
-      pageTitle: (useProviderDict && dict.staff.pageTitle) || base.pageTitle,
-      back: (useProviderDict && dict.common.back) || base.back,
-      teamPortalLink:
-        (useProviderDict && dict.staff.teamPortalLink) || base.teamPortalLink,
-      teamPortal: (useProviderDict && dict.staff.teamPortal) || base.teamPortal,
-      addTeam: base.addTeam,
-      staffTab: (useProviderDict && dict.staff.staffTab) || base.staffTab,
-      attendanceTab:
-        (useProviderDict && dict.staff.attendanceTab) || base.attendanceTab,
-      leavesTab: (useProviderDict && dict.staff.leavesTab) || base.leavesTab,
-      overtimeTab:
-        (useProviderDict && dict.staff.overtimeTab) || base.overtimeTab,
-      downloadPdf:
-        (useProviderDict && dict.staff.downloadPdf) || base.downloadPdf,
-      downloadExcel:
-        (useProviderDict && dict.staff.downloadExcel) || base.downloadExcel,
-      noStaff: (useProviderDict && dict.staff.noStaff) || base.noStaff,
-      active: (useProviderDict && dict.staff.active) || base.active,
-      inactive: (useProviderDict && dict.staff.inactive) || base.inactive,
-      loading: (useProviderDict && dict.common.loading) || base.loading,
-      role: (useProviderDict && dict.common.role) || base.role,
-      name: (useProviderDict && dict.common.name) || base.name,
-      status: (useProviderDict && dict.common.status) || base.status,
-      edit: (useProviderDict && dict.common.edit) || base.edit,
-      remove: (useProviderDict && dict.common.delete) || base.remove,
-      cancel: (useProviderDict && dict.common.cancel) || base.cancel,
-      close: (useProviderDict && dict.common.close) || base.close,
-    };
-  }, [lang, providerLang, dict]);
+  const subscriptionEval = useMemo(
+    () =>
+      evaluateSubscription(
+        {
+          timezone: restaurantMeta.timezone,
+          subscription_status: restaurantMeta.subscription_status,
+          subscription_expires_at: restaurantMeta.subscription_expires_at,
+          grace_period_started_at: restaurantMeta.grace_period_started_at,
+          payment_proof_url: restaurantMeta.payment_proof_url,
+        },
+        { now: nowMs, lockOnSuspended: false }
+      ),
+    [restaurantMeta, nowMs]
+  );
 
   const handleLogout = useCallback(async () => {
+    setLoggingOut(true);
     const supabase = getSupabaseClient();
     if (supabase) {
       try {
@@ -3098,9 +2410,20 @@ export default function StaffManagementPage() {
   useEffect(() => {
     if (typeof document === 'undefined') return;
     document.documentElement.classList.toggle('dark', theme === 'dark');
-    document.documentElement.lang = lang;
-    document.documentElement.dir = dir;
-  }, [theme, lang, dir]);
+    syncTranslationCookies(effectiveLang);
+  }, [theme, effectiveLang]);
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  useEffect(() => {
+    if (subscriptionEval.isInGrace && !graceShownOnceRefState) {
+      setGraceShownOnce(true);
+      setGraceModalOpen(true);
+    }
+  }, [subscriptionEval.isInGrace, graceShownOnceRefState]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -3113,9 +2436,7 @@ export default function StaffManagementPage() {
       setEditingAttendance(null);
       setEditingCell(null);
       setAddTeamModalOpen(false);
-      setSubscriptionStatus((prev) =>
-        prev.mode === 'grace' ? { ...prev, showGraceModal: false } : prev
-      );
+      setGraceModalOpen(false);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
@@ -3154,40 +2475,12 @@ export default function StaffManagementPage() {
     [restaurantMeta.timezone]
   );
 
-  // إعادة تقييم الاشتراك دورياً حسب timezone المطعم
-  useEffect(() => {
-    const recompute = () => {
-      const nextEval = evaluateRestaurantSubscription({
-        expiresAt: restaurantMeta.subscription_expires_at,
-        graceStartedAt: restaurantMeta.grace_period_started_at,
-        timeZone: restaurantMeta.timezone,
-      });
-      setSubscriptionStatus((prev) => ({
-        ...nextEval,
-        showGraceModal:
-          nextEval.mode === 'grace'
-            ? prev.mode === 'grace'
-              ? prev.showGraceModal
-              : true
-            : false,
-      }));
-    };
-
-    recompute();
-    const timer = window.setInterval(recompute, 30_000);
-    return () => window.clearInterval(timer);
-  }, [
-    restaurantMeta.subscription_expires_at,
-    restaurantMeta.grace_period_started_at,
-    restaurantMeta.timezone,
-  ]);
-
   const isDaysOneToSevenWindow = zonedNow.day >= 1 && zonedNow.day <= 7;
 
   useEffect(() => {
     if (
       !restaurantId ||
-      subscriptionStatus.mode === 'locked' ||
+      subscriptionEval.isLocked ||
       backupShownOnMountRef.current
     ) {
       return;
@@ -3196,7 +2489,7 @@ export default function StaffManagementPage() {
       backupShownOnMountRef.current = true;
       setBackupModalOpen(true);
     }
-  }, [restaurantId, zonedNow.day, subscriptionStatus.mode]);
+  }, [restaurantId, zonedNow.day, subscriptionEval.isLocked]);
 
   const isFutureScheduleDate = useCallback(
     (isoDate: string) => isoDate > zonedNow.isoDate,
@@ -3213,19 +2506,19 @@ export default function StaffManagementPage() {
     [zonedNow.year, zonedNow.month]
   );
 
-  const currentMonthLocalized = useMemo(
-    () => getMonthNameLocalized(zonedNow.year, zonedNow.month, lang),
-    [zonedNow.year, zonedNow.month, lang]
+  const currentMonthEnglish = useMemo(
+    () => getMonthNameEnglish(zonedNow.year, zonedNow.month),
+    [zonedNow.year, zonedNow.month]
   );
 
-  const nextMonthLocalized = useMemo(
-    () => getMonthNameLocalized(nextMonthYm.year, nextMonthYm.month, lang),
-    [nextMonthYm.year, nextMonthYm.month, lang]
+  const nextMonthEnglish = useMemo(
+    () => getMonthNameEnglish(nextMonthYm.year, nextMonthYm.month),
+    [nextMonthYm.year, nextMonthYm.month]
   );
 
-  const currentMonthTabLabel = `${currentMonthLocalized} ${t.scheduleSuffix}`;
-  const nextMonthTabLabel = `${nextMonthLocalized} ${t.scheduleSuffix}`;
-  const addNextMonthScheduleLabel = `Add ${nextMonthLocalized} Schedule`;
+  const currentMonthTabLabel = `${currentMonthEnglish} ${t.scheduleSuffix}`;
+  const nextMonthTabLabel = `${nextMonthEnglish} ${t.scheduleSuffix}`;
+  const addNextMonthScheduleLabel = `Add ${nextMonthEnglish} Schedule`;
 
   useEffect(() => {
     const nextWeek = getNextWeekMondayToSundayRange(zonedNow.isoDate);
@@ -3234,13 +2527,13 @@ export default function StaffManagementPage() {
   }, [zonedNow.isoDate]);
 
   const monthDays = useMemo(
-    () => buildMonthDays(zonedNow.year, zonedNow.month, lang),
-    [zonedNow.year, zonedNow.month, lang]
+    () => buildMonthDays(zonedNow.year, zonedNow.month),
+    [zonedNow.year, zonedNow.month]
   );
 
   const nextMonthDays = useMemo(
-    () => buildMonthDays(nextMonthYm.year, nextMonthYm.month, lang),
-    [nextMonthYm.year, nextMonthYm.month, lang]
+    () => buildMonthDays(nextMonthYm.year, nextMonthYm.month),
+    [nextMonthYm.year, nextMonthYm.month]
   );
 
   const monthStartIso =
@@ -3255,8 +2548,8 @@ export default function StaffManagementPage() {
     nextMonthDays[nextMonthDays.length - 1]?.isoDate ?? nextMonthStartIso;
 
   const prevMonthDays = useMemo(
-    () => buildMonthDays(prevMonthYm.year, prevMonthYm.month, lang),
-    [prevMonthYm.year, prevMonthYm.month, lang]
+    () => buildMonthDays(prevMonthYm.year, prevMonthYm.month),
+    [prevMonthYm.year, prevMonthYm.month]
   );
   const prevMonthStartIso =
     prevMonthDays[0]?.isoDate ??
@@ -3265,13 +2558,13 @@ export default function StaffManagementPage() {
     prevMonthDays[prevMonthDays.length - 1]?.isoDate ?? prevMonthStartIso;
 
   const monthTitle = useMemo(
-    () => getMonthTitleLocalized(zonedNow.year, zonedNow.month, lang),
-    [zonedNow.year, zonedNow.month, lang]
+    () => getMonthTitleEnglish(zonedNow.year, zonedNow.month),
+    [zonedNow.year, zonedNow.month]
   );
 
   const nextMonthTitle = useMemo(
-    () => getMonthTitleLocalized(nextMonthYm.year, nextMonthYm.month, lang),
-    [nextMonthYm.year, nextMonthYm.month, lang]
+    () => getMonthTitleEnglish(nextMonthYm.year, nextMonthYm.month),
+    [nextMonthYm.year, nextMonthYm.month]
   );
 
   const activeScheduleTab: ScheduleTabKey =
@@ -3335,7 +2628,7 @@ export default function StaffManagementPage() {
     if (!restaurantId) return;
     const supabase = getSupabaseClient();
     if (!supabase) {
-      notify('error', UI_COPY.ar.missingSupabaseError);
+      notify('error', UI_COPY.missingSupabaseError);
       return;
     }
 
@@ -3345,28 +2638,35 @@ export default function StaffManagementPage() {
       const restRes = await supabase
         .from('restaurants')
         .select(
-          'name, logo_url, timezone, preferred_language, working_hours, subscription_expires_at, grace_period_started_at'
+          'name, logo_url, timezone, preferred_language, working_hours, subscription_status, subscription_expires_at, grace_period_started_at, payment_proof_url'
         )
         .eq('id', restaurantId)
         .maybeSingle();
 
       if (reqId !== loadRequestRef.current) return;
 
-      let resolvedLang: PreferredLanguage = lang;
       let resolvedTimezone = restaurantMeta.timezone || 'Africa/Casablanca';
+      let subStatus: SubscriptionDbStatus = 'paid';
       let expiresAt: string | null = null;
       let graceStartedAt: string | null = null;
+      let proofUrl: string | null = null;
 
       if (restRes.data) {
-        resolvedLang = normalizeLanguage(restRes.data.preferred_language);
+        const dbLang = normalizeDbLanguage(restRes.data.preferred_language);
         resolvedTimezone = String(
           restRes.data.timezone || 'Africa/Casablanca'
+        );
+        subStatus = normalizeSubscriptionStatus(
+          restRes.data.subscription_status
         );
         expiresAt = restRes.data.subscription_expires_at
           ? String(restRes.data.subscription_expires_at)
           : null;
         graceStartedAt = restRes.data.grace_period_started_at
           ? String(restRes.data.grace_period_started_at)
+          : null;
+        proofUrl = restRes.data.payment_proof_url
+          ? String(restRes.data.payment_proof_url)
           : null;
 
         setRestaurantMeta({
@@ -3375,35 +2675,31 @@ export default function StaffManagementPage() {
             ? String(restRes.data.logo_url)
             : null,
           timezone: resolvedTimezone,
-          preferred_language: resolvedLang,
+          preferred_language: dbLang,
           working_hours:
             (restRes.data.working_hours as Partial<
               Record<WeekDayKey, WorkingDayConfig>
             > | null) ?? null,
+          subscription_status: subStatus,
           subscription_expires_at: expiresAt,
           grace_period_started_at: graceStartedAt,
+          payment_proof_url: proofUrl,
         });
-        syncRestaurantLanguage(resolvedLang, false);
+        syncTranslationCookies(dbLang);
       }
 
-      const subEval = evaluateRestaurantSubscription({
-        expiresAt,
-        graceStartedAt,
-        timeZone: resolvedTimezone,
-      });
+      const subEval = evaluateSubscription(
+        {
+          timezone: resolvedTimezone,
+          subscription_status: subStatus,
+          subscription_expires_at: expiresAt,
+          grace_period_started_at: graceStartedAt,
+          payment_proof_url: proofUrl,
+        },
+        { now: Date.now(), lockOnSuspended: false }
+      );
 
-      setSubscriptionStatus((prev) => ({
-        ...subEval,
-        showGraceModal:
-          subEval.mode === 'grace'
-            ? prev.mode === 'grace'
-              ? prev.showGraceModal
-              : true
-            : false,
-      }));
-
-      // إذا وصل أو تجاوز grace_period_started_at نقفل الصفحة بالكامل ولا نحمل بقية البيانات
-      if (subEval.mode === 'locked') {
+      if (subEval.isLocked) {
         return;
       }
 
@@ -3499,7 +2795,7 @@ export default function StaffManagementPage() {
     } catch (err) {
       if (reqId !== loadRequestRef.current) return;
       const msg =
-        (err as { message?: string })?.message || UI_COPY[lang].loadFailedError;
+        (err as { message?: string })?.message || UI_COPY.loadFailedError;
       notify('error', msg);
     } finally {
       if (reqId === loadRequestRef.current) {
@@ -3515,9 +2811,7 @@ export default function StaffManagementPage() {
     nextMonthStartIso,
     nextMonthEndIso,
     notify,
-    lang,
     restaurantMeta.timezone,
-    syncRestaurantLanguage,
   ]);
 
   useEffect(() => {
@@ -3543,52 +2837,40 @@ export default function StaffManagementPage() {
           const row = payload.new as Partial<RestaurantMeta> | undefined;
           if (!row) return;
           const nextLang = row.preferred_language
-            ? normalizeLanguage(row.preferred_language)
+            ? normalizeDbLanguage(row.preferred_language)
             : undefined;
           if (nextLang) {
-            syncRestaurantLanguage(nextLang, false);
+            syncTranslationCookies(nextLang);
           }
-          setRestaurantMeta((prev) => {
-            const updated: RestaurantMeta = {
-              name: typeof row.name === 'string' ? row.name : prev.name,
-              logo_url:
-                row.logo_url !== undefined ? row.logo_url : prev.logo_url,
-              timezone:
-                typeof row.timezone === 'string'
-                  ? row.timezone
-                  : prev.timezone,
-              preferred_language: nextLang ?? prev.preferred_language,
-              working_hours:
-                row.working_hours !== undefined
-                  ? row.working_hours
-                  : prev.working_hours,
-              subscription_expires_at:
-                row.subscription_expires_at !== undefined
-                  ? row.subscription_expires_at
-                  : prev.subscription_expires_at,
-              grace_period_started_at:
-                row.grace_period_started_at !== undefined
-                  ? row.grace_period_started_at
-                  : prev.grace_period_started_at,
-            };
-
-            const subEval = evaluateRestaurantSubscription({
-              expiresAt: updated.subscription_expires_at,
-              graceStartedAt: updated.grace_period_started_at,
-              timeZone: updated.timezone,
-            });
-            setSubscriptionStatus((curr) => ({
-              ...subEval,
-              showGraceModal:
-                subEval.mode === 'grace'
-                  ? curr.mode === 'grace'
-                    ? curr.showGraceModal
-                    : true
-                  : false,
-            }));
-
-            return updated;
-          });
+          setRestaurantMeta((prev) => ({
+            name: typeof row.name === 'string' ? row.name : prev.name,
+            logo_url:
+              row.logo_url !== undefined ? row.logo_url : prev.logo_url,
+            timezone:
+              typeof row.timezone === 'string'
+                ? row.timezone
+                : prev.timezone,
+            preferred_language: nextLang ?? prev.preferred_language,
+            working_hours:
+              row.working_hours !== undefined
+                ? row.working_hours
+                : prev.working_hours,
+            subscription_status: row.subscription_status
+              ? normalizeSubscriptionStatus(row.subscription_status)
+              : prev.subscription_status,
+            subscription_expires_at:
+              row.subscription_expires_at !== undefined
+                ? row.subscription_expires_at
+                : prev.subscription_expires_at,
+            grace_period_started_at:
+              row.grace_period_started_at !== undefined
+                ? row.grace_period_started_at
+                : prev.grace_period_started_at,
+            payment_proof_url:
+              row.payment_proof_url !== undefined
+                ? row.payment_proof_url
+                : prev.payment_proof_url,
+          }));
         }
       )
       .subscribe();
@@ -3596,7 +2878,7 @@ export default function StaffManagementPage() {
     return () => {
       supabase.removeChannel(channel);
     };
-  }, [restaurantId, syncRestaurantLanguage]);
+  }, [restaurantId]);
 
   const filteredStaffList = useMemo(() => {
     const q = staffSearch.trim().toLowerCase();
@@ -3923,11 +3205,11 @@ export default function StaffManagementPage() {
       )}_schedule`;
     } else if (templateMode === 'current_week') {
       const r = getCurrentWeekMondayToSundayRange(zonedNow.isoDate);
-      days = enumerateDaysBetween(r.from, r.to, lang);
+      days = enumerateDaysBetween(r.from, r.to);
       suffix = `week_${r.from}_to_${r.to}`;
     } else if (templateMode === 'next_week') {
       const r = getNextWeekMondayToSundayRange(zonedNow.isoDate);
-      days = enumerateDaysBetween(r.from, r.to, lang);
+      days = enumerateDaysBetween(r.from, r.to);
       suffix = `next_week_${r.from}_to_${r.to}`;
     }
 
@@ -3944,7 +3226,6 @@ export default function StaffManagementPage() {
         scheduleDrafts: draftsSource,
         approvedLeaveLocksByStaffDate,
         leavesList,
-        lang,
         t,
       });
       setTemplateModalOpen(false);
@@ -4041,10 +3322,7 @@ export default function StaffManagementPage() {
         const rawIdText = extractExcelCellText(row.getCell(3).value).trim();
 
         if (!rawNameText && !rawIdText) continue;
-        if (
-          rawNameText.toLowerCase().includes('approved leaves') ||
-          rawNameText.includes('إشعارات العطل')
-        ) {
+        if (rawNameText.toLowerCase().includes('approved leaves')) {
           break;
         }
 
@@ -4250,14 +3528,14 @@ export default function StaffManagementPage() {
 
     if (exportRangeMode === 'next_week') {
       const nextWeek = getNextWeekMondayToSundayRange(zonedNow.isoDate);
-      rangeDays = enumerateDaysBetween(nextWeek.from, nextWeek.to, lang);
+      rangeDays = enumerateDaysBetween(nextWeek.from, nextWeek.to);
       rangeLabel = `${nextWeek.from} - ${nextWeek.to}`;
     } else if (exportRangeMode === 'custom') {
       if (!exportFrom || !exportTo || exportTo < exportFrom) {
         notify('error', t.invalidDateRangeError);
         return;
       }
-      rangeDays = enumerateDaysBetween(exportFrom, exportTo, lang);
+      rangeDays = enumerateDaysBetween(exportFrom, exportTo);
       rangeLabel = `${exportFrom} - ${exportTo}`;
     }
 
@@ -4836,7 +4114,7 @@ export default function StaffManagementPage() {
           username: username.trim(),
           password_plain: passwordPlain.trim(),
           is_active: true,
-          preferred_language: lang,
+          preferred_language: effectiveLang,
         })
         .select('*')
         .single();
@@ -5057,46 +4335,25 @@ export default function StaffManagementPage() {
 
       const isOvertime = overtimeMinutes > 0 || status === 'overtime';
 
-      let arrivalLabel = '—';
       let isLate = false;
-      if (status === 'off') {
-        arrivalLabel = t.statusOff;
-      } else if (status === 'absent') {
-        arrivalLabel = t.statusAbsent;
-      } else if (lateMinutes > 0 || status === 'late') {
+      if (
+        status !== 'off' &&
+        status !== 'absent' &&
+        (lateMinutes > 0 || status === 'late')
+      ) {
         isLate = true;
-        arrivalLabel =
-          lateMinutes > 0
-            ? `${t.late} +${formatMinutesDuration(lateMinutes)}`
-            : t.statusLate;
-      } else if (status === 'present' || status === 'overtime') {
-        arrivalLabel = t.statusPresent;
       }
 
-      let exitLabel = '—';
       let isEarlyExit = false;
-      if (status === 'off' || status === 'absent') {
-        exitLabel = '—';
-      } else if (checkOutMin !== null && scheduledEndMin !== null) {
-        const diffOut = scheduledEndMin - checkOutMin;
-        if (diffOut > 2) {
-          isEarlyExit = true;
-          exitLabel = `${t.early} -${diffOut}m`;
-        } else if (overtimeMinutes > 0) {
-          exitLabel = `${t.extraTime} +${formatMinutesDuration(
-            overtimeMinutes
-          )}`;
-        } else {
-          exitLabel = t.statusPresent;
-        }
-      } else if (checkOutMin !== null) {
-        exitLabel = rec?.check_out || '—';
-      } else if (
-        status === 'present' ||
-        status === 'late' ||
-        status === 'overtime'
+      if (
+        status !== 'off' &&
+        status !== 'absent' &&
+        checkOutMin !== null &&
+        scheduledEndMin !== null
       ) {
-        exitLabel = t.active;
+        if (scheduledEndMin - checkOutMin > 2) {
+          isEarlyExit = true;
+        }
       }
 
       let workedMinutes = 0;
@@ -5127,18 +4384,11 @@ export default function StaffManagementPage() {
         workedMinutes,
         workedLabel:
           workedMinutes > 0 ? formatMinutesDuration(workedMinutes) : '—',
-        arrivalLabel,
         isLate,
-        exitLabel,
         isEarlyExit,
       };
     },
-    [
-      scheduleByStaffDate,
-      currentMonthDrafts,
-      approvedLeaveLocksByStaffDate,
-      t,
-    ]
+    [scheduleByStaffDate, currentMonthDrafts, approvedLeaveLocksByStaffDate]
   );
 
   const overtimeCandidates = useMemo<OvertimeCandidate[]>(() => {
@@ -5431,7 +4681,7 @@ export default function StaffManagementPage() {
   }, [staffList, monthDays, attendanceByStaffDate, computeAttendanceAnalytics]);
 
   const handleExportAttendance = (format: ExportFormat) => {
-    const printedAt = formatPrintTimestamp(restaurantMeta.timezone, lang);
+    const printedAt = formatPrintTimestamp(restaurantMeta.timezone);
     const restaurantTitle = restaurantMeta.name || restaurantId || 'Restaurant';
 
     if (format === 'excel') {
@@ -5667,6 +4917,7 @@ export default function StaffManagementPage() {
   return (
     <div
       dir={dir}
+      translate="yes"
       className={`${
         theme === 'dark' ? 'dark' : ''
       } bg-[rgb(var(--bg))] text-[rgb(var(--fg))] min-h-dvh w-full max-w-full overflow-x-clip`}
@@ -5716,88 +4967,14 @@ export default function StaffManagementPage() {
         className="hidden"
       />
 
-      {subscriptionStatus.mode === 'locked' ? (
-        <div className="min-h-dvh flex items-center justify-center p-4 sm:p-6">
-          <div className="w-full max-w-lg rounded-3xl bg-[rgb(var(--panel))] border border-rose-500/35 p-6 sm:p-7 space-y-5 shadow-2xl">
-            <div className="flex items-center gap-3">
-              <div className="w-12 h-12 rounded-2xl bg-rose-500/15 border border-rose-500/35 flex items-center justify-center shrink-0">
-                <ShieldAlert
-                  className="w-6 h-6 text-rose-400"
-                  aria-hidden
-                />
-              </div>
-              <div className="min-w-0">
-                <h1 className="text-base sm:text-lg font-black text-rose-400">
-                  {t.lockedTitle}
-                </h1>
-                <p className="text-xs text-[rgb(var(--muted))] truncate">
-                  {restaurantMeta.name || restaurantId}
-                </p>
-              </div>
-            </div>
-
-            <p className="text-xs sm:text-sm leading-relaxed text-[rgb(var(--muted))]">
-              {t.lockedDesc}
-            </p>
-
-            <dl className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] p-4 space-y-2 text-xs">
-              <div className="flex items-center justify-between gap-2">
-                <dt className="text-[rgb(var(--muted))]">
-                  {t.subscriptionExpiresLabel}
-                </dt>
-                <dd className="font-bold tabular-nums">
-                  {formatZonedTimestamp(
-                    subscriptionStatus.expiresAt,
-                    subscriptionStatus.timezone,
-                    lang
-                  )}
-                </dd>
-              </div>
-              <div className="flex items-center justify-between gap-2">
-                <dt className="text-[rgb(var(--muted))]">
-                  {t.graceStartedLabel}
-                </dt>
-                <dd className="font-bold text-rose-400 tabular-nums">
-                  {formatZonedTimestamp(
-                    subscriptionStatus.graceStartedAt,
-                    subscriptionStatus.timezone,
-                    lang
-                  )}
-                </dd>
-              </div>
-              <div className="flex items-center justify-between gap-2">
-                <dt className="text-[rgb(var(--muted))]">{t.timezoneLabel}</dt>
-                <dd className="font-mono text-[11px]">
-                  {subscriptionStatus.timezone}
-                </dd>
-              </div>
-            </dl>
-
-            <div className="rounded-2xl bg-amber-500/10 border border-amber-400/35 p-3.5 flex items-start gap-2.5 text-xs text-amber-200">
-              <Camera className="w-4 h-4 shrink-0 mt-0.5 text-amber-300" aria-hidden />
-              <span>{t.paymentScreenshotHint}</span>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-              <a
-                href={paymentHref}
-                className="flex-1 min-w-[160px] inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs sm:text-sm font-black transition"
-              >
-                <CreditCard className="w-4 h-4" aria-hidden />
-                <span>{t.paymentPageBtn}</span>
-              </a>
-
-              <button
-                type="button"
-                onClick={handleLogout}
-                className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-rose-600/15 hover:bg-rose-600/25 border border-rose-500/35 text-rose-300 text-xs sm:text-sm font-black transition cursor-pointer"
-              >
-                <LogOut className="w-4 h-4" aria-hidden />
-                <span>{t.logoutBtn}</span>
-              </button>
-            </div>
-          </div>
-        </div>
+      {subscriptionEval.isLocked ? (
+        <SubscriptionLockedScreen
+          evaluation={subscriptionEval}
+          paymentHref={paymentHref}
+          onLogout={handleLogout}
+          loggingOut={loggingOut}
+          dir={dir}
+        />
       ) : (
         <>
           <header className="sticky top-0 z-30 border-b border-[rgb(var(--line)/0.08)] bg-[rgb(var(--bg)/0.95)] backdrop-blur-xl">
@@ -5831,28 +5008,17 @@ export default function StaffManagementPage() {
                   <h1 className="text-sm sm:text-base font-black truncate">
                     {t.pageTitle}
                   </h1>
-                  <p className="text-[11px] text-[rgb(var(--muted))] truncate">
+                  <p className="text-[11px] text-[rgb(var(--muted))] truncate notranslate">
                     {restaurantMeta.name || restaurantId}
                   </p>
                 </div>
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-                {subscriptionStatus.mode === 'grace' && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setSubscriptionStatus((prev) => ({
-                        ...prev,
-                        showGraceModal: true,
-                      }))
-                    }
-                    className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl bg-amber-500/20 border border-amber-400/50 text-amber-300 text-xs font-black transition cursor-pointer"
-                  >
-                    <ShieldAlert className="w-3.5 h-3.5" aria-hidden />
-                    <span>{t.graceTitle}</span>
-                  </button>
-                )}
+                <SubscriptionBadge
+                  evaluation={subscriptionEval}
+                  onClick={() => setGraceModalOpen(true)}
+                />
 
                 <button
                   type="button"
@@ -6068,7 +5234,7 @@ export default function StaffManagementPage() {
                           className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] p-3 space-y-2"
                         >
                           <div className="flex items-center justify-between gap-2">
-                            <span className="text-xs font-black truncate">
+                            <span className="text-xs font-black truncate notranslate">
                               {member.full_name}
                             </span>
                             <span
@@ -6085,7 +5251,7 @@ export default function StaffManagementPage() {
                           <dl className="text-[11px] space-y-1 text-[rgb(var(--muted))]">
                             <div className="flex items-center justify-between gap-2">
                               <dt>{t.staffId}</dt>
-                              <dd className="inline-flex items-center gap-1 font-mono text-[10px] text-[rgb(var(--fg))] min-w-0">
+                              <dd className="inline-flex items-center gap-1 font-mono text-[10px] text-[rgb(var(--fg))] min-w-0 notranslate">
                                 <span className="truncate max-w-[130px]">
                                   {member.id}
                                 </span>
@@ -6108,13 +5274,13 @@ export default function StaffManagementPage() {
                             </div>
                             <div className="flex items-center justify-between gap-2">
                               <dt>{t.username}</dt>
-                              <dd className="font-bold text-[rgb(var(--fg))] truncate">
+                              <dd className="font-bold text-[rgb(var(--fg))] truncate notranslate">
                                 {member.username}
                               </dd>
                             </div>
                             <div className="flex items-center justify-between gap-2">
                               <dt>{t.password}</dt>
-                              <dd className="inline-flex items-center gap-1 font-mono text-[rgb(var(--fg))]">
+                              <dd className="inline-flex items-center gap-1 font-mono text-[rgb(var(--fg))] notranslate">
                                 <span>
                                   {isPassVisible
                                     ? member.password_plain
@@ -6143,7 +5309,7 @@ export default function StaffManagementPage() {
                             </div>
                             <div className="flex items-center justify-between gap-2">
                               <dt>{t.phoneNumber}</dt>
-                              <dd className="font-medium text-[rgb(var(--fg))] truncate">
+                              <dd className="font-medium text-[rgb(var(--fg))] truncate notranslate">
                                 {member.phone || '—'}
                               </dd>
                             </div>
@@ -6407,7 +5573,7 @@ export default function StaffManagementPage() {
                             key={member.id}
                             className="hover:bg-[rgb(var(--panel-2)/0.55)]"
                           >
-                            <td className="sticky start-0 z-10 bg-[rgb(var(--panel))] border-e border-b border-[rgb(var(--line)/0.12)] px-3 py-2 font-black whitespace-nowrap">
+                            <td className="sticky start-0 z-10 bg-[rgb(var(--panel))] border-e border-b border-[rgb(var(--line)/0.12)] px-3 py-2 font-black whitespace-nowrap notranslate">
                               {member.full_name}
                             </td>
                             <td className="sticky start-[175px] z-10 bg-[rgb(var(--panel))] border-e border-b border-[rgb(var(--line)/0.12)] px-3 py-2 font-bold text-[rgb(var(--muted))] whitespace-nowrap">
@@ -6473,7 +5639,7 @@ export default function StaffManagementPage() {
                                         className="w-3 h-3 shrink-0"
                                         aria-hidden
                                       />
-                                      <span>
+                                      <span className="notranslate">
                                         {isOff
                                           ? getDayOffLabel(
                                               cell?.day_note_type || 'day_off',
@@ -6517,7 +5683,7 @@ export default function StaffManagementPage() {
                                         )}
                                       </span>
                                     ) : (
-                                      <span className="grid grid-cols-2 w-full divide-x divide-[rgb(var(--line)/0.15)] font-mono tabular-nums">
+                                      <span className="grid grid-cols-2 w-full divide-x divide-[rgb(var(--line)/0.15)] font-mono tabular-nums notranslate">
                                         <span className="px-1">
                                           {cell?.start_time || '09:00'}
                                         </span>
@@ -6639,7 +5805,7 @@ export default function StaffManagementPage() {
                               key={member.id}
                               className="hover:bg-[rgb(var(--panel-2)/0.5)]"
                             >
-                              <td className="sticky start-0 z-10 bg-[rgb(var(--panel))] border-e border-b border-[rgb(var(--line)/0.12)] px-3 py-2 font-black whitespace-nowrap">
+                              <td className="sticky start-0 z-10 bg-[rgb(var(--panel))] border-e border-b border-[rgb(var(--line)/0.12)] px-3 py-2 font-black whitespace-nowrap notranslate">
                                 {member.full_name}
                               </td>
                               <td className="border-e border-b border-[rgb(var(--line)/0.12)] px-2 py-2 text-center font-bold text-emerald-400">
@@ -6651,7 +5817,7 @@ export default function StaffManagementPage() {
                               <td className="border-e border-b border-[rgb(var(--line)/0.12)] px-2 py-2 text-center font-bold text-rose-400">
                                 {sum.earlyExitCount}
                               </td>
-                              <td className="border-e border-b border-[rgb(var(--line)/0.12)] px-2 py-2 text-center font-mono font-bold">
+                              <td className="border-e border-b border-[rgb(var(--line)/0.12)] px-2 py-2 text-center font-mono font-bold notranslate">
                                 {formatMinutesDuration(sum.totalMinutes)}
                               </td>
                               {monthDays.map((day) => {
@@ -6697,7 +5863,7 @@ export default function StaffManagementPage() {
                                       <span>
                                         {getStatusLabel(stats.status, t)}
                                       </span>
-                                      <span className="font-mono opacity-90">
+                                      <span className="font-mono opacity-90 notranslate">
                                         {stats.checkIn}-{stats.checkOut}
                                       </span>
                                       {stats.lateMinutes > 0 && (
@@ -6827,7 +5993,7 @@ export default function StaffManagementPage() {
                         >
                           <div className="space-y-0.5 min-w-0">
                             <div className="flex flex-wrap items-center gap-2">
-                              <span className="text-xs font-black">
+                              <span className="text-xs font-black notranslate">
                                 {staffNameById.get(lv.staff_id) || lv.staff_id}
                               </span>
                               <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-indigo-500/15 text-indigo-300">
@@ -6839,7 +6005,7 @@ export default function StaffManagementPage() {
                                 {t.pending}
                               </span>
                             </div>
-                            <p className="text-[11px] text-[rgb(var(--muted))] font-mono">
+                            <p className="text-[11px] text-[rgb(var(--muted))] font-mono notranslate">
                               {lv.date_from} → {lv.date_to}
                               {lv.reason ? ` • ${lv.reason}` : ''}
                             </p>
@@ -6913,13 +6079,13 @@ export default function StaffManagementPage() {
                         >
                           <div className="space-y-1 min-w-0">
                             <div className="flex flex-wrap items-center gap-2">
-                              <span className="text-xs font-black">
+                              <span className="text-xs font-black notranslate">
                                 {item.staff.full_name}
                               </span>
                               <span className="text-[11px] text-[rgb(var(--muted))]">
                                 ({getRoleLabel(item.staff.role, t)})
                               </span>
-                              <span className="font-mono text-[11px] text-indigo-300">
+                              <span className="font-mono text-[11px] text-indigo-300 notranslate">
                                 {item.record.work_date}
                               </span>
                               <span
@@ -6929,7 +6095,7 @@ export default function StaffManagementPage() {
                               </span>
                             </div>
 
-                            <div className="flex flex-wrap items-center gap-4 text-[11px] text-[rgb(var(--muted))] font-mono">
+                            <div className="flex flex-wrap items-center gap-4 text-[11px] text-[rgb(var(--muted))] font-mono notranslate">
                               <span>
                                 {t.scheduledEnd}:{' '}
                                 <strong className="text-[rgb(var(--fg))]">
@@ -6995,99 +6161,13 @@ export default function StaffManagementPage() {
             )}
           </main>
 
-          {/* نافذة فترة السماح للاشتراك (Grace Period Modal) */}
-          {subscriptionStatus.mode === 'grace' &&
-            subscriptionStatus.showGraceModal && (
-              <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-                <div className="w-full max-w-md rounded-3xl bg-[rgb(var(--panel))] border border-amber-400/45 p-6 space-y-4 shadow-2xl">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex items-center gap-2.5">
-                      <ShieldAlert
-                        className="w-5 h-5 text-amber-400 shrink-0"
-                        aria-hidden
-                      />
-                      <h3 className="text-sm font-black text-amber-300">
-                        {t.graceTitle}
-                      </h3>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setSubscriptionStatus((prev) => ({
-                          ...prev,
-                          showGraceModal: false,
-                        }))
-                      }
-                      aria-label={t.close}
-                      className="p-1.5 rounded-xl bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] cursor-pointer"
-                    >
-                      <X className="w-4 h-4" aria-hidden />
-                    </button>
-                  </div>
-
-                  <p className="text-xs leading-relaxed text-amber-200 bg-amber-500/10 border border-amber-400/30 rounded-2xl p-3">
-                    {t.graceFreezeWarning}
-                  </p>
-
-                  <dl className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] p-3.5 space-y-2 text-xs">
-                    <div className="flex items-center justify-between gap-2">
-                      <dt className="text-[rgb(var(--muted))]">
-                        {t.subscriptionExpiresLabel}
-                      </dt>
-                      <dd className="font-bold tabular-nums">
-                        {formatZonedTimestamp(
-                          subscriptionStatus.expiresAt,
-                          subscriptionStatus.timezone,
-                          lang
-                        )}
-                      </dd>
-                    </div>
-                    <div className="flex items-center justify-between gap-2">
-                      <dt className="text-[rgb(var(--muted))]">
-                        {t.graceStartedLabel}
-                      </dt>
-                      <dd className="font-bold text-amber-300 tabular-nums">
-                        {formatZonedTimestamp(
-                          subscriptionStatus.graceStartedAt,
-                          subscriptionStatus.timezone,
-                          lang
-                        )}
-                      </dd>
-                    </div>
-                    <div className="flex items-center justify-between gap-2">
-                      <dt className="text-[rgb(var(--muted))]">
-                        {t.timezoneLabel}
-                      </dt>
-                      <dd className="font-mono text-[11px]">
-                        {subscriptionStatus.timezone}
-                      </dd>
-                    </div>
-                  </dl>
-
-                  <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setSubscriptionStatus((prev) => ({
-                          ...prev,
-                          showGraceModal: false,
-                        }))
-                      }
-                      className="px-4 py-2.5 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] text-xs font-black cursor-pointer"
-                    >
-                      {t.continueBtn}
-                    </button>
-                    <a
-                      href={paymentHref}
-                      className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black transition"
-                    >
-                      <CreditCard className="w-4 h-4" aria-hidden />
-                      <span>{t.paymentBtn}</span>
-                    </a>
-                  </div>
-                </div>
-              </div>
-            )}
+          <SubscriptionGraceModal
+            open={graceModalOpen}
+            evaluation={subscriptionEval}
+            paymentHref={paymentHref}
+            onClose={() => setGraceModalOpen(false)}
+            dir={dir}
+          />
 
           {/* نافذة تنبيه النسخ الاحتياطي الشهري (Backup) */}
           {backupModalOpen && (
@@ -7135,7 +6215,6 @@ export default function StaffManagementPage() {
                           scheduleDrafts: currentMonthDrafts,
                           approvedLeaveLocksByStaffDate,
                           leavesList,
-                          lang,
                           t,
                         });
                         notify('success', t.exportSuccess);
@@ -7323,10 +6402,10 @@ export default function StaffManagementPage() {
                             key={`${item.staffId}-${item.isoDate}-ok-${idx}`}
                             className="rounded-xl bg-[rgb(var(--panel)/0.7)] border border-emerald-500/20 px-2.5 py-1.5 text-[11px] flex items-center justify-between gap-2"
                           >
-                            <span className="font-bold truncate">
+                            <span className="font-bold truncate notranslate">
                               {item.staffName}
                             </span>
-                            <span className="font-mono text-[10px] text-[rgb(var(--muted))] shrink-0">
+                            <span className="font-mono text-[10px] text-[rgb(var(--muted))] shrink-0 notranslate">
                               {item.isoDate} • {item.summary}
                             </span>
                           </li>
@@ -7362,10 +6441,10 @@ export default function StaffManagementPage() {
                             className="rounded-xl bg-[rgb(var(--panel)/0.8)] border border-rose-500/30 px-2.5 py-1.5 text-[11px] space-y-0.5"
                           >
                             <div className="flex items-center justify-between gap-2">
-                              <span className="font-bold truncate">
+                              <span className="font-bold truncate notranslate">
                                 {item.staffName}
                               </span>
-                              <span className="font-mono text-[10px] text-rose-200 shrink-0">
+                              <span className="font-mono text-[10px] text-rose-200 shrink-0 notranslate">
                                 {item.isoDate}
                               </span>
                             </div>
@@ -7382,35 +6461,31 @@ export default function StaffManagementPage() {
                   </div>
                 </div>
 
-                <div className="rounded-2xl bg-rose-500/10 border border-rose-500/25 p-3.5 space-y-2">
-                  <div className="text-xs font-black text-rose-300">
-                    {t.uploadLockedListTitle} ({uploadModalState.lockedDetails.length})
-                  </div>
-                  {uploadModalState.lockedDetails.length === 0 ? (
-                    <p className="text-[11px] text-[rgb(var(--muted))]">
-                      {t.uploadNoLocked}
-                    </p>
-                  ) : (
-                    <ul className="space-y-1.5 max-h-40 overflow-y-auto pe-1">
-                      {uploadModalState.lockedDetails.map((lk, idx) => (
+                {uploadModalState.lockedDetails.length > 0 && (
+                  <div className="rounded-2xl bg-rose-500/10 border border-rose-500/30 p-3.5 space-y-2">
+                    <h4 className="text-xs font-black text-rose-300">
+                      {t.uploadLockedListTitle} (
+                      {uploadModalState.lockedDetails.length})
+                    </h4>
+                    <ul className="space-y-1 max-h-40 overflow-y-auto pe-1">
+                      {uploadModalState.lockedDetails.map((item, idx) => (
                         <li
-                          key={`${lk.staffId}-${lk.isoDate}-${idx}`}
-                          className="rounded-xl bg-[rgb(var(--panel)/0.75)] border border-rose-500/20 px-2.5 py-1.5 text-[11px] flex flex-wrap items-center justify-between gap-2"
+                          key={`${item.staffId}-${item.isoDate}-lock-${idx}`}
+                          className="text-[11px] flex flex-wrap items-center justify-between gap-2 bg-[rgb(var(--panel)/0.7)] rounded-xl px-2.5 py-1.5"
                         >
-                          <span className="font-bold">
-                            {lk.staffName} — {lk.isoDate}
+                          <span className="font-bold notranslate">
+                            {item.staffName} • {item.isoDate}
                           </span>
-                          <span className="text-[10px] font-bold text-rose-200">
-                            {lk.noteType === 'holiday' ? t.holiday : t.vacation}
-                            {lk.reason ? `: ${lk.reason}` : ''}
+                          <span className="text-rose-300 font-bold">
+                            {getDayOffLabel(item.noteType, t)} — {item.reason}
                           </span>
                         </li>
                       ))}
                     </ul>
-                  )}
-                </div>
+                  </div>
+                )}
 
-                <div className="flex justify-end pt-1">
+                <div className="flex justify-end">
                   <button
                     type="button"
                     onClick={() => setUploadModalState(null)}
@@ -7423,10 +6498,10 @@ export default function StaffManagementPage() {
             </div>
           )}
 
-          {/* نافذة تحميل الجدول PDF */}
+          {/* نافذة تحميل الجدول (PDF) */}
           {downloadModalOpen && (
             <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-              <div className="w-full max-w-md rounded-3xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] p-6 space-y-4">
+              <div className="w-full max-w-md rounded-3xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] p-6 space-y-4 max-h-[90vh] overflow-y-auto">
                 <div className="flex items-center justify-between">
                   <h3 className="text-sm font-black">{t.exportTitle}</h3>
                   <button
@@ -7441,26 +6516,46 @@ export default function StaffManagementPage() {
 
                 <div className="space-y-3 text-xs">
                   <div>
-                    <label className="block text-[rgb(var(--muted))] font-bold mb-1">
+                    <label className="block text-[rgb(var(--muted))] mb-1.5 font-bold">
                       {t.exportRange}
                     </label>
-                    <select
-                      value={exportRangeMode}
-                      onChange={(e) =>
-                        setExportRangeMode(e.target.value as ExportRangeMode)
-                      }
-                      className={inputCls}
-                    >
-                      <option value="month">{t.exportFullMonth}</option>
-                      <option value="next_week">{t.exportNextWeek}</option>
-                      <option value="custom">{t.exportCustom}</option>
-                    </select>
+                    <div className="space-y-1.5">
+                      <label className="flex items-center gap-2 p-2.5 rounded-xl bg-[rgb(var(--panel-2))] cursor-pointer">
+                        <input
+                          type="radio"
+                          name="exportRange"
+                          checked={exportRangeMode === 'month'}
+                          onChange={() => setExportRangeMode('month')}
+                        />
+                        <span className="font-bold">
+                          {t.exportFullMonth} ({activeMonthTitle})
+                        </span>
+                      </label>
+                      <label className="flex items-center gap-2 p-2.5 rounded-xl bg-[rgb(var(--panel-2))] cursor-pointer">
+                        <input
+                          type="radio"
+                          name="exportRange"
+                          checked={exportRangeMode === 'next_week'}
+                          onChange={() => setExportRangeMode('next_week')}
+                        />
+                        <span className="font-bold">{t.exportNextWeek}</span>
+                      </label>
+                      <label className="flex items-center gap-2 p-2.5 rounded-xl bg-[rgb(var(--panel-2))] cursor-pointer">
+                        <input
+                          type="radio"
+                          name="exportRange"
+                          checked={exportRangeMode === 'custom'}
+                          onChange={() => setExportRangeMode('custom')}
+                        />
+                        <span className="font-bold">{t.exportCustom}</span>
+                      </label>
+                    </div>
                   </div>
 
                   {exportRangeMode === 'custom' && (
                     <div className="grid grid-cols-2 gap-2.5">
                       <div>
-                        <label className="block text-[rgb(var(--muted))] font-bold mb-1">
+                        <label className="block text-[rgb(var(--muted))] mb-1 font-bold">
                           {t.exportFrom}
                         </label>
                         <input
@@ -7471,7 +6566,7 @@ export default function StaffManagementPage() {
                         />
                       </div>
                       <div>
-                        <label className="block text-[rgb(var(--muted))] font-bold mb-1">
+                        <label className="block text-[rgb(var(--muted))] mb-1 font-bold">
                           {t.exportTo}
                         </label>
                         <input
@@ -7486,39 +6581,33 @@ export default function StaffManagementPage() {
 
                   <div>
                     <div className="flex items-center justify-between mb-1.5">
-                      <label className="block text-[rgb(var(--muted))] font-bold">
+                      <label className="text-[rgb(var(--muted))] font-bold">
                         {t.exportRoles}
                       </label>
                       <button
                         type="button"
-                        onClick={() =>
-                          setExportRoles(
-                            exportRoles.length === ROLE_ORDER.length
-                              ? [ROLE_ORDER[0]]
-                              : [...ROLE_ORDER]
-                          )
-                        }
+                        onClick={() => setExportRoles([...ROLE_ORDER])}
                         className="text-[11px] font-bold text-indigo-400 hover:underline cursor-pointer"
                       >
                         {t.exportAllRoles}
                       </button>
                     </div>
-                    <div className="grid grid-cols-2 gap-1.5 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] rounded-xl p-2.5 max-h-40 overflow-y-auto">
+                    <div className="flex flex-wrap gap-1.5">
                       {ROLE_ORDER.map((r) => {
                         const checked = exportRoles.includes(r);
                         return (
-                          <label
+                          <button
                             key={r}
-                            className="flex items-center gap-2 text-xs font-bold cursor-pointer py-0.5"
+                            type="button"
+                            onClick={() => toggleExportRole(r)}
+                            className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition cursor-pointer ${
+                              checked
+                                ? 'bg-indigo-600 text-white border-indigo-500'
+                                : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] border-[rgb(var(--line)/0.14)]'
+                            }`}
                           >
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              onChange={() => toggleExportRole(r)}
-                              className="rounded accent-indigo-600"
-                            />
-                            <span>{getRoleLabel(r, t)}</span>
-                          </label>
+                            {getRoleLabel(r, t)}
+                          </button>
                         );
                       })}
                     </div>
@@ -7538,7 +6627,7 @@ export default function StaffManagementPage() {
                     onClick={handleExportSchedulePdf}
                     className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black cursor-pointer"
                   >
-                    <Printer className="w-4 h-4" aria-hidden />
+                    <Download className="w-4 h-4" aria-hidden />
                     <span>{t.exportAction}</span>
                   </button>
                 </div>
@@ -7549,7 +6638,10 @@ export default function StaffManagementPage() {
           {/* نافذة إضافة عضو فريق */}
           {addTeamModalOpen && (
             <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-              <div className="w-full max-w-lg rounded-3xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] p-6 space-y-4">
+              <form
+                onSubmit={handleCreateMember}
+                className="w-full max-w-md rounded-3xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] p-6 space-y-4"
+              >
                 <div className="flex items-center justify-between">
                   <h3 className="text-sm font-black">{t.addTeam}</h3>
                   <button
@@ -7565,127 +6657,110 @@ export default function StaffManagementPage() {
                   </button>
                 </div>
 
-                <form onSubmit={handleCreateMember} className="space-y-3">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1">
-                        {t.fullName}
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={fullName}
-                        onChange={(e) => setFullName(e.target.value)}
-                        className={inputCls}
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1">
-                        {t.role}
-                      </label>
-                      <select
-                        value={role}
-                        onChange={(e) =>
-                          setRole(normalizeStaffRole(e.target.value))
-                        }
-                        className={inputCls}
-                      >
-                        {ROLE_ORDER.map((r) => (
-                          <option key={r} value={r}>
-                            {getRoleLabel(r, t)}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1">
-                        {t.phoneNumber}
-                      </label>
-                      <input
-                        type="tel"
-                        value={phone}
-                        onChange={(e) => setPhone(e.target.value)}
-                        className={inputCls}
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1">
-                        {t.username}
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={username}
-                        onChange={(e) => setUsername(e.target.value)}
-                        className={inputCls}
-                      />
-                    </div>
-                    <div className="sm:col-span-2">
-                      <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1">
-                        {t.password}
-                      </label>
-                      <div className="relative">
-                        <input
-                          type={showAddPassword ? 'text' : 'password'}
-                          required
-                          value={passwordPlain}
-                          onChange={(e) => setPasswordPlain(e.target.value)}
-                          className={`${inputCls} pe-10`}
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setShowAddPassword((prev) => !prev)}
-                          aria-label={
-                            showAddPassword ? t.hidePassword : t.showPassword
-                          }
-                          className="absolute end-2.5 top-1/2 -translate-y-1/2 p-1 text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] cursor-pointer"
-                        >
-                          {showAddPassword ? (
-                            <EyeOff className="w-4 h-4" aria-hidden />
-                          ) : (
-                            <Eye className="w-4 h-4" aria-hidden />
-                          )}
-                        </button>
-                      </div>
-                    </div>
-                  </div>
+                <div className="space-y-2.5 text-xs">
+                  <input
+                    type="text"
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                    placeholder={t.fullName}
+                    className={inputCls}
+                    required
+                  />
 
-                  <div className="flex items-center justify-end gap-2 pt-2">
+                  <select
+                    value={role}
+                    onChange={(e) =>
+                      setRole(normalizeStaffRole(e.target.value))
+                    }
+                    className={inputCls}
+                  >
+                    {ROLE_ORDER.map((r) => (
+                      <option key={r} value={r}>
+                        {getRoleLabel(r, t)}
+                      </option>
+                    ))}
+                  </select>
+
+                  <input
+                    type="tel"
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    placeholder={t.phoneNumber}
+                    className={inputCls}
+                  />
+
+                  <input
+                    type="text"
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                    placeholder={t.username}
+                    className={inputCls}
+                    required
+                  />
+
+                  <div className="relative">
+                    <input
+                      type={showAddPassword ? 'text' : 'password'}
+                      value={passwordPlain}
+                      onChange={(e) => setPasswordPlain(e.target.value)}
+                      placeholder={t.password}
+                      className={`${inputCls} pe-10`}
+                      required
+                    />
                     <button
                       type="button"
-                      onClick={() => {
-                        setAddTeamModalOpen(false);
-                        setShowAddPassword(false);
-                      }}
-                      className="px-4 py-2 rounded-xl bg-[rgb(var(--panel-2))] text-xs font-bold cursor-pointer"
+                      onClick={() => setShowAddPassword((prev) => !prev)}
+                      aria-label={
+                        showAddPassword ? t.hidePassword : t.showPassword
+                      }
+                      className="absolute end-2.5 top-1/2 -translate-y-1/2 p-1 rounded-lg text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] cursor-pointer"
                     >
-                      {t.cancel}
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={savingMember}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black cursor-pointer disabled:opacity-50"
-                    >
-                      {savingMember ? (
-                        <Loader2
-                          className="w-4 h-4 animate-spin"
-                          aria-hidden
-                        />
+                      {showAddPassword ? (
+                        <EyeOff className="w-4 h-4" aria-hidden />
                       ) : (
-                        <UserPlus className="w-4 h-4" aria-hidden />
+                        <Eye className="w-4 h-4" aria-hidden />
                       )}
-                      <span>{t.saveMember}</span>
                     </button>
                   </div>
-                </form>
-              </div>
+                </div>
+
+                <div className="flex items-center justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAddTeamModalOpen(false);
+                      setShowAddPassword(false);
+                    }}
+                    className="px-4 py-2 rounded-xl bg-[rgb(var(--panel-2))] text-xs font-bold cursor-pointer"
+                  >
+                    {t.cancel}
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingMember}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black cursor-pointer disabled:opacity-50"
+                  >
+                    {savingMember ? (
+                      <Loader2
+                        className="w-4 h-4 animate-spin"
+                        aria-hidden
+                      />
+                    ) : (
+                      <span>{t.saveMember}</span>
+                    )}
+                  </button>
+                </div>
+              </form>
             </div>
           )}
 
           {/* نافذة تعديل عضو فريق */}
           {editingMember && (
             <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-              <div className="w-full max-w-lg rounded-3xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] p-6 space-y-4">
+              <form
+                onSubmit={handleUpdateMember}
+                className="w-full max-w-md rounded-3xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] p-6 space-y-4"
+              >
                 <div className="flex items-center justify-between">
                   <h3 className="text-sm font-black">{t.editMember}</h3>
                   <button
@@ -7701,115 +6776,96 @@ export default function StaffManagementPage() {
                   </button>
                 </div>
 
-                <form onSubmit={handleUpdateMember} className="space-y-3">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1">
-                        {t.fullName}
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={editingMember.full_name}
-                        onChange={(e) =>
-                          setEditingMember({
-                            ...editingMember,
-                            full_name: e.target.value,
-                          })
-                        }
-                        className={inputCls}
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1">
-                        {t.role}
-                      </label>
-                      <select
-                        value={normalizeStaffRole(editingMember.role)}
-                        onChange={(e) =>
-                          setEditingMember({
-                            ...editingMember,
-                            role: normalizeStaffRole(e.target.value),
-                          })
-                        }
-                        className={inputCls}
-                      >
-                        {ROLE_ORDER.map((r) => (
-                          <option key={r} value={r}>
-                            {getRoleLabel(r, t)}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1">
-                        {t.phoneNumber}
-                      </label>
-                      <input
-                        type="tel"
-                        value={editingMember.phone || ''}
-                        onChange={(e) =>
-                          setEditingMember({
-                            ...editingMember,
-                            phone: e.target.value,
-                          })
-                        }
-                        className={inputCls}
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1">
-                        {t.username}
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={editingMember.username}
-                        onChange={(e) =>
-                          setEditingMember({
-                            ...editingMember,
-                            username: e.target.value,
-                          })
-                        }
-                        className={inputCls}
-                      />
-                    </div>
-                    <div className="sm:col-span-2">
-                      <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1">
-                        {t.password}
-                      </label>
-                      <div className="relative">
-                        <input
-                          type={showEditPassword ? 'text' : 'password'}
-                          required
-                          value={editingMember.password_plain}
-                          onChange={(e) =>
-                            setEditingMember({
-                              ...editingMember,
-                              password_plain: e.target.value,
-                            })
-                          }
-                          className={`${inputCls} pe-10`}
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setShowEditPassword((prev) => !prev)}
-                          aria-label={
-                            showEditPassword ? t.hidePassword : t.showPassword
-                          }
-                          className="absolute end-2.5 top-1/2 -translate-y-1/2 p-1 text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] cursor-pointer"
-                        >
-                          {showEditPassword ? (
-                            <EyeOff className="w-4 h-4" aria-hidden />
-                          ) : (
-                            <Eye className="w-4 h-4" aria-hidden />
-                          )}
-                        </button>
-                      </div>
-                    </div>
+                <div className="space-y-2.5 text-xs">
+                  <input
+                    type="text"
+                    value={editingMember.full_name}
+                    onChange={(e) =>
+                      setEditingMember({
+                        ...editingMember,
+                        full_name: e.target.value,
+                      })
+                    }
+                    placeholder={t.fullName}
+                    className={inputCls}
+                    required
+                  />
+
+                  <select
+                    value={normalizeStaffRole(editingMember.role)}
+                    onChange={(e) =>
+                      setEditingMember({
+                        ...editingMember,
+                        role: normalizeStaffRole(e.target.value),
+                      })
+                    }
+                    className={inputCls}
+                  >
+                    {ROLE_ORDER.map((r) => (
+                      <option key={r} value={r}>
+                        {getRoleLabel(r, t)}
+                      </option>
+                    ))}
+                  </select>
+
+                  <input
+                    type="tel"
+                    value={editingMember.phone || ''}
+                    onChange={(e) =>
+                      setEditingMember({
+                        ...editingMember,
+                        phone: e.target.value,
+                      })
+                    }
+                    placeholder={t.phoneNumber}
+                    className={inputCls}
+                  />
+
+                  <input
+                    type="text"
+                    value={editingMember.username}
+                    onChange={(e) =>
+                      setEditingMember({
+                        ...editingMember,
+                        username: e.target.value,
+                      })
+                    }
+                    placeholder={t.username}
+                    className={inputCls}
+                    required
+                  />
+
+                  <div className="relative">
+                    <input
+                      type={showEditPassword ? 'text' : 'password'}
+                      value={editingMember.password_plain}
+                      onChange={(e) =>
+                        setEditingMember({
+                          ...editingMember,
+                          password_plain: e.target.value,
+                        })
+                      }
+                      placeholder={t.password}
+                      className={`${inputCls} pe-10`}
+                      required
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowEditPassword((prev) => !prev)}
+                      aria-label={
+                        showEditPassword ? t.hidePassword : t.showPassword
+                      }
+                      className="absolute end-2.5 top-1/2 -translate-y-1/2 p-1 rounded-lg text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] cursor-pointer"
+                    >
+                      {showEditPassword ? (
+                        <EyeOff className="w-4 h-4" aria-hidden />
+                      ) : (
+                        <Eye className="w-4 h-4" aria-hidden />
+                      )}
+                    </button>
                   </div>
 
-                  <label className="flex items-center gap-2 text-xs font-bold cursor-pointer">
+                  <label className="flex items-center gap-2 pt-1 font-bold cursor-pointer">
                     <input
                       type="checkbox"
                       checked={editingMember.is_active}
@@ -7822,196 +6878,51 @@ export default function StaffManagementPage() {
                     />
                     <span>{t.activeAccount}</span>
                   </label>
-
-                  <div className="flex items-center justify-end gap-2 pt-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditingMember(null);
-                        setShowEditPassword(false);
-                      }}
-                      className="px-4 py-2 rounded-xl bg-[rgb(var(--panel-2))] text-xs font-bold cursor-pointer"
-                    >
-                      {t.cancel}
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={updatingMember}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black cursor-pointer disabled:opacity-50"
-                    >
-                      {updatingMember ? (
-                        <Loader2
-                          className="w-4 h-4 animate-spin"
-                          aria-hidden
-                        />
-                      ) : (
-                        <Save className="w-4 h-4" aria-hidden />
-                      )}
-                      <span>{t.updateMember}</span>
-                    </button>
-                  </div>
-                </form>
-              </div>
-            </div>
-          )}
-
-          {/* نافذة تعديل الحضور */}
-          {editingAttendance && (
-            <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-              <div className="w-full max-w-md rounded-3xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] p-6 space-y-4">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-sm font-black">
-                    {staffNameById.get(editingAttendance.staffId)} •{' '}
-                    {editingAttendance.workDate}
-                  </h3>
-                  <button
-                    type="button"
-                    onClick={() => setEditingAttendance(null)}
-                    aria-label={t.close}
-                    className="p-1.5 rounded-xl bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] cursor-pointer"
-                  >
-                    <X className="w-4 h-4" aria-hidden />
-                  </button>
                 </div>
 
-                <form
-                  onSubmit={handleSaveAttendanceRecord}
-                  className="space-y-3 text-xs"
-                >
-                  <div>
-                    <label className="block text-[rgb(var(--muted))] font-bold mb-1">
-                      {t.status}
-                    </label>
-                    <select
-                      value={editingAttendance.status}
-                      onChange={(e) =>
-                        setEditingAttendance({
-                          ...editingAttendance,
-                          status: e.target.value as AttendanceStatus,
-                        })
-                      }
-                      className={inputCls}
-                    >
-                      <option value="present">{t.statusPresent}</option>
-                      <option value="late">{t.statusLate}</option>
-                      <option value="absent">{t.statusAbsent}</option>
-                      <option value="off">{t.statusOff}</option>
-                      <option value="overtime">{t.statusOvertime}</option>
-                    </select>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <div>
-                      <label className="block text-[rgb(var(--muted))] font-bold mb-1">
-                        <Clock className="w-3.5 h-3.5 inline me-1" aria-hidden />
-                        {t.checkIn}
-                      </label>
-                      <input
-                        type="time"
-                        value={editingAttendance.checkIn}
-                        onChange={(e) =>
-                          setEditingAttendance({
-                            ...editingAttendance,
-                            checkIn: e.target.value,
-                          })
-                        }
-                        className={inputCls}
+                <div className="flex items-center justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingMember(null);
+                      setShowEditPassword(false);
+                    }}
+                    className="px-4 py-2 rounded-xl bg-[rgb(var(--panel-2))] text-xs font-bold cursor-pointer"
+                  >
+                    {t.cancel}
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={updatingMember}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black cursor-pointer disabled:opacity-50"
+                  >
+                    {updatingMember ? (
+                      <Loader2
+                        className="w-4 h-4 animate-spin"
+                        aria-hidden
                       />
-                    </div>
-                    <div>
-                      <label className="block text-[rgb(var(--muted))] font-bold mb-1">
-                        <Clock className="w-3.5 h-3.5 inline me-1" aria-hidden />
-                        {t.checkOut}
-                      </label>
-                      <input
-                        type="time"
-                        value={editingAttendance.checkOut}
-                        onChange={(e) =>
-                          setEditingAttendance({
-                            ...editingAttendance,
-                            checkOut: e.target.value,
-                          })
-                        }
-                        className={inputCls}
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-[rgb(var(--muted))] font-bold mb-1">
-                      <Coffee className="w-3.5 h-3.5 inline me-1" aria-hidden />
-                      {t.breakMin}
-                    </label>
-                    <input
-                      type="number"
-                      min={0}
-                      max={480}
-                      value={editingAttendance.breakMinutes}
-                      onChange={(e) =>
-                        setEditingAttendance({
-                          ...editingAttendance,
-                          breakMinutes: Number(e.target.value) || 0,
-                        })
-                      }
-                      className={inputCls}
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[rgb(var(--muted))] font-bold mb-1">
-                      {t.note}
-                    </label>
-                    <input
-                      type="text"
-                      value={editingAttendance.note}
-                      onChange={(e) =>
-                        setEditingAttendance({
-                          ...editingAttendance,
-                          note: e.target.value,
-                        })
-                      }
-                      className={inputCls}
-                    />
-                  </div>
-
-                  <div className="flex items-center justify-end gap-2 pt-2">
-                    <button
-                      type="button"
-                      onClick={() => setEditingAttendance(null)}
-                      className="px-4 py-2 rounded-xl bg-[rgb(var(--panel-2))] font-bold cursor-pointer"
-                    >
-                      {t.cancel}
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={savingAttendance}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-black cursor-pointer disabled:opacity-50"
-                    >
-                      {savingAttendance ? (
-                        <Loader2
-                          className="w-4 h-4 animate-spin"
-                          aria-hidden
-                        />
-                      ) : (
-                        <Save className="w-4 h-4" aria-hidden />
-                      )}
-                      <span>{t.saveAttendance}</span>
-                    </button>
-                  </div>
-                </form>
-              </div>
+                    ) : (
+                      <span>{t.updateMember}</span>
+                    )}
+                  </button>
+                </div>
+              </form>
             </div>
           )}
 
-          {/* نافذة تعديل خلية الجدول */}
+          {/* نافذة تعديل خلية الجدول الشهري */}
           {editingCell && (
             <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-              <div className="w-full max-w-md rounded-3xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] p-6 space-y-4">
+              <div className="w-full max-w-sm rounded-3xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] p-6 space-y-4">
                 <div className="flex items-center justify-between">
-                  <h3 className="text-sm font-black">
-                    {staffNameById.get(editingCell.staffId)} •{' '}
-                    {editingCell.isoDate}
-                  </h3>
+                  <div>
+                    <h3 className="text-sm font-black notranslate">
+                      {staffNameById.get(editingCell.staffId) || ''}
+                    </h3>
+                    <p className="text-[11px] text-[rgb(var(--muted))] font-mono notranslate">
+                      {editingCell.isoDate}
+                    </p>
+                  </div>
                   <button
                     type="button"
                     onClick={() => setEditingCell(null)}
@@ -8044,7 +6955,7 @@ export default function StaffManagementPage() {
 
                   {editDraft.is_day_off_or_leave ? (
                     <div>
-                      <label className="block text-[rgb(var(--muted))] font-bold mb-1">
+                      <label className="block text-[rgb(var(--muted))] mb-1 font-bold">
                         {t.leaveType}
                       </label>
                       <select
@@ -8069,7 +6980,7 @@ export default function StaffManagementPage() {
                   ) : (
                     <div className="grid grid-cols-2 gap-2.5">
                       <div>
-                        <label className="block text-[rgb(var(--muted))] font-bold mb-1">
+                        <label className="block text-[rgb(var(--muted))] mb-1 font-bold">
                           {t.start}
                         </label>
                         <input
@@ -8085,7 +6996,7 @@ export default function StaffManagementPage() {
                         />
                       </div>
                       <div>
-                        <label className="block text-[rgb(var(--muted))] font-bold mb-1">
+                        <label className="block text-[rgb(var(--muted))] mb-1 font-bold">
                           {t.finish}
                         </label>
                         <input
@@ -8104,7 +7015,7 @@ export default function StaffManagementPage() {
                   )}
 
                   <div>
-                    <label className="block text-[rgb(var(--muted))] font-bold mb-1">
+                    <label className="block text-[rgb(var(--muted))] mb-1 font-bold">
                       {t.note}
                     </label>
                     <input
@@ -8121,23 +7032,169 @@ export default function StaffManagementPage() {
                   </div>
                 </div>
 
-                <div className="flex items-center justify-end gap-2 pt-2">
+                <div className="flex items-center justify-end gap-2 pt-1">
                   <button
                     type="button"
                     onClick={() => setEditingCell(null)}
-                    className="px-4 py-2 rounded-xl bg-[rgb(var(--panel-2))] font-bold cursor-pointer"
+                    className="px-4 py-2 rounded-xl bg-[rgb(var(--panel-2))] text-xs font-bold cursor-pointer"
                   >
                     {t.cancel}
                   </button>
                   <button
                     type="button"
                     onClick={handleApplyCellEdit}
-                    className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-black cursor-pointer"
+                    className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black cursor-pointer"
                   >
                     {t.apply}
                   </button>
                 </div>
               </div>
+            </div>
+          )}
+
+          {/* نافذة تعديل سجل الحضور */}
+          {editingAttendance && (
+            <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+              <form
+                onSubmit={handleSaveAttendanceRecord}
+                className="w-full max-w-sm rounded-3xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] p-6 space-y-4"
+              >
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h3 className="text-sm font-black notranslate">
+                      {staffNameById.get(editingAttendance.staffId) || ''}
+                    </h3>
+                    <p className="text-[11px] text-[rgb(var(--muted))] font-mono notranslate">
+                      {editingAttendance.workDate}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setEditingAttendance(null)}
+                    aria-label={t.close}
+                    className="p-1.5 rounded-xl bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] cursor-pointer"
+                  >
+                    <X className="w-4 h-4" aria-hidden />
+                  </button>
+                </div>
+
+                <div className="space-y-2.5 text-xs">
+                  <select
+                    value={editingAttendance.status}
+                    onChange={(e) =>
+                      setEditingAttendance({
+                        ...editingAttendance,
+                        status: e.target.value as AttendanceStatus,
+                      })
+                    }
+                    className={inputCls}
+                  >
+                    <option value="present">{t.statusPresent}</option>
+                    <option value="late">{t.statusLate}</option>
+                    <option value="absent">{t.statusAbsent}</option>
+                    <option value="off">{t.statusOff}</option>
+                    <option value="overtime">{t.statusOvertime}</option>
+                  </select>
+
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="flex items-center gap-1 text-[rgb(var(--muted))] mb-1 font-bold">
+                        <Clock className="w-3.5 h-3.5" aria-hidden />
+                        <span>{t.checkIn}</span>
+                      </label>
+                      <input
+                        type="time"
+                        value={editingAttendance.checkIn}
+                        onChange={(e) =>
+                          setEditingAttendance({
+                            ...editingAttendance,
+                            checkIn: e.target.value,
+                          })
+                        }
+                        className={inputCls}
+                      />
+                    </div>
+                    <div>
+                      <label className="flex items-center gap-1 text-[rgb(var(--muted))] mb-1 font-bold">
+                        <Clock className="w-3.5 h-3.5" aria-hidden />
+                        <span>{t.checkOut}</span>
+                      </label>
+                      <input
+                        type="time"
+                        value={editingAttendance.checkOut}
+                        onChange={(e) =>
+                          setEditingAttendance({
+                            ...editingAttendance,
+                            checkOut: e.target.value,
+                          })
+                        }
+                        className={inputCls}
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="flex items-center gap-1 text-[rgb(var(--muted))] mb-1 font-bold">
+                      <Coffee className="w-3.5 h-3.5" aria-hidden />
+                      <span>{t.breakMin}</span>
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={480}
+                      value={editingAttendance.breakMinutes}
+                      onChange={(e) =>
+                        setEditingAttendance({
+                          ...editingAttendance,
+                          breakMinutes: Math.max(0, Number(e.target.value) || 0),
+                        })
+                      }
+                      className={inputCls}
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[rgb(var(--muted))] mb-1 font-bold">
+                      {t.note}
+                    </label>
+                    <input
+                      type="text"
+                      value={editingAttendance.note}
+                      onChange={(e) =>
+                        setEditingAttendance({
+                          ...editingAttendance,
+                          note: e.target.value,
+                        })
+                      }
+                      className={inputCls}
+                    />
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setEditingAttendance(null)}
+                    className="px-4 py-2 rounded-xl bg-[rgb(var(--panel-2))] text-xs font-bold cursor-pointer"
+                  >
+                    {t.cancel}
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingAttendance}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black cursor-pointer disabled:opacity-50"
+                  >
+                    {savingAttendance ? (
+                      <Loader2
+                        className="w-4 h-4 animate-spin"
+                        aria-hidden
+                      />
+                    ) : (
+                      <span>{t.saveAttendance}</span>
+                    )}
+                  </button>
+                </div>
+              </form>
             </div>
           )}
         </>

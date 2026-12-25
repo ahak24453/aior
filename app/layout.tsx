@@ -1,7 +1,7 @@
 import type { Metadata, Viewport } from 'next';
 import { Inter } from 'next/font/google';
+import { cookies } from 'next/headers';
 import './globals.css';
-import { LanguageProvider } from '@/i18n/provider';
 
 const inter = Inter({
   subsets: ['latin'],
@@ -10,9 +10,9 @@ const inter = Inter({
 });
 
 export const metadata: Metadata = {
-  title: 'AIOR - All In One Restaurant Management',
+  title: 'AIOR Operation System',
   description:
-    'The ultimate restaurant management platform combining POS, inventory, analytics, and customer experience.',
+    'Unify point-of-sale, inventory, finance, staff scheduling, supplier invoices, and guest loyalty inside a single real-time platform.',
   manifest: '/manifest.webmanifest',
   formatDetection: {
     telephone: false,
@@ -31,31 +31,45 @@ export const viewport: Viewport = {
   colorScheme: 'dark light',
 };
 
-export default function RootLayout({
+function parseGoogTransTargetLang(rawCookie: string | undefined): string {
+  if (!rawCookie) return 'en';
+  const decoded = decodeURIComponent(rawCookie);
+  const parts = decoded.split('/').filter(Boolean);
+  const target = parts[parts.length - 1]?.trim().toLowerCase().slice(0, 2);
+  if (
+    target === 'en' ||
+    target === 'fr' ||
+    target === 'es' ||
+    target === 'ru' ||
+    target === 'ar'
+  ) {
+    return target;
+  }
+  return 'en';
+}
+
+export default async function RootLayout({
   children,
-}: {
+}: Readonly<{
   children: React.ReactNode;
-}) {
+}>) {
+  const cookieStore = await cookies();
+  const googTransCookie = cookieStore.get('googtrans')?.value;
+  const activeLang = parseGoogTransTargetLang(googTransCookie);
+  const activeDir = activeLang === 'ar' ? 'rtl' : 'ltr';
+
   return (
-    <html lang="en" className="dark" suppressHydrationWarning>
+    <html
+      lang={activeLang}
+      dir={activeDir}
+      className="dark"
+      suppressHydrationWarning
+    >
       <body
         suppressHydrationWarning
-        className={`${inter.variable} font-sans antialiased min-h-dvh selection:bg-indigo-600 selection:text-white`}
+        className={`${inter.className} ${inter.variable} font-sans antialiased min-h-dvh selection:bg-indigo-600 selection:text-white`}
       >
-        <LanguageProvider>{children}</LanguageProvider>
-        <script
-          dangerouslySetInnerHTML={{
-            __html: `
-              if ('serviceWorker' in navigator) {
-                window.addEventListener('load', function () {
-                  try {
-                    navigator.serviceWorker.register('/sw.js').catch(function () {});
-                  } catch (e) {}
-                });
-              }
-            `,
-          }}
-        />
+        {children}
       </body>
     </html>
   );

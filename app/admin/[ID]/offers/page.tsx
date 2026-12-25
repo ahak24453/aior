@@ -1,6 +1,6 @@
 'use client';
 
-import {
+import React, {
   useState,
   useEffect,
   useMemo,
@@ -9,6 +9,7 @@ import {
 } from 'react';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { useParams, usePathname, useRouter } from 'next/navigation';
+import Link from 'next/link';
 import {
   ArrowLeft,
   Tag,
@@ -27,25 +28,69 @@ import {
   Layers,
   Lock,
   CreditCard,
+  AlertTriangle,
+  ImagePlus,
+  LogOut,
+  ShieldCheck,
 } from 'lucide-react';
-import {
-  SubscriptionGate,
-  type SubscriptionState,
-} from '@/components/SubscriptionGate';
 
-type LangCode = 'ar' | 'en' | 'es' | 'fr' | 'ru';
+/* ============================================================
+   TYPES & CONSTANTS
+   ============================================================ */
+export type AppLanguage = 'en' | 'fr' | 'es' | 'ru' | 'ar';
+export type SubscriptionDbStatus = 'paid' | 'unpaid' | 'suspended';
+export type SubscriptionPhase = 'active' | 'grace' | 'locked';
+
 type PromotionScope = 'full_menu' | 'selected_items';
 type AudienceType = 'everyone' | 'new_customers' | 'returning_customers';
 type ScheduleMode = 'full_day_full_week' | 'custom';
 type DayKey = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun';
 
-interface RestaurantRow {
+const SUPPORTED_LANGS: readonly AppLanguage[] = ['en', 'fr', 'es', 'ru', 'ar'];
+const DEFAULT_LANGUAGE: AppLanguage = 'en';
+const GOOGTRANS_COOKIE = 'googtrans';
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+
+const ALL_DAYS: { key: DayKey; label: string }[] = [
+  { key: 'mon', label: 'Monday' },
+  { key: 'tue', label: 'Tuesday' },
+  { key: 'wed', label: 'Wednesday' },
+  { key: 'thu', label: 'Thursday' },
+  { key: 'fri', label: 'Friday' },
+  { key: 'sat', label: 'Saturday' },
+  { key: 'sun', label: 'Sunday' },
+];
+
+export interface RestaurantSubscriptionInput {
+  timezone?: string | null;
+  subscription_status?: string | null;
+  subscription_expires_at?: string | null;
+  grace_period_started_at?: string | null;
+  payment_proof_url?: string | null;
+}
+
+export interface SubscriptionEvaluation {
+  phase: SubscriptionPhase;
+  isActive: boolean;
+  isInGrace: boolean;
+  isLocked: boolean;
+  status: SubscriptionDbStatus;
+  currentDayKey: string | null;
+  expiresDayKey: string | null;
+  graceDayKey: string | null;
+  daysRemaining: number | null;
+  expiresLabel: string | null;
+  graceLabel: string | null;
+  hasProof: boolean;
+}
+
+interface RestaurantRow extends RestaurantSubscriptionInput {
   id: string;
   owner_id: string;
   name: string;
   logo_url: string | null;
   currency_code: string;
-  preferred_language: LangCode | null;
+  preferred_language: AppLanguage | null;
 }
 
 interface CategoryRow {
@@ -80,54 +125,480 @@ interface PromotionRow {
   item_ids?: string[];
 }
 
-const SUPPORTED_LANGS: LangCode[] = ['ar', 'en', 'es', 'fr', 'ru'];
-const ALL_DAYS: { key: DayKey; en: string; ar: string }[] = [
-  { key: 'mon', en: 'Monday', ar: 'الإثنين' },
-  { key: 'tue', en: 'Tuesday', ar: 'الثلاثاء' },
-  { key: 'wed', en: 'Wednesday', ar: 'الأربعاء' },
-  { key: 'thu', en: 'Thursday', ar: 'الخميس' },
-  { key: 'fri', en: 'Friday', ar: 'الجمعة' },
-  { key: 'sat', en: 'Saturday', ar: 'السبت' },
-  { key: 'sun', en: 'Sunday', ar: 'الأحد' },
-];
+const SUBSCRIPTION_TEXT = {
+  lockedPageInPrefix: 'locked page in',
+  lockedPageInSuffix: 'days',
+  graceTitle: 'Your Subscription Has Expired',
+  graceSubtitle:
+    'Your subscription expired on {expiresDate}. You can continue working until {graceDate} (grace period end).',
+  graceExpiresLabel: 'Subscription expired at',
+  graceEndsLabel: 'Grace period ends at',
+  graceDaysLeftLabel: 'Days remaining',
+  graceWarningNote:
+    'Important: If the grace period passes without renewal, customers will no longer see your restaurant and your account will be frozen.',
+  continueBtn: 'Continue',
+  goToPaymentBtn: 'Go to Payment',
+  lockedTitle: 'Account & Modules Locked',
+  lockedSubtitle:
+    'You have passed the allowed renewal date and exceeded the grace period. All modules and workspace controls are locked except Payment and Logout.',
+  lockedReasonLabel: 'Status',
+  lockedGraceDateLabel: 'Grace period ended on',
+  lockedProofStepTitle: 'How to unlock your modules',
+  lockedProofStepBody:
+    'Once you complete payment, attach your payment screenshot on the Payment page. Our team will review and verify it, then unlock all modules for your restaurant.',
+  proofUploadedBadge: 'Payment proof attached',
+  openPaymentPageBtn: 'Payment Page',
+  logout: 'Logout',
+  loggingOut: 'Logging out...',
+  close: 'Close',
+} as const;
 
-function parseLangCode(val: unknown): LangCode | null {
+/* ============================================================
+   LANGUAGE & COOKIE BRIDGE (ENGLISH BASE + DB PREFERENCE)
+   ============================================================ */
+function parseLangCode(val: unknown): AppLanguage | null {
   if (typeof val !== 'string') return null;
   const normalized = val.trim().toLowerCase().slice(0, 2);
-  return SUPPORTED_LANGS.includes(normalized as LangCode)
-    ? (normalized as LangCode)
+  return SUPPORTED_LANGS.includes(normalized as AppLanguage)
+    ? (normalized as AppLanguage)
     : null;
 }
 
-function startOfUtcDayMs(ms: number): number {
-  const d = new Date(ms);
-  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+function getLanguageDirection(lang: AppLanguage): 'ltr' | 'rtl' {
+  return lang === 'ar' ? 'rtl' : 'ltr';
 }
 
-function isSubscriptionRowLocked(
-  row:
-    | {
-        subscription_status?: string | null;
-        grace_period_started_at?: string | null;
-      }
-    | null
-    | undefined
-): boolean {
-  if (!row) return false;
-  const status = (row.subscription_status ?? '').toLowerCase().trim();
-  if (status === 'unpaid' || status === 'suspended') return true;
-  if (row.grace_period_started_at) {
-    const graceMs = Date.parse(row.grace_period_started_at);
-    if (
-      !Number.isNaN(graceMs) &&
-      startOfUtcDayMs(Date.now()) >= startOfUtcDayMs(graceMs)
-    ) {
-      return true;
-    }
+function readGoogTransLang(): AppLanguage | null {
+  if (typeof document === 'undefined') return null;
+  try {
+    const match = document.cookie
+      .split('; ')
+      .find((row) => row.startsWith(`${GOOGTRANS_COOKIE}=`));
+    if (!match) return null;
+    const raw = decodeURIComponent(match.split('=').slice(1).join('='));
+    const parts = raw.split('/').filter(Boolean);
+    return parseLangCode(parts[parts.length - 1]);
+  } catch {
+    return null;
   }
-  return false;
 }
 
+function syncGoogleTranslateCookie(lang: AppLanguage): void {
+  if (typeof document === 'undefined' || typeof window === 'undefined') return;
+  try {
+    const host = window.location.hostname;
+    const isDomainHost = Boolean(
+      host && host !== 'localhost' && !/^\d+\.\d+\.\d+\.\d+$/.test(host)
+    );
+
+    if (lang === DEFAULT_LANGUAGE) {
+      document.cookie = `${GOOGTRANS_COOKIE}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/`;
+      if (isDomainHost) {
+        document.cookie = `${GOOGTRANS_COOKIE}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; domain=.${host}; path=/`;
+      }
+      return;
+    }
+
+    const cookieVal = `/${DEFAULT_LANGUAGE}/${lang}`;
+    const maxAge = 60 * 60 * 24 * 365;
+    document.cookie = `${GOOGTRANS_COOKIE}=${cookieVal}; max-age=${maxAge}; path=/; SameSite=Lax`;
+    if (isDomainHost) {
+      document.cookie = `${GOOGTRANS_COOKIE}=${cookieVal}; max-age=${maxAge}; domain=.${host}; path=/; SameSite=Lax`;
+    }
+
+    const selectEl = document.querySelector<HTMLSelectElement>('.goog-te-combo');
+    if (selectEl && selectEl.value !== lang) {
+      selectEl.value = lang;
+      selectEl.dispatchEvent(new Event('change'));
+    }
+  } catch {
+    // ignore cookie errors
+  }
+}
+
+function applyDocumentLanguage(lang: AppLanguage): void {
+  if (typeof document === 'undefined') return;
+  document.documentElement.lang = lang;
+  document.documentElement.dir = getLanguageDirection(lang);
+  syncGoogleTranslateCookie(lang);
+}
+
+/* ============================================================
+   MERGED SUBSCRIPTION HELPERS
+   ============================================================ */
+function normalizeSubscriptionStatus(val: unknown): SubscriptionDbStatus {
+  if (val === 'paid' || val === 'unpaid' || val === 'suspended') {
+    return val;
+  }
+  return 'paid';
+}
+
+function getSafeTimezone(timeZone?: string | null): string {
+  const clean = typeof timeZone === 'string' ? timeZone.trim() : '';
+  return clean || 'Africa/Casablanca';
+}
+
+function getCalendarDayKeyInTimezone(
+  isoOrDate: string | Date | null | undefined,
+  timeZone?: string | null
+): string | null {
+  if (!isoOrDate) return null;
+  const raw = typeof isoOrDate === 'string' ? isoOrDate.trim() : '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
+
+  const date = typeof isoOrDate === 'string' ? new Date(raw) : isoOrDate;
+  if (Number.isNaN(date.getTime())) return null;
+
+  const safeTz = getSafeTimezone(timeZone);
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: safeTz,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(date);
+
+    const year = parts.find((p) => p.type === 'year')?.value;
+    const month = parts.find((p) => p.type === 'month')?.value;
+    const day = parts.find((p) => p.type === 'day')?.value;
+    if (year && month && day) return `${year}-${month}-${day}`;
+  } catch {
+    // fallback to UTC
+  }
+  return date.toISOString().slice(0, 10);
+}
+
+function dayKeyToUtcMs(dayKey: string): number {
+  const [y, m, d] = dayKey.split('-').map(Number);
+  return Date.UTC(y, (m || 1) - 1, d || 1);
+}
+
+function formatSubscriptionDateLabel(
+  iso: string | null | undefined,
+  timeZone?: string | null
+): string | null {
+  const dayKey = getCalendarDayKeyInTimezone(iso, timeZone);
+  if (!dayKey) return null;
+  const parsed = new Date(`${dayKey}T00:00:00.000Z`);
+  if (Number.isNaN(parsed.getTime())) return dayKey;
+  try {
+    return new Intl.DateTimeFormat('en-US', {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+      timeZone: 'UTC',
+    }).format(parsed);
+  } catch {
+    return dayKey;
+  }
+}
+
+function evaluateSubscription(
+  restaurant: RestaurantSubscriptionInput | null | undefined,
+  options?: {
+    now?: Date | string | number;
+    lockOnSuspended?: boolean;
+  }
+): SubscriptionEvaluation {
+  const tz = getSafeTimezone(restaurant?.timezone);
+  const status = normalizeSubscriptionStatus(restaurant?.subscription_status);
+
+  const nowInput = options?.now ?? new Date();
+  const nowDate = nowInput instanceof Date ? nowInput : new Date(nowInput);
+
+  const currentDayKey = getCalendarDayKeyInTimezone(nowDate, tz);
+  const expiresDayKey = getCalendarDayKeyInTimezone(
+    restaurant?.subscription_expires_at,
+    tz
+  );
+  const graceDayKey = getCalendarDayKeyInTimezone(
+    restaurant?.grace_period_started_at,
+    tz
+  );
+
+  const isLockedByGraceDate = Boolean(
+    currentDayKey && graceDayKey && currentDayKey >= graceDayKey
+  );
+  const isLockedByStatus = Boolean(
+    options?.lockOnSuspended && status === 'suspended'
+  );
+  const isLocked = isLockedByGraceDate || isLockedByStatus;
+
+  const isInGrace =
+    !isLocked &&
+    Boolean(currentDayKey && expiresDayKey && currentDayKey >= expiresDayKey);
+
+  const phase: SubscriptionPhase = isLocked
+    ? 'locked'
+    : isInGrace
+    ? 'grace'
+    : 'active';
+
+  const daysRemaining =
+    currentDayKey && graceDayKey
+      ? Math.max(
+          0,
+          Math.round(
+            (dayKeyToUtcMs(graceDayKey) - dayKeyToUtcMs(currentDayKey)) /
+              MS_PER_DAY
+          )
+        )
+      : null;
+
+  return {
+    phase,
+    isActive: phase === 'active',
+    isInGrace,
+    isLocked,
+    status,
+    currentDayKey,
+    expiresDayKey,
+    graceDayKey,
+    daysRemaining,
+    expiresLabel: formatSubscriptionDateLabel(
+      restaurant?.subscription_expires_at,
+      tz
+    ),
+    graceLabel: formatSubscriptionDateLabel(
+      restaurant?.grace_period_started_at,
+      tz
+    ),
+    hasProof: Boolean(
+      restaurant?.payment_proof_url && restaurant.payment_proof_url.trim()
+    ),
+  };
+}
+
+function SubscriptionGraceModal({
+  open,
+  evaluation,
+  paymentHref,
+  onClose,
+  dir = 'ltr',
+}: {
+  open: boolean;
+  evaluation: SubscriptionEvaluation;
+  paymentHref: string;
+  onClose: () => void;
+  dir?: 'ltr' | 'rtl';
+}) {
+  useEffect(() => {
+    if (!open) return;
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onEsc);
+    return () => window.removeEventListener('keydown', onEsc);
+  }, [open, onClose]);
+
+  if (!open || !evaluation.isInGrace) return null;
+
+  const subtitle = SUBSCRIPTION_TEXT.graceSubtitle
+    .replace('{expiresDate}', evaluation.expiresLabel || '—')
+    .replace('{graceDate}', evaluation.graceLabel || '—');
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      dir={dir}
+      onClick={onClose}
+      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-md rounded-3xl border border-amber-400/35 bg-[#0d1019] p-5 sm:p-6 shadow-2xl space-y-4 text-[#f4f6fa]"
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-2xl bg-amber-500/15 border border-amber-400/35 flex items-center justify-center shrink-0">
+              <AlertTriangle className="w-5 h-5 text-amber-300" aria-hidden />
+            </div>
+            <h2 className="text-base font-black text-amber-300">
+              {SUBSCRIPTION_TEXT.graceTitle}
+            </h2>
+          </div>
+          <button
+            type="button"
+            aria-label={SUBSCRIPTION_TEXT.close}
+            onClick={onClose}
+            className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/15 flex items-center justify-center cursor-pointer shrink-0"
+          >
+            <X className="w-4 h-4" aria-hidden />
+          </button>
+        </div>
+
+        <p className="text-xs sm:text-sm text-[#98a1b2] leading-relaxed">
+          {subtitle}
+        </p>
+
+        <div className="rounded-2xl bg-[#131724] border border-white/10 p-3.5 space-y-2 text-xs">
+          {evaluation.expiresLabel && (
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[#98a1b2] font-bold">
+                {SUBSCRIPTION_TEXT.graceExpiresLabel}
+              </span>
+              <span className="font-black tabular-nums notranslate" translate="no">
+                {evaluation.expiresLabel}
+              </span>
+            </div>
+          )}
+          {evaluation.graceLabel && (
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-amber-300 font-bold">
+                {SUBSCRIPTION_TEXT.graceEndsLabel}
+              </span>
+              <span className="font-black text-amber-300 tabular-nums notranslate" translate="no">
+                {evaluation.graceLabel}
+              </span>
+            </div>
+          )}
+          {evaluation.daysRemaining !== null && (
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[#98a1b2] font-bold">
+                {SUBSCRIPTION_TEXT.graceDaysLeftLabel}
+              </span>
+              <span className="font-black tabular-nums">
+                {evaluation.daysRemaining} {SUBSCRIPTION_TEXT.lockedPageInSuffix}
+              </span>
+            </div>
+          )}
+        </div>
+
+        <div className="rounded-2xl bg-rose-500/10 border border-rose-500/25 p-3 text-xs text-rose-300 leading-relaxed font-semibold">
+          {SUBSCRIPTION_TEXT.graceWarningNote}
+        </div>
+
+        <div className="flex flex-col sm:flex-row gap-2 pt-1">
+          <Link
+            href={paymentHref}
+            className="flex-1 inline-flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white font-black py-3 px-4 text-xs sm:text-sm transition"
+          >
+            <CreditCard className="w-4 h-4 shrink-0" aria-hidden />
+            <span>{SUBSCRIPTION_TEXT.goToPaymentBtn}</span>
+          </Link>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-2xl bg-white/10 hover:bg-white/15 font-bold py-3 px-4 text-xs sm:text-sm transition cursor-pointer"
+          >
+            {SUBSCRIPTION_TEXT.continueBtn}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function SubscriptionLockedScreen({
+  evaluation,
+  paymentHref,
+  onLogout,
+  loggingOut = false,
+  dir = 'ltr',
+}: {
+  evaluation: SubscriptionEvaluation;
+  paymentHref: string;
+  onLogout: () => void;
+  loggingOut?: boolean;
+  dir?: 'ltr' | 'rtl';
+}) {
+  return (
+    <main
+      dir={dir}
+      className="mx-auto w-full max-w-2xl px-4 py-12 sm:py-16 text-[#f4f6fa]"
+    >
+      <section
+        role="alert"
+        className="rounded-3xl border border-rose-500/35 bg-[#0d1019] p-6 sm:p-8 shadow-2xl space-y-6"
+      >
+        <div className="flex items-start gap-4">
+          <div className="w-12 h-12 rounded-2xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center shrink-0">
+            <Lock className="w-6 h-6 text-rose-400" aria-hidden />
+          </div>
+          <div className="space-y-1.5 min-w-0">
+            <h1 className="text-lg sm:text-2xl font-black text-rose-400">
+              {SUBSCRIPTION_TEXT.lockedTitle}
+            </h1>
+            <p className="text-xs sm:text-sm text-[#98a1b2] leading-relaxed">
+              {SUBSCRIPTION_TEXT.lockedSubtitle}
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+          <div className="rounded-2xl bg-[#131724] border border-white/10 p-3.5">
+            <span className="block text-[#98a1b2] font-bold mb-1">
+              {SUBSCRIPTION_TEXT.lockedReasonLabel}
+            </span>
+            <span className="font-black text-rose-400 uppercase notranslate" translate="no">
+              {evaluation.status}
+            </span>
+          </div>
+          <div className="rounded-2xl bg-[#131724] border border-white/10 p-3.5">
+            <span className="block text-[#98a1b2] font-bold mb-1">
+              {SUBSCRIPTION_TEXT.lockedGraceDateLabel}
+            </span>
+            <span className="font-black tabular-nums flex items-center gap-1.5 notranslate" translate="no">
+              <Calendar className="w-3.5 h-3.5 text-rose-400" aria-hidden />
+              {evaluation.graceLabel || '—'}
+            </span>
+          </div>
+        </div>
+
+        <div className="rounded-2xl bg-indigo-500/10 border border-indigo-500/25 p-4 sm:p-5 space-y-2.5">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-2 text-xs sm:text-sm font-black text-indigo-300">
+              <ShieldCheck className="w-4 h-4 shrink-0" aria-hidden />
+              <span>{SUBSCRIPTION_TEXT.lockedProofStepTitle}</span>
+            </div>
+            {evaluation.hasProof && (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[11px] font-bold">
+                <ImagePlus className="w-3.5 h-3.5" aria-hidden />
+                {SUBSCRIPTION_TEXT.proofUploadedBadge}
+              </span>
+            )}
+          </div>
+          <p className="text-xs sm:text-sm text-[#98a1b2] leading-relaxed">
+            {SUBSCRIPTION_TEXT.lockedProofStepBody}
+          </p>
+        </div>
+
+        <div className="pt-1 flex flex-col sm:flex-row gap-3">
+          <Link
+            href={paymentHref}
+            className="flex-1 inline-flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white font-black py-3.5 px-5 text-sm shadow-lg shadow-indigo-600/30 transition"
+          >
+            <CreditCard className="w-4 h-4 shrink-0" aria-hidden />
+            <span>{SUBSCRIPTION_TEXT.openPaymentPageBtn}</span>
+          </Link>
+
+          <button
+            type="button"
+            onClick={onLogout}
+            disabled={loggingOut}
+            className="inline-flex items-center justify-center gap-2 rounded-2xl bg-rose-500/10 border border-rose-500/25 text-rose-400 hover:bg-rose-500/20 font-black py-3.5 px-5 text-sm transition cursor-pointer disabled:opacity-60"
+          >
+            {loggingOut ? (
+              <Loader2 className="w-4 h-4 animate-spin" aria-hidden />
+            ) : (
+              <LogOut className="w-4 h-4" aria-hidden />
+            )}
+            <span>
+              {loggingOut
+                ? SUBSCRIPTION_TEXT.loggingOut
+                : SUBSCRIPTION_TEXT.logout}
+            </span>
+          </button>
+        </div>
+      </section>
+    </main>
+  );
+}
+
+/* ============================================================
+   SUPABASE CLIENT
+   ============================================================ */
 type GlobalWithSupabase = typeof globalThis & {
   __allinone_supabase_default__?: SupabaseClient;
 };
@@ -166,9 +637,9 @@ function getLocalTodayIso(): string {
   return `${y}-${m}-${d}`;
 }
 
-function getCategoryTitle(cat: CategoryRow, lang: LangCode): string {
+function getCategoryTitle(cat: CategoryRow, preferredLang: AppLanguage): string {
   const t = cat.title_i18n ?? {};
-  const order: LangCode[] = [lang, 'en', 'ar', 'fr', 'es', 'ru'];
+  const order: AppLanguage[] = [preferredLang, 'en', 'ar', 'fr', 'es', 'ru'];
   for (const code of order) {
     const val = t[code]?.trim();
     if (val) return val;
@@ -176,9 +647,9 @@ function getCategoryTitle(cat: CategoryRow, lang: LangCode): string {
   return cat.category_key || 'Category';
 }
 
-function getItemName(item: MenuItemRow, preferredLang: LangCode): string {
+function getItemName(item: MenuItemRow, preferredLang: AppLanguage): string {
   const tr = item.translations ?? {};
-  const order: LangCode[] = [preferredLang, 'en', 'ar', 'fr', 'es', 'ru'];
+  const order: AppLanguage[] = [preferredLang, 'en', 'ar', 'fr', 'es', 'ru'];
   for (const code of order) {
     const val = tr[code]?.name?.trim();
     if (val) return val;
@@ -210,10 +681,11 @@ export default function OffersAndDiscountsPage() {
     [restaurantId]
   );
 
-  const [ownerLang, setOwnerLang] = useState<LangCode>('ar');
+  const [activeLang, setActiveLang] = useState<AppLanguage>(DEFAULT_LANGUAGE);
   const [theme, setTheme] = useState<'light' | 'dark'>('dark');
-  const [todayIso, setTodayIso] = useState<string>('2026-12-18');
-  const [subscriptionLocked, setSubscriptionLocked] = useState<boolean>(false);
+  const [todayIso, setTodayIso] = useState<string>('2026-12-24');
+  const [graceModalOpen, setGraceModalOpen] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
 
   const [restaurant, setRestaurant] = useState<RestaurantRow | null>(null);
   const [categories, setCategories] = useState<CategoryRow[]>([]);
@@ -229,7 +701,7 @@ export default function OffersAndDiscountsPage() {
 
   // Full menu promotion state
   const [fullDiscount, setFullDiscount] = useState('15');
-  const [fullStartDate, setFullStartDate] = useState('2026-12-18');
+  const [fullStartDate, setFullStartDate] = useState('2026-12-24');
   const [fullEndDate, setFullEndDate] = useState('');
   const [fullScheduleMode, setFullScheduleMode] =
     useState<ScheduleMode>('full_day_full_week');
@@ -243,7 +715,7 @@ export default function OffersAndDiscountsPage() {
 
   // Selected items / categories promotion state
   const [itemDiscount, setItemDiscount] = useState('20');
-  const [itemStartDate, setItemStartDate] = useState('2026-12-18');
+  const [itemStartDate, setItemStartDate] = useState('2026-12-24');
   const [itemEndDate, setItemEndDate] = useState('');
   const [itemScheduleMode, setItemScheduleMode] =
     useState<ScheduleMode>('full_day_full_week');
@@ -266,30 +738,19 @@ export default function OffersAndDiscountsPage() {
   // Bulk stop/delete selection
   const [selectedPromoIds, setSelectedPromoIds] = useState<string[]>([]);
 
-  const rtl = ownerLang === 'ar';
+  const dir = getLanguageDirection(activeLang);
 
-  const handleSubscriptionStateChange = useCallback(
-    (state: SubscriptionState) => {
-      const gateLang = parseLangCode(state.language);
-      if (gateLang) {
-        setOwnerLang(gateLang);
-      }
-      const status = (state.status ?? '').toLowerCase().trim();
-      setSubscriptionLocked(
-        Boolean(state.isLocked) ||
-          Boolean(state.isBlocked) ||
-          status === 'unpaid' ||
-          status === 'suspended'
-      );
-    },
-    []
+  const subEval = useMemo(
+    () => evaluateSubscription(restaurant, { lockOnSuspended: true }),
+    [restaurant]
   );
+  const subscriptionLocked = subEval.isLocked;
 
   useEffect(() => {
     const localToday = getLocalTodayIso();
     setTodayIso(localToday);
-    setFullStartDate((prev) => (prev === '2026-12-18' ? localToday : prev));
-    setItemStartDate((prev) => (prev === '2026-12-18' ? localToday : prev));
+    setFullStartDate(localToday);
+    setItemStartDate(localToday);
 
     try {
       const saved =
@@ -299,20 +760,13 @@ export default function OffersAndDiscountsPage() {
     } catch {
       setTheme('dark');
     }
+
+    const cookieLang = readGoogTransLang();
+    if (cookieLang) {
+      setActiveLang(cookieLang);
+      applyDocumentLanguage(cookieLang);
+    }
   }, []);
-
-  useEffect(() => {
-    const prevLang = document.documentElement.lang;
-    const prevDir = document.documentElement.dir;
-
-    document.documentElement.lang = ownerLang;
-    document.documentElement.dir = rtl ? 'rtl' : 'ltr';
-
-    return () => {
-      if (prevLang) document.documentElement.lang = prevLang;
-      if (prevDir) document.documentElement.dir = prevDir;
-    };
-  }, [ownerLang, rtl]);
 
   useEffect(() => {
     if (!daysModalTarget) return;
@@ -343,6 +797,19 @@ export default function OffersAndDiscountsPage() {
     }, 5000);
   }, []);
 
+  const handleLogout = useCallback(async () => {
+    setLoggingOut(true);
+    try {
+      const supabase = getSupabaseClient();
+      if (supabase) {
+        await supabase.auth.signOut();
+      }
+      router.push('/');
+    } finally {
+      setLoggingOut(false);
+    }
+  }, [router]);
+
   const loadData = useCallback(async () => {
     if (!restaurantId) {
       setLoading(false);
@@ -357,16 +824,12 @@ export default function OffersAndDiscountsPage() {
 
     setLoading(true);
     try {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
-
       const [restoRes, catsRes, itemsRes, promosRes, promoItemsRes] =
         await Promise.all([
           supabase
             .from('restaurants')
             .select(
-              'id, owner_id, name, logo_url, currency_code, preferred_language, subscription_status, grace_period_started_at'
+              'id, owner_id, name, logo_url, currency_code, timezone, preferred_language, subscription_status, subscription_expires_at, grace_period_started_at, payment_proof_url'
             )
             .eq('id', restaurantId)
             .maybeSingle(),
@@ -399,34 +862,15 @@ export default function OffersAndDiscountsPage() {
 
       const resto = (restoRes.data as RestaurantRow | null) ?? null;
       setRestaurant(resto);
-      setSubscriptionLocked(isSubscriptionRowLocked(restoRes.data));
 
-      let resolvedLang: LangCode = 'ar';
-      const restoLang = parseLangCode(resto?.preferred_language);
-      if (restoLang) {
-        resolvedLang = restoLang;
-      } else {
-        const profileLookupId = resto?.owner_id || user?.id;
-        if (profileLookupId) {
-          const { data: profile } = await supabase
-            .from('profiles')
-            .select('preferred_language')
-            .eq('id', profileLookupId)
-            .maybeSingle();
+      const dbLang = parseLangCode(resto?.preferred_language);
+      const cookieLang = readGoogTransLang();
+      const resolvedLang: AppLanguage = dbLang ?? cookieLang ?? DEFAULT_LANGUAGE;
+      setActiveLang(resolvedLang);
+      applyDocumentLanguage(resolvedLang);
 
-          const profileLang = parseLangCode(profile?.preferred_language);
-          const metaLang = parseLangCode(user?.user_metadata?.preferred_language);
-          if (profileLang) {
-            resolvedLang = profileLang;
-          } else if (metaLang) {
-            resolvedLang = metaLang;
-          }
-        } else {
-          const metaLang = parseLangCode(user?.user_metadata?.preferred_language);
-          if (metaLang) resolvedLang = metaLang;
-        }
-      }
-      setOwnerLang(resolvedLang);
+      const evalNow = evaluateSubscription(resto, { lockOnSuspended: true });
+      setGraceModalOpen(evalNow.isInGrace);
 
       setCategories((catsRes.data ?? []) as CategoryRow[]);
       setMenuItems((itemsRes.data ?? []) as MenuItemRow[]);
@@ -521,14 +965,14 @@ export default function OffersAndDiscountsPage() {
         if (!belongs) return false;
         if (!q) return true;
         return (
-          getItemName(item, ownerLang).toLowerCase().includes(q) ||
-          getCategoryTitle(cat, ownerLang).toLowerCase().includes(q)
+          getItemName(item, activeLang).toLowerCase().includes(q) ||
+          getCategoryTitle(cat, activeLang).toLowerCase().includes(q)
         );
       });
       if (catItems.length > 0 || !q) {
         groups.push({
           id: cat.id,
-          title: getCategoryTitle(cat, ownerLang),
+          title: getCategoryTitle(cat, activeLang),
           items: catItems,
         });
       }
@@ -542,19 +986,19 @@ export default function OffersAndDiscountsPage() {
       );
       if (matchesAnyCat) return false;
       if (!q) return true;
-      return getItemName(item, ownerLang).toLowerCase().includes(q);
+      return getItemName(item, activeLang).toLowerCase().includes(q);
     });
 
     if (uncategorized.length > 0) {
       groups.push({
         id: '__uncategorized__',
-        title: rtl ? 'بدون قسم' : 'Uncategorized',
+        title: 'Uncategorized',
         items: uncategorized,
       });
     }
 
     return groups;
-  }, [categories, menuItems, itemSearch, ownerLang, rtl]);
+  }, [categories, menuItems, itemSearch, activeLang]);
 
   const toggleItemSelection = (id: string) => {
     if (subscriptionLocked) return;
@@ -583,22 +1027,12 @@ export default function OffersAndDiscountsPage() {
 
     const pct = Number(fullDiscount);
     if (!Number.isFinite(pct) || pct <= 0 || pct > 100) {
-      notify(
-        'error',
-        rtl
-          ? 'نسبة التخفيض يجب أن تكون بين 1% و 100%.'
-          : 'Discount must be between 1% and 100%.'
-      );
+      notify('error', 'Discount must be between 1% and 100%.');
       return;
     }
 
     if (fullEndDate && fullStartDate && fullEndDate < fullStartDate) {
-      notify(
-        'error',
-        rtl
-          ? 'تاريخ النهاية يجب أن يكون بعد تاريخ البداية أو مساوياً له.'
-          : 'End date must be on or after start date.'
-      );
+      notify('error', 'End date must be on or after start date.');
       return;
     }
 
@@ -607,9 +1041,7 @@ export default function OffersAndDiscountsPage() {
       const { error } = await supabase.from('restaurant_promotions').insert({
         restaurant_id: restaurantId,
         scope: 'full_menu',
-        title: rtl
-          ? `تخفيض المنيو كامل ${pct}%`
-          : `Full menu ${pct}% off`,
+        title: `Full menu ${pct}% off`,
         discount_percent: pct,
         target_audience: 'everyone',
         starts_at: fullStartDate || todayIso,
@@ -622,10 +1054,7 @@ export default function OffersAndDiscountsPage() {
         is_active: true,
       });
       if (error) throw error;
-      notify(
-        'success',
-        rtl ? 'تم إنشاء عرض المنيو كامل.' : 'Full menu promotion created.'
-      );
+      notify('success', 'Full menu promotion created.');
       await loadData();
     } catch (err) {
       notify(
@@ -644,33 +1073,18 @@ export default function OffersAndDiscountsPage() {
     if (!supabase) return;
 
     if (selectedItemIds.length === 0) {
-      notify(
-        'error',
-        rtl
-          ? 'يجب اختيار صنف واحد على الأقل من المنيو.'
-          : 'You need to select at least one menu item.'
-      );
+      notify('error', 'You need to select at least one menu item.');
       return;
     }
 
     const pct = Number(itemDiscount);
     if (!Number.isFinite(pct) || pct <= 0 || pct > 100) {
-      notify(
-        'error',
-        rtl
-          ? 'نسبة التخفيض يجب أن تكون بين 1% و 100%.'
-          : 'Discount must be between 1% and 100%.'
-      );
+      notify('error', 'Discount must be between 1% and 100%.');
       return;
     }
 
     if (itemEndDate && itemStartDate && itemEndDate < itemStartDate) {
-      notify(
-        'error',
-        rtl
-          ? 'تاريخ النهاية يجب أن يكون بعد تاريخ البداية أو مساوياً له.'
-          : 'End date must be on or after start date.'
-      );
+      notify('error', 'End date must be on or after start date.');
       return;
     }
 
@@ -681,9 +1095,7 @@ export default function OffersAndDiscountsPage() {
         .insert({
           restaurant_id: restaurantId,
           scope: 'selected_items',
-          title: rtl
-            ? `تخفيض أصناف مختارة ${pct}%`
-            : `Selected items ${pct}% off`,
+          title: `Selected items ${pct}% off`,
           discount_percent: pct,
           target_audience: 'everyone',
           starts_at: itemStartDate || todayIso,
@@ -710,12 +1122,7 @@ export default function OffersAndDiscountsPage() {
       if (linkError) throw linkError;
 
       setSelectedItemIds([]);
-      notify(
-        'success',
-        rtl
-          ? 'تم إنشاء عرض الأصناف المختارة.'
-          : 'Selected items promotion created.'
-      );
+      notify('success', 'Selected items promotion created.');
       await loadData();
     } catch (err) {
       notify(
@@ -752,12 +1159,7 @@ export default function OffersAndDiscountsPage() {
         prev.filter((p) => !selectedPromoIds.includes(p.id))
       );
       setSelectedPromoIds([]);
-      notify(
-        'success',
-        rtl
-          ? 'تم إيقاف وحذف العروض المحددة.'
-          : 'Selected promotions stopped and deleted.'
-      );
+      notify('success', 'Selected promotions stopped and deleted.');
     } catch (err) {
       notify(
         'error',
@@ -801,7 +1203,7 @@ export default function OffersAndDiscountsPage() {
     }
     setPromotions((prev) => prev.filter((p) => p.id !== id));
     setSelectedPromoIds((prev) => prev.filter((x) => x !== id));
-    notify('success', rtl ? 'تم حذف العرض.' : 'Promotion deleted.');
+    notify('success', 'Promotion deleted.');
   };
 
   const storeLabel = restaurant?.name?.trim() || restaurantId;
@@ -814,127 +1216,92 @@ export default function OffersAndDiscountsPage() {
     days: DayKey[] | null
   ) => {
     const range = endDate
-      ? `${rtl ? 'من' : 'From'} ${formatDateDMY(startDate)} ${
-          rtl ? 'إلى' : 'to'
-        } ${formatDateDMY(endDate)}`
-      : `${rtl ? 'من' : 'From'} ${formatDateDMY(startDate)}`;
+      ? `From ${formatDateDMY(startDate)} to ${formatDateDMY(endDate)}`
+      : `From ${formatDateDMY(startDate)}`;
 
     if (mode === 'full_day_full_week') {
-      return `${range}, ${
-        rtl ? 'طوال اليوم، طوال الأسبوع' : 'Full day, Full week'
-      }`;
+      return `${range}, Full day, Full week`;
     }
     const dayLabels = (
       days && days.length > 0 ? days : ['mon', 'tue', 'wed', 'thu', 'fri']
     )
-      .map((k) => ALL_DAYS.find((d) => d.key === k)?.[rtl ? 'ar' : 'en'] || k)
+      .map((k) => ALL_DAYS.find((d) => d.key === k)?.label || k)
       .join(', ');
-    return `${range}, ${
-      rtl ? 'أيام مخصصة:' : 'Custom days:'
-    } ${dayLabels}`;
+    return `${range}, Custom days: ${dayLabels}`;
   };
 
   return (
     <div
-      dir={rtl ? 'rtl' : 'ltr'}
+      dir={dir}
+      translate="yes"
       suppressHydrationWarning
       className={`${
         theme === 'dark' ? 'dark' : ''
       } bg-[rgb(var(--bg))] text-[rgb(var(--fg))] min-h-dvh w-full max-w-full overflow-x-clip`}
     >
-      <SubscriptionGate
-        restaurantId={restaurantId}
-        paymentHref={paymentHref}
-        onStateChange={handleSubscriptionStateChange}
-      >
-        {subscriptionLocked ? (
-          <main className="max-w-xl mx-auto px-3 sm:px-6 py-10 sm:py-14">
-            <div
-              role="alert"
-              className="rounded-3xl border border-rose-500/35 bg-[rgb(var(--panel))] p-5 sm:p-8 shadow-2xl space-y-5 text-center"
-            >
-              <div className="w-14 h-14 rounded-2xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center mx-auto">
-                <Lock className="w-7 h-7 text-rose-400" aria-hidden />
-              </div>
-              <div className="space-y-2">
-                <h1 className="text-base sm:text-xl font-black text-rose-400">
-                  {rtl
-                    ? 'الاشتراك غير مؤدى أو متوقف'
-                    : 'Subscription Inactive or Unpaid'}
-                </h1>
-                <p className="text-xs sm:text-sm text-[rgb(var(--muted))] leading-relaxed">
-                  {rtl
-                    ? 'صفحة العروض والتخفيضات مقفلة حتى يتم تفعيل الاشتراك وإتمام الدفع.'
-                    : 'Offers & Discounts is locked until the subscription is active and paid.'}
-                </p>
-              </div>
-              <div className="flex flex-col sm:flex-row gap-2.5 justify-center">
+      {subscriptionLocked ? (
+        <SubscriptionLockedScreen
+          evaluation={subEval}
+          paymentHref={paymentHref}
+          onLogout={handleLogout}
+          loggingOut={loggingOut}
+          dir={dir}
+        />
+      ) : (
+        <>
+          <header className="sticky top-0 z-30 border-b border-[rgb(var(--line)/0.08)] bg-[rgb(var(--bg)/0.92)] backdrop-blur-xl">
+            <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-16 sm:h-20 flex items-center justify-between gap-2.5 min-w-0">
+              <div className="flex items-center gap-2 sm:gap-3 min-w-0">
                 <button
                   type="button"
                   onClick={() => router.push(`/admin/${restaurantId}`)}
-                  className="inline-flex items-center justify-center gap-2 rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] font-bold py-3 px-4 text-xs cursor-pointer"
+                  aria-label="Back"
+                  className="inline-flex items-center gap-1.5 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] px-3 py-2 rounded-xl text-xs font-bold cursor-pointer shrink-0"
                 >
-                  <ArrowLeft
-                    className="w-4 h-4 rtl:rotate-180"
-                    aria-hidden
+                  <ArrowLeft className="w-4 h-4 shrink-0" aria-hidden />
+                  <span className="hidden sm:inline">Back</span>
+                </button>
+
+                {restaurant?.logo_url ? (
+                  <img
+                    src={restaurant.logo_url}
+                    alt={storeLabel}
+                    className="w-9 h-9 rounded-xl object-cover border border-[rgb(var(--line)/0.12)] shrink-0"
                   />
-                  <span>{rtl ? 'رجوع' : 'Back'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => router.push(paymentHref)}
-                  className="inline-flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white font-black py-3 px-5 text-xs shadow-lg shadow-indigo-600/30 cursor-pointer"
-                >
-                  <CreditCard className="w-4 h-4" aria-hidden />
-                  <span>{rtl ? 'الانتقال إلى الدفع' : 'Go to Payment'}</span>
-                </button>
-              </div>
-            </div>
-          </main>
-        ) : (
-          <>
-            <header className="sticky top-0 z-30 border-b border-[rgb(var(--line)/0.08)] bg-[rgb(var(--bg)/0.92)] backdrop-blur-xl">
-              <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-16 sm:h-20 flex items-center justify-between gap-2.5 min-w-0">
-                <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-                  <button
-                    type="button"
-                    onClick={() => router.push(`/admin/${restaurantId}`)}
-                    aria-label={rtl ? 'رجوع' : 'Back'}
-                    className="inline-flex items-center gap-1.5 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] px-3 py-2 rounded-xl text-xs font-bold cursor-pointer shrink-0"
-                  >
-                    <ArrowLeft
-                      className="w-4 h-4 rtl:rotate-180 shrink-0"
+                ) : (
+                  <div className="w-9 h-9 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] flex items-center justify-center shrink-0">
+                    <ImageIcon
+                      className="w-4 h-4 text-[rgb(var(--muted))]"
                       aria-hidden
                     />
-                    <span className="hidden sm:inline">
-                      {rtl ? 'رجوع' : 'Back'}
+                  </div>
+                )}
+
+                <div className="min-w-0">
+                  <h1 className="text-sm sm:text-lg font-black truncate">
+                    {storeLabel}
+                  </h1>
+                  <p className="text-[11px] text-[rgb(var(--muted))] truncate">
+                    Offers & Discounts
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                {subEval.isInGrace && subEval.daysRemaining !== null && (
+                  <button
+                    type="button"
+                    onClick={() => setGraceModalOpen(true)}
+                    className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-amber-500/15 border border-amber-400/40 text-amber-300 text-[11px] sm:text-xs font-black shrink-0 cursor-pointer"
+                  >
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden />
+                    <span className="tabular-nums">
+                      {SUBSCRIPTION_TEXT.lockedPageInPrefix}{' '}
+                      {subEval.daysRemaining}{' '}
+                      {SUBSCRIPTION_TEXT.lockedPageInSuffix}
                     </span>
                   </button>
-
-                  {restaurant?.logo_url ? (
-                    <img
-                      src={restaurant.logo_url}
-                      alt={storeLabel}
-                      className="w-9 h-9 rounded-xl object-cover border border-[rgb(var(--line)/0.12)] shrink-0"
-                    />
-                  ) : (
-                    <div className="w-9 h-9 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] flex items-center justify-center shrink-0">
-                      <ImageIcon
-                        className="w-4 h-4 text-[rgb(var(--muted))]"
-                        aria-hidden
-                      />
-                    </div>
-                  )}
-
-                  <div className="min-w-0">
-                    <h1 className="text-sm sm:text-lg font-black truncate">
-                      {storeLabel}
-                    </h1>
-                    <p className="text-[11px] text-[rgb(var(--muted))] truncate">
-                      {rtl ? 'العروض والتخفيضات' : 'Offers & Discounts'}
-                    </p>
-                  </div>
-                </div>
+                )}
 
                 <button
                   type="button"
@@ -949,657 +1316,609 @@ export default function OffersAndDiscountsPage() {
                   )}
                 </button>
               </div>
-            </header>
+            </div>
+          </header>
 
-            <main className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-5 sm:py-8 space-y-6">
-              {feedback && (
-                <div
-                  role="status"
-                  className={`flex items-center gap-2.5 rounded-2xl px-4 py-3 text-xs font-bold border ${
-                    feedback.type === 'success'
-                      ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-500'
-                      : 'bg-rose-500/10 border-rose-500/25 text-rose-500'
-                  }`}
-                >
-                  {feedback.type === 'success' ? (
-                    <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden />
-                  ) : (
-                    <AlertCircle className="w-4 h-4 shrink-0" aria-hidden />
-                  )}
-                  <span className="break-words">{feedback.text}</span>
-                </div>
-              )}
+          <main className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-5 sm:py-8 space-y-6">
+            {feedback && (
+              <div
+                role="status"
+                className={`flex items-center gap-2.5 rounded-2xl px-4 py-3 text-xs font-bold border ${
+                  feedback.type === 'success'
+                    ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-500'
+                    : 'bg-rose-500/10 border-rose-500/25 text-rose-500'
+                }`}
+              >
+                {feedback.type === 'success' ? (
+                  <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden />
+                ) : (
+                  <AlertCircle className="w-4 h-4 shrink-0" aria-hidden />
+                )}
+                <span className="break-words">{feedback.text}</span>
+              </div>
+            )}
 
-              {loading ? (
-                <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-12 flex items-center justify-center gap-2.5 text-sm font-bold text-[rgb(var(--muted))]">
-                  <Loader2
-                    className="w-5 h-5 animate-spin text-indigo-500"
-                    aria-hidden
-                  />
-                  <span>
-                    {rtl ? 'جاري التحميل...' : 'Loading offers...'}
-                  </span>
-                </div>
-              ) : (
-                <>
-                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
-                    {/* Full menu promotion */}
-                    <form
-                      onSubmit={handleCreateFullMenuPromo}
-                      className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-5 sm:p-6 space-y-4 min-w-0"
-                    >
-                      <div>
-                        <span className="inline-flex items-center text-[11px] font-black uppercase tracking-wider text-indigo-500">
-                          {rtl ? 'المنيو كامل' : 'Full menu'}
-                        </span>
-                        <h2 className="text-base sm:text-lg font-black mt-1">
-                          {rtl
-                            ? 'إنشاء عرض على المنيو بالكامل'
-                            : 'Create a full menu promotion'}
-                        </h2>
-                      </div>
-
-                      <div className="rounded-2xl bg-[rgb(var(--panel-2))] p-3 border border-[rgb(var(--line)/0.08)] min-w-0">
-                        <div className="text-[11px] font-bold text-[rgb(var(--muted))] flex items-center gap-1.5">
-                          <Store
-                            className="w-3.5 h-3.5 text-indigo-500 shrink-0"
-                            aria-hidden
-                          />
-                          <span>
-                            {rtl ? 'الفروع المختارة' : 'Selected stores'}
-                          </span>
-                        </div>
-                        <div className="text-xs font-black mt-1 truncate">
-                          {storeLabel}
-                        </div>
-                      </div>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                        <div>
-                          <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                            {rtl ? 'نسبة التخفيض' : 'Discount (%)'}
-                          </label>
-                          <div className="relative flex items-center">
-                            <input
-                              type="number"
-                              min="1"
-                              max="100"
-                              step="0.5"
-                              value={fullDiscount}
-                              onChange={(e) => setFullDiscount(e.target.value)}
-                              className={`${inputCls} pe-9 tabular-nums`}
-                            />
-                            <span className="absolute end-3 text-xs font-black text-indigo-500">
-                              %
-                            </span>
-                          </div>
-                        </div>
-
-                        <div>
-                          <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                            {rtl ? 'تاريخ البداية' : 'Start date'}
-                          </label>
-                          <input
-                            type="date"
-                            value={fullStartDate}
-                            onChange={(e) => setFullStartDate(e.target.value)}
-                            className={inputCls}
-                          />
-                        </div>
-
-                        <div>
-                          <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                            {rtl ? 'تاريخ النهاية' : 'End date'}
-                          </label>
-                          <input
-                            type="date"
-                            value={fullEndDate}
-                            min={fullStartDate || undefined}
-                            onChange={(e) => setFullEndDate(e.target.value)}
-                            className={inputCls}
-                          />
-                        </div>
-                      </div>
-
-                      <div className="rounded-2xl bg-[rgb(var(--panel-2)/0.7)] border border-[rgb(var(--line)/0.08)] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                        <div className="text-xs font-bold flex items-center gap-2 min-w-0">
-                          <Calendar
-                            className="w-4 h-4 text-emerald-500 shrink-0"
-                            aria-hidden
-                          />
-                          <span className="truncate">
-                            {formatScheduleSummary(
-                              fullStartDate,
-                              fullEndDate || null,
-                              fullScheduleMode,
-                              fullCustomDays
-                            )}
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <select
-                            value={fullScheduleMode}
-                            onChange={(e) =>
-                              handleScheduleSelectChange(
-                                'full_menu',
-                                e.target.value as ScheduleMode
-                              )
-                            }
-                            className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-lg px-2.5 py-1.5 text-[11px] font-bold cursor-pointer"
-                          >
-                            <option value="full_day_full_week">
-                              {rtl ? 'طوال الأسبوع' : 'Full week'}
-                            </option>
-                            <option value="custom">
-                              {rtl ? 'مخصص' : 'Custom'}
-                            </option>
-                          </select>
-                          {fullScheduleMode === 'custom' && (
-                            <button
-                              type="button"
-                              onClick={() => openDaysModal('full_menu')}
-                              className="px-2.5 py-1.5 rounded-lg bg-indigo-500/15 text-indigo-400 text-[11px] font-black cursor-pointer"
-                            >
-                              {rtl ? 'الأيام' : 'Days'}
-                            </button>
-                          )}
-                        </div>
-                      </div>
-
-                      <button
-                        type="submit"
-                        disabled={saving}
-                        className="w-full inline-flex items-center justify-center gap-2 bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white py-3 rounded-xl text-sm font-black transition cursor-pointer disabled:opacity-60"
-                      >
-                        {saving && (
-                          <Loader2
-                            className="w-4 h-4 animate-spin"
-                            aria-hidden
-                          />
-                        )}
-                        <span>
-                          {rtl
-                            ? 'إنشاء عرض المنيو كامل'
-                            : 'Create full menu promotion'}
-                        </span>
-                      </button>
-                    </form>
-
-                    {/* Selected items / categories promotion */}
-                    <form
-                      onSubmit={handleCreateSelectedItemsPromo}
-                      className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-5 sm:p-6 space-y-4 min-w-0"
-                    >
-                      <div>
-                        <span className="inline-flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider text-amber-500">
-                          <Tag className="w-3.5 h-3.5" aria-hidden />
-                          {rtl ? 'أصناف أو أقسام مختارة' : 'Selected items'}
-                        </span>
-                        <h2 className="text-base sm:text-lg font-black mt-1">
-                          {rtl
-                            ? 'إنشاء عرض على مستوى الأصناف أو الأقسام'
-                            : 'Create an item level promotion'}
-                        </h2>
-                      </div>
-
-                      <div className="rounded-2xl bg-[rgb(var(--panel-2))] p-3 border border-[rgb(var(--line)/0.08)] min-w-0">
-                        <div className="text-[11px] font-bold text-[rgb(var(--muted))] flex items-center gap-1.5">
-                          <Store
-                            className="w-3.5 h-3.5 text-amber-500 shrink-0"
-                            aria-hidden
-                          />
-                          <span>
-                            {rtl ? 'الفروع المختارة' : 'Selected stores'}
-                          </span>
-                        </div>
-                        <div className="text-xs font-black mt-1 truncate">
-                          {storeLabel}
-                        </div>
-                      </div>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                        <div>
-                          <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                            {rtl ? 'نسبة التخفيض' : 'Discount (%)'}
-                          </label>
-                          <div className="relative flex items-center">
-                            <input
-                              type="number"
-                              min="1"
-                              max="100"
-                              step="0.5"
-                              value={itemDiscount}
-                              onChange={(e) => setItemDiscount(e.target.value)}
-                              className={`${inputCls} pe-9 tabular-nums`}
-                            />
-                            <span className="absolute end-3 text-xs font-black text-amber-500">
-                              %
-                            </span>
-                          </div>
-                        </div>
-
-                        <div>
-                          <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                            {rtl ? 'تاريخ البداية' : 'Start date'}
-                          </label>
-                          <input
-                            type="date"
-                            value={itemStartDate}
-                            onChange={(e) => setItemStartDate(e.target.value)}
-                            className={inputCls}
-                          />
-                        </div>
-
-                        <div>
-                          <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                            {rtl ? 'تاريخ النهاية' : 'End date'}
-                          </label>
-                          <input
-                            type="date"
-                            value={itemEndDate}
-                            min={itemStartDate || undefined}
-                            onChange={(e) => setItemEndDate(e.target.value)}
-                            className={inputCls}
-                          />
-                        </div>
-                      </div>
-
-                      {/* Categories with nested menu items */}
-                      <div className="space-y-2">
-                        <div className="flex items-center justify-between gap-2 flex-wrap">
-                          <label className="text-[11px] font-bold text-[rgb(var(--muted))]">
-                            {rtl
-                              ? `الأقسام والمنتجات (${selectedItemIds.length} مختار)`
-                              : `Categories & items (${selectedItemIds.length} selected)`}
-                          </label>
-                          {selectedItemIds.length === 0 && (
-                            <span className="text-[11px] font-bold text-rose-500">
-                              {rtl
-                                ? 'يجب اختيار صنف واحد على الأقل.'
-                                : 'You need to select at least one menu item.'}
-                            </span>
-                          )}
-                        </div>
-
-                        <div className="relative">
-                          <Search
-                            className="w-4 h-4 opacity-50 absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none"
-                            aria-hidden
-                          />
-                          <input
-                            type="search"
-                            value={itemSearch}
-                            onChange={(e) => setItemSearch(e.target.value)}
-                            placeholder={
-                              rtl
-                                ? 'ابحث عن قسم أو منتج...'
-                                : 'Search category or item...'
-                            }
-                            className={`${inputCls} ps-9 py-2 text-xs`}
-                          />
-                        </div>
-
-                        <div className="max-h-60 overflow-y-auto rounded-2xl border border-[rgb(var(--line)/0.1)] bg-[rgb(var(--panel-2)/0.5)] p-2.5 space-y-2.5">
-                          {groupedCategories.length === 0 ? (
-                            <p className="text-xs text-[rgb(var(--muted))] text-center py-4">
-                              {rtl
-                                ? 'لا توجد أقسام أو منتجات.'
-                                : 'No items found.'}
-                            </p>
-                          ) : (
-                            groupedCategories.map((group) => {
-                              const groupIds = group.items.map((i) => i.id);
-                              const allChecked =
-                                groupIds.length > 0 &&
-                                groupIds.every((id) =>
-                                  selectedItemIds.includes(id)
-                                );
-
-                              return (
-                                <div
-                                  key={group.id}
-                                  className="rounded-xl border border-[rgb(var(--line)/0.08)] bg-[rgb(var(--panel))] overflow-hidden"
-                                >
-                                  <label className="flex items-center justify-between gap-2 px-3 py-2 bg-[rgb(var(--panel-2)/0.85)] cursor-pointer border-b border-[rgb(var(--line)/0.06)]">
-                                    <span className="flex items-center gap-2 min-w-0">
-                                      <input
-                                        type="checkbox"
-                                        checked={allChecked}
-                                        disabled={group.items.length === 0}
-                                        onChange={() =>
-                                          toggleCategorySelection(group.items)
-                                        }
-                                        className="accent-indigo-600 shrink-0"
-                                      />
-                                      <Layers
-                                        className="w-3.5 h-3.5 text-indigo-500 shrink-0"
-                                        aria-hidden
-                                      />
-                                      <span className="text-xs font-black truncate">
-                                        {group.title}
-                                      </span>
-                                    </span>
-                                    <span className="text-[10px] font-bold text-[rgb(var(--muted))] shrink-0">
-                                      {group.items.length}
-                                    </span>
-                                  </label>
-
-                                  <div className="p-1.5 space-y-1">
-                                    {group.items.length === 0 ? (
-                                      <p className="text-[11px] text-[rgb(var(--muted))] px-2 py-1">
-                                        {rtl ? 'لا توجد منتجات' : 'No items'}
-                                      </p>
-                                    ) : (
-                                      group.items.map((item) => {
-                                        const checked = selectedItemIds.includes(
-                                          item.id
-                                        );
-                                        return (
-                                          <label
-                                            key={item.id}
-                                            className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition ${
-                                              checked
-                                                ? 'bg-indigo-500/15 text-indigo-400'
-                                                : 'hover:bg-[rgb(var(--panel-2))]'
-                                            }`}
-                                          >
-                                            <span className="flex items-center gap-2 min-w-0">
-                                              <input
-                                                type="checkbox"
-                                                checked={checked}
-                                                onChange={() =>
-                                                  toggleItemSelection(item.id)
-                                                }
-                                                className="accent-indigo-600 shrink-0"
-                                              />
-                                              <span className="truncate">
-                                                {getItemName(item, ownerLang)}
-                                              </span>
-                                            </span>
-                                            <span className="tabular-nums text-[11px] text-[rgb(var(--muted))] shrink-0">
-                                              {Number(item.price).toFixed(2)}{' '}
-                                              {currency}
-                                            </span>
-                                          </label>
-                                        );
-                                      })
-                                    )}
-                                  </div>
-                                </div>
-                              );
-                            })
-                          )}
-                        </div>
-                      </div>
-
-                      <div className="rounded-2xl bg-[rgb(var(--panel-2)/0.7)] border border-[rgb(var(--line)/0.08)] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                        <div className="text-xs font-bold flex items-center gap-2 min-w-0">
-                          <Calendar
-                            className="w-4 h-4 text-emerald-500 shrink-0"
-                            aria-hidden
-                          />
-                          <span className="truncate">
-                            {formatScheduleSummary(
-                              itemStartDate,
-                              itemEndDate || null,
-                              itemScheduleMode,
-                              itemCustomDays
-                            )}
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <select
-                            value={itemScheduleMode}
-                            onChange={(e) =>
-                              handleScheduleSelectChange(
-                                'selected_items',
-                                e.target.value as ScheduleMode
-                              )
-                            }
-                            className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-lg px-2.5 py-1.5 text-[11px] font-bold cursor-pointer"
-                          >
-                            <option value="full_day_full_week">
-                              {rtl ? 'طوال الأسبوع' : 'Full week'}
-                            </option>
-                            <option value="custom">
-                              {rtl ? 'مخصص' : 'Custom'}
-                            </option>
-                          </select>
-                          {itemScheduleMode === 'custom' && (
-                            <button
-                              type="button"
-                              onClick={() => openDaysModal('selected_items')}
-                              className="px-2.5 py-1.5 rounded-lg bg-amber-500/15 text-amber-400 text-[11px] font-black cursor-pointer"
-                            >
-                              {rtl ? 'الأيام' : 'Days'}
-                            </button>
-                          )}
-                        </div>
-                      </div>
-
-                      <button
-                        type="submit"
-                        disabled={saving || selectedItemIds.length === 0}
-                        className="w-full inline-flex items-center justify-center gap-2 bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 text-white py-3 rounded-xl text-sm font-black transition cursor-pointer disabled:opacity-50"
-                      >
-                        {saving && (
-                          <Loader2
-                            className="w-4 h-4 animate-spin"
-                            aria-hidden
-                          />
-                        )}
-                        <span>
-                          {rtl
-                            ? 'إنشاء عرض على مستوى الأصناف'
-                            : 'Create item level promotion'}
-                        </span>
-                      </button>
-                    </form>
-                  </div>
-
-                  {/* Active promotions + bulk Stop promotion */}
-                  <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-5 sm:p-6 space-y-4">
-                    <div className="flex items-center justify-between gap-3 flex-wrap">
-                      <h3 className="text-base font-black">
-                        {rtl
-                          ? 'العروض النشطة والمجدولة'
-                          : 'Active & Scheduled Promotions'}
-                      </h3>
-
-                      {selectedPromoIds.length > 0 && (
-                        <button
-                          type="button"
-                          disabled={saving}
-                          onClick={handleStopSelectedPromotions}
-                          className="inline-flex items-center gap-1.5 bg-rose-600 hover:bg-rose-500 text-white px-3.5 py-2 rounded-xl text-xs font-black transition cursor-pointer disabled:opacity-60"
-                        >
-                          <StopCircle
-                            className="w-4 h-4 shrink-0"
-                            aria-hidden
-                          />
-                          <span>
-                            {rtl
-                              ? `إيقاف العروض (${selectedPromoIds.length})`
-                              : `Stop promotion (${selectedPromoIds.length})`}
-                          </span>
-                        </button>
-                      )}
+            {loading ? (
+              <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-12 flex items-center justify-center gap-2.5 text-sm font-bold text-[rgb(var(--muted))]">
+                <Loader2
+                  className="w-5 h-5 animate-spin text-indigo-500"
+                  aria-hidden
+                />
+                <span>Loading offers...</span>
+              </div>
+            ) : (
+              <>
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+                  {/* Full menu promotion */}
+                  <form
+                    onSubmit={handleCreateFullMenuPromo}
+                    className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-5 sm:p-6 space-y-4 min-w-0"
+                  >
+                    <div>
+                      <span className="inline-flex items-center text-[11px] font-black uppercase tracking-wider text-indigo-500">
+                        Full menu
+                      </span>
+                      <h2 className="text-base sm:text-lg font-black mt-1">
+                        Create a full menu promotion
+                      </h2>
                     </div>
 
-                    {promotions.length === 0 ? (
-                      <p className="text-xs text-[rgb(var(--muted))] py-4">
-                        {rtl ? 'لا توجد عروض حالياً.' : 'No promotions yet.'}
-                      </p>
-                    ) : (
-                      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-                        {promotions.map((promo) => {
-                          const checked = selectedPromoIds.includes(promo.id);
-                          return (
-                            <div
-                              key={promo.id}
-                              className={`rounded-2xl border p-4 flex flex-col justify-between gap-3 min-w-0 transition ${
-                                checked
-                                  ? 'bg-rose-500/5 border-rose-500/40'
-                                  : 'bg-[rgb(var(--panel-2))] border-[rgb(var(--line)/0.08)]'
-                              }`}
-                            >
-                              <div className="space-y-1.5 min-w-0">
-                                <div className="flex items-center justify-between gap-2">
-                                  <label className="inline-flex items-center gap-2 cursor-pointer min-w-0">
+                    <div className="rounded-2xl bg-[rgb(var(--panel-2))] p-3 border border-[rgb(var(--line)/0.08)] min-w-0">
+                      <div className="text-[11px] font-bold text-[rgb(var(--muted))] flex items-center gap-1.5">
+                        <Store
+                          className="w-3.5 h-3.5 text-indigo-500 shrink-0"
+                          aria-hidden
+                        />
+                        <span>Selected stores</span>
+                      </div>
+                      <div className="text-xs font-black mt-1 truncate">
+                        {storeLabel}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                          Discount (%)
+                        </label>
+                        <div className="relative flex items-center">
+                          <input
+                            type="number"
+                            min="1"
+                            max="100"
+                            step="0.5"
+                            value={fullDiscount}
+                            onChange={(e) => setFullDiscount(e.target.value)}
+                            className={`${inputCls} pe-9 tabular-nums`}
+                          />
+                          <span className="absolute end-3 text-xs font-black text-indigo-500">
+                            %
+                          </span>
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                          Start date
+                        </label>
+                        <input
+                          type="date"
+                          value={fullStartDate}
+                          onChange={(e) => setFullStartDate(e.target.value)}
+                          className={inputCls}
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                          End date
+                        </label>
+                        <input
+                          type="date"
+                          value={fullEndDate}
+                          min={fullStartDate || undefined}
+                          onChange={(e) => setFullEndDate(e.target.value)}
+                          className={inputCls}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="rounded-2xl bg-[rgb(var(--panel-2)/0.7)] border border-[rgb(var(--line)/0.08)] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                      <div className="text-xs font-bold flex items-center gap-2 min-w-0">
+                        <Calendar
+                          className="w-4 h-4 text-emerald-500 shrink-0"
+                          aria-hidden
+                        />
+                        <span className="truncate">
+                          {formatScheduleSummary(
+                            fullStartDate,
+                            fullEndDate || null,
+                            fullScheduleMode,
+                            fullCustomDays
+                          )}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <select
+                          value={fullScheduleMode}
+                          onChange={(e) =>
+                            handleScheduleSelectChange(
+                              'full_menu',
+                              e.target.value as ScheduleMode
+                            )
+                          }
+                          className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-lg px-2.5 py-1.5 text-[11px] font-bold cursor-pointer"
+                        >
+                          <option value="full_day_full_week">Full week</option>
+                          <option value="custom">Custom</option>
+                        </select>
+                        {fullScheduleMode === 'custom' && (
+                          <button
+                            type="button"
+                            onClick={() => openDaysModal('full_menu')}
+                            className="px-2.5 py-1.5 rounded-lg bg-indigo-500/15 text-indigo-400 text-[11px] font-black cursor-pointer"
+                          >
+                            Days
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={saving}
+                      className="w-full inline-flex items-center justify-center gap-2 bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white py-3 rounded-xl text-sm font-black transition cursor-pointer disabled:opacity-60"
+                    >
+                      {saving && (
+                        <Loader2
+                          className="w-4 h-4 animate-spin"
+                          aria-hidden
+                        />
+                      )}
+                      <span>Create full menu promotion</span>
+                    </button>
+                  </form>
+
+                  {/* Selected items / categories promotion */}
+                  <form
+                    onSubmit={handleCreateSelectedItemsPromo}
+                    className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-5 sm:p-6 space-y-4 min-w-0"
+                  >
+                    <div>
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider text-amber-500">
+                        <Tag className="w-3.5 h-3.5" aria-hidden />
+                        Selected items
+                      </span>
+                      <h2 className="text-base sm:text-lg font-black mt-1">
+                        Create an item level promotion
+                      </h2>
+                    </div>
+
+                    <div className="rounded-2xl bg-[rgb(var(--panel-2))] p-3 border border-[rgb(var(--line)/0.08)] min-w-0">
+                      <div className="text-[11px] font-bold text-[rgb(var(--muted))] flex items-center gap-1.5">
+                        <Store
+                          className="w-3.5 h-3.5 text-amber-500 shrink-0"
+                          aria-hidden
+                        />
+                        <span>Selected stores</span>
+                      </div>
+                      <div className="text-xs font-black mt-1 truncate">
+                        {storeLabel}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                          Discount (%)
+                        </label>
+                        <div className="relative flex items-center">
+                          <input
+                            type="number"
+                            min="1"
+                            max="100"
+                            step="0.5"
+                            value={itemDiscount}
+                            onChange={(e) => setItemDiscount(e.target.value)}
+                            className={`${inputCls} pe-9 tabular-nums`}
+                          />
+                          <span className="absolute end-3 text-xs font-black text-amber-500">
+                            %
+                          </span>
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                          Start date
+                        </label>
+                        <input
+                          type="date"
+                          value={itemStartDate}
+                          onChange={(e) => setItemStartDate(e.target.value)}
+                          className={inputCls}
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                          End date
+                        </label>
+                        <input
+                          type="date"
+                          value={itemEndDate}
+                          min={itemStartDate || undefined}
+                          onChange={(e) => setItemEndDate(e.target.value)}
+                          className={inputCls}
+                        />
+                      </div>
+                    </div>
+
+                    {/* Categories with nested menu items */}
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <label className="text-[11px] font-bold text-[rgb(var(--muted))]">
+                          Categories & items ({selectedItemIds.length} selected)
+                        </label>
+                        {selectedItemIds.length === 0 && (
+                          <span className="text-[11px] font-bold text-rose-500">
+                            You need to select at least one menu item.
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="relative">
+                        <Search
+                          className="w-4 h-4 opacity-50 absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                          aria-hidden
+                        />
+                        <input
+                          type="search"
+                          value={itemSearch}
+                          onChange={(e) => setItemSearch(e.target.value)}
+                          placeholder="Search category or item..."
+                          className={`${inputCls} ps-9 py-2 text-xs`}
+                        />
+                      </div>
+
+                      <div className="max-h-60 overflow-y-auto rounded-2xl border border-[rgb(var(--line)/0.1)] bg-[rgb(var(--panel-2)/0.5)] p-2.5 space-y-2.5">
+                        {groupedCategories.length === 0 ? (
+                          <p className="text-xs text-[rgb(var(--muted))] text-center py-4">
+                            No items found.
+                          </p>
+                        ) : (
+                          groupedCategories.map((group) => {
+                            const groupIds = group.items.map((i) => i.id);
+                            const allChecked =
+                              groupIds.length > 0 &&
+                              groupIds.every((id) =>
+                                selectedItemIds.includes(id)
+                              );
+
+                            return (
+                              <div
+                                key={group.id}
+                                className="rounded-xl border border-[rgb(var(--line)/0.08)] bg-[rgb(var(--panel))] overflow-hidden"
+                              >
+                                <label className="flex items-center justify-between gap-2 px-3 py-2 bg-[rgb(var(--panel-2)/0.85)] cursor-pointer border-b border-[rgb(var(--line)/0.06)]">
+                                  <span className="flex items-center gap-2 min-w-0">
                                     <input
                                       type="checkbox"
-                                      checked={checked}
+                                      checked={allChecked}
+                                      disabled={group.items.length === 0}
                                       onChange={() =>
-                                        togglePromoSelection(promo.id)
+                                        toggleCategorySelection(group.items)
                                       }
-                                      className="accent-rose-600 shrink-0"
+                                      className="accent-indigo-600 shrink-0"
                                     />
-                                    <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-lg bg-indigo-500/15 text-indigo-400 truncate">
-                                      {promo.scope === 'full_menu'
-                                        ? rtl
-                                          ? 'المنيو كامل'
-                                          : 'Full menu'
-                                        : rtl
-                                        ? 'أصناف مختارة'
-                                        : 'Selected items'}
+                                    <Layers
+                                      className="w-3.5 h-3.5 text-indigo-500 shrink-0"
+                                      aria-hidden
+                                    />
+                                    <span className="text-xs font-black truncate">
+                                      {group.title}
                                     </span>
-                                  </label>
-                                  <span className="text-sm font-black text-emerald-500 tabular-nums shrink-0">
-                                    {promo.discount_percent}%{' '}
-                                    {rtl ? 'خصم' : 'off'}
                                   </span>
-                                </div>
+                                  <span className="text-[10px] font-bold text-[rgb(var(--muted))] shrink-0">
+                                    {group.items.length}
+                                  </span>
+                                </label>
 
-                                <div className="text-sm font-black truncate">
-                                  {promo.title}
-                                </div>
-                                <div className="text-[11px] text-[rgb(var(--muted))]">
-                                  {formatScheduleSummary(
-                                    promo.starts_at,
-                                    promo.ends_at,
-                                    promo.schedule_mode,
-                                    promo.active_days
+                                <div className="p-1.5 space-y-1">
+                                  {group.items.length === 0 ? (
+                                    <p className="text-[11px] text-[rgb(var(--muted))] px-2 py-1">
+                                      No items
+                                    </p>
+                                  ) : (
+                                    group.items.map((item) => {
+                                      const checked = selectedItemIds.includes(
+                                        item.id
+                                      );
+                                      return (
+                                        <label
+                                          key={item.id}
+                                          className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition ${
+                                            checked
+                                              ? 'bg-indigo-500/15 text-indigo-400'
+                                              : 'hover:bg-[rgb(var(--panel-2))]'
+                                          }`}
+                                        >
+                                          <span className="flex items-center gap-2 min-w-0">
+                                            <input
+                                              type="checkbox"
+                                              checked={checked}
+                                              onChange={() =>
+                                                toggleItemSelection(item.id)
+                                              }
+                                              className="accent-indigo-600 shrink-0"
+                                            />
+                                            <span className="truncate">
+                                              {getItemName(item, activeLang)}
+                                            </span>
+                                          </span>
+                                          <span className="tabular-nums text-[11px] text-[rgb(var(--muted))] shrink-0 notranslate" translate="no">
+                                            {Number(item.price).toFixed(2)}{' '}
+                                            {currency}
+                                          </span>
+                                        </label>
+                                      );
+                                    })
                                   )}
                                 </div>
-                                {promo.scope === 'selected_items' && (
-                                  <div className="text-[11px] text-[rgb(var(--muted))]">
-                                    {rtl ? 'الأصناف:' : 'Items:'}{' '}
-                                    {promo.item_ids?.length ?? 0}
-                                  </div>
+                              </div>
+                            );
+                          })
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="rounded-2xl bg-[rgb(var(--panel-2)/0.7)] border border-[rgb(var(--line)/0.08)] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                      <div className="text-xs font-bold flex items-center gap-2 min-w-0">
+                        <Calendar
+                          className="w-4 h-4 text-emerald-500 shrink-0"
+                          aria-hidden
+                        />
+                        <span className="truncate">
+                          {formatScheduleSummary(
+                            itemStartDate,
+                            itemEndDate || null,
+                            itemScheduleMode,
+                            itemCustomDays
+                          )}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <select
+                          value={itemScheduleMode}
+                          onChange={(e) =>
+                            handleScheduleSelectChange(
+                              'selected_items',
+                              e.target.value as ScheduleMode
+                            )
+                          }
+                          className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-lg px-2.5 py-1.5 text-[11px] font-bold cursor-pointer"
+                        >
+                          <option value="full_day_full_week">Full week</option>
+                          <option value="custom">Custom</option>
+                        </select>
+                        {itemScheduleMode === 'custom' && (
+                          <button
+                            type="button"
+                            onClick={() => openDaysModal('selected_items')}
+                            className="px-2.5 py-1.5 rounded-lg bg-amber-500/15 text-amber-400 text-[11px] font-black cursor-pointer"
+                          >
+                            Days
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={saving || selectedItemIds.length === 0}
+                      className="w-full inline-flex items-center justify-center gap-2 bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 text-white py-3 rounded-xl text-sm font-black transition cursor-pointer disabled:opacity-50"
+                    >
+                      {saving && (
+                        <Loader2
+                          className="w-4 h-4 animate-spin"
+                          aria-hidden
+                        />
+                      )}
+                      <span>Create item level promotion</span>
+                    </button>
+                  </form>
+                </div>
+
+                {/* Active promotions + bulk Stop promotion */}
+                <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-5 sm:p-6 space-y-4">
+                  <div className="flex items-center justify-between gap-3 flex-wrap">
+                    <h3 className="text-base font-black">
+                      Active & Scheduled Promotions
+                    </h3>
+
+                    {selectedPromoIds.length > 0 && (
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={handleStopSelectedPromotions}
+                        className="inline-flex items-center gap-1.5 bg-rose-600 hover:bg-rose-500 text-white px-3.5 py-2 rounded-xl text-xs font-black transition cursor-pointer disabled:opacity-60"
+                      >
+                        <StopCircle
+                          className="w-4 h-4 shrink-0"
+                          aria-hidden
+                        />
+                        <span>
+                          Stop promotion ({selectedPromoIds.length})
+                        </span>
+                      </button>
+                    )}
+                  </div>
+
+                  {promotions.length === 0 ? (
+                    <p className="text-xs text-[rgb(var(--muted))] py-4">
+                      No promotions yet.
+                    </p>
+                  ) : (
+                    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                      {promotions.map((promo) => {
+                        const checked = selectedPromoIds.includes(promo.id);
+                        return (
+                          <div
+                            key={promo.id}
+                            className={`rounded-2xl border p-4 flex flex-col justify-between gap-3 min-w-0 transition ${
+                              checked
+                                ? 'bg-rose-500/5 border-rose-500/40'
+                                : 'bg-[rgb(var(--panel-2))] border-[rgb(var(--line)/0.08)]'
+                            }`}
+                          >
+                            <div className="space-y-1.5 min-w-0">
+                              <div className="flex items-center justify-between gap-2">
+                                <label className="inline-flex items-center gap-2 cursor-pointer min-w-0">
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    onChange={() =>
+                                      togglePromoSelection(promo.id)
+                                    }
+                                    className="accent-rose-600 shrink-0"
+                                  />
+                                  <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-lg bg-indigo-500/15 text-indigo-400 truncate">
+                                    {promo.scope === 'full_menu'
+                                      ? 'Full menu'
+                                      : 'Selected items'}
+                                  </span>
+                                </label>
+                                <span className="text-sm font-black text-emerald-500 tabular-nums shrink-0">
+                                  {promo.discount_percent}% off
+                                </span>
+                              </div>
+
+                              <div className="text-sm font-black truncate">
+                                {promo.title}
+                              </div>
+                              <div className="text-[11px] text-[rgb(var(--muted))]">
+                                {formatScheduleSummary(
+                                  promo.starts_at,
+                                  promo.ends_at,
+                                  promo.schedule_mode,
+                                  promo.active_days
                                 )}
                               </div>
-
-                              <div className="flex items-center justify-between pt-2 border-t border-[rgb(var(--line)/0.08)]">
-                                <button
-                                  type="button"
-                                  onClick={() => togglePromotionActive(promo)}
-                                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
-                                    promo.is_active
-                                      ? 'bg-emerald-500/15 text-emerald-500'
-                                      : 'bg-[rgb(var(--panel))] text-[rgb(var(--muted))]'
-                                  }`}
-                                >
-                                  {promo.is_active
-                                    ? rtl
-                                      ? 'نشط'
-                                      : 'Active'
-                                    : rtl
-                                    ? 'متوقف'
-                                    : 'Paused'}
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => deletePromotion(promo.id)}
-                                  aria-label="Delete promotion"
-                                  className="p-1.5 rounded-lg hover:bg-[rgb(var(--panel))] text-rose-500 cursor-pointer"
-                                >
-                                  <Trash2 className="w-4 h-4" aria-hidden />
-                                </button>
-                              </div>
+                              {promo.scope === 'selected_items' && (
+                                <div className="text-[11px] text-[rgb(var(--muted))]">
+                                  Items: {promo.item_ids?.length ?? 0}
+                                </div>
+                              )}
                             </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </section>
-                </>
-              )}
-            </main>
 
-            {/* Custom days modal */}
-            {daysModalTarget && (
+                            <div className="flex items-center justify-between pt-2 border-t border-[rgb(var(--line)/0.08)]">
+                              <button
+                                type="button"
+                                onClick={() => togglePromotionActive(promo)}
+                                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                                  promo.is_active
+                                    ? 'bg-emerald-500/15 text-emerald-500'
+                                    : 'bg-[rgb(var(--panel))] text-[rgb(var(--muted))]'
+                                }`}
+                              >
+                                {promo.is_active ? 'Active' : 'Paused'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => deletePromotion(promo.id)}
+                                aria-label="Delete promotion"
+                                className="p-1.5 rounded-lg hover:bg-[rgb(var(--panel))] text-rose-500 cursor-pointer"
+                              >
+                                <Trash2 className="w-4 h-4" aria-hidden />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </section>
+              </>
+            )}
+          </main>
+
+          {/* Custom days modal */}
+          {daysModalTarget && (
+            <div
+              className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-center justify-center p-3 sm:p-4"
+              onClick={() => setDaysModalTarget(null)}
+            >
               <div
-                className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-center justify-center p-3 sm:p-4"
-                onClick={() => setDaysModalTarget(null)}
+                role="dialog"
+                aria-modal="true"
+                onClick={(e) => e.stopPropagation()}
+                className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-3xl max-w-sm w-full p-5 sm:p-6 relative shadow-2xl space-y-4"
               >
-                <div
-                  role="dialog"
-                  aria-modal="true"
-                  onClick={(e) => e.stopPropagation()}
-                  className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-3xl max-w-sm w-full p-5 sm:p-6 relative shadow-2xl space-y-4"
+                <button
+                  type="button"
+                  onClick={() => setDaysModalTarget(null)}
+                  aria-label="Close"
+                  className="absolute top-4 end-4 w-8 h-8 rounded-full bg-[rgb(var(--panel-2))] flex items-center justify-center cursor-pointer"
                 >
+                  <X className="w-4 h-4" aria-hidden />
+                </button>
+
+                <div className="pe-8">
+                  <h3 className="text-base font-black">Select custom days</h3>
+                  <p className="text-xs text-[rgb(var(--muted))] mt-0.5">
+                    Choose which days of the week the promotion runs.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  {ALL_DAYS.map((d) => {
+                    const active = draftDays.includes(d.key);
+                    return (
+                      <button
+                        key={d.key}
+                        type="button"
+                        onClick={() => toggleDraftDay(d.key)}
+                        className={`px-3 py-2.5 rounded-xl text-xs font-black border transition cursor-pointer text-start ${
+                          active
+                            ? 'bg-indigo-600 text-white border-indigo-600'
+                            : 'bg-[rgb(var(--panel-2))] border-[rgb(var(--line)/0.1)] text-[rgb(var(--fg))]'
+                        }`}
+                      >
+                        {d.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="flex items-center gap-2 pt-1">
                   <button
                     type="button"
                     onClick={() => setDaysModalTarget(null)}
-                    aria-label="Close"
-                    className="absolute top-4 end-4 w-8 h-8 rounded-full bg-[rgb(var(--panel-2))] flex items-center justify-center cursor-pointer"
+                    className="flex-1 py-2.5 rounded-xl text-xs font-bold bg-[rgb(var(--panel-2))] cursor-pointer"
                   >
-                    <X className="w-4 h-4" aria-hidden />
+                    Cancel
                   </button>
-
-                  <div className="pe-8">
-                    <h3 className="text-base font-black">
-                      {rtl ? 'اختر أيام العرض' : 'Select custom days'}
-                    </h3>
-                    <p className="text-xs text-[rgb(var(--muted))] mt-0.5">
-                      {rtl
-                        ? 'حدد الأيام التي سيكون فيها العرض مفعّلاً.'
-                        : 'Choose which days of the week the promotion runs.'}
-                    </p>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-2">
-                    {ALL_DAYS.map((d) => {
-                      const active = draftDays.includes(d.key);
-                      return (
-                        <button
-                          key={d.key}
-                          type="button"
-                          onClick={() => toggleDraftDay(d.key)}
-                          className={`px-3 py-2.5 rounded-xl text-xs font-black border transition cursor-pointer text-start ${
-                            active
-                              ? 'bg-indigo-600 text-white border-indigo-600'
-                              : 'bg-[rgb(var(--panel-2))] border-[rgb(var(--line)/0.1)] text-[rgb(var(--fg))]'
-                          }`}
-                        >
-                          {rtl ? d.ar : d.en}
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  <div className="flex items-center gap-2 pt-1">
-                    <button
-                      type="button"
-                      onClick={() => setDaysModalTarget(null)}
-                      className="flex-1 py-2.5 rounded-xl text-xs font-bold bg-[rgb(var(--panel-2))] cursor-pointer"
-                    >
-                      {rtl ? 'إلغاء' : 'Cancel'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={confirmCustomDays}
-                      className="flex-1 py-2.5 rounded-xl text-xs font-black bg-indigo-600 hover:bg-indigo-500 text-white cursor-pointer"
-                    >
-                      {rtl ? 'تأكيد الأيام' : 'Save days'}
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={confirmCustomDays}
+                    className="flex-1 py-2.5 rounded-xl text-xs font-black bg-indigo-600 hover:bg-indigo-500 text-white cursor-pointer"
+                  >
+                    Save days
+                  </button>
                 </div>
               </div>
-            )}
-          </>
-        )}
-      </SubscriptionGate>
+            </div>
+          )}
+
+          <SubscriptionGraceModal
+            open={graceModalOpen}
+            evaluation={subEval}
+            paymentHref={paymentHref}
+            onClose={() => setGraceModalOpen(false)}
+            dir={dir}
+          />
+        </>
+      )}
     </div>
   );
 }

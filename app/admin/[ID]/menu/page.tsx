@@ -44,7 +44,12 @@ import {
 } from 'lucide-react';
 import MenuImageUploader from '@/components/MenuImageUploader';
 
+/* ============================================================
+   MERGED TYPES (SUBSCRIPTION + LANGUAGE)
+   ============================================================ */
 type LangCode = 'ar' | 'en' | 'es' | 'fr' | 'ru';
+type SubscriptionDbStatus = 'paid' | 'unpaid' | 'suspended';
+type SubscriptionPhase = 'active' | 'grace' | 'locked';
 
 interface ItemTranslation {
   name: string;
@@ -78,557 +83,203 @@ interface MenuItem {
   sort_order: number;
 }
 
-interface RestaurantSubscriptionRow {
-  name?: string | null;
-  logo_url?: string | null;
-  currency_code?: string | null;
-  preferred_language?: string | null;
+interface RestaurantSubscriptionInput {
   timezone?: string | null;
-  is_active?: boolean | null;
   subscription_status?: string | null;
   subscription_expires_at?: string | null;
   grace_period_started_at?: string | null;
   payment_proof_url?: string | null;
 }
 
+interface RestaurantRow extends RestaurantSubscriptionInput {
+  name?: string | null;
+  logo_url?: string | null;
+  currency_code?: string | null;
+  preferred_language?: string | null;
+  is_active?: boolean | null;
+}
+
+interface SubscriptionEvaluation {
+  phase: SubscriptionPhase;
+  isActive: boolean;
+  isInGrace: boolean;
+  isLocked: boolean;
+  status: SubscriptionDbStatus;
+  currentDayKey: string | null;
+  expiresDayKey: string | null;
+  graceDayKey: string | null;
+  daysRemaining: number | null;
+  expiresLabel: string | null;
+  graceLabel: string | null;
+  hasProof: boolean;
+}
+
 const STORAGE_BUCKET = 'restaurant-media';
 const STORAGE_FOLDER = 'menu-images';
 const DEFAULT_PREP_MINUTES = 15;
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
+const DEFAULT_LANGUAGE: LangCode = 'en';
 
-const LANGS: { code: LangCode; label: string; short: string }[] = [
-  { code: 'ar', label: 'العربية', short: 'AR' },
+const LANG_META: { code: LangCode; label: string; short: string }[] = [
+  { code: 'ar', label: 'Arabic', short: 'AR' },
   { code: 'en', label: 'English', short: 'EN' },
-  { code: 'es', label: 'Español', short: 'ES' },
-  { code: 'fr', label: 'Français', short: 'FR' },
-  { code: 'ru', label: 'Русский', short: 'RU' },
+  { code: 'es', label: 'Spanish', short: 'ES' },
+  { code: 'fr', label: 'French', short: 'FR' },
+  { code: 'ru', label: 'Russian', short: 'RU' },
 ];
 
 const SUPPORTED_LANGS: LangCode[] = ['ar', 'en', 'es', 'fr', 'ru'];
 
-const UI_TEXT: Record<
-  LangCode,
-  {
-    menuBuilder: string;
-    back: string;
-    ordersPlatforms: string;
-    customerQrMenu: string;
-    customerMenu: string;
-    copyLink: string;
-    openPlatform: string;
-    openMenu: string;
-    addCategory: string;
-    newCategory: string;
-    editCategory: string;
-    addItem: string;
-    newItem: string;
-    editItem: string;
-    categories: string;
-    totalItems: string;
-    availableCount: string;
-    loadingMenu: string;
-    noCategories: string;
-    itemsLabel: string;
-    active: string;
-    hidden: string;
-    searchPlaceholder: string;
-    noItemsInView: string;
-    minutesShort: string;
-    minutesFull: string;
-    available: string;
-    unavailable: string;
-    restaurantName: string;
-    categoryTitles: string;
-    categoryActive: string;
-    saveCategory: string;
-    category: string;
-    noCategory: string;
-    price: string;
-    priceLabel: string;
-    prepTime: string;
-    itemPhoto: string;
-    deletePhoto: string;
-    name: string;
-    description: string;
-    itemAvailable: string;
-    saveItem: string;
-    close: string;
-    toggleTheme: string;
-    linkCopiedOrders: string;
-    linkCopiedMenu: string;
-    copyFailed: string;
-    imageDeleted: string;
-    imageDeleteFailed: string;
-    enterCategoryTitle: string;
-    categoryUpdated: string;
-    categorySaved: string;
-    categoryDeleted: string;
-    enterItemName: string;
-    itemUpdated: string;
-    itemSaved: string;
-    itemDeleted: string;
-    rlsCategoryError: string;
-    rlsItemError: string;
-    lockedPageInPrefix: string;
-    lockedPageInSuffix: string;
-    graceTitle: string;
-    graceSubtitle: string;
-    graceExpiresLabel: string;
-    graceEndsLabel: string;
-    graceDaysLeftLabel: string;
-    graceWarningNote: string;
-    continueBtn: string;
-    goToPaymentBtn: string;
-    lockedTitle: string;
-    lockedSubtitle: string;
-    lockedReasonLabel: string;
-    lockedGraceDateLabel: string;
-    lockedProofStepTitle: string;
-    lockedProofStepBody: string;
-    proofUploadedBadge: string;
-    openPaymentPageBtn: string;
-    logout: string;
-    loggingOut: string;
-  }
-> = {
-  en: {
-    menuBuilder: 'Menu Builder',
-    back: 'Back',
-    ordersPlatforms: 'Orders & Delivery Platforms',
-    customerQrMenu: 'Customer QR Menu',
-    customerMenu: 'Customer Menu',
-    copyLink: 'Copy Link',
-    openPlatform: 'Open Platform',
-    openMenu: 'Open Menu',
-    addCategory: 'Add Category',
-    newCategory: 'New Category',
-    editCategory: 'Edit Category',
-    addItem: 'Add Item',
-    newItem: 'New Menu Item',
-    editItem: 'Edit Menu Item',
-    categories: 'Categories',
-    totalItems: 'Total Items',
-    availableCount: 'Available',
-    loadingMenu: 'Loading menu...',
-    noCategories: 'No categories yet.',
-    itemsLabel: 'items',
-    active: 'Active',
-    hidden: 'Hidden',
-    searchPlaceholder: 'Search item or description...',
-    noItemsInView: 'No menu items in this view.',
-    minutesShort: 'min',
-    minutesFull: 'min',
-    available: 'Available',
-    unavailable: 'Unavailable',
-    restaurantName: 'Restaurant Name',
-    categoryTitles: 'Category Titles',
-    categoryActive: 'Category is active',
-    saveCategory: 'Save Category',
-    category: 'Category',
-    noCategory: 'No category',
-    price: 'Price',
-    priceLabel: 'Price label',
-    prepTime: 'Preparation Time (minutes)',
-    itemPhoto: 'Item photo',
-    deletePhoto: 'Delete Product Image',
-    name: 'Name',
-    description: 'Description',
-    itemAvailable: 'Item is available',
-    saveItem: 'Save Item',
-    close: 'Close',
-    toggleTheme: 'Toggle theme',
-    linkCopiedOrders: 'Orders & Delivery Platforms link copied.',
-    linkCopiedMenu: 'Menu link copied.',
-    copyFailed: 'Failed to copy link.',
-    imageDeleted: 'Item image deleted from storage.',
-    imageDeleteFailed: 'Failed to delete image.',
-    enterCategoryTitle: 'Please enter a category title.',
-    categoryUpdated: 'Category updated.',
-    categorySaved: 'Category saved.',
-    categoryDeleted: 'Category deleted.',
-    enterItemName: 'Please enter an item name.',
-    itemUpdated: 'Menu item updated.',
-    itemSaved: 'Menu item saved.',
-    itemDeleted: 'Menu item deleted.',
-    rlsCategoryError: 'Category was not updated (check RLS policies).',
-    rlsItemError: 'Menu item was not updated (check RLS policies or item ID).',
-    lockedPageInPrefix: 'locked page in',
-    lockedPageInSuffix: 'days',
-    graceTitle: 'Your Subscription Has Expired',
-    graceSubtitle:
-      'Your subscription expired on {expiresDate}. You can continue working until {graceDate} (grace period end).',
-    graceExpiresLabel: 'Subscription expired at',
-    graceEndsLabel: 'Grace period ends at',
-    graceDaysLeftLabel: 'Days remaining',
-    graceWarningNote:
-      'Important: If the grace period passes without renewal, customers will no longer see your restaurant and your account will be frozen.',
-    continueBtn: 'Continue',
-    goToPaymentBtn: 'Go to Payment',
-    lockedTitle: 'Account & Modules Locked',
-    lockedSubtitle:
-      'You have passed the allowed renewal date and exceeded the grace period. All modules and workspace controls are locked except Payment and Logout.',
-    lockedReasonLabel: 'Status',
-    lockedGraceDateLabel: 'Grace period ended on',
-    lockedProofStepTitle: 'How to unlock your modules',
-    lockedProofStepBody:
-      'Once you complete payment, attach your payment screenshot on the Payment page. Our team will review and verify it, then unlock all modules for your restaurant.',
-    proofUploadedBadge: 'Payment proof attached',
-    openPaymentPageBtn: 'Payment Page',
-    logout: 'Logout',
-    loggingOut: 'Logging out...',
-  },
-  ar: {
-    menuBuilder: 'بناء المنيو',
-    back: 'رجوع',
-    ordersPlatforms: 'الطلبات ومنصات التوصيل',
-    customerQrMenu: 'QR منيو الزبناء',
-    customerMenu: 'منيو الزبناء',
-    copyLink: 'نسخ الرابط',
-    openPlatform: 'فتح المنصة',
-    openMenu: 'فتح المنيو',
-    addCategory: 'إضافة قسم',
-    newCategory: 'إضافة قسم جديد',
-    editCategory: 'تعديل القسم',
-    addItem: 'إضافة صنف',
-    newItem: 'إضافة صنف جديد',
-    editItem: 'تعديل الصنف',
-    categories: 'الأقسام',
-    totalItems: 'إجمالي الأصناف',
-    availableCount: 'المتوفرة حالياً',
-    loadingMenu: 'جاري تحميل المنيو...',
-    noCategories: 'لا توجد أقسام بعد.',
-    itemsLabel: 'أصناف',
-    active: 'نشط',
-    hidden: 'مخفي',
-    searchPlaceholder: 'ابحث عن صنف أو وصف...',
-    noItemsInView: 'لا توجد أصناف في هذا العرض حالياً.',
-    minutesShort: 'د',
-    minutesFull: 'دقائق',
-    available: 'متوفر',
-    unavailable: 'غير متوفر',
-    restaurantName: 'اسم المطعم',
-    categoryTitles: 'عناوين القسم',
-    categoryActive: 'القسم نشط',
-    saveCategory: 'حفظ القسم',
-    category: 'القسم',
-    noCategory: 'بدون قسم',
-    price: 'السعر',
-    priceLabel: 'تسمية السعر',
-    prepTime: 'مدة التحضير (بالدقائق)',
-    itemPhoto: 'صورة الصنف',
-    deletePhoto: 'حذف صورة المنتج',
-    name: 'الاسم',
-    description: 'الوصف',
-    itemAvailable: 'الصنف متوفر للطلب',
-    saveItem: 'حفظ الصنف',
-    close: 'إغلاق',
-    toggleTheme: 'تبديل المظهر',
-    linkCopiedOrders: 'تم نسخ رابط الطلبات والمنصات.',
-    linkCopiedMenu: 'تم نسخ رابط المنيو.',
-    copyFailed: 'تعذر نسخ الرابط.',
-    imageDeleted: 'تم حذف صورة الصنف من التخزين.',
-    imageDeleteFailed: 'تعذر حذف الصورة.',
-    enterCategoryTitle: 'يرجى إدخال عنوان القسم.',
-    categoryUpdated: 'تم تحديث القسم بنجاح.',
-    categorySaved: 'تم حفظ القسم بنجاح.',
-    categoryDeleted: 'تم حذف القسم.',
-    enterItemName: 'يرجى إدخال اسم الصنف.',
-    itemUpdated: 'تم تحديث الصنف بنجاح.',
-    itemSaved: 'تم حفظ الصنف بنجاح.',
-    itemDeleted: 'تم حذف الصنف.',
-    rlsCategoryError: 'لم يتم تحديث القسم (تحقق من صلاحيات RLS).',
-    rlsItemError: 'لم يتم تحديث الصنف (تحقق من صلاحيات RLS أو معرف الصنف).',
-    lockedPageInPrefix: 'تُقفل الصفحة خلال',
-    lockedPageInSuffix: 'أيام',
-    graceTitle: 'انتهى اشتراكك — أنت في فترة السماح',
-    graceSubtitle:
-      'نُعلمك أن اشتراكك قد انتهى بتاريخ {expiresDate}، ويمكنك الاستمرار في العمل إلى غاية {graceDate} (نهاية فترة السماح).',
-    graceExpiresLabel: 'تاريخ انتهاء الاشتراك',
-    graceEndsLabel: 'نهاية فترة السماح',
-    graceDaysLeftLabel: 'الأيام المتبقية',
-    graceWarningNote:
-      'تنبيه مهم: إذا تجاوزت فترة السماح دون تجديد، فلن يتمكن الزبناء من رؤية مطعمك وسيتم تجميد الحساب بالكامل.',
-    continueBtn: 'متابعة العمل',
-    goToPaymentBtn: 'الانتقال إلى الدفع',
-    lockedTitle: 'تم إغلاق الصفحة وتجميد الوصول',
-    lockedSubtitle:
-      'لقد تجاوزت اليوم المسموح به لاستدراك الاشتراك وتجاوزت فترة السماح. تم إغلاق جميع الوحدات والأدوات باستثناء صفحة الدفع وتسجيل الخروج.',
-    lockedReasonLabel: 'حالة الاشتراك',
-    lockedGraceDateLabel: 'انتهت فترة السماح بتاريخ',
-    lockedProofStepTitle: 'طريقة فتح الوحدات بعد الدفع',
-    lockedProofStepBody:
-      'بعد إتمام الدفع، يمكنك إرفاق لقطة الشاشة (إثبات الدفع) داخل صفحة الدفع. سيقوم فريقنا بمراجعتها وتأكيدها، وبعدها سيتم فتح جميع الوحدات لمطعمك.',
-    proofUploadedBadge: 'تم إرفاق إثبات الدفع',
-    openPaymentPageBtn: 'صفحة الدفع (Payment)',
-    logout: 'تسجيل الخروج',
-    loggingOut: 'جاري الخروج...',
-  },
-  fr: {
-    menuBuilder: 'Créateur de menu',
-    back: 'Retour',
-    ordersPlatforms: 'Commandes & plateformes',
-    customerQrMenu: 'QR menu client',
-    customerMenu: 'Menu client',
-    copyLink: 'Copier le lien',
-    openPlatform: 'Ouvrir la plateforme',
-    openMenu: 'Ouvrir le menu',
-    addCategory: 'Ajouter catégorie',
-    newCategory: 'Nouvelle catégorie',
-    editCategory: 'Modifier la catégorie',
-    addItem: 'Ajouter plat',
-    newItem: 'Nouveau plat',
-    editItem: 'Modifier le plat',
-    categories: 'Catégories',
-    totalItems: 'Total plats',
-    availableCount: 'Disponibles',
-    loadingMenu: 'Chargement du menu...',
-    noCategories: 'Aucune catégorie pour le moment.',
-    itemsLabel: 'plats',
-    active: 'Actif',
-    hidden: 'Masqué',
-    searchPlaceholder: 'Rechercher un plat ou une description...',
-    noItemsInView: 'Aucun plat dans cette vue.',
-    minutesShort: 'min',
-    minutesFull: 'min',
-    available: 'Disponible',
-    unavailable: 'Indisponible',
-    restaurantName: 'Nom du restaurant',
-    categoryTitles: 'Titres de catégorie',
-    categoryActive: 'Catégorie active',
-    saveCategory: 'Enregistrer',
-    category: 'Catégorie',
-    noCategory: 'Sans catégorie',
-    price: 'Prix',
-    priceLabel: 'Libellé du prix',
-    prepTime: 'Temps de préparation (min)',
-    itemPhoto: 'Photo du plat',
-    deletePhoto: 'Supprimer la photo',
-    name: 'Nom',
-    description: 'Description',
-    itemAvailable: 'Plat disponible',
-    saveItem: 'Enregistrer',
-    close: 'Fermer',
-    toggleTheme: 'Changer le thème',
-    linkCopiedOrders: 'Lien commandes & plateformes copié.',
-    linkCopiedMenu: 'Lien du menu copié.',
-    copyFailed: 'Impossible de copier le lien.',
-    imageDeleted: 'Image supprimée du stockage.',
-    imageDeleteFailed: "Échec de la suppression de l'image.",
-    enterCategoryTitle: 'Veuillez saisir un titre de catégorie.',
-    categoryUpdated: 'Catégorie mise à jour.',
-    categorySaved: 'Catégorie enregistrée.',
-    categoryDeleted: 'Catégorie supprimée.',
-    enterItemName: 'Veuillez saisir un nom de plat.',
-    itemUpdated: 'Plat mis à jour.',
-    itemSaved: 'Plat enregistré.',
-    itemDeleted: 'Plat supprimé.',
-    rlsCategoryError: 'Catégorie non mise à jour (vérifiez RLS).',
-    rlsItemError: 'Plat non mis à jour (vérifiez RLS ou ID).',
-    lockedPageInPrefix: 'verrouillage dans',
-    lockedPageInSuffix: 'jours',
-    graceTitle: 'Votre abonnement a expiré',
-    graceSubtitle:
-      'Votre abonnement a expiré le {expiresDate}. Vous pouvez continuer jusqu’au {graceDate} (fin de la période de grâce).',
-    graceExpiresLabel: 'Expiration de l’abonnement',
-    graceEndsLabel: 'Fin de la période de grâce',
-    graceDaysLeftLabel: 'Jours restants',
-    graceWarningNote:
-      'Important : si la période de grâce est dépassée sans renouvellement, les clients ne verront plus votre restaurant et le compte sera gelé.',
-    continueBtn: 'Continuer',
-    goToPaymentBtn: 'Aller au paiement',
-    lockedTitle: 'Accès et modules verrouillés',
-    lockedSubtitle:
-      'Vous avez dépassé la date autorisée et la période de grâce. Tout est verrouillé sauf Paiement et Déconnexion.',
-    lockedReasonLabel: 'Statut',
-    lockedGraceDateLabel: 'Fin de grâce le',
-    lockedProofStepTitle: 'Comment débloquer vos modules',
-    lockedProofStepBody:
-      'Après paiement, joignez la capture d’écran sur la page Paiement. Notre équipe la vérifiera puis débloquera vos modules.',
-    proofUploadedBadge: 'Preuve de paiement jointe',
-    openPaymentPageBtn: 'Page Paiement',
-    logout: 'Déconnexion',
-    loggingOut: 'Déconnexion...',
-  },
-  es: {
-    menuBuilder: 'Editor de menú',
-    back: 'Volver',
-    ordersPlatforms: 'Pedidos y plataformas',
-    customerQrMenu: 'QR menú cliente',
-    customerMenu: 'Menú cliente',
-    copyLink: 'Copiar enlace',
-    openPlatform: 'Abrir plataforma',
-    openMenu: 'Abrir menú',
-    addCategory: 'Añadir categoría',
-    newCategory: 'Nueva categoría',
-    editCategory: 'Editar categoría',
-    addItem: 'Añadir plato',
-    newItem: 'Nuevo plato',
-    editItem: 'Editar plato',
-    categories: 'Categorías',
-    totalItems: 'Total platos',
-    availableCount: 'Disponibles',
-    loadingMenu: 'Cargando menú...',
-    noCategories: 'Aún no hay categorías.',
-    itemsLabel: 'platos',
-    active: 'Activo',
-    hidden: 'Oculto',
-    searchPlaceholder: 'Buscar plato o descripción...',
-    noItemsInView: 'No hay platos en esta vista.',
-    minutesShort: 'min',
-    minutesFull: 'min',
-    available: 'Disponible',
-    unavailable: 'No disponible',
-    restaurantName: 'Nombre del restaurante',
-    categoryTitles: 'Títulos de categoría',
-    categoryActive: 'Categoría activa',
-    saveCategory: 'Guardar categoría',
-    category: 'Categoría',
-    noCategory: 'Sin categoría',
-    price: 'Precio',
-    priceLabel: 'Etiqueta de precio',
-    prepTime: 'Tiempo de preparación (min)',
-    itemPhoto: 'Foto del plato',
-    deletePhoto: 'Eliminar foto',
-    name: 'Nombre',
-    description: 'Descripción',
-    itemAvailable: 'Plato disponible',
-    saveItem: 'Guardar plato',
-    close: 'Cerrar',
-    toggleTheme: 'Cambiar tema',
-    linkCopiedOrders: 'Enlace de pedidos y plataformas copiado.',
-    linkCopiedMenu: 'Enlace del menú copiado.',
-    copyFailed: 'No se pudo copiar el enlace.',
-    imageDeleted: 'Imagen eliminada del almacenamiento.',
-    imageDeleteFailed: 'Error al eliminar la imagen.',
-    enterCategoryTitle: 'Introduce un título para la categoría.',
-    categoryUpdated: 'Categoría actualizada.',
-    categorySaved: 'Categoría guardada.',
-    categoryDeleted: 'Categoría eliminada.',
-    enterItemName: 'Introduce un nombre para el plato.',
-    itemUpdated: 'Plato actualizado.',
-    itemSaved: 'Plato guardado.',
-    itemDeleted: 'Plato eliminado.',
-    rlsCategoryError: 'Categoría no actualizada (revisa RLS).',
-    rlsItemError: 'Plato no actualizado (revisa RLS o ID).',
-    lockedPageInPrefix: 'bloqueo en',
-    lockedPageInSuffix: 'días',
-    graceTitle: 'Tu suscripción ha vencido',
-    graceSubtitle:
-      'Tu suscripción venció el {expiresDate}. Puedes continuar hasta el {graceDate} (fin del período de gracia).',
-    graceExpiresLabel: 'Vencimiento',
-    graceEndsLabel: 'Fin del período de gracia',
-    graceDaysLeftLabel: 'Días restantes',
-    graceWarningNote:
-      'Importante: si supera el período de gracia sin renovar, los clientes no verán tu restaurante y la cuenta se congelará.',
-    continueBtn: 'Continuar',
-    goToPaymentBtn: 'Ir a pago',
-    lockedTitle: 'Módulos bloqueados',
-    lockedSubtitle:
-      'Superaste la fecha permitida y el período de gracia. Todo está bloqueado excepto Pago y Cerrar sesión.',
-    lockedReasonLabel: 'Estado',
-    lockedGraceDateLabel: 'Gracia finalizada el',
-    lockedProofStepTitle: 'Cómo desbloquear tus módulos',
-    lockedProofStepBody:
-      'Al pagar, adjunta la captura de pantalla en la página de Pago. Nuestro equipo la revisará y abrirá los módulos.',
-    proofUploadedBadge: 'Comprobante adjunto',
-    openPaymentPageBtn: 'Página de Pago',
-    logout: 'Cerrar sesión',
-    loggingOut: 'Cerrando sesión...',
-  },
-  ru: {
-    menuBuilder: 'Конструктор меню',
-    back: 'Назад',
-    ordersPlatforms: 'Заказы и площадки',
-    customerQrMenu: 'QR-меню гостей',
-    customerMenu: 'Меню гостей',
-    copyLink: 'Копировать ссылку',
-    openPlatform: 'Открыть платформу',
-    openMenu: 'Открыть меню',
-    addCategory: 'Добавить раздел',
-    newCategory: 'Новый раздел',
-    editCategory: 'Изменить раздел',
-    addItem: 'Добавить блюдо',
-    newItem: 'Новое блюдо',
-    editItem: 'Изменить блюдо',
-    categories: 'Разделы',
-    totalItems: 'Всего блюд',
-    availableCount: 'Доступно',
-    loadingMenu: 'Загрузка меню...',
-    noCategories: 'Разделов пока нет.',
-    itemsLabel: 'блюд',
-    active: 'Активен',
-    hidden: 'Скрыт',
-    searchPlaceholder: 'Поиск блюда или описания...',
-    noItemsInView: 'В этом разделе нет блюд.',
-    minutesShort: 'мин',
-    minutesFull: 'мин',
-    available: 'Доступно',
-    unavailable: 'Недоступно',
-    restaurantName: 'Название ресторана',
-    categoryTitles: 'Названия раздела',
-    categoryActive: 'Раздел активен',
-    saveCategory: 'Сохранить раздел',
-    category: 'Раздел',
-    noCategory: 'Без раздела',
-    price: 'Цена',
-    priceLabel: 'Подпись цены',
-    prepTime: 'Время готовки (мин)',
-    itemPhoto: 'Фото блюда',
-    deletePhoto: 'Удалить фото',
-    name: 'Название',
-    description: 'Описание',
-    itemAvailable: 'Блюдо доступно',
-    saveItem: 'Сохранить блюдо',
-    close: 'Закрыть',
-    toggleTheme: 'Сменить тему',
-    linkCopiedOrders: 'Ссылка на заказы и площадки скопирована.',
-    linkCopiedMenu: 'Ссылка на меню скопирована.',
-    copyFailed: 'Не удалось скопировать ссылку.',
-    imageDeleted: 'Изображение удалено из хранилища.',
-    imageDeleteFailed: 'Не удалось удалить изображение.',
-    enterCategoryTitle: 'Введите название раздела.',
-    categoryUpdated: 'Раздел обновлён.',
-    categorySaved: 'Раздел сохранён.',
-    categoryDeleted: 'Раздел удалён.',
-    enterItemName: 'Введите название блюда.',
-    itemUpdated: 'Блюдо обновлено.',
-    itemSaved: 'Блюдо сохранено.',
-    itemDeleted: 'Блюдо удалено.',
-    rlsCategoryError: 'Раздел не обновлён (проверьте RLS).',
-    rlsItemError: 'Блюдо не обновлён (проверьте RLS или ID).',
-    lockedPageInPrefix: 'блокировка через',
-    lockedPageInSuffix: 'дн.',
-    graceTitle: 'Подписка истекла',
-    graceSubtitle:
-      'Подписка истекла {expiresDate}. Вы можете продолжить работу до {graceDate}.',
-    graceExpiresLabel: 'Дата окончания',
-    graceEndsLabel: 'Конец льготного периода',
-    graceDaysLeftLabel: 'Осталось дней',
-    graceWarningNote:
-      'Важно: если льготный период пройдёт без оплаты, клиенты не увидят ресторан и аккаунт будет заморожен.',
-    continueBtn: 'Продолжить',
-    goToPaymentBtn: 'Перейти к оплате',
-    lockedTitle: 'Модули заблокированы',
-    lockedSubtitle:
-      'Вы превысили допустимую дату и льготный период. Доступны только оплата и выход.',
-    lockedReasonLabel: 'Статус',
-    lockedGraceDateLabel: 'Период завершён',
-    lockedProofStepTitle: 'Как разблокировать модули',
-    lockedProofStepBody:
-      'После оплаты прикрепите скриншот на странице оплаты. Команда проверит его и откроет модули.',
-    proofUploadedBadge: 'Чек прикреплён',
-    openPaymentPageBtn: 'Страница оплаты',
-    logout: 'Выйти',
-    loggingOut: 'Выход...',
-  },
-};
+/* ============================================================
+   ENGLISH-ONLY UI TEXTS (BROWSER AUTO-TRANSLATES VIA COOKIE)
+   ============================================================ */
+const SUBSCRIPTION_TEXT = {
+  lockedPageInPrefix: 'locked page in',
+  lockedPageInSuffix: 'days',
+  graceTitle: 'Your Subscription Has Expired',
+  graceSubtitle:
+    'Your subscription expired on {expiresDate}. You can continue working until {graceDate} (grace period end).',
+  graceExpiresLabel: 'Subscription expired at',
+  graceEndsLabel: 'Grace period ends at',
+  graceDaysLeftLabel: 'Days remaining',
+  graceWarningNote:
+    'Important: If the grace period passes without renewal, customers will no longer see your restaurant and your account will be frozen.',
+  continueBtn: 'Continue',
+  goToPaymentBtn: 'Go to Payment',
+  lockedTitle: 'Account & Modules Locked',
+  lockedSubtitle:
+    'You have passed the allowed renewal date and exceeded the grace period. All modules and workspace controls are locked except Payment and Logout.',
+  lockedReasonLabel: 'Status',
+  lockedGraceDateLabel: 'Grace period ended on',
+  lockedProofStepTitle: 'How to unlock your modules',
+  lockedProofStepBody:
+    'Once you complete payment, attach your payment screenshot on the Payment page. Our team will review and verify it, then unlock all modules for your restaurant.',
+  proofUploadedBadge: 'Payment proof attached',
+  openPaymentPageBtn: 'Payment Page',
+  logout: 'Logout',
+  loggingOut: 'Logging out...',
+  close: 'Close',
+} as const;
 
+const UI_TEXT = {
+  ...SUBSCRIPTION_TEXT,
+  menuBuilder: 'Menu Builder',
+  back: 'Back',
+  ordersPlatforms: 'Orders & Delivery Platforms',
+  customerQrMenu: 'Customer QR Menu',
+  customerMenu: 'Customer Menu',
+  copyLink: 'Copy Link',
+  openPlatform: 'Open Platform',
+  openMenu: 'Open Menu',
+  addCategory: 'Add Category',
+  newCategory: 'New Category',
+  editCategory: 'Edit Category',
+  addItem: 'Add Item',
+  newItem: 'New Menu Item',
+  editItem: 'Edit Menu Item',
+  categories: 'Categories',
+  totalItems: 'Total Items',
+  availableCount: 'Available',
+  loadingMenu: 'Loading menu...',
+  noCategories: 'No categories yet.',
+  itemsLabel: 'items',
+  active: 'Active',
+  hidden: 'Hidden',
+  searchPlaceholder: 'Search item or description...',
+  noItemsInView: 'No menu items in this view.',
+  minutesShort: 'min',
+  minutesFull: 'min',
+  available: 'Available',
+  unavailable: 'Unavailable',
+  restaurantName: 'Restaurant Name',
+  categoryTitles: 'Category Titles',
+  categoryActive: 'Category is active',
+  saveCategory: 'Save Category',
+  category: 'Category',
+  noCategory: 'No category',
+  price: 'Price',
+  priceLabel: 'Price label',
+  prepTime: 'Preparation Time (minutes)',
+  itemPhoto: 'Item photo',
+  deletePhoto: 'Delete Product Image',
+  name: 'Name',
+  description: 'Description',
+  itemAvailable: 'Item is available',
+  saveItem: 'Save Item',
+  toggleTheme: 'Toggle theme',
+  linkCopiedOrders: 'Orders & Delivery Platforms link copied.',
+  linkCopiedMenu: 'Menu link copied.',
+  copyFailed: 'Failed to copy link.',
+  imageDeleted: 'Item image deleted from storage.',
+  imageDeleteFailed: 'Failed to delete image.',
+  enterCategoryTitle: 'Please enter a category title.',
+  categoryUpdated: 'Category updated.',
+  categorySaved: 'Category saved.',
+  categoryDeleted: 'Category deleted.',
+  enterItemName: 'Please enter an item name.',
+  itemUpdated: 'Menu item updated.',
+  itemSaved: 'Menu item saved.',
+  itemDeleted: 'Menu item deleted.',
+  rlsCategoryError: 'Category was not updated (check RLS policies).',
+  rlsItemError: 'Menu item was not updated (check RLS policies or item ID).',
+} as const;
+
+/* ============================================================
+   MERGED LANGUAGE HELPERS (COOKIE-DRIVEN AUTO-TRANSLATE)
+   ============================================================ */
 function parseRestaurantLang(val: unknown): LangCode | null {
   if (typeof val !== 'string') return null;
   const normalized = val.trim().toLowerCase().slice(0, 2);
   return SUPPORTED_LANGS.includes(normalized as LangCode)
     ? (normalized as LangCode)
     : null;
+}
+
+function readGoogTransCookieLang(): LangCode | null {
+  if (typeof document === 'undefined') return null;
+  const match = document.cookie.match(/(?:^|;\s*)googtrans=([^;]+)/);
+  if (!match?.[1]) return null;
+  const parts = decodeURIComponent(match[1]).split('/').filter(Boolean);
+  const target = parts[parts.length - 1]?.toLowerCase().slice(0, 2);
+  return target && SUPPORTED_LANGS.includes(target as LangCode)
+    ? (target as LangCode)
+    : null;
+}
+
+function applyGoogTransCookieIfNeeded(targetLang: LangCode): void {
+  if (typeof document === 'undefined' || typeof window === 'undefined') return;
+  if (targetLang === DEFAULT_LANGUAGE) return;
+
+  try {
+    const currentCookie = readGoogTransCookieLang();
+    const cookieVal = `/en/${targetLang}`;
+    if (currentCookie !== targetLang) {
+      document.cookie = `googtrans=${cookieVal}; path=/`;
+      const host = window.location.hostname;
+      if (host && host !== 'localhost') {
+        document.cookie = `googtrans=${cookieVal}; domain=.${host}; path=/`;
+      }
+    }
+
+    const selectEl =
+      document.querySelector<HTMLSelectElement>('.goog-te-combo');
+    if (selectEl && selectEl.value !== targetLang) {
+      selectEl.value = targetLang;
+      selectEl.dispatchEvent(new Event('change'));
+    }
+  } catch {
+    // ignore cookie errors
+  }
+}
+
+/* ============================================================
+   MERGED SUBSCRIPTION HELPERS
+   ============================================================ */
+function normalizeSubscriptionStatus(val: unknown): SubscriptionDbStatus {
+  if (val === 'paid' || val === 'unpaid' || val === 'suspended') {
+    return val;
+  }
+  return 'paid';
 }
 
 function getSafeTimezone(timeZone?: string | null): string {
@@ -673,7 +324,6 @@ function dayKeyToUtcMs(dayKey: string): number {
 
 function formatDateLabel(
   iso: string | null | undefined,
-  locale: LangCode,
   timeZone?: string | null
 ): string | null {
   const dayKey = getCalendarDayKeyInTimezone(iso, timeZone);
@@ -681,7 +331,7 @@ function formatDateLabel(
   const parsed = new Date(`${dayKey}T00:00:00.000Z`);
   if (Number.isNaN(parsed.getTime())) return dayKey;
   try {
-    return new Intl.DateTimeFormat(locale, {
+    return new Intl.DateTimeFormat('en-US', {
       year: 'numeric',
       month: 'short',
       day: 'numeric',
@@ -690,6 +340,76 @@ function formatDateLabel(
   } catch {
     return dayKey;
   }
+}
+
+function evaluateSubscription(
+  restaurant: RestaurantSubscriptionInput | null | undefined,
+  options?: {
+    now?: Date | string | number;
+    lockOnSuspended?: boolean;
+  }
+): SubscriptionEvaluation {
+  const tz = getSafeTimezone(restaurant?.timezone);
+  const status = normalizeSubscriptionStatus(restaurant?.subscription_status);
+
+  const nowInput = options?.now ?? new Date();
+  const nowDate = nowInput instanceof Date ? nowInput : new Date(nowInput);
+
+  const currentDayKey = getCalendarDayKeyInTimezone(nowDate, tz);
+  const expiresDayKey = getCalendarDayKeyInTimezone(
+    restaurant?.subscription_expires_at,
+    tz
+  );
+  const graceDayKey = getCalendarDayKeyInTimezone(
+    restaurant?.grace_period_started_at,
+    tz
+  );
+
+  const isLockedByGraceDate = Boolean(
+    currentDayKey && graceDayKey && currentDayKey >= graceDayKey
+  );
+  const isLockedByStatus = Boolean(
+    options?.lockOnSuspended && status === 'suspended'
+  );
+  const isLocked = isLockedByGraceDate || isLockedByStatus;
+
+  const isInGrace =
+    !isLocked &&
+    Boolean(currentDayKey && expiresDayKey && currentDayKey >= expiresDayKey);
+
+  const phase: SubscriptionPhase = isLocked
+    ? 'locked'
+    : isInGrace
+    ? 'grace'
+    : 'active';
+
+  const daysRemaining =
+    currentDayKey && graceDayKey
+      ? Math.max(
+          0,
+          Math.round(
+            (dayKeyToUtcMs(graceDayKey) - dayKeyToUtcMs(currentDayKey)) /
+              MS_PER_DAY
+          )
+        )
+      : null;
+
+  return {
+    phase,
+    isActive: phase === 'active',
+    isInGrace,
+    isLocked,
+    status,
+    currentDayKey,
+    expiresDayKey,
+    graceDayKey,
+    daysRemaining,
+    expiresLabel: formatDateLabel(restaurant?.subscription_expires_at, tz),
+    graceLabel: formatDateLabel(restaurant?.grace_period_started_at, tz),
+    hasProof: Boolean(
+      restaurant?.payment_proof_url && restaurant.payment_proof_url.trim()
+    ),
+  };
 }
 
 const emptyTitles = (): TitleI18nMap => ({
@@ -902,11 +622,11 @@ export default function MenuBuilderPage() {
   );
 
   const [mounted, setMounted] = useState(false);
-  const [accountLang, setAccountLang] = useState<LangCode>('ar');
-  const [modalLangTab, setModalLangTab] = useState<LangCode>('ar');
+  const [effectiveLang, setEffectiveLang] = useState<LangCode>(DEFAULT_LANGUAGE);
+  const [modalLangTab, setModalLangTab] = useState<LangCode>(DEFAULT_LANGUAGE);
   const [theme, setTheme] = useState<'light' | 'dark'>('dark');
 
-  const [restoSub, setRestoSub] = useState<RestaurantSubscriptionRow | null>(null);
+  const [restoSub, setRestoSub] = useState<RestaurantRow | null>(null);
   const [graceModalOpen, setGraceModalOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
 
@@ -954,8 +674,7 @@ export default function MenuBuilderPage() {
   const [itemTranslations, setItemTranslations] =
     useState<TranslationsMap>(emptyTranslations());
 
-  const rtl = accountLang === 'ar';
-  const trUi = UI_TEXT[accountLang] ?? UI_TEXT.en;
+  const rtl = effectiveLang === 'ar';
 
   useEffect(() => {
     setMounted(true);
@@ -968,6 +687,11 @@ export default function MenuBuilderPage() {
       setTheme('dark');
       document.documentElement.classList.add('dark');
     }
+
+    const cookieLang = readGoogTransCookieLang();
+    if (cookieLang) {
+      setEffectiveLang(cookieLang);
+    }
   }, []);
 
   useEffect(() => {
@@ -975,14 +699,14 @@ export default function MenuBuilderPage() {
     const prevLang = document.documentElement.lang;
     const prevDir = document.documentElement.dir;
 
-    document.documentElement.lang = accountLang;
+    document.documentElement.lang = effectiveLang;
     document.documentElement.dir = rtl ? 'rtl' : 'ltr';
 
     return () => {
       if (prevLang) document.documentElement.lang = prevLang;
       if (prevDir) document.documentElement.dir = prevDir;
     };
-  }, [mounted, accountLang, rtl]);
+  }, [mounted, effectiveLang, rtl]);
 
   useEffect(() => {
     if (!menuDropdownOpen) return;
@@ -1000,7 +724,11 @@ export default function MenuBuilderPage() {
 
   useEffect(() => {
     const anyModalOpen =
-      qrModalOpen || ordersModalOpen || catModalOpen || itemModalOpen || graceModalOpen;
+      qrModalOpen ||
+      ordersModalOpen ||
+      catModalOpen ||
+      itemModalOpen ||
+      graceModalOpen;
     if (!anyModalOpen) return;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
@@ -1043,52 +771,10 @@ export default function MenuBuilderPage() {
     }, 5000);
   }, []);
 
-  const subEval = useMemo(() => {
-    const tz = getSafeTimezone(restoSub?.timezone);
-    const todayKey = getCalendarDayKeyInTimezone(new Date(), tz);
-    const expiresKey = getCalendarDayKeyInTimezone(
-      restoSub?.subscription_expires_at,
-      tz
-    );
-    const graceKey = getCalendarDayKeyInTimezone(
-      restoSub?.grace_period_started_at,
-      tz
-    );
-
-    const isLocked = Boolean(todayKey && graceKey && todayKey >= graceKey);
-    const isInGrace =
-      !isLocked && Boolean(todayKey && expiresKey && todayKey >= expiresKey);
-
-    const daysRemaining =
-      todayKey && graceKey
-        ? Math.max(
-            0,
-            Math.round(
-              (dayKeyToUtcMs(graceKey) - dayKeyToUtcMs(todayKey)) / MS_PER_DAY
-            )
-          )
-        : null;
-
-    return {
-      isLocked,
-      isInGrace,
-      daysRemaining,
-      expiresLabel: formatDateLabel(
-        restoSub?.subscription_expires_at,
-        accountLang,
-        tz
-      ),
-      graceLabel: formatDateLabel(
-        restoSub?.grace_period_started_at,
-        accountLang,
-        tz
-      ),
-      status: restoSub?.subscription_status || 'paid',
-      hasProof: Boolean(
-        restoSub?.payment_proof_url && restoSub.payment_proof_url.trim()
-      ),
-    };
-  }, [restoSub, accountLang]);
+  const subEval = useMemo(
+    () => evaluateSubscription(restoSub, { lockOnSuspended: true }),
+    [restoSub]
+  );
 
   const subscriptionLocked = subEval.isLocked;
 
@@ -1131,9 +817,9 @@ export default function MenuBuilderPage() {
     setMenuDropdownOpen(false);
     try {
       await navigator.clipboard.writeText(getFullOrdersPlatformsUrl());
-      notify('success', trUi.linkCopiedOrders);
+      notify('success', UI_TEXT.linkCopiedOrders);
     } catch {
-      notify('error', trUi.copyFailed);
+      notify('error', UI_TEXT.copyFailed);
     }
   };
 
@@ -1182,11 +868,11 @@ export default function MenuBuilderPage() {
         }
       }
 
-      notify('success', trUi.imageDeleted);
+      notify('success', UI_TEXT.imageDeleted);
     } catch (err) {
       notify(
         'error',
-        (err as { message?: string })?.message || trUi.imageDeleteFailed
+        (err as { message?: string })?.message || UI_TEXT.imageDeleteFailed
       );
     } finally {
       setDeletingImage(false);
@@ -1228,29 +914,17 @@ export default function MenuBuilderPage() {
 
       if (restoRes.error) throw restoRes.error;
 
-      const row = (restoRes.data ?? {}) as RestaurantSubscriptionRow;
+      const row = (restoRes.data ?? {}) as RestaurantRow;
       setRestoSub(row);
 
       const restoLang = parseRestaurantLang(row.preferred_language);
-      if (restoLang) {
-        setAccountLang(restoLang);
-        setModalLangTab(restoLang);
-      }
+      const targetLang = restoLang ?? readGoogTransCookieLang() ?? DEFAULT_LANGUAGE;
+      setEffectiveLang(targetLang);
+      setModalLangTab(restoLang ?? DEFAULT_LANGUAGE);
+      applyGoogTransCookieIfNeeded(targetLang);
 
-      const tz = getSafeTimezone(row.timezone);
-      const todayKey = getCalendarDayKeyInTimezone(new Date(), tz);
-      const expiresKey = getCalendarDayKeyInTimezone(
-        row.subscription_expires_at,
-        tz
-      );
-      const graceKey = getCalendarDayKeyInTimezone(
-        row.grace_period_started_at,
-        tz
-      );
-      const isLockedNow = Boolean(todayKey && graceKey && todayKey >= graceKey);
-      const isInGraceNow =
-        !isLockedNow && Boolean(todayKey && expiresKey && todayKey >= expiresKey);
-      setGraceModalOpen(isInGraceNow);
+      const evalNow = evaluateSubscription(row, { lockOnSuspended: true });
+      setGraceModalOpen(evalNow.isInGrace);
 
       if (typeof row.name === 'string') {
         setRestaurantName(row.name);
@@ -1311,35 +985,32 @@ export default function MenuBuilderPage() {
     loadMenuData();
   }, [loadMenuData]);
 
-  const getCategoryTitle = useCallback((cat: MenuCategory, lang: LangCode) => {
-    const ordered: LangCode[] = [lang, 'en', 'fr', 'es', 'ru', 'ar'];
+  const getCategoryTitle = useCallback((cat: MenuCategory) => {
+    const ordered: LangCode[] = ['en', 'ar', 'fr', 'es', 'ru'];
     for (const k of ordered) {
       if (cat.title_i18n[k]?.trim()) return cat.title_i18n[k].trim();
     }
     return cat.category_key;
   }, []);
 
-  const getItemTranslation = useCallback(
-    (item: MenuItem, lang: LangCode): ItemTranslation => {
-      const ordered: LangCode[] = [lang, 'en', 'fr', 'es', 'ru', 'ar'];
-      let name = '';
-      let description = '';
-      for (const k of ordered) {
-        if (!name && item.translations[k]?.name?.trim()) {
-          name = item.translations[k].name.trim();
-        }
-        if (!description && item.translations[k]?.description?.trim()) {
-          description = item.translations[k].description.trim();
-        }
+  const getItemTranslation = useCallback((item: MenuItem): ItemTranslation => {
+    const ordered: LangCode[] = ['en', 'ar', 'fr', 'es', 'ru'];
+    let name = '';
+    let description = '';
+    for (const k of ordered) {
+      if (!name && item.translations[k]?.name?.trim()) {
+        name = item.translations[k].name.trim();
       }
-      return {
-        name,
-        badge: item.translations[lang]?.badge || '',
-        description,
-      };
-    },
-    []
-  );
+      if (!description && item.translations[k]?.description?.trim()) {
+        description = item.translations[k].description.trim();
+      }
+    }
+    return {
+      name,
+      badge: item.translations.en?.badge || '',
+      description,
+    };
+  }, []);
 
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -1349,7 +1020,7 @@ export default function MenuBuilderPage() {
       if (!matchesCat) return false;
       if (!q) return true;
 
-      const tr = getItemTranslation(item, accountLang);
+      const tr = getItemTranslation(item);
       const anyMatch = Object.values(item.translations).some(
         (entry) =>
           entry.name.toLowerCase().includes(q) ||
@@ -1361,7 +1032,7 @@ export default function MenuBuilderPage() {
         item.category_key.toLowerCase().includes(q)
       );
     });
-  }, [items, selectedCategoryId, searchQuery, accountLang, getItemTranslation]);
+  }, [items, selectedCategoryId, searchQuery, getItemTranslation]);
 
   const openNewCategoryModal = () => {
     if (subscriptionLocked) return;
@@ -1394,12 +1065,12 @@ export default function MenuBuilderPage() {
     }
 
     const sourceTitle =
-      catTitles[accountLang]?.trim() ||
+      catTitles.en?.trim() ||
       SUPPORTED_LANGS.map((l) => catTitles[l]?.trim()).find(Boolean) ||
       '';
 
     if (!sourceTitle) {
-      notify('error', trUi.enterCategoryTitle);
+      notify('error', UI_TEXT.enterCategoryTitle);
       return;
     }
 
@@ -1414,8 +1085,8 @@ export default function MenuBuilderPage() {
           .maybeSingle();
 
         if (error) throw error;
-        if (!updatedCat) throw new Error(trUi.rlsCategoryError);
-        notify('success', trUi.categoryUpdated);
+        if (!updatedCat) throw new Error(UI_TEXT.rlsCategoryError);
+        notify('success', UI_TEXT.categoryUpdated);
       } else {
         const nextOrder =
           categories.length > 0
@@ -1437,7 +1108,7 @@ export default function MenuBuilderPage() {
 
         if (error) throw error;
         if (inserted) setSelectedCategoryId(inserted.id);
-        notify('success', trUi.categorySaved);
+        notify('success', UI_TEXT.categorySaved);
       }
 
       setCatModalOpen(false);
@@ -1513,7 +1184,7 @@ export default function MenuBuilderPage() {
         .eq('id', cat.id);
       if (error) throw error;
       if (selectedCategoryId === cat.id) setSelectedCategoryId('');
-      notify('success', trUi.categoryDeleted);
+      notify('success', UI_TEXT.categoryDeleted);
       await loadMenuData();
     } catch (err) {
       notify(
@@ -1533,7 +1204,7 @@ export default function MenuBuilderPage() {
       categories.find((c) => c.id === selectedCategoryId) ?? categories[0];
     setEditingItem(null);
     setInitialItemImageUrl(null);
-    setModalLangTab(accountLang);
+    setModalLangTab(DEFAULT_LANGUAGE);
     setItemCategoryId(defaultCat?.id ?? '');
     setItemPrice('0');
     setItemPriceLabel('');
@@ -1550,7 +1221,7 @@ export default function MenuBuilderPage() {
     closeAllModals();
     setEditingItem(item);
     setInitialItemImageUrl(item.image_url ?? null);
-    setModalLangTab(accountLang);
+    setModalLangTab(DEFAULT_LANGUAGE);
     setItemCategoryId(item.category_id ?? '');
     setItemPrice(String(item.price ?? 0));
     setItemPriceLabel(item.price_label ?? '');
@@ -1580,7 +1251,7 @@ export default function MenuBuilderPage() {
       (l) => normalizedTr[l]?.name?.trim().length > 0
     );
     if (!hasAnyName) {
-      notify('error', trUi.enterItemName);
+      notify('error', UI_TEXT.enterItemName);
       return;
     }
 
@@ -1622,7 +1293,7 @@ export default function MenuBuilderPage() {
           .maybeSingle();
 
         if (error) throw error;
-        if (!updatedRow) throw new Error(trUi.rlsItemError);
+        if (!updatedRow) throw new Error(UI_TEXT.rlsItemError);
 
         if (initialItemImageUrl && initialItemImageUrl !== nextImageUrl) {
           await deleteStorageImageIfExists(initialItemImageUrl);
@@ -1639,7 +1310,7 @@ export default function MenuBuilderPage() {
               : m
           )
         );
-        notify('success', trUi.itemUpdated);
+        notify('success', UI_TEXT.itemUpdated);
       } else {
         const nextOrder =
           items.length > 0 ? Math.max(...items.map((m) => m.sort_order)) + 1 : 0;
@@ -1682,7 +1353,7 @@ export default function MenuBuilderPage() {
             },
           ]);
         }
-        notify('success', trUi.itemSaved);
+        notify('success', UI_TEXT.itemSaved);
       }
 
       setItemModalOpen(false);
@@ -1731,7 +1402,7 @@ export default function MenuBuilderPage() {
 
       await deleteStorageImageIfExists(item.image_url);
       setItems((prev) => prev.filter((m) => m.id !== item.id));
-      notify('success', trUi.itemDeleted);
+      notify('success', UI_TEXT.itemDeleted);
     } catch (err) {
       notify(
         'error',
@@ -1743,13 +1414,14 @@ export default function MenuBuilderPage() {
   };
 
   const displayRestaurantName = restaurantName.trim() || resolvedRestaurantId;
-  const graceSubtitleText = trUi.graceSubtitle
+  const graceSubtitleText = UI_TEXT.graceSubtitle
     .replace('{expiresDate}', subEval.expiresLabel || '—')
     .replace('{graceDate}', subEval.graceLabel || '—');
 
   return (
     <div
       dir={mounted && rtl ? 'rtl' : 'ltr'}
+      translate="yes"
       suppressHydrationWarning
       className="bg-[rgb(var(--bg))] text-[rgb(var(--fg))] min-h-dvh w-full max-w-full overflow-x-clip"
     >
@@ -1765,10 +1437,10 @@ export default function MenuBuilderPage() {
               </div>
               <div className="space-y-1.5 min-w-0">
                 <h1 className="text-lg sm:text-2xl font-black text-rose-400">
-                  {trUi.lockedTitle}
+                  {UI_TEXT.lockedTitle}
                 </h1>
                 <p className="text-xs sm:text-sm text-[rgb(var(--muted))] leading-relaxed">
-                  {trUi.lockedSubtitle}
+                  {UI_TEXT.lockedSubtitle}
                 </p>
               </div>
             </div>
@@ -1776,17 +1448,23 @@ export default function MenuBuilderPage() {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
               <div className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] p-3.5">
                 <span className="block text-[rgb(var(--muted))] font-bold mb-1">
-                  {trUi.lockedReasonLabel}
+                  {UI_TEXT.lockedReasonLabel}
                 </span>
-                <span className="font-black text-rose-400 uppercase">
+                <span
+                  className="font-black text-rose-400 uppercase notranslate"
+                  translate="no"
+                >
                   {subEval.status}
                 </span>
               </div>
               <div className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] p-3.5">
                 <span className="block text-[rgb(var(--muted))] font-bold mb-1">
-                  {trUi.lockedGraceDateLabel}
+                  {UI_TEXT.lockedGraceDateLabel}
                 </span>
-                <span className="font-black tabular-nums flex items-center gap-1.5">
+                <span
+                  className="font-black tabular-nums flex items-center gap-1.5 notranslate"
+                  translate="no"
+                >
                   <Calendar className="w-3.5 h-3.5 text-rose-400" aria-hidden />
                   {subEval.graceLabel || '—'}
                 </span>
@@ -1797,17 +1475,17 @@ export default function MenuBuilderPage() {
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div className="flex items-center gap-2 text-xs sm:text-sm font-black text-indigo-300">
                   <ShieldCheck className="w-4 h-4 shrink-0" aria-hidden />
-                  <span>{trUi.lockedProofStepTitle}</span>
+                  <span>{UI_TEXT.lockedProofStepTitle}</span>
                 </div>
                 {subEval.hasProof && (
                   <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[11px] font-bold">
                     <ImagePlus className="w-3.5 h-3.5" aria-hidden />
-                    {trUi.proofUploadedBadge}
+                    {UI_TEXT.proofUploadedBadge}
                   </span>
                 )}
               </div>
               <p className="text-xs sm:text-sm text-[rgb(var(--muted))] leading-relaxed">
-                {trUi.lockedProofStepBody}
+                {UI_TEXT.lockedProofStepBody}
               </p>
             </div>
 
@@ -1817,7 +1495,7 @@ export default function MenuBuilderPage() {
                 className="flex-1 inline-flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white font-black py-3.5 px-5 text-sm shadow-lg shadow-indigo-600/30 transition"
               >
                 <CreditCard className="w-4 h-4 shrink-0" aria-hidden />
-                <span>{trUi.openPaymentPageBtn}</span>
+                <span>{UI_TEXT.openPaymentPageBtn}</span>
               </Link>
 
               <button
@@ -1831,7 +1509,9 @@ export default function MenuBuilderPage() {
                 ) : (
                   <LogOut className="w-4 h-4" aria-hidden />
                 )}
-                <span>{loggingOut ? trUi.loggingOut : trUi.logout}</span>
+                <span>
+                  {loggingOut ? UI_TEXT.loggingOut : UI_TEXT.logout}
+                </span>
               </button>
             </div>
           </section>
@@ -1850,7 +1530,7 @@ export default function MenuBuilderPage() {
                     className="w-4 h-4 rtl:rotate-180 shrink-0"
                     aria-hidden
                   />
-                  <span className="hidden sm:inline">{trUi.back}</span>
+                  <span className="hidden sm:inline">{UI_TEXT.back}</span>
                 </button>
 
                 {restaurantLogoUrl ? (
@@ -1869,11 +1549,11 @@ export default function MenuBuilderPage() {
                 )}
 
                 <div className="min-w-0 leading-[1.25]">
-                  <h1 className="text-xs sm:text-base font-black truncate max-w-[105px] sm:max-w-[260px]">
+                  <h1 className="text-xs sm:text-base font-black truncate max-w-[105px] sm:max-w-[260px] notranslate" translate="no">
                     {displayRestaurantName}
                   </h1>
                   <p className="text-[10px] text-[rgb(var(--muted))] font-semibold truncate">
-                    {trUi.menuBuilder}
+                    {UI_TEXT.menuBuilder}
                   </p>
                 </div>
               </div>
@@ -1887,8 +1567,8 @@ export default function MenuBuilderPage() {
                   >
                     <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden />
                     <span className="tabular-nums">
-                      {trUi.lockedPageInPrefix} {subEval.daysRemaining}{' '}
-                      {trUi.lockedPageInSuffix}
+                      {UI_TEXT.lockedPageInPrefix} {subEval.daysRemaining}{' '}
+                      {UI_TEXT.lockedPageInSuffix}
                     </span>
                   </button>
                 )}
@@ -1897,7 +1577,7 @@ export default function MenuBuilderPage() {
                   <button
                     type="button"
                     onClick={() => setMenuDropdownOpen((prev) => !prev)}
-                    aria-label={trUi.customerQrMenu}
+                    aria-label={UI_TEXT.customerQrMenu}
                     aria-expanded={menuDropdownOpen}
                     className="w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] hover:border-indigo-500/40 transition cursor-pointer shrink-0"
                   >
@@ -1922,7 +1602,9 @@ export default function MenuBuilderPage() {
                           className="w-4 h-4 text-indigo-500 shrink-0"
                           aria-hidden
                         />
-                        <span className="truncate">{trUi.ordersPlatforms}</span>
+                        <span className="truncate">
+                          {UI_TEXT.ordersPlatforms}
+                        </span>
                       </button>
 
                       <button
@@ -1938,7 +1620,9 @@ export default function MenuBuilderPage() {
                           className="w-4 h-4 text-emerald-500 shrink-0"
                           aria-hidden
                         />
-                        <span className="truncate">{trUi.customerQrMenu}</span>
+                        <span className="truncate">
+                          {UI_TEXT.customerQrMenu}
+                        </span>
                       </button>
                     </div>
                   )}
@@ -1947,7 +1631,7 @@ export default function MenuBuilderPage() {
                 <button
                   type="button"
                   onClick={toggleTheme}
-                  aria-label={trUi.toggleTheme}
+                  aria-label={UI_TEXT.toggleTheme}
                   className="w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] transition cursor-pointer shrink-0"
                 >
                   {theme === 'dark' ? (
@@ -1963,7 +1647,7 @@ export default function MenuBuilderPage() {
                   className="hidden sm:inline-flex items-center gap-1.5 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 px-3.5 py-2.5 rounded-xl text-xs font-bold transition cursor-pointer shrink-0"
                 >
                   <Layers className="w-4 h-4 text-indigo-500" aria-hidden />
-                  <span>{trUi.addCategory}</span>
+                  <span>{UI_TEXT.addCategory}</span>
                 </button>
 
                 <button
@@ -1972,7 +1656,7 @@ export default function MenuBuilderPage() {
                   className="inline-flex items-center gap-1 bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white px-2.5 sm:px-3.5 py-2 sm:py-2.5 rounded-xl text-xs font-black shadow-lg shadow-indigo-600/25 transition cursor-pointer shrink-0"
                 >
                   <Plus className="w-4 h-4 shrink-0" aria-hidden />
-                  <span>{trUi.addItem}</span>
+                  <span>{UI_TEXT.addItem}</span>
                 </button>
               </div>
             </div>
@@ -1986,7 +1670,7 @@ export default function MenuBuilderPage() {
             <div className="grid grid-cols-3 gap-2.5 sm:gap-3">
               <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-3 sm:p-3.5 min-w-0">
                 <div className="text-[10px] sm:text-[11px] font-bold text-[rgb(var(--muted))] truncate">
-                  {trUi.categories}
+                  {UI_TEXT.categories}
                 </div>
                 <div className="text-lg sm:text-2xl font-black mt-0.5 tabular-nums">
                   {categories.length}
@@ -1994,7 +1678,7 @@ export default function MenuBuilderPage() {
               </div>
               <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-3 sm:p-3.5 min-w-0">
                 <div className="text-[10px] sm:text-[11px] font-bold text-[rgb(var(--muted))] truncate">
-                  {trUi.totalItems}
+                  {UI_TEXT.totalItems}
                 </div>
                 <div className="text-lg sm:text-2xl font-black mt-0.5 tabular-nums">
                   {items.length}
@@ -2002,7 +1686,7 @@ export default function MenuBuilderPage() {
               </div>
               <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-3 sm:p-3.5 min-w-0">
                 <div className="text-[10px] sm:text-[11px] font-bold text-[rgb(var(--muted))] truncate">
-                  {trUi.availableCount}
+                  {UI_TEXT.availableCount}
                 </div>
                 <div className="text-lg sm:text-2xl font-black text-emerald-500 mt-0.5 tabular-nums">
                   {items.filter((i) => i.is_available).length}
@@ -2020,7 +1704,7 @@ export default function MenuBuilderPage() {
                   className="w-4 h-4 text-indigo-500 shrink-0"
                   aria-hidden
                 />
-                <span>{trUi.addCategory}</span>
+                <span>{UI_TEXT.addCategory}</span>
               </button>
             </div>
 
@@ -2030,7 +1714,7 @@ export default function MenuBuilderPage() {
                   className="w-5 h-5 animate-spin text-indigo-500"
                   aria-hidden
                 />
-                <span>{trUi.loadingMenu}</span>
+                <span>{UI_TEXT.loadingMenu}</span>
               </div>
             ) : (
               <div className="space-y-4 sm:space-y-5">
@@ -2040,12 +1724,12 @@ export default function MenuBuilderPage() {
                       className="w-4 h-4 text-indigo-500 shrink-0"
                       aria-hidden
                     />
-                    <span>{trUi.categories}</span>
+                    <span>{UI_TEXT.categories}</span>
                   </h2>
 
                   {categories.length === 0 ? (
                     <p className="text-xs text-[rgb(var(--muted))] py-3 text-center">
-                      {trUi.noCategories}
+                      {UI_TEXT.noCategories}
                     </p>
                   ) : (
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
@@ -2070,10 +1754,10 @@ export default function MenuBuilderPage() {
                                 className="flex-1 text-start min-w-0 cursor-pointer"
                               >
                                 <div className="text-xs font-black truncate">
-                                  {getCategoryTitle(cat, accountLang)}
+                                  {getCategoryTitle(cat)}
                                 </div>
                                 <div className="text-[10px] text-[rgb(var(--muted))] truncate">
-                                  {count} {trUi.itemsLabel}
+                                  {count} {UI_TEXT.itemsLabel}
                                 </div>
                               </button>
 
@@ -2086,7 +1770,9 @@ export default function MenuBuilderPage() {
                                     : 'bg-[rgb(var(--panel))] text-[rgb(var(--muted))]'
                                 }`}
                               >
-                                {cat.is_active ? trUi.active : trUi.hidden}
+                                {cat.is_active
+                                  ? UI_TEXT.active
+                                  : UI_TEXT.hidden}
                               </button>
                             </div>
 
@@ -2147,7 +1833,7 @@ export default function MenuBuilderPage() {
                         type="search"
                         value={searchQuery}
                         onChange={(e) => setSearchQuery(e.target.value)}
-                        placeholder={trUi.searchPlaceholder}
+                        placeholder={UI_TEXT.searchPlaceholder}
                         className={`${inputCls} ps-10`}
                       />
                     </div>
@@ -2157,7 +1843,7 @@ export default function MenuBuilderPage() {
                       className="inline-flex items-center justify-center gap-1.5 bg-indigo-600 hover:bg-indigo-500 text-white px-4 py-2.5 rounded-xl text-xs font-black transition cursor-pointer shrink-0"
                     >
                       <Plus className="w-4 h-4 shrink-0" aria-hidden />
-                      <span>{trUi.addItem}</span>
+                      <span>{UI_TEXT.addItem}</span>
                     </button>
                   </div>
 
@@ -2168,18 +1854,18 @@ export default function MenuBuilderPage() {
                         aria-hidden
                       />
                       <p className="text-sm font-bold text-[rgb(var(--muted))]">
-                        {trUi.noItemsInView}
+                        {UI_TEXT.noItemsInView}
                       </p>
                     </div>
                   ) : (
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                       {filteredItems.map((item) => {
-                        const tr = getItemTranslation(item, accountLang);
+                        const tr = getItemTranslation(item);
                         const catObj = categories.find(
                           (c) => c.id === item.category_id
                         );
                         const catLabel = catObj
-                          ? getCategoryTitle(catObj, accountLang)
+                          ? getCategoryTitle(catObj)
                           : item.category_key;
                         const prepMins = normalizePrepMinutes(
                           item.preparation_time_minutes
@@ -2214,7 +1900,7 @@ export default function MenuBuilderPage() {
                                   <span className="truncate">{catLabel}</span>
                                   <span className="inline-flex items-center gap-0.5 font-bold text-amber-500 tabular-nums shrink-0">
                                     <Clock className="w-3 h-3" aria-hidden />
-                                    {prepMins} {trUi.minutesShort}
+                                    {prepMins} {UI_TEXT.minutesShort}
                                   </span>
                                 </div>
                                 {tr.description && (
@@ -2227,7 +1913,10 @@ export default function MenuBuilderPage() {
 
                             <div className="flex items-center justify-between gap-1.5 pt-2 border-t border-[rgb(var(--line)/0.08)] min-w-0">
                               <div className="flex items-baseline gap-1 min-w-0">
-                                <span className="text-xs sm:text-sm font-black text-indigo-500 tabular-nums shrink-0">
+                                <span
+                                  className="text-xs sm:text-sm font-black text-indigo-500 tabular-nums shrink-0 notranslate"
+                                  translate="no"
+                                >
                                   {Number(item.price).toFixed(2)}{' '}
                                   {currencyCode}
                                 </span>
@@ -2249,8 +1938,8 @@ export default function MenuBuilderPage() {
                                   }`}
                                 >
                                   {item.is_available
-                                    ? trUi.available
-                                    : trUi.unavailable}
+                                    ? UI_TEXT.available
+                                    : UI_TEXT.unavailable}
                                 </button>
 
                                 <button
@@ -2309,12 +1998,12 @@ export default function MenuBuilderPage() {
                       />
                     </div>
                     <h2 className="text-base font-black text-amber-300">
-                      {trUi.graceTitle}
+                      {UI_TEXT.graceTitle}
                     </h2>
                   </div>
                   <button
                     type="button"
-                    aria-label={trUi.close}
+                    aria-label={UI_TEXT.close}
                     onClick={() => setGraceModalOpen(false)}
                     className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/15 flex items-center justify-center cursor-pointer shrink-0"
                   >
@@ -2330,9 +2019,12 @@ export default function MenuBuilderPage() {
                   {subEval.expiresLabel && (
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-[rgb(var(--muted))] font-bold">
-                        {trUi.graceExpiresLabel}
+                        {UI_TEXT.graceExpiresLabel}
                       </span>
-                      <span className="font-black tabular-nums">
+                      <span
+                        className="font-black tabular-nums notranslate"
+                        translate="no"
+                      >
                         {subEval.expiresLabel}
                       </span>
                     </div>
@@ -2340,9 +2032,12 @@ export default function MenuBuilderPage() {
                   {subEval.graceLabel && (
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-amber-300 font-bold">
-                        {trUi.graceEndsLabel}
+                        {UI_TEXT.graceEndsLabel}
                       </span>
-                      <span className="font-black text-amber-300 tabular-nums">
+                      <span
+                        className="font-black text-amber-300 tabular-nums notranslate"
+                        translate="no"
+                      >
                         {subEval.graceLabel}
                       </span>
                     </div>
@@ -2350,17 +2045,17 @@ export default function MenuBuilderPage() {
                   {subEval.daysRemaining !== null && (
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-[rgb(var(--muted))] font-bold">
-                        {trUi.graceDaysLeftLabel}
+                        {UI_TEXT.graceDaysLeftLabel}
                       </span>
                       <span className="font-black tabular-nums">
-                        {subEval.daysRemaining} {trUi.lockedPageInSuffix}
+                        {subEval.daysRemaining} {UI_TEXT.lockedPageInSuffix}
                       </span>
                     </div>
                   )}
                 </div>
 
                 <div className="rounded-2xl bg-rose-500/10 border border-rose-500/25 p-3 text-xs text-rose-300 leading-relaxed font-semibold">
-                  {trUi.graceWarningNote}
+                  {UI_TEXT.graceWarningNote}
                 </div>
 
                 <div className="flex flex-col sm:flex-row gap-2 pt-1">
@@ -2369,14 +2064,14 @@ export default function MenuBuilderPage() {
                     className="flex-1 inline-flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white font-black py-3 px-4 text-xs sm:text-sm transition"
                   >
                     <CreditCard className="w-4 h-4 shrink-0" aria-hidden />
-                    <span>{trUi.goToPaymentBtn}</span>
+                    <span>{UI_TEXT.goToPaymentBtn}</span>
                   </Link>
                   <button
                     type="button"
                     onClick={() => setGraceModalOpen(false)}
                     className="rounded-2xl bg-white/10 hover:bg-white/15 font-bold py-3 px-4 text-xs sm:text-sm transition cursor-pointer"
                   >
-                    {trUi.continueBtn}
+                    {UI_TEXT.continueBtn}
                   </button>
                 </div>
               </div>
@@ -2397,7 +2092,7 @@ export default function MenuBuilderPage() {
                 <button
                   type="button"
                   onClick={() => setOrdersModalOpen(false)}
-                  aria-label={trUi.close}
+                  aria-label={UI_TEXT.close}
                   className="absolute top-4 end-4 w-8 h-8 rounded-full bg-[rgb(var(--panel-2))] flex items-center justify-center cursor-pointer"
                 >
                   <X className="w-4 h-4" aria-hidden />
@@ -2405,9 +2100,12 @@ export default function MenuBuilderPage() {
 
                 <div className="space-y-1 pe-8">
                   <h3 className="text-base font-black">
-                    {trUi.ordersPlatforms}
+                    {UI_TEXT.ordersPlatforms}
                   </h3>
-                  <p className="text-[11px] text-[rgb(var(--muted))] font-mono break-all">
+                  <p
+                    className="text-[11px] text-[rgb(var(--muted))] font-mono break-all notranslate"
+                    translate="no"
+                  >
                     {getFullOrdersPlatformsUrl()}
                   </p>
                 </div>
@@ -2422,7 +2120,7 @@ export default function MenuBuilderPage() {
                       className="w-3.5 h-3.5 text-indigo-500 shrink-0"
                       aria-hidden
                     />
-                    <span className="truncate">{trUi.copyLink}</span>
+                    <span className="truncate">{UI_TEXT.copyLink}</span>
                   </button>
 
                   <button
@@ -2437,7 +2135,7 @@ export default function MenuBuilderPage() {
                       className="w-3.5 h-3.5 shrink-0"
                       aria-hidden
                     />
-                    <span className="truncate">{trUi.openPlatform}</span>
+                    <span className="truncate">{UI_TEXT.openPlatform}</span>
                   </button>
                 </div>
               </div>
@@ -2458,7 +2156,7 @@ export default function MenuBuilderPage() {
                 <button
                   type="button"
                   onClick={() => setQrModalOpen(false)}
-                  aria-label={trUi.close}
+                  aria-label={UI_TEXT.close}
                   className="absolute top-4 end-4 w-8 h-8 rounded-full bg-[rgb(var(--panel-2))] flex items-center justify-center cursor-pointer"
                 >
                   <X className="w-4 h-4" aria-hidden />
@@ -2466,9 +2164,12 @@ export default function MenuBuilderPage() {
 
                 <div className="space-y-1 pe-6">
                   <h3 className="text-base sm:text-lg font-black">
-                    {trUi.customerMenu}
+                    {UI_TEXT.customerMenu}
                   </h3>
-                  <p className="text-[11px] text-[rgb(var(--muted))] font-mono break-all">
+                  <p
+                    className="text-[11px] text-[rgb(var(--muted))] font-mono break-all notranslate"
+                    translate="no"
+                  >
                     {getFullCustomerMenuUrl()}
                   </p>
                 </div>
@@ -2485,9 +2186,9 @@ export default function MenuBuilderPage() {
                         await navigator.clipboard.writeText(
                           getFullCustomerMenuUrl()
                         );
-                        notify('success', trUi.linkCopiedMenu);
+                        notify('success', UI_TEXT.linkCopiedMenu);
                       } catch {
-                        notify('error', trUi.copyFailed);
+                        notify('error', UI_TEXT.copyFailed);
                       }
                     }}
                     className="inline-flex items-center justify-center gap-1.5 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 py-2.5 rounded-xl text-xs font-bold transition cursor-pointer"
@@ -2496,7 +2197,7 @@ export default function MenuBuilderPage() {
                       className="w-3.5 h-3.5 text-indigo-500 shrink-0"
                       aria-hidden
                     />
-                    <span className="truncate">{trUi.copyLink}</span>
+                    <span className="truncate">{UI_TEXT.copyLink}</span>
                   </button>
 
                   <button
@@ -2514,7 +2215,7 @@ export default function MenuBuilderPage() {
                       className="w-3.5 h-3.5 shrink-0"
                       aria-hidden
                     />
-                    <span className="truncate">{trUi.openMenu}</span>
+                    <span className="truncate">{UI_TEXT.openMenu}</span>
                   </button>
                 </div>
               </div>
@@ -2535,14 +2236,14 @@ export default function MenuBuilderPage() {
                 <button
                   type="button"
                   onClick={() => setCatModalOpen(false)}
-                  aria-label={trUi.close}
+                  aria-label={UI_TEXT.close}
                   className="absolute top-4 end-4 w-8 h-8 rounded-full bg-[rgb(var(--panel-2))] flex items-center justify-center cursor-pointer"
                 >
                   <X className="w-4 h-4" aria-hidden />
                 </button>
 
                 <h3 className="text-base sm:text-lg font-black mb-4 pe-8">
-                  {editingCat ? trUi.editCategory : trUi.newCategory}
+                  {editingCat ? UI_TEXT.editCategory : UI_TEXT.newCategory}
                 </h3>
 
                 <FeedbackBanner feedback={feedback} className="mb-4" />
@@ -2551,13 +2252,13 @@ export default function MenuBuilderPage() {
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded-2xl bg-[rgb(var(--panel-2)/0.5)] border border-[rgb(var(--line)/0.08)]">
                     <div className="min-w-0">
                       <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                        {trUi.restaurantName}
+                        {UI_TEXT.restaurantName}
                       </label>
                       <input
                         type="text"
                         readOnly
                         value={displayRestaurantName}
-                        className={readOnlyInputCls}
+                        className={`${readOnlyInputCls} notranslate`}
                       />
                     </div>
                     <div className="min-w-0">
@@ -2568,22 +2269,25 @@ export default function MenuBuilderPage() {
                         type="text"
                         readOnly
                         value={resolvedRestaurantId}
-                        className={readOnlyInputCls}
+                        className={`${readOnlyInputCls} notranslate`}
                       />
                     </div>
                   </div>
 
                   <div className="space-y-2.5">
                     <label className="block text-[11px] font-bold text-[rgb(var(--muted))]">
-                      {trUi.categoryTitles}
+                      {UI_TEXT.categoryTitles}
                     </label>
 
-                    {LANGS.map((l) => (
+                    {LANG_META.map((l) => (
                       <div
                         key={l.code}
                         className="flex items-center gap-2 min-w-0"
                       >
-                        <span className="w-9 text-center text-[11px] font-black bg-[rgb(var(--panel-2))] py-2 rounded-lg shrink-0">
+                        <span
+                          className="w-9 text-center text-[11px] font-black bg-[rgb(var(--panel-2))] py-2 rounded-lg shrink-0 notranslate"
+                          translate="no"
+                        >
                           {l.short}
                         </span>
                         <input
@@ -2608,7 +2312,7 @@ export default function MenuBuilderPage() {
                       onChange={(e) => setCatActive(e.target.checked)}
                       className="accent-indigo-600"
                     />
-                    <span>{trUi.categoryActive}</span>
+                    <span>{UI_TEXT.categoryActive}</span>
                   </label>
 
                   <button
@@ -2619,7 +2323,7 @@ export default function MenuBuilderPage() {
                     {saving && (
                       <Loader2 className="w-4 h-4 animate-spin" aria-hidden />
                     )}
-                    <span>{trUi.saveCategory}</span>
+                    <span>{UI_TEXT.saveCategory}</span>
                   </button>
                 </form>
               </div>
@@ -2640,14 +2344,14 @@ export default function MenuBuilderPage() {
                 <button
                   type="button"
                   onClick={() => setItemModalOpen(false)}
-                  aria-label={trUi.close}
+                  aria-label={UI_TEXT.close}
                   className="absolute top-4 end-4 w-8 h-8 rounded-full bg-[rgb(var(--panel-2))] flex items-center justify-center cursor-pointer"
                 >
                   <X className="w-4 h-4" aria-hidden />
                 </button>
 
                 <h3 className="text-base sm:text-lg font-black mb-4 pe-8">
-                  {editingItem ? trUi.editItem : trUi.newItem}
+                  {editingItem ? UI_TEXT.editItem : UI_TEXT.newItem}
                 </h3>
 
                 <FeedbackBanner feedback={feedback} className="mb-4" />
@@ -2656,13 +2360,13 @@ export default function MenuBuilderPage() {
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded-2xl bg-[rgb(var(--panel-2)/0.5)] border border-[rgb(var(--line)/0.08)]">
                     <div className="min-w-0">
                       <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                        {trUi.restaurantName}
+                        {UI_TEXT.restaurantName}
                       </label>
                       <input
                         type="text"
                         readOnly
                         value={displayRestaurantName}
-                        className={readOnlyInputCls}
+                        className={`${readOnlyInputCls} notranslate`}
                       />
                     </div>
                     <div className="min-w-0">
@@ -2675,7 +2379,7 @@ export default function MenuBuilderPage() {
                         value={
                           editingItem?.restaurant_id || resolvedRestaurantId
                         }
-                        className={readOnlyInputCls}
+                        className={`${readOnlyInputCls} notranslate`}
                       />
                     </div>
                   </div>
@@ -2683,17 +2387,17 @@ export default function MenuBuilderPage() {
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div className="min-w-0">
                       <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1.5">
-                        {trUi.category}
+                        {UI_TEXT.category}
                       </label>
                       <select
                         value={itemCategoryId}
                         onChange={(e) => setItemCategoryId(e.target.value)}
                         className={inputCls}
                       >
-                        <option value="">{trUi.noCategory}</option>
+                        <option value="">{UI_TEXT.noCategory}</option>
                         {categories.map((c) => (
                           <option key={c.id} value={c.id}>
-                            {getCategoryTitle(c, accountLang)}
+                            {getCategoryTitle(c)}
                           </option>
                         ))}
                       </select>
@@ -2701,7 +2405,10 @@ export default function MenuBuilderPage() {
 
                     <div className="min-w-0">
                       <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1.5">
-                        {trUi.price} ({currencyCode})
+                        {UI_TEXT.price}{' '}
+                        <span className="notranslate" translate="no">
+                          ({currencyCode})
+                        </span>
                       </label>
                       <input
                         type="number"
@@ -2717,7 +2424,7 @@ export default function MenuBuilderPage() {
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div className="min-w-0">
                       <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1.5">
-                        {trUi.priceLabel}
+                        {UI_TEXT.priceLabel}
                       </label>
                       <input
                         value={itemPriceLabel}
@@ -2732,7 +2439,7 @@ export default function MenuBuilderPage() {
                           className="w-3.5 h-3.5 text-amber-500 shrink-0"
                           aria-hidden
                         />
-                        <span>{trUi.prepTime}</span>
+                        <span>{UI_TEXT.prepTime}</span>
                       </label>
                       <div className="relative flex items-center">
                         <input
@@ -2745,7 +2452,7 @@ export default function MenuBuilderPage() {
                           className={`${inputCls} pe-14 tabular-nums`}
                         />
                         <span className="pointer-events-none absolute end-3 text-[11px] font-black text-[rgb(var(--muted))]">
-                          {trUi.minutesFull}
+                          {UI_TEXT.minutesFull}
                         </span>
                       </div>
                     </div>
@@ -2753,7 +2460,7 @@ export default function MenuBuilderPage() {
 
                   <div>
                     <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1.5">
-                      {trUi.itemPhoto}
+                      {UI_TEXT.itemPhoto}
                     </label>
                     <div className="flex items-center gap-3 flex-wrap">
                       <MenuImageUploader
@@ -2781,7 +2488,7 @@ export default function MenuBuilderPage() {
                           ) : (
                             <Trash2 className="w-3.5 h-3.5" aria-hidden />
                           )}
-                          <span>{trUi.deletePhoto}</span>
+                          <span>{UI_TEXT.deletePhoto}</span>
                         </button>
                       )}
                     </div>
@@ -2789,12 +2496,12 @@ export default function MenuBuilderPage() {
 
                   <div className="space-y-3 pt-2 border-t border-[rgb(var(--line)/0.08)]">
                     <div className="flex items-center justify-end gap-1 flex-wrap">
-                      {LANGS.map((l) => (
+                      {LANG_META.map((l) => (
                         <button
                           key={l.code}
                           type="button"
                           onClick={() => setModalLangTab(l.code)}
-                          className={`px-2.5 py-1 rounded-lg text-[10px] font-black cursor-pointer ${
+                          className={`px-2.5 py-1 rounded-lg text-[10px] font-black cursor-pointer notranslate ${
                             modalLangTab === l.code
                               ? 'bg-indigo-600 text-white'
                               : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))]'
@@ -2807,7 +2514,10 @@ export default function MenuBuilderPage() {
 
                     <div>
                       <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                        {trUi.name} ({modalLangTab.toUpperCase()})
+                        {UI_TEXT.name}{' '}
+                        <span className="notranslate" translate="no">
+                          ({modalLangTab.toUpperCase()})
+                        </span>
                       </label>
                       <input
                         value={itemTranslations[modalLangTab].name}
@@ -2826,7 +2536,10 @@ export default function MenuBuilderPage() {
 
                     <div>
                       <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                        {trUi.description} ({modalLangTab.toUpperCase()})
+                        {UI_TEXT.description}{' '}
+                        <span className="notranslate" translate="no">
+                          ({modalLangTab.toUpperCase()})
+                        </span>
                       </label>
                       <textarea
                         rows={2}
@@ -2852,7 +2565,7 @@ export default function MenuBuilderPage() {
                       onChange={(e) => setItemAvailable(e.target.checked)}
                       className="accent-indigo-600"
                     />
-                    <span>{trUi.itemAvailable}</span>
+                    <span>{UI_TEXT.itemAvailable}</span>
                   </label>
 
                   <button
@@ -2863,7 +2576,7 @@ export default function MenuBuilderPage() {
                     {saving && (
                       <Loader2 className="w-4 h-4 animate-spin" aria-hidden />
                     )}
-                    <span>{trUi.saveItem}</span>
+                    <span>{UI_TEXT.saveItem}</span>
                   </button>
                 </form>
               </div>

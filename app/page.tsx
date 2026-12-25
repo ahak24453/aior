@@ -1,6 +1,6 @@
 'use client';
 
-import {
+import React, {
   useState,
   useEffect,
   useRef,
@@ -58,11 +58,532 @@ import {
   UtensilsCrossed,
   MessageCircle,
   CalendarClock,
+  Check,
+  Languages,
 } from 'lucide-react';
-import { useI18n } from '@/i18n/provider';
-import { SUPPORTED_LANGUAGES } from '@/i18n/dictionaries';
-import type { AppLanguage, LandingDictionary } from '@/i18n/types';
-import { LanguageSwitcher } from '@/components/LanguageSwitcher';
+
+/* ============================================================
+   MERGED LANGUAGE MODULE (ENGLISH DEFAULT + BROWSER AUTO-TRANSLATE)
+   ============================================================ */
+export type AppLanguage = 'en' | 'fr' | 'es' | 'ru' | 'ar';
+export type LanguageScope = 'restaurant' | 'staff' | 'client';
+
+export interface LanguageOption {
+  code: AppLanguage;
+  label: string;
+  nativeLabel: string;
+  dir: 'ltr' | 'rtl';
+}
+
+export const SUPPORTED_LANGUAGES: readonly LanguageOption[] = [
+  { code: 'en', label: 'English', nativeLabel: 'English', dir: 'ltr' },
+  { code: 'fr', label: 'French', nativeLabel: 'Français', dir: 'ltr' },
+  { code: 'es', label: 'Spanish', nativeLabel: 'Español', dir: 'ltr' },
+  { code: 'ru', label: 'Russian', nativeLabel: 'Русский', dir: 'ltr' },
+  { code: 'ar', label: 'Arabic', nativeLabel: 'العربية', dir: 'rtl' },
+] as const;
+
+export const DEFAULT_LANGUAGE: AppLanguage = 'en';
+
+export interface SupabaseLikeClient {
+  from: (table: string) => {
+    select: (columns: string) => {
+      eq: (column: string, value: string) => {
+        maybeSingle: () => Promise<{
+          data: Record<string, unknown> | null;
+          error: unknown;
+        }>;
+      };
+    };
+    update: (values: Record<string, unknown>) => {
+      eq: (column: string, value: string) => Promise<{ error: unknown }>;
+    };
+  };
+}
+
+export interface LanguageTarget {
+  scope: LanguageScope;
+  recordId?: string | null;
+  ownerId?: string | null;
+  username?: string | null;
+  userId?: string | null;
+}
+
+export function normalizeAppLanguage(val: unknown): AppLanguage {
+  if (typeof val !== 'string') return DEFAULT_LANGUAGE;
+  const cleaned = val.trim().toLowerCase().slice(0, 2);
+  if (
+    cleaned === 'en' ||
+    cleaned === 'fr' ||
+    cleaned === 'es' ||
+    cleaned === 'ru' ||
+    cleaned === 'ar'
+  ) {
+    return cleaned;
+  }
+  return DEFAULT_LANGUAGE;
+}
+
+export function getLanguageDirection(lang: AppLanguage): 'ltr' | 'rtl' {
+  return lang === 'ar' ? 'rtl' : 'ltr';
+}
+
+export function detectDeviceLanguage(): AppLanguage {
+  return DEFAULT_LANGUAGE;
+}
+
+export function getStorageKey(
+  scope: LanguageScope,
+  target?: LanguageTarget
+): string {
+  const idPart =
+    target?.recordId ||
+    target?.ownerId ||
+    target?.userId ||
+    target?.username ||
+    'default';
+  return `app_lang_${scope}_${idPart}`;
+}
+
+function getPromptSessionKey(target?: LanguageTarget): string {
+  const idPart = target?.recordId || target?.ownerId || 'default';
+  return `admin_lang_prompt_shown_${idPart}`;
+}
+
+export function applyDocumentLanguage(lang: AppLanguage): void {
+  if (typeof document === 'undefined') return;
+  document.documentElement.lang = lang;
+  document.documentElement.dir = getLanguageDirection(lang);
+}
+
+export function readCachedLanguage(
+  scope: LanguageScope,
+  target?: LanguageTarget
+): AppLanguage | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const scoped = window.localStorage.getItem(getStorageKey(scope, target));
+    if (scoped) return normalizeAppLanguage(scoped);
+    const globalFallback = window.localStorage.getItem(`app_lang_${scope}`);
+    if (globalFallback) return normalizeAppLanguage(globalFallback);
+  } catch {
+    // ignore storage errors
+  }
+  return null;
+}
+
+export function writeCachedLanguage(
+  lang: AppLanguage,
+  scope: LanguageScope,
+  target?: LanguageTarget
+): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(getStorageKey(scope, target), lang);
+    window.localStorage.setItem(`app_lang_${scope}`, lang);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export async function fetchLanguageFromDatabase(
+  supabase: SupabaseLikeClient,
+  target: LanguageTarget
+): Promise<AppLanguage | null> {
+  if (target.scope === 'restaurant') {
+    if (target.recordId) {
+      const { data, error } = await supabase
+        .from('restaurants')
+        .select('preferred_language')
+        .eq('id', target.recordId)
+        .maybeSingle();
+      if (!error && data && typeof data.preferred_language === 'string') {
+        return normalizeAppLanguage(data.preferred_language);
+      }
+    }
+    if (target.ownerId) {
+      const { data, error } = await supabase
+        .from('restaurants')
+        .select('preferred_language')
+        .eq('owner_id', target.ownerId)
+        .maybeSingle();
+      if (!error && data && typeof data.preferred_language === 'string') {
+        return normalizeAppLanguage(data.preferred_language);
+      }
+    }
+    return null;
+  }
+
+  if (target.scope === 'staff') {
+    if (target.recordId) {
+      const { data, error } = await supabase
+        .from('restaurant_staff')
+        .select('preferred_language')
+        .eq('id', target.recordId)
+        .maybeSingle();
+      if (!error && data && typeof data.preferred_language === 'string') {
+        return normalizeAppLanguage(data.preferred_language);
+      }
+    }
+    if (target.username) {
+      const { data, error } = await supabase
+        .from('restaurant_staff')
+        .select('preferred_language')
+        .eq('username', target.username)
+        .maybeSingle();
+      if (!error && data && typeof data.preferred_language === 'string') {
+        return normalizeAppLanguage(data.preferred_language);
+      }
+    }
+    return null;
+  }
+
+  if (target.userId) {
+    const { data, error } = await supabase
+      .from('clients')
+      .select('preferred_language')
+      .eq('user_id', target.userId)
+      .maybeSingle();
+    if (!error && data && typeof data.preferred_language === 'string') {
+      return normalizeAppLanguage(data.preferred_language);
+    }
+  }
+  if (target.recordId) {
+    const { data, error } = await supabase
+      .from('clients')
+      .select('preferred_language')
+      .eq('id', target.recordId)
+      .maybeSingle();
+    if (!error && data && typeof data.preferred_language === 'string') {
+      return normalizeAppLanguage(data.preferred_language);
+    }
+  }
+
+  return null;
+}
+
+export async function updateLanguageInDatabase(
+  supabase: SupabaseLikeClient,
+  target: LanguageTarget,
+  lang: AppLanguage
+): Promise<{ ok: boolean; error?: unknown }> {
+  const normalized = normalizeAppLanguage(lang);
+
+  if (target.scope === 'restaurant') {
+    const col = target.recordId ? 'id' : 'owner_id';
+    const val = target.recordId || target.ownerId;
+    if (!val) return { ok: false, error: new Error('Missing restaurant identifier') };
+    const { error } = await supabase
+      .from('restaurants')
+      .update({ preferred_language: normalized })
+      .eq(col, val);
+    return error ? { ok: false, error } : { ok: true };
+  }
+
+  if (target.scope === 'staff') {
+    const col = target.recordId ? 'id' : 'username';
+    const val = target.recordId || target.username;
+    if (!val) return { ok: false, error: new Error('Missing staff identifier') };
+    const { error } = await supabase
+      .from('restaurant_staff')
+      .update({ preferred_language: normalized })
+      .eq(col, val);
+    return error ? { ok: false, error } : { ok: true };
+  }
+
+  const col = target.userId ? 'user_id' : 'id';
+  const val = target.userId || target.recordId;
+  if (!val) return { ok: false, error: new Error('Missing client identifier') };
+  const { error } = await supabase
+    .from('clients')
+    .update({ preferred_language: normalized })
+    .eq(col, val);
+  return error ? { ok: false, error } : { ok: true };
+}
+
+function triggerBrowserAutoTranslate(lang: AppLanguage): void {
+  if (typeof document === 'undefined' || typeof window === 'undefined') return;
+
+  try {
+    // Set Google Translate cookie so Chrome / GT widget translates automatically
+    const cookieVal = `/en/${lang}`;
+    document.cookie = `googtrans=${cookieVal}; path=/`;
+    const host = window.location.hostname;
+    if (host && host !== 'localhost') {
+      document.cookie = `googtrans=${cookieVal}; domain=.${host}; path=/`;
+    }
+
+    // If a Google Translate combo box is present in the page, trigger it directly
+    const selectEl = document.querySelector<HTMLSelectElement>('.goog-te-combo');
+    if (selectEl) {
+      selectEl.value = lang;
+      selectEl.dispatchEvent(new Event('change'));
+    }
+  } catch {
+    // ignore browser translation errors
+  }
+}
+
+export function useManagedLanguage({
+  supabase,
+  target,
+  initialDbLanguage,
+  askAdminOnOpen = false,
+  syncDocument = true,
+}: {
+  supabase?: SupabaseLikeClient | null;
+  target: LanguageTarget;
+  initialDbLanguage?: string | null;
+  askAdminOnOpen?: boolean;
+  syncDocument?: boolean;
+}) {
+  const deviceLang = useMemo(() => detectDeviceLanguage(), []);
+  const userChoseRef = useRef(false);
+
+  const [language, setLanguage] = useState<AppLanguage>(DEFAULT_LANGUAGE);
+  const [saving, setSaving] = useState(false);
+  const [promptOpen, setPromptOpen] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (target.scope !== 'restaurant' || !askAdminOnOpen) {
+      setPromptOpen(false);
+      return;
+    }
+    const key = getPromptSessionKey(target);
+    if (!window.sessionStorage.getItem(key)) {
+      window.sessionStorage.setItem(key, '1');
+      setPromptOpen(true);
+    }
+  }, [target.scope, target.recordId, target.ownerId, askAdminOnOpen]);
+
+  useEffect(() => {
+    if (syncDocument) {
+      applyDocumentLanguage(language);
+    }
+  }, [language, syncDocument]);
+
+  useEffect(() => {
+    let active = true;
+    if (!supabase) return;
+
+    fetchLanguageFromDatabase(supabase, target).then((dbLang) => {
+      if (!active || !dbLang) return;
+      writeCachedLanguage(dbLang, target.scope, target);
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [
+    supabase,
+    target.scope,
+    target.recordId,
+    target.ownerId,
+    target.username,
+    target.userId,
+    initialDbLanguage,
+  ]);
+
+  const changeLanguage = useCallback(
+    async (nextLang: AppLanguage) => {
+      const normalized = normalizeAppLanguage(nextLang);
+      userChoseRef.current = true;
+      setLanguage(normalized);
+      writeCachedLanguage(normalized, target.scope, target);
+      if (syncDocument) {
+        applyDocumentLanguage(normalized);
+      }
+      triggerBrowserAutoTranslate(normalized);
+
+      if (!supabase) return { ok: true };
+
+      setSaving(true);
+      try {
+        return await updateLanguageInDatabase(supabase, target, normalized);
+      } finally {
+        setSaving(false);
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [
+      supabase,
+      target.scope,
+      target.recordId,
+      target.ownerId,
+      target.username,
+      target.userId,
+      syncDocument,
+    ]
+  );
+
+  return {
+    language,
+    dir: getLanguageDirection(language),
+    deviceLanguage: deviceLang,
+    saving,
+    promptOpen,
+    setPromptOpen,
+    changeLanguage,
+  };
+}
+
+export function LanguageSwitcher({
+  value = DEFAULT_LANGUAGE,
+  onChange,
+  disabled = false,
+}: {
+  value?: AppLanguage;
+  onChange?: (lang: AppLanguage) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <div className="inline-flex items-center gap-1.5 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] px-2 py-1">
+      <Globe className="w-3.5 h-3.5 text-indigo-400 shrink-0" aria-hidden />
+      <select
+        aria-label="Language"
+        value={value}
+        disabled={disabled}
+        onChange={(e) => {
+          const next = normalizeAppLanguage(e.target.value);
+          triggerBrowserAutoTranslate(next);
+          onChange?.(next);
+        }}
+        className="bg-transparent text-xs font-bold text-[rgb(var(--fg))] focus:outline-none cursor-pointer disabled:opacity-60"
+      >
+        {SUPPORTED_LANGUAGES.map((opt) => (
+          <option
+            key={opt.code}
+            value={opt.code}
+            className="bg-[rgb(var(--panel))] text-[rgb(var(--fg))]"
+          >
+            {opt.label}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
+export function AdminLanguagePromptModal({
+  open,
+  currentLanguage = DEFAULT_LANGUAGE,
+  deviceLanguage = DEFAULT_LANGUAGE,
+  saving = false,
+  onSelectAndSave,
+  onClose,
+}: {
+  open: boolean;
+  currentLanguage?: AppLanguage;
+  deviceLanguage?: AppLanguage;
+  saving?: boolean;
+  onSelectAndSave: (lang: AppLanguage) => Promise<unknown> | void;
+  onClose: () => void;
+}) {
+  const [selected, setSelected] = useState<AppLanguage>(currentLanguage);
+
+  useEffect(() => {
+    setSelected(currentLanguage);
+  }, [currentLanguage, open]);
+
+  if (!open) return null;
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      dir="ltr"
+      onClick={onClose}
+      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-md rounded-3xl border border-indigo-400/30 bg-[#0d1019] p-5 sm:p-6 shadow-2xl space-y-4 text-[#f4f6fa]"
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-2xl bg-indigo-500/15 border border-indigo-400/35 flex items-center justify-center shrink-0">
+              <Languages className="w-5 h-5 text-indigo-300" aria-hidden />
+            </div>
+            <div>
+              <h2 className="text-base font-black text-white">
+                Choose Display Language
+              </h2>
+              <p className="text-xs text-[#98a1b2] mt-0.5">
+                Which language do you want to use to display the restaurant pages?
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            aria-label="Keep current"
+            onClick={onClose}
+            className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/15 flex items-center justify-center cursor-pointer shrink-0"
+          >
+            <X className="w-4 h-4" aria-hidden />
+          </button>
+        </div>
+
+        <div className="rounded-xl bg-white/5 border border-white/10 px-3 py-2 text-[11px] text-[#98a1b2] flex items-center justify-between">
+          <span>Default language</span>
+          <span className="font-black uppercase text-indigo-300">
+            {deviceLanguage}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 gap-2">
+          {SUPPORTED_LANGUAGES.map((opt) => {
+            const active = selected === opt.code;
+            return (
+              <button
+                key={opt.code}
+                type="button"
+                onClick={() => setSelected(opt.code)}
+                className={`w-full flex items-center justify-between px-4 py-3 rounded-2xl border text-sm font-bold transition cursor-pointer ${
+                  active
+                    ? 'bg-indigo-600/20 border-indigo-400 text-white'
+                    : 'bg-[#131724] border-white/10 text-[#98a1b2] hover:text-white'
+                }`}
+              >
+                <span>
+                  {opt.label}{' '}
+                  <span className="text-xs opacity-70">
+                    ({opt.code.toUpperCase()})
+                  </span>
+                </span>
+                {active && (
+                  <Check className="w-4 h-4 text-indigo-300" aria-hidden />
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex flex-col sm:flex-row gap-2 pt-1">
+          <button
+            type="button"
+            disabled={saving}
+            onClick={async () => {
+              await onSelectAndSave(selected);
+              onClose();
+            }}
+            className="flex-1 inline-flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white font-black py-3 px-4 text-sm transition cursor-pointer disabled:opacity-60"
+          >
+            {saving && <Loader2 className="w-4 h-4 animate-spin" aria-hidden />}
+            <span>{saving ? 'Saving...' : 'Save & Apply'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-2xl bg-white/10 hover:bg-white/15 font-bold py-3 px-4 text-sm transition cursor-pointer"
+          >
+            Keep current
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 /* ============================================================
    SUPABASE (SAFE LAZY CLIENT)
@@ -104,7 +625,7 @@ function getRegistrationDateIso(): string {
 function formatCurrentDateTimeDisplay(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleString(undefined, {
+  return d.toLocaleString('en-US', {
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
@@ -364,17 +885,6 @@ function getCountryDisplayLabel(code: string): string {
   return COUNTRY_BY_CODE.get(clean)?.label || clean;
 }
 
-const LANG_META: Record<AppLanguage, { label: string; flag: string }> = {
-  en: { label: 'English', flag: '🇺🇸' },
-  ar: { label: 'العربية', flag: '🇸🇦' },
-  fr: { label: 'Français', flag: '🇫🇷' },
-  es: { label: 'Español', flag: '🇪🇸' },
-  ru: { label: 'Русский', flag: '🇷🇺' },
-};
-
-type TranslationKey = keyof LandingDictionary;
-type T = (k: TranslationKey) => string;
-
 /* ============================================================
    PENDING SIGNUP DRAFT (FOR EMAIL-CONFIRMATION FLOW)
    ============================================================ */
@@ -430,7 +940,7 @@ function clearPendingDraft() {
 function isSupportedLang(value: unknown): value is AppLanguage {
   return (
     typeof value === 'string' &&
-    (SUPPORTED_LANGUAGES as string[]).includes(value)
+    SUPPORTED_LANGUAGES.some((opt) => opt.code === value)
   );
 }
 
@@ -687,13 +1197,9 @@ function passwordStrength(pw: string): 1 | 2 | 3 | 4 {
 function RestaurantsMarquee({
   restaurants,
   loading,
-  label,
-  emptyText,
 }: {
   restaurants: PublicRestaurantTickerItem[];
   loading: boolean;
-  label: string;
-  emptyText: string;
 }) {
   const repeatedItems = useMemo(() => {
     if (!restaurants.length) return [];
@@ -708,7 +1214,7 @@ function RestaurantsMarquee({
   return (
     <div className="mt-10 sm:mt-14 w-full min-w-0">
       <p className="text-[10px] sm:text-[11px] uppercase tracking-[0.14em] font-bold text-[rgb(var(--muted))] leading-[1.6] text-center mb-4">
-        {label}
+        Trusted by restaurants worldwide
       </p>
 
       {loading ? (
@@ -717,7 +1223,7 @@ function RestaurantsMarquee({
         </div>
       ) : restaurants.length === 0 ? (
         <p className="text-center text-xs text-[rgb(var(--muted))] py-2">
-          {emptyText}
+          Active restaurants will appear here soon.
         </p>
       ) : (
         <div
@@ -827,18 +1333,16 @@ function Counter({
 function ThemeToggle({
   theme,
   toggle,
-  label,
 }: {
   theme: 'light' | 'dark';
   toggle: () => void;
-  label: string;
 }) {
   return (
     <button
       type="button"
       onClick={toggle}
-      aria-label={label}
-      title={label}
+      aria-label="Toggle theme"
+      title="Toggle theme"
       className="w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] transition cursor-pointer shrink-0"
     >
       {theme === 'dark' ? (
@@ -882,7 +1386,7 @@ function FAQItem({ q, a }: { q: string; a: string }) {
   );
 }
 
-function CookieBanner({ t, mounted }: { t: T; mounted: boolean }) {
+function CookieBanner({ mounted }: { mounted: boolean }) {
   const [visible, setVisible] = useState(false);
 
   useEffect(() => {
@@ -911,7 +1415,7 @@ function CookieBanner({ t, mounted }: { t: T; mounted: boolean }) {
         <div className="flex items-center gap-2.5 flex-1 min-w-0">
           <Cookie className="w-5 h-5 text-indigo-500 shrink-0" aria-hidden />
           <p className="text-xs text-[rgb(var(--muted))] text-start leading-[1.5] break-words">
-            {t('cookie_text')}
+            We use essential cookies to keep your session secure and remember your preferences.
           </p>
         </div>
         <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto justify-end">
@@ -920,14 +1424,14 @@ function CookieBanner({ t, mounted }: { t: T; mounted: boolean }) {
             onClick={() => close('declined')}
             className="text-xs font-bold text-[rgb(var(--muted))] px-3 py-2 rounded-xl hover:text-[rgb(var(--fg))] cursor-pointer"
           >
-            {t('cookie_decline')}
+            Decline
           </button>
           <button
             type="button"
             onClick={() => close('accepted')}
             className="text-xs font-black bg-indigo-600 hover:bg-indigo-500 text-white px-4 py-2 rounded-xl cursor-pointer"
           >
-            {t('cookie_accept')}
+            Accept
           </button>
         </div>
       </div>
@@ -963,17 +1467,17 @@ function Field({
 }
 
 /* ============================================================
-   AUTH MODAL (CONNECTED TO CENTRAL i18n + SUPABASE)
+   AUTH MODAL (CONNECTED TO SUPABASE)
    ============================================================ */
-const mapError = (msg: string): TranslationKey => {
-  if (/invalid login/i.test(msg)) return 'err_bad_credentials';
-  if (/already registered/i.test(msg)) return 'err_email_used';
-  if (/email not confirmed/i.test(msg)) return 'err_email_unconfirmed';
-  if (/valid email/i.test(msg)) return 'err_email_invalid';
-  if (/rate limit|too many/i.test(msg)) return 'err_too_many';
-  if (/network|fetch/i.test(msg)) return 'err_network';
-  if (/at least|password/i.test(msg)) return 'err_pass_short';
-  return 'err_generic';
+const mapAuthErrorMessage = (msg: string): string => {
+  if (/invalid login/i.test(msg)) return 'Invalid email or password.';
+  if (/already registered/i.test(msg)) return 'An account with this email already exists.';
+  if (/email not confirmed/i.test(msg)) return 'Please confirm your email address before signing in.';
+  if (/valid email/i.test(msg)) return 'Please enter a valid email address.';
+  if (/rate limit|too many/i.test(msg)) return 'Too many attempts. Please try again later.';
+  if (/network|fetch/i.test(msg)) return 'Network error. Please check your connection.';
+  if (/at least|password/i.test(msg)) return 'Password must be at least 8 characters.';
+  return 'Something went wrong. Please try again.';
 };
 
 function buildSlug(name: string): string {
@@ -990,14 +1494,12 @@ function AuthModal({
   setMode,
   lang,
   setLang,
-  t,
   onRestaurantSynced,
 }: {
   mode: Mode;
   setMode: (m: Mode) => void;
   lang: AppLanguage;
-  setLang: (l: AppLanguage | 'device') => void;
-  t: T;
+  setLang: (l: AppLanguage) => Promise<{ ok: boolean; error?: unknown }>;
   onRestaurantSynced?: () => void;
 }) {
   const router = useRouter();
@@ -1006,8 +1508,9 @@ function AuthModal({
   const trapRef = useFocusTrap<HTMLDivElement>(open);
 
   const [loading, setLoading] = useState(false);
-  const [errorKey, setErrorKey] = useState<TranslationKey | null>(null);
-  const [successKey, setSuccessKey] = useState<TranslationKey | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [isCheckEmail, setIsCheckEmail] = useState(false);
   const [loginCountdown, setLoginCountdown] = useState<number | null>(null);
 
   const [accountType, setAccountType] = useState<SignupAccountType>('restaurant');
@@ -1031,8 +1534,9 @@ function AuthModal({
   const preserveEmailForNextModeRef = useRef<string | null>(null);
 
   useEffect(() => {
-    setErrorKey(null);
-    setSuccessKey(null);
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    setIsCheckEmail(false);
     setLoginCountdown(null);
     setShowPass(false);
 
@@ -1072,7 +1576,7 @@ function AuthModal({
   }, [open, mode]);
 
   useEffect(() => {
-    if (!open || mode !== 'signup' || successKey !== 'check_email') return;
+    if (!open || mode !== 'signup' || !isCheckEmail) return;
     setLoginCountdown(3);
     const interval = window.setInterval(() => {
       setLoginCountdown((prev) => (prev === null || prev <= 1 ? 0 : prev - 1));
@@ -1085,7 +1589,7 @@ function AuthModal({
       window.clearInterval(interval);
       window.clearTimeout(timeout);
     };
-  }, [open, mode, successKey, email, setMode]);
+  }, [open, mode, isCheckEmail, email, setMode]);
 
   useEffect(() => {
     if (!open) return;
@@ -1120,7 +1624,7 @@ function AuthModal({
 
     const validLang: AppLanguage = isSupportedLang(payload.preferredLang)
       ? payload.preferredLang
-      : 'en';
+      : DEFAULT_LANGUAGE;
     const cleanPhone = payload.mobile.trim() || null;
 
     if (payload.accountType === 'restaurant') {
@@ -1204,21 +1708,37 @@ function AuthModal({
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    setErrorKey(null);
-    setSuccessKey(null);
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    setIsCheckEmail(false);
     setLoginCountdown(null);
 
     const trimmedEmail = email.trim();
-    if (!trimmedEmail) return setErrorKey('err_email_invalid');
+    if (!trimmedEmail) {
+      setErrorMsg('Please enter a valid email address.');
+      return;
+    }
 
     if (mode === 'signup') {
-      if (password.length < 8) return setErrorKey('err_pass_short');
-      if (password !== confirm) return setErrorKey('err_pass_mismatch');
-      if (!agree) return setErrorKey('err_terms');
+      if (password.length < 8) {
+        setErrorMsg('Password must be at least 8 characters.');
+        return;
+      }
+      if (password !== confirm) {
+        setErrorMsg('Passwords do not match.');
+        return;
+      }
+      if (!agree) {
+        setErrorMsg('Please accept the Terms and Privacy Policy.');
+        return;
+      }
     }
 
     const supabase = getSupabaseClient();
-    if (!supabase) return setErrorKey('err_service_unconfigured');
+    if (!supabase) {
+      setErrorMsg('Authentication service is not configured.');
+      return;
+    }
 
     setLoading(true);
     try {
@@ -1270,9 +1790,10 @@ function AuthModal({
 
         if (!data.session) {
           savePendingDraft(draft);
-          setSuccessKey('check_email');
+          setIsCheckEmail(true);
+          setSuccessMsg('Check your email to confirm your account.');
         } else if (data.user) {
-          setSuccessKey('success_signup');
+          setSuccessMsg('Account created successfully.');
           await syncUserRecord(supabase, data.user, draft);
         }
       } else if (mode === 'login') {
@@ -1288,7 +1809,7 @@ function AuthModal({
 
           if (ownerDetected) {
             clearPendingDraft();
-            setSuccessKey('success_login');
+            setSuccessMsg('Signed in successfully.');
             setMode('none');
             router.push('/billing');
             return;
@@ -1342,7 +1863,7 @@ function AuthModal({
             subscriptionExpiresAt: nowIso,
           };
 
-          setSuccessKey('success_login');
+          setSuccessMsg('Signed in successfully.');
           await syncUserRecord(supabase, data.user, draftToSync);
           clearPendingDraft();
         }
@@ -1352,10 +1873,10 @@ function AuthModal({
           { redirectTo: `${window.location.origin}/auth/reset` }
         );
         if (error) throw error;
-        setSuccessKey('reset_sent');
+        setSuccessMsg('Password reset link sent to your email.');
       }
     } catch (err) {
-      setErrorKey(mapError((err as { message?: string })?.message ?? ''));
+      setErrorMsg(mapAuthErrorMessage((err as { message?: string })?.message ?? ''));
     } finally {
       setLoading(false);
     }
@@ -1364,12 +1885,7 @@ function AuthModal({
   if (!open) return null;
 
   const strength = passwordStrength(password);
-  const sLabels: TranslationKey[] = [
-    'strength_weak',
-    'strength_fair',
-    'strength_good',
-    'strength_strong',
-  ];
+  const sLabels = ['Weak', 'Fair', 'Good', 'Strong'];
   const sColors = [
     'bg-rose-500',
     'bg-amber-500',
@@ -1390,10 +1906,10 @@ function AuthModal({
         aria-modal="true"
         aria-label={
           mode === 'login'
-            ? t('modal_login_title')
+            ? 'Sign In'
             : mode === 'signup'
-            ? t('modal_signup_title')
-            : t('forgot_title')
+            ? 'Create Account'
+            : 'Reset Password'
         }
         onClick={(e) => e.stopPropagation()}
         className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-3xl max-w-md w-full p-5 sm:p-7 relative shadow-2xl max-h-[90dvh] overflow-y-auto"
@@ -1401,7 +1917,7 @@ function AuthModal({
         <button
           type="button"
           onClick={() => setMode('none')}
-          aria-label={t('close')}
+          aria-label="Close"
           className="absolute top-4 end-4 text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] bg-[rgb(var(--panel-2))] w-8 h-8 rounded-full flex items-center justify-center transition cursor-pointer"
         >
           <X className="w-4 h-4" aria-hidden />
@@ -1413,8 +1929,8 @@ function AuthModal({
             onClick={() => setMode('login')}
             className="flex items-center gap-1.5 text-xs font-bold text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] mb-4 cursor-pointer"
           >
-            <ArrowLeft className="w-3.5 h-3.5 rtl:rotate-180" aria-hidden />
-            <span>{t('back_to_login')}</span>
+            <ArrowLeft className="w-3.5 h-3.5" aria-hidden />
+            <span>Back to sign in</span>
           </button>
         )}
 
@@ -1427,17 +1943,17 @@ function AuthModal({
 
         <h3 className="text-lg sm:text-xl font-black text-[rgb(var(--fg))] mb-1 leading-[1.3]">
           {mode === 'login'
-            ? t('modal_login_title')
+            ? 'Welcome back'
             : mode === 'signup'
-            ? t('modal_signup_title')
-            : t('forgot_title')}
+            ? 'Create your account'
+            : 'Reset your password'}
         </h3>
         <p className="text-xs text-[rgb(var(--muted))] mb-5 leading-[1.55]">
           {mode === 'login'
-            ? t('modal_login_sub')
+            ? 'Sign in to access your restaurant or client workspace.'
             : mode === 'signup'
-            ? t('modal_signup_sub')
-            : t('forgot_sub')}
+            ? 'Launch your restaurant operations in minutes.'
+            : 'Enter your email and we will send you a reset link.'}
         </p>
 
         <form onSubmit={submit} className="space-y-3.5">
@@ -1448,19 +1964,22 @@ function AuthModal({
                   htmlFor="lang"
                   className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1.5 leading-[1.4]"
                 >
-                  {t('preferred_lang_label')}
+                  Preferred language
                 </label>
                 <div className="relative">
                   <Globe className={iconCls} aria-hidden />
                   <select
                     id="lang"
                     value={lang}
-                    onChange={(e) => setLang(e.target.value as AppLanguage)}
+                    onChange={(e) => {
+                      const next = normalizeAppLanguage(e.target.value);
+                      void setLang(next);
+                    }}
                     className={`${inputBase} appearance-none cursor-pointer`}
                   >
-                    {SUPPORTED_LANGUAGES.map((code) => (
-                      <option key={code} value={code}>
-                        {LANG_META[code].flag} {LANG_META[code].label}
+                    {SUPPORTED_LANGUAGES.map((opt) => (
+                      <option key={opt.code} value={opt.code}>
+                        {opt.label}
                       </option>
                     ))}
                   </select>
@@ -1473,7 +1992,7 @@ function AuthModal({
 
               <div>
                 <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1.5 leading-[1.4]">
-                  {t('account_type_label')}
+                  Account type
                 </label>
                 <div className="grid grid-cols-2 gap-2">
                   {(['restaurant', 'client'] as const).map((type) => {
@@ -1495,9 +2014,7 @@ function AuthModal({
                           aria-hidden
                         />
                         <span className="truncate">
-                          {type === 'restaurant'
-                            ? t('type_restaurant')
-                            : t('type_client')}
+                          {type === 'restaurant' ? 'Restaurant' : 'Client'}
                         </span>
                       </button>
                     );
@@ -1509,7 +2026,7 @@ function AuthModal({
                 <>
                   <Field
                     id="resto"
-                    label={t('name_label')}
+                    label="Restaurant name"
                     icon={<Building2 className={iconCls} aria-hidden />}
                   >
                     <input
@@ -1525,7 +2042,7 @@ function AuthModal({
 
                   <Field
                     id="country"
-                    label={t('country_label')}
+                    label="Country"
                     icon={<Globe className={iconCls} aria-hidden />}
                   >
                     <select
@@ -1548,7 +2065,7 @@ function AuthModal({
 
                   <Field
                     id="currency"
-                    label={t('currency_label')}
+                    label="Currency"
                     icon={<Coins className={iconCls} aria-hidden />}
                   >
                     <input
@@ -1556,13 +2073,14 @@ function AuthModal({
                       type="text"
                       readOnly
                       value={currencyCode}
-                      className={inputBase}
+                      className={`${inputBase} notranslate`}
+                      translate="no"
                     />
                   </Field>
 
                   <Field
                     id="timezone"
-                    label={t('timezone_label')}
+                    label="Timezone"
                     icon={<Timer className={iconCls} aria-hidden />}
                   >
                     <input
@@ -1570,7 +2088,8 @@ function AuthModal({
                       type="text"
                       readOnly
                       value={timezone}
-                      className={inputBase}
+                      className={`${inputBase} notranslate`}
+                      translate="no"
                     />
                   </Field>
 
@@ -1584,7 +2103,8 @@ function AuthModal({
                       type="text"
                       readOnly
                       value={formatCurrentDateTimeDisplay(subscriptionExpiresAt)}
-                      className={inputBase}
+                      className={`${inputBase} notranslate`}
+                      translate="no"
                     />
                   </Field>
                 </>
@@ -1592,7 +2112,7 @@ function AuthModal({
 
               <Field
                 id="fullname"
-                label={t('fullname_label')}
+                label="Full name"
                 icon={<User className={iconCls} aria-hidden />}
               >
                 <input
@@ -1610,7 +2130,7 @@ function AuthModal({
 
           <Field
             id="email"
-            label={t('email_label')}
+            label="Email address"
             icon={<Mail className={iconCls} aria-hidden />}
           >
             <input
@@ -1628,7 +2148,7 @@ function AuthModal({
           {mode === 'signup' && (
             <Field
               id="mobile"
-              label={t('mobile_label')}
+              label="Mobile number"
               icon={<Phone className={iconCls} aria-hidden />}
             >
               <input
@@ -1651,7 +2171,7 @@ function AuthModal({
                 htmlFor="pw"
                 className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1.5 leading-[1.4]"
               >
-                {t('pass_label')}
+                Password
               </label>
               <div className="relative">
                 <Lock className={iconCls} aria-hidden />
@@ -1691,7 +2211,7 @@ function AuthModal({
                     />
                   </div>
                   <span className="text-[10px] font-bold text-[rgb(var(--muted))] shrink-0">
-                    {t(sLabels[strength - 1])}
+                    {sLabels[strength - 1]}
                   </span>
                 </div>
               )}
@@ -1701,7 +2221,7 @@ function AuthModal({
           {mode === 'signup' && (
             <Field
               id="pw2"
-              label={t('pass_confirm_label')}
+              label="Confirm password"
               icon={<KeyRound className={iconCls} aria-hidden />}
             >
               <input
@@ -1724,7 +2244,7 @@ function AuthModal({
                 onClick={() => setMode('forgot')}
                 className="text-[11px] font-bold text-indigo-500 hover:underline cursor-pointer"
               >
-                {t('forgot_link')}
+                Forgot password?
               </button>
             </div>
           )}
@@ -1738,19 +2258,19 @@ function AuthModal({
                 className="mt-0.5 accent-indigo-600 shrink-0"
               />
               <span className="break-words">
-                {t('terms_agree')}{' '}
+                I agree to the{' '}
                 <a href="/terms" className="text-indigo-500 hover:underline">
-                  {t('terms_link')}
+                  Terms of Service
                 </a>{' '}
-                {t('and_word')}{' '}
+                and{' '}
                 <a href="/privacy" className="text-indigo-500 hover:underline">
-                  {t('privacy_link')}
+                  Privacy Policy
                 </a>
               </span>
             </label>
           )}
 
-          {errorKey && (
+          {errorMsg && (
             <div
               role="alert"
               className="flex items-start gap-2 bg-rose-500/10 border border-rose-500/25 rounded-xl px-3.5 py-2.5"
@@ -1760,12 +2280,12 @@ function AuthModal({
                 aria-hidden
               />
               <span className="text-[11px] text-rose-500 font-semibold leading-[1.5] break-words">
-                {t(errorKey)}
+                {errorMsg}
               </span>
             </div>
           )}
 
-          {successKey && (
+          {successMsg && (
             <div
               role="status"
               className="flex items-start gap-2 bg-emerald-500/10 border border-emerald-500/25 rounded-xl px-3.5 py-2.5"
@@ -1775,11 +2295,10 @@ function AuthModal({
                 aria-hidden
               />
               <span className="text-[11px] text-emerald-500 font-semibold leading-[1.5] break-words">
-                {t(successKey)}
-                {successKey === 'check_email' && loginCountdown !== null && (
+                {successMsg}
+                {isCheckEmail && loginCountdown !== null && (
                   <span className="block mt-1 text-[10px] opacity-90 tabular-nums">
-                    {t('redirecting_to_login')} {loginCountdown}
-                    {t('seconds_short')}
+                    Redirecting to sign in in {loginCountdown}s
                   </span>
                 )}
               </span>
@@ -1788,18 +2307,16 @@ function AuthModal({
 
           <button
             type="submit"
-            disabled={
-              loading || (mode === 'signup' && successKey === 'check_email')
-            }
+            disabled={loading || (mode === 'signup' && isCheckEmail)}
             className="w-full bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 active:scale-95 text-white py-3.5 rounded-xl font-black text-sm transition shadow-lg shadow-indigo-600/30 cursor-pointer flex items-center justify-center gap-2 disabled:opacity-60 leading-[1.3]"
           >
             {loading && <Loader2 className="w-4 h-4 animate-spin" aria-hidden />}
             <span>
               {mode === 'login'
-                ? t('submit_login')
+                ? 'Sign In'
                 : mode === 'signup'
-                ? t('submit_signup')
-                : t('send_reset')}
+                ? 'Create Account'
+                : 'Send Reset Link'}
             </span>
           </button>
         </form>
@@ -1808,24 +2325,24 @@ function AuthModal({
           <div className="mt-5 text-center text-xs text-[rgb(var(--muted))] leading-[1.5]">
             {mode === 'login' ? (
               <>
-                {t('no_account_text')}{' '}
+                Don&apos;t have an account?{' '}
                 <button
                   type="button"
                   onClick={() => setMode('signup')}
                   className="text-indigo-500 font-bold hover:underline cursor-pointer"
                 >
-                  {t('create_one_link')}
+                  Create one
                 </button>
               </>
             ) : (
               <>
-                {t('have_account_text')}{' '}
+                Already have an account?{' '}
                 <button
                   type="button"
                   onClick={() => setMode('login')}
                   className="text-indigo-500 font-bold hover:underline cursor-pointer"
                 >
-                  {t('login_here_link')}
+                  Sign in
                 </button>
               </>
             )}
@@ -1841,10 +2358,17 @@ function AuthModal({
    ============================================================ */
 export default function AllInOneRestaurantPlatform() {
   const mounted = useMounted();
-  const { lang, dir, dict, setLanguage } = useI18n();
   const [mode, setMode] = useState<Mode>('none');
   const [mobileOpen, setMobileOpen] = useState(false);
   const { theme, toggle: toggleTheme } = useTheme();
+
+  const supabase = useMemo(() => getSupabaseClient(), []);
+  const target = useMemo<LanguageTarget>(() => ({ scope: 'restaurant' }), []);
+  const { language, dir, changeLanguage } = useManagedLanguage({
+    supabase,
+    target,
+    syncDocument: true,
+  });
 
   const [restaurantsTicker, setRestaurantsTicker] = useState<
     PublicRestaurantTickerItem[]
@@ -1854,18 +2378,12 @@ export default function AllInOneRestaurantPlatform() {
     FALLBACK_OWNER_WHATSAPP
   );
 
-  const landing = dict.landing;
-  const t = useCallback<T>(
-    (k) => landing[k] ?? k,
-    [landing]
-  );
-
   const progress = useScrollProgress();
   const showBackTop = useScrolled(600);
 
   const fetchRestaurantsTicker = useCallback(async () => {
-    const supabase = getSupabaseClient();
-    if (!supabase) {
+    const client = getSupabaseClient();
+    if (!client) {
       setLoadingRestaurants(false);
       return;
     }
@@ -1873,13 +2391,13 @@ export default function AllInOneRestaurantPlatform() {
     setLoadingRestaurants(true);
     try {
       const [restRes, ownerRes] = await Promise.all([
-        supabase
+        client
           .from('restaurants')
           .select('id, name, logo_url, country_code, slug')
           .eq('is_active', true)
           .order('created_at', { ascending: false })
           .limit(50),
-        supabase
+        client
           .from('profiles')
           .select('mobile_number')
           .eq('id', PLATFORM_OWNER_PROFILE_ID)
@@ -1918,26 +2436,51 @@ export default function AllInOneRestaurantPlatform() {
 
   const stats = useMemo(
     () => [
-      { to: 12, suffix: 'K+', label: 'stat_1_label' as TranslationKey },
-      { to: 38, suffix: '%', label: 'stat_2_label' as TranslationKey },
-      {
-        to: 99.9,
-        suffix: '%',
-        decimals: 1,
-        label: 'stat_3_label' as TranslationKey,
-      },
-      { to: 24, suffix: '/7', label: 'stat_4_label' as TranslationKey },
+      { to: 12, suffix: 'K+', label: 'Active Restaurants' },
+      { to: 38, suffix: '%', label: 'Faster Table Turnaround' },
+      { to: 99.9, suffix: '%', decimals: 1, label: 'System Uptime' },
+      { to: 24, suffix: '/7', label: 'Live Operations Support' },
     ],
     []
   );
 
   const features = [
-    { icon: ShoppingBag, c: 'indigo', t: 'feat_1_title', d: 'feat_1_desc' },
-    { icon: Warehouse, c: 'violet', t: 'feat_2_title', d: 'feat_2_desc' },
-    { icon: TrendingUp, c: 'emerald', t: 'feat_3_title', d: 'feat_3_desc' },
-    { icon: UserCheck, c: 'amber', t: 'feat_4_title', d: 'feat_4_desc' },
-    { icon: Receipt, c: 'pink', t: 'feat_5_title', d: 'feat_5_desc' },
-    { icon: Menu, c: 'blue', t: 'feat_6_title', d: 'feat_6_desc' },
+    {
+      icon: ShoppingBag,
+      c: 'indigo',
+      t: 'Smart POS & Ordering',
+      d: 'Process dine-in, takeout, and QR table orders with instant kitchen routing.',
+    },
+    {
+      icon: Warehouse,
+      c: 'violet',
+      t: 'Real-Time Inventory',
+      d: 'Track ingredients, automated low-stock alerts, and recipe-level deductions.',
+    },
+    {
+      icon: TrendingUp,
+      c: 'emerald',
+      t: 'Financial Intelligence',
+      d: 'Monitor daily revenue, food cost ratios, margins, and multi-branch cash flow.',
+    },
+    {
+      icon: UserCheck,
+      c: 'amber',
+      t: 'Staff & Shifts',
+      d: 'Manage role permissions, attendance, tip splits, and shift schedules.',
+    },
+    {
+      icon: Receipt,
+      c: 'pink',
+      t: 'Suppliers & Invoices',
+      d: 'Centralize purchase orders, vendor bills, and delivery reconciliations.',
+    },
+    {
+      icon: Menu,
+      c: 'blue',
+      t: 'Digital Menus & Loyalty',
+      d: 'Publish instant menu updates, promotions, and repeat-guest rewards.',
+    },
   ] as const;
 
   const colorMap: Record<string, string> = {
@@ -1952,6 +2495,7 @@ export default function AllInOneRestaurantPlatform() {
   return (
     <div
       dir={dir}
+      translate="yes"
       className={`${
         theme === 'dark' ? 'dark' : ''
       } bg-[rgb(var(--bg))] text-[rgb(var(--fg))] min-h-dvh w-full max-w-full overflow-x-clip selection:bg-indigo-600 selection:text-white`}
@@ -1985,7 +2529,7 @@ export default function AllInOneRestaurantPlatform() {
         href="#main"
         className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:start-2 focus:z-[70] focus:bg-indigo-600 focus:text-white focus:px-4 focus:py-2 focus:rounded-lg"
       >
-        {t('skip')}
+        Skip to content
       </a>
 
       {/* HEADER */}
@@ -1997,7 +2541,7 @@ export default function AllInOneRestaurantPlatform() {
               alt="AIOR Operation System"
               className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl object-contain bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] p-0.5 shrink-0"
             />
-            <span className="text-xs sm:text-base font-black tracking-tight truncate">
+            <span className="text-xs sm:text-base font-black tracking-tight truncate notranslate" translate="no">
               AIOR Operation System
             </span>
           </a>
@@ -2007,53 +2551,49 @@ export default function AllInOneRestaurantPlatform() {
               href="#features"
               className="hover:text-[rgb(var(--fg))] transition-colors whitespace-nowrap"
             >
-              {t('nav_features')}
+              Features
             </a>
             <a
               href="#platform"
               className="hover:text-[rgb(var(--fg))] transition-colors whitespace-nowrap"
             >
-              {t('nav_platform')}
+              Platform
             </a>
             <a
               href="#pricing"
               className="hover:text-[rgb(var(--fg))] transition-colors whitespace-nowrap"
             >
-              {t('nav_pricing')}
+              Pricing
             </a>
             <a
               href="#faq"
               className="hover:text-[rgb(var(--fg))] transition-colors whitespace-nowrap"
             >
-              {t('nav_faq')}
+              FAQ
             </a>
           </nav>
 
           <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
-            <ThemeToggle
-              theme={theme}
-              toggle={toggleTheme}
-              label={t('theme_toggle')}
-            />
-            <LanguageSwitcher />
+            <ThemeToggle theme={theme} toggle={toggleTheme} />
+            <LanguageSwitcher value={language} onChange={changeLanguage} />
             <button
               type="button"
               onClick={() => setMode('login')}
               className="text-[11px] sm:text-xs font-bold text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] px-2 py-2 cursor-pointer whitespace-nowrap"
             >
-              {t('login')}
+              Sign In
             </button>
             <button
               type="button"
               onClick={() => setMode('signup')}
               className="bg-indigo-600 hover:bg-indigo-500 active:scale-95 text-white px-2.5 sm:px-4 py-2 sm:py-2.5 rounded-xl text-[11px] sm:text-xs font-black shadow-lg shadow-indigo-600/25 transition cursor-pointer whitespace-nowrap"
             >
-              {t('signup')}
+              Get Started
             </button>
             <button
               type="button"
               onClick={() => setMobileOpen((o) => !o)}
-              aria-label={t('menu')}
+              aria-label="Toggle navigation menu"
               aria-expanded={mobileOpen}
               className="lg:hidden bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] p-2 rounded-xl cursor-pointer shrink-0"
             >
@@ -2069,18 +2609,18 @@ export default function AllInOneRestaurantPlatform() {
         {mobileOpen && (
           <nav className="lg:hidden bg-[rgb(var(--panel))] border-b border-[rgb(var(--line)/0.12)] px-4 sm:px-6 py-4 space-y-1">
             {[
-              ['#features', 'nav_features'],
-              ['#platform', 'nav_platform'],
-              ['#pricing', 'nav_pricing'],
-              ['#faq', 'nav_faq'],
-            ].map(([h, k]) => (
+              ['#features', 'Features'],
+              ['#platform', 'Platform'],
+              ['#pricing', 'Pricing'],
+              ['#faq', 'FAQ'],
+            ].map(([href, label]) => (
               <a
-                key={h}
-                href={h}
+                key={href}
+                href={href}
                 onClick={() => setMobileOpen(false)}
                 className="block text-sm font-bold text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] py-2"
               >
-                {t(k as TranslationKey)}
+                {label}
               </a>
             ))}
           </nav>
@@ -2098,16 +2638,16 @@ export default function AllInOneRestaurantPlatform() {
         <div className="max-w-5xl mx-auto text-center relative z-10 min-w-0">
           <Reveal>
             <h1 className="text-2xl sm:text-5xl lg:text-7xl font-black tracking-tight leading-[1.24] sm:leading-[1.18] break-words">
-              <span className="block">{t('hero_title_1')}</span>
+              <span className="block">One Operating System</span>
               <span className="bg-gradient-to-r from-indigo-500 via-violet-400 to-pink-500 bg-clip-text text-transparent block mt-1.5">
-                {t('hero_title_2')}
+                For Modern Restaurants
               </span>
             </h1>
           </Reveal>
 
           <Reveal delay={80}>
             <p className="mt-4 sm:mt-6 text-[rgb(var(--muted))] text-xs sm:text-base lg:text-lg max-w-3xl mx-auto font-medium leading-[1.78] break-words">
-              {t('hero_desc')}
+              Unify point-of-sale, inventory, finance, staff scheduling, supplier invoices, and guest loyalty inside a single real-time platform.
             </p>
           </Reveal>
 
@@ -2118,7 +2658,7 @@ export default function AllInOneRestaurantPlatform() {
                 onClick={() => setMode('signup')}
                 className="w-full sm:w-auto bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 active:scale-95 text-white px-6 sm:px-8 py-3.5 sm:py-4 rounded-2xl font-black text-sm shadow-xl shadow-indigo-600/30 transition flex items-center justify-center gap-2 cursor-pointer leading-[1.3]"
               >
-                <span>{t('hero_cta')}</span>
+                <span>Start Your Restaurant</span>
                 <ArrowRight
                   className="w-4 h-4 rtl:rotate-180 shrink-0"
                   aria-hidden
@@ -2129,7 +2669,7 @@ export default function AllInOneRestaurantPlatform() {
                 className="w-full sm:w-auto bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-[rgb(var(--line)/0.3)] active:scale-95 px-6 sm:px-8 py-3.5 sm:py-4 rounded-2xl font-bold text-sm transition flex items-center justify-center gap-2 leading-[1.3]"
               >
                 <Compass className="w-4 h-4 shrink-0" aria-hidden />
-                <span>{t('hero_demo')}</span>
+                <span>Explore Features</span>
               </a>
             </div>
           </Reveal>
@@ -2147,7 +2687,9 @@ export default function AllInOneRestaurantPlatform() {
                       className="w-3 h-3 text-emerald-500 shrink-0"
                       aria-hidden
                     />
-                    <span className="truncate">www.aior.vercel.app</span>
+                    <span className="truncate notranslate" translate="no">
+                      www.aior.vercel.app
+                    </span>
                   </div>
                 </div>
 
@@ -2161,7 +2703,7 @@ export default function AllInOneRestaurantPlatform() {
                         />
                       </div>
                       <span className="text-[10px] font-black truncate">
-                        {t('mock_dashboard')}
+                        Dashboard
                       </span>
                     </div>
                     {[
@@ -2190,30 +2732,30 @@ export default function AllInOneRestaurantPlatform() {
                     <div className="flex items-center justify-between gap-2">
                       <div className="text-start min-w-0">
                         <div className="text-[11px] font-black truncate">
-                          {t('mock_today')}
+                          Today&apos;s Overview
                         </div>
                         <div className="text-[9px] text-[rgb(var(--muted))] truncate">
-                          {t('mock_updated')}
+                          Synced across all registers
                         </div>
                       </div>
                       <div className="flex items-center gap-1.5 text-[9px] font-bold text-emerald-500 bg-emerald-500/10 border border-emerald-500/20 rounded-full px-2.5 py-1 shrink-0">
                         <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                        <span>{t('mock_live')}</span>
+                        <span>Live</span>
                       </div>
                     </div>
 
                     <div className="grid grid-cols-3 gap-2">
                       {[
-                        { l: 'mock_revenue', v: '$4,820', d: '+12%' },
-                        { l: 'mock_orders', v: '312', d: '+8%' },
-                        { l: 'mock_foodcost', v: '28%', d: '-4%' },
+                        { l: 'Revenue', v: '$4,820', d: '+12%' },
+                        { l: 'Orders', v: '312', d: '+8%' },
+                        { l: 'Food Cost', v: '28%', d: '-4%' },
                       ].map((s) => (
                         <div
                           key={s.l}
                           className="rounded-xl border border-[rgb(var(--line)/0.08)] p-2 sm:p-2.5 text-start min-w-0"
                         >
                           <div className="text-[8px] sm:text-[9px] text-[rgb(var(--muted))] font-bold uppercase truncate">
-                            {t(s.l as TranslationKey)}
+                            {s.l}
                           </div>
                           <div className="text-xs sm:text-sm font-black mt-0.5 tabular-nums truncate">
                             {s.v}
@@ -2228,7 +2770,7 @@ export default function AllInOneRestaurantPlatform() {
                     <div className="rounded-xl border border-[rgb(var(--line)/0.08)] p-3">
                       <div className="flex items-center justify-between mb-2">
                         <span className="text-[9px] font-bold text-[rgb(var(--muted))] uppercase tracking-wider">
-                          {t('mock_revenue')}
+                          Revenue
                         </span>
                         <BarChart3
                           className="w-3.5 h-3.5 text-indigo-500"
@@ -2257,8 +2799,6 @@ export default function AllInOneRestaurantPlatform() {
             <RestaurantsMarquee
               restaurants={restaurantsTicker}
               loading={loadingRestaurants}
-              label={t('trust_label')}
-              emptyText={t('trust_empty')}
             />
           </Reveal>
         </div>
@@ -2273,7 +2813,7 @@ export default function AllInOneRestaurantPlatform() {
                 to={s.to}
                 suffix={s.suffix}
                 decimals={s.decimals}
-                label={t(s.label)}
+                label={s.label}
               />
             </Reveal>
           ))}
@@ -2285,7 +2825,7 @@ export default function AllInOneRestaurantPlatform() {
         <div className="max-w-7xl mx-auto">
           <Reveal className="text-center max-w-3xl mx-auto mb-12 sm:mb-14">
             <h2 className="text-2xl sm:text-4xl lg:text-5xl font-black tracking-tight leading-[1.25] break-words">
-              {t('feat_title')}
+              Everything Your Restaurant Needs
             </h2>
           </Reveal>
 
@@ -2301,10 +2841,10 @@ export default function AllInOneRestaurantPlatform() {
                     <f.icon className="w-5 h-5 sm:w-6 sm:h-6" aria-hidden />
                   </div>
                   <h3 className="text-base sm:text-lg font-bold mb-2 pe-5 leading-[1.4] break-words">
-                    {t(f.t)}
+                    {f.t}
                   </h3>
                   <p className="text-[rgb(var(--muted))] text-xs sm:text-[13px] leading-[1.65] break-words">
-                    {t(f.d)}
+                    {f.d}
                   </p>
                   <ChevronRight
                     className="hidden sm:block absolute top-6 end-6 w-4 h-4 opacity-0 group-hover:opacity-100 rtl:rotate-180 transition-opacity"
@@ -2325,10 +2865,10 @@ export default function AllInOneRestaurantPlatform() {
         <div className="max-w-7xl mx-auto">
           <Reveal className="text-center max-w-2xl mx-auto mb-12 sm:mb-14">
             <h2 className="text-2xl sm:text-4xl lg:text-5xl font-black tracking-tight leading-[1.25] break-words">
-              {t('plat_title')}
+              Three Workspaces, One System
             </h2>
             <p className="text-[rgb(var(--muted))] text-xs sm:text-base mt-3 sm:mt-4 leading-[1.7] break-words">
-              {t('plat_subtitle')}
+              Tailored experiences for owners, floor and kitchen staff, and guests.
             </p>
           </Reveal>
 
@@ -2336,20 +2876,32 @@ export default function AllInOneRestaurantPlatform() {
             {[
               {
                 Icon: Store,
-                title: 'plat_resto_title',
-                items: ['plat_resto_1', 'plat_resto_2', 'plat_resto_3'],
+                title: 'Restaurant Admin',
+                items: [
+                  'Multi-branch analytics and profit tracking',
+                  'Menu, pricing, and inventory control',
+                  'Supplier bills and subscription management',
+                ],
                 grad: 'from-violet-600 to-indigo-500',
               },
               {
                 Icon: Users,
-                title: 'plat_team_title',
-                items: ['plat_team_1', 'plat_team_2', 'plat_team_3'],
+                title: 'Staff Operations',
+                items: [
+                  'Fast order entry and kitchen display sync',
+                  'Shift check-ins and permission guardrails',
+                  'Table status and bill splitting',
+                ],
                 grad: 'from-indigo-600 to-sky-500',
               },
               {
                 Icon: CalendarCheck,
-                title: 'plat_guest_title',
-                items: ['plat_guest_1', 'plat_guest_2', 'plat_guest_3'],
+                title: 'Guest Experience',
+                items: [
+                  'Instant QR menus and ordering',
+                  'Loyalty points and order history',
+                  'Seamless checkout and receipts',
+                ],
                 grad: 'from-amber-500 to-pink-500',
               },
             ].map((card, i) => (
@@ -2364,7 +2916,7 @@ export default function AllInOneRestaurantPlatform() {
                     />
                   </div>
                   <h3 className="text-lg sm:text-xl font-black mb-4 sm:mb-5 leading-[1.35] break-words">
-                    {t(card.title as TranslationKey)}
+                    {card.title}
                   </h3>
                   <ul className="space-y-3">
                     {card.items.map((it) => (
@@ -2376,9 +2928,7 @@ export default function AllInOneRestaurantPlatform() {
                           className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5"
                           aria-hidden
                         />
-                        <span className="break-words">
-                          {t(it as TranslationKey)}
-                        </span>
+                        <span className="break-words">{it}</span>
                       </li>
                     ))}
                   </ul>
@@ -2394,19 +2944,31 @@ export default function AllInOneRestaurantPlatform() {
         <div className="max-w-6xl mx-auto">
           <Reveal className="text-center max-w-2xl mx-auto mb-12 sm:mb-16">
             <h2 className="text-2xl sm:text-4xl lg:text-5xl font-black tracking-tight leading-[1.25] break-words">
-              {t('how_title')}
+              How It Works
             </h2>
             <p className="text-[rgb(var(--muted))] text-xs sm:text-base mt-3 sm:mt-4 leading-[1.7] break-words">
-              {t('how_subtitle')}
+              Go from registration to live service in three simple steps.
             </p>
           </Reveal>
 
           <div className="relative grid grid-cols-1 md:grid-cols-3 gap-8">
             <div className="hidden md:block absolute top-8 start-[16%] end-[16%] h-px bg-gradient-to-r from-transparent via-indigo-500/40 to-transparent" />
             {[
-              { i: 'how_1_title', d: 'how_1_desc', I: UserPlus },
-              { i: 'how_2_title', d: 'how_2_desc', I: ChefHat },
-              { i: 'how_3_title', d: 'how_3_desc', I: TrendingUp },
+              {
+                i: 'Create Your Workspace',
+                d: 'Set your restaurant name, country, currency, and timezone.',
+                I: UserPlus,
+              },
+              {
+                i: 'Configure Menu & Staff',
+                d: 'Add dishes, stock items, and invite your team.',
+                I: ChefHat,
+              },
+              {
+                i: 'Scale Operations',
+                d: 'Track live revenue, margins, and guest retention.',
+                I: TrendingUp,
+              },
             ].map((s, idx) => (
               <Reveal
                 key={s.i}
@@ -2423,10 +2985,10 @@ export default function AllInOneRestaurantPlatform() {
                   </span>
                 </div>
                 <h3 className="text-sm sm:text-base font-bold mb-1.5 sm:mb-2 leading-[1.4] break-words">
-                  {t(s.i as TranslationKey)}
+                  {s.i}
                 </h3>
                 <p className="text-[rgb(var(--muted))] text-xs sm:text-[13px] leading-[1.65] max-w-xs mx-auto break-words">
-                  {t(s.d as TranslationKey)}
+                  {s.d}
                 </p>
               </Reveal>
             ))}
@@ -2439,31 +3001,37 @@ export default function AllInOneRestaurantPlatform() {
         <div className="max-w-5xl mx-auto">
           <Reveal className="min-w-0">
             <h2 className="text-xl sm:text-3xl font-black tracking-tight mb-5 sm:mb-6 leading-[1.3] break-words text-center">
-              {t('compare_title')}
+              Why AIOR vs Fragmented Tools
             </h2>
             <div className="overflow-x-auto rounded-2xl border border-[rgb(var(--line)/0.1)] bg-[rgb(var(--panel))]">
               <table className="w-full min-w-[300px] border-collapse">
                 <thead>
                   <tr className="text-[10px] sm:text-[11px] font-black uppercase tracking-wide bg-[rgb(var(--panel-2))]">
                     <th className="p-3.5 sm:p-4 text-start text-[rgb(var(--muted))] leading-[1.35]">
-                      {t('compare_col_feature')}
+                      Capability
                     </th>
                     <th className="p-3.5 sm:p-4 text-center text-indigo-500 leading-[1.35] w-24 sm:w-36">
-                      {t('compare_col_us')}
+                      AIOR
                     </th>
                     <th className="p-3.5 sm:p-4 text-center text-[rgb(var(--muted))] leading-[1.35] w-24 sm:w-36">
-                      {t('compare_col_them')}
+                      Legacy Tools
                     </th>
                   </tr>
                 </thead>
                 <tbody>
-                  {[1, 2, 3, 4, 5].map((r) => (
+                  {[
+                    'Unified POS, stock, and accounting in one database',
+                    'Real-time recipe-level inventory deductions',
+                    'Role-based staff and kitchen workspaces',
+                    'Instant QR menus and client loyalty profiles',
+                    'Multi-currency and timezone support',
+                  ].map((label) => (
                     <tr
-                      key={r}
+                      key={label}
                       className="text-xs sm:text-sm border-t border-[rgb(var(--line)/0.08)]"
                     >
                       <td className="p-3.5 sm:p-4 text-[rgb(var(--muted))] font-medium leading-[1.45] break-words">
-                        {t(`compare_${r}` as TranslationKey)}
+                        {label}
                       </td>
                       <td className="p-3.5 sm:p-4 text-center">
                         <CheckCircle2
@@ -2493,10 +3061,10 @@ export default function AllInOneRestaurantPlatform() {
       >
         <Reveal className="max-w-7xl mx-auto text-center mb-12 sm:mb-14">
           <h2 className="text-2xl sm:text-4xl lg:text-5xl font-black tracking-tight leading-[1.25] break-words">
-            {t('pricing_title')}
+            Simple, Transparent Pricing
           </h2>
           <p className="text-[rgb(var(--muted))] text-xs sm:text-sm mt-3 sm:mt-4 max-w-xl mx-auto leading-[1.7] break-words">
-            {t('pricing_subtitle')}
+            Start with the complete restaurant operating system and customize add-ons as you grow.
           </p>
         </Reveal>
 
@@ -2504,45 +3072,43 @@ export default function AllInOneRestaurantPlatform() {
           <div className="relative bg-[rgb(var(--panel))] p-6 sm:p-8 rounded-2xl sm:rounded-3xl border-2 border-indigo-500/40 shadow-2xl overflow-hidden">
             <div className="absolute top-0 end-0 bg-indigo-500 text-white text-[10px] font-black px-3.5 py-1.5 rounded-es-2xl inline-flex items-center gap-1">
               <Tag className="w-3 h-3 shrink-0" aria-hidden />
-              <span>{t('popular')}</span>
+              <span>Most Popular</span>
             </div>
 
             <h3 className="text-lg sm:text-xl font-black relative leading-[1.35] break-words pe-24">
-              {t('plan_name')}
+              All-in-One Restaurant Plan
             </h3>
 
             <div className="my-5 sm:my-6 relative">
               <span className="text-3xl sm:text-5xl font-black text-indigo-500 leading-[1.2] tabular-nums">
-                {t('price_amount')}
+                $49
               </span>
               <span className="text-[rgb(var(--muted))] text-xs font-bold block mt-1.5 leading-[1.5]">
-                {t('per_month')}
+                per month
               </span>
             </div>
 
             <p className="text-xs sm:text-[13px] text-[rgb(var(--muted))] mb-6 leading-[1.65] relative break-words">
-              {t('plan_desc')}
+              Full access to admin dashboard, staff terminals, inventory, suppliers, and guest ordering.
             </p>
 
             <ul className="space-y-3 text-xs sm:text-[13px] mb-7 border-t border-[rgb(var(--line)/0.1)] pt-5 relative">
               {[
-                'feature_check',
-                'plan_f2',
-                'plan_f3',
-                'plan_f4',
-                'plan_f5',
-              ].map((k) => (
+                'Unlimited POS orders & QR menus',
+                'Real-time inventory & supplier invoices',
+                'Staff accounts & shift permissions',
+                'Financial reports & margin insights',
+                '24/7 priority support',
+              ].map((item) => (
                 <li
-                  key={k}
+                  key={item}
                   className="flex items-start gap-2.5 leading-[1.5]"
                 >
                   <CheckCircle2
                     className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5"
                     aria-hidden
                   />
-                  <span className="break-words">
-                    {t(k as TranslationKey)}
-                  </span>
+                  <span className="break-words">{item}</span>
                 </li>
               ))}
             </ul>
@@ -2552,17 +3118,17 @@ export default function AllInOneRestaurantPlatform() {
               onClick={() => setMode('signup')}
               className="relative w-full bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 active:scale-95 text-white font-black py-3.5 sm:py-4 rounded-xl text-sm shadow-xl transition cursor-pointer leading-[1.3]"
             >
-              {t('select_plan')}
+              Select Plan
             </button>
           </div>
 
           <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-2xl p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
             <div className="min-w-0 space-y-1">
               <h4 className="text-sm font-black text-[rgb(var(--fg))]">
-                {t('custom_service_title')}
+                Need a custom setup or multi-branch onboarding?
               </h4>
               <p className="text-xs text-[rgb(var(--muted))] leading-[1.6]">
-                {t('custom_service_desc')}
+                Message our team directly on WhatsApp to activate custom services.
               </p>
               <div className="text-xs font-extrabold text-emerald-400 tabular-nums pt-0.5">
                 +{ownerWhatsappDigits || ownerWhatsapp}
@@ -2576,7 +3142,7 @@ export default function AllInOneRestaurantPlatform() {
               className="w-full sm:w-auto shrink-0 inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black transition shadow-lg shadow-emerald-600/20"
             >
               <MessageCircle className="w-4 h-4 shrink-0" aria-hidden />
-              <span>{t('custom_service_cta')}</span>
+              <span>Chat on WhatsApp</span>
             </a>
           </div>
         </Reveal>
@@ -2587,17 +3153,35 @@ export default function AllInOneRestaurantPlatform() {
         <div className="max-w-3xl mx-auto">
           <Reveal className="text-center mb-10 sm:mb-12">
             <h2 className="text-2xl sm:text-4xl font-black tracking-tight leading-[1.25] break-words">
-              {t('faq_title')}
+              Frequently Asked Questions
             </h2>
           </Reveal>
 
           <div className="space-y-3">
-            {[1, 2, 3, 4, 5].map((n, i) => (
-              <Reveal key={n} delay={i * 60}>
-                <FAQItem
-                  q={t(`faq_${n}_q` as TranslationKey)}
-                  a={t(`faq_${n}_a` as TranslationKey)}
-                />
+            {[
+              {
+                q: 'Can I manage multiple restaurants from one account?',
+                a: 'Yes. You can switch between restaurants and monitor performance across branches.',
+              },
+              {
+                q: 'Do staff members need separate logins?',
+                a: 'Yes. Each staff workspace has scoped access so team members only see what they need.',
+              },
+              {
+                q: 'How does inventory deduction work?',
+                a: 'Orders automatically update ingredient balances based on your configured recipes and supplier deliveries.',
+              },
+              {
+                q: 'Can guests browse menus without installing an app?',
+                a: 'Yes. Guests can scan a QR code or open your restaurant link directly in their browser.',
+              },
+              {
+                q: 'Can I change my currency and timezone later?',
+                a: 'Yes. Your regional settings can be updated from your restaurant configuration.',
+              },
+            ].map((item, i) => (
+              <Reveal key={item.q} delay={i * 60}>
+                <FAQItem q={item.q} a={item.a} />
               </Reveal>
             ))}
           </div>
@@ -2615,23 +3199,23 @@ export default function AllInOneRestaurantPlatform() {
                   alt="AIOR Operation System"
                   className="w-10 h-10 rounded-2xl object-contain bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] p-0.5 shrink-0"
                 />
-                <span className="font-black text-sm sm:text-base leading-[1.25]">
+                <span className="font-black text-sm sm:text-base leading-[1.25] notranslate" translate="no">
                   AIOR Operation System
                 </span>
               </div>
               <p className="text-xs text-[rgb(var(--muted))] leading-[1.65] max-w-xs break-words">
-                {t('footer_text')}
+                Cloud-native restaurant management built for speed, accuracy, and growth.
               </p>
             </div>
 
             {[
-              ['footer_product', ['POS', 'Inventory', 'Finance', 'Loyalty']],
-              ['footer_company', ['About', 'Careers', 'Blog', 'Contact']],
-              ['footer_legal', ['Privacy', 'Terms', 'Security', 'SLA']],
+              ['Product', ['POS', 'Inventory', 'Finance', 'Loyalty']],
+              ['Company', ['About', 'Careers', 'Blog', 'Contact']],
+              ['Legal', ['Privacy', 'Terms', 'Security', 'SLA']],
             ].map(([title, items]) => (
               <div key={title as string}>
                 <h4 className="text-xs font-black uppercase tracking-wider mb-3.5 sm:mb-4 leading-[1.4]">
-                  {t(title as TranslationKey)}
+                  {title as string}
                 </h4>
                 <ul className="space-y-2.5">
                   {(items as string[]).map((it) => (
@@ -2651,7 +3235,7 @@ export default function AllInOneRestaurantPlatform() {
 
           <div className="pt-7 border-t border-[rgb(var(--line)/0.08)] text-center sm:text-start">
             <p className="text-[11px] text-[rgb(var(--muted))] leading-[1.5]">
-              © 2026 AIOR Operation System. {t('footer_rights')}
+              © 2026 AIOR Operation System. All rights reserved.
             </p>
           </div>
         </div>
@@ -2664,7 +3248,7 @@ export default function AllInOneRestaurantPlatform() {
           onClick={() => setMode('signup')}
           className="w-full bg-gradient-to-r from-indigo-600 to-violet-600 text-white font-black py-3 rounded-xl text-sm cursor-pointer leading-[1.3] shadow-lg shadow-indigo-600/25"
         >
-          {t('signup')}
+          Get Started
         </button>
       </div>
 
@@ -2672,8 +3256,8 @@ export default function AllInOneRestaurantPlatform() {
       {showBackTop && (
         <button
           type="button"
-          aria-label={t('back_to_top')}
-          title={t('back_to_top')}
+          aria-label="Back to top"
+          title="Back to top"
           onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
           className="fixed bottom-20 sm:bottom-8 end-3.5 sm:end-8 z-40 w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-indigo-600 hover:bg-indigo-500 text-white shadow-xl shadow-indigo-600/30 flex items-center justify-center active:scale-95 transition cursor-pointer"
         >
@@ -2681,13 +3265,12 @@ export default function AllInOneRestaurantPlatform() {
         </button>
       )}
 
-      <CookieBanner t={t} mounted={mounted} />
+      <CookieBanner mounted={mounted} />
       <AuthModal
         mode={mode}
         setMode={setMode}
-        lang={lang}
-        setLang={setLanguage}
-        t={t}
+        lang={language}
+        setLang={changeLanguage}
         onRestaurantSynced={fetchRestaurantsTicker}
       />
     </div>
