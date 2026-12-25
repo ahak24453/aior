@@ -29,11 +29,14 @@ export interface SupabaseLikeClient {
   from: (table: string) => {
     select: (columns: string) => {
       eq: (column: string, value: string) => {
-        maybeSingle: () => Promise<{ data: Record<string, unknown> | null; error: unknown }>;
+        maybeSingle: () => PromiseLike<{
+          data: Record<string, unknown> | null;
+          error: unknown;
+        }>;
       };
     };
     update: (values: Record<string, unknown>) => {
-      eq: (column: string, value: string) => Promise<{ error: unknown }>;
+      eq: (column: string, value: string) => PromiseLike<{ error: unknown }>;
     };
   };
 }
