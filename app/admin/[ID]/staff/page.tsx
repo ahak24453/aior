@@ -51,8 +51,6 @@ import {
   DatabaseBackup,
   CreditCard,
   LogOut,
-  ShieldAlert,
-  Camera,
   AlertTriangle,
   Calendar,
   ImagePlus,
@@ -605,6 +603,7 @@ interface RestaurantMeta {
   timezone: string;
   preferred_language: PreferredLanguage;
   working_hours?: Partial<Record<WeekDayKey, WorkingDayConfig>> | null;
+  duty_hours?: number;
   subscription_status?: SubscriptionDbStatus;
   subscription_expires_at?: string | null;
   grace_period_started_at?: string | null;
@@ -755,32 +754,42 @@ function normalizeStaffRole(role: unknown): StaffRole {
   return 'waiter';
 }
 
-function parseTimestampMs(raw: string | null | undefined): number | null {
-  if (!raw) return null;
-  const trimmed = String(raw).trim();
-  if (!trimmed) return null;
-  const normalized = /^\d{4}-\d{2}-\d{2}$/.test(trimmed)
-    ? `${trimmed}T00:00:00Z`
-    : trimmed;
-  const ms = Date.parse(normalized);
-  return Number.isNaN(ms) ? null : ms;
+function normalizeDutyHours(val: unknown): number {
+  const num = Number(val);
+  if (Number.isFinite(num) && num > 0 && num <= 24) {
+    return num;
+  }
+  return 8;
 }
 
-function formatZonedTimestamp(
-  raw: string | null | undefined,
-  timeZone: string
+function formatMinutesToHhMm(totalMinutes: number): string {
+  const clamped = Math.max(0, Math.min(23 * 60 + 59, Math.round(totalMinutes)));
+  const h = Math.floor(clamped / 60);
+  const m = clamped % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+function computeEndTimeFromDutyHours(
+  startHhMm: string,
+  dutyHours: number,
+  maxCloseHhMm?: string | null
 ): string {
-  const ms = parseTimestampMs(raw);
-  if (ms === null) return '—';
-  try {
-    return new Intl.DateTimeFormat('en-US', {
-      timeZone: timeZone || 'Africa/Casablanca',
-      dateStyle: 'medium',
-      timeStyle: 'short',
-    }).format(new Date(ms));
-  } catch {
-    return new Date(ms).toISOString();
+  const startMin = parseTimeToMinutes(startHhMm) ?? 9 * 60;
+  const dutyMin = Math.round(normalizeDutyHours(dutyHours) * 60);
+  let targetEndMin = startMin + dutyMin;
+
+  if (maxCloseHhMm) {
+    const closeMin = parseTimeToMinutes(maxCloseHhMm);
+    if (closeMin !== null && closeMin > startMin) {
+      targetEndMin = Math.min(targetEndMin, closeMin);
+    }
   }
+
+  targetEndMin = Math.min(targetEndMin, 23 * 60 + 59);
+  if (targetEndMin <= startMin) {
+    targetEndMin = Math.min(startMin + 60, 23 * 60 + 59);
+  }
+  return formatMinutesToHhMm(targetEndMin);
 }
 
 const UI_COPY = {
@@ -2098,8 +2107,10 @@ function buildDraftsForMonth(params: {
   rows: MonthlyScheduleRow[];
   locks: Map<string, ApprovedLeaveLock>;
   workingHours?: Partial<Record<WeekDayKey, WorkingDayConfig>> | null;
+  dutyHours?: number;
 }): Record<string, Record<string, CellDraft>> {
-  const { staffList, days, rows, locks, workingHours } = params;
+  const { staffList, days, rows, locks, workingHours, dutyHours } = params;
+  const effectiveDutyHours = normalizeDutyHours(dutyHours);
   const staffIdSet = new Set(staffList.map((m) => m.id));
   const byStaffDate = new Map<string, MonthlyScheduleRow>();
   for (const row of rows) {
@@ -2115,7 +2126,7 @@ function buildDraftsForMonth(params: {
       if (lockedLeave) {
         memberMap[day.isoDate] = {
           start_time: '09:00',
-          end_time: '17:00',
+          end_time: computeEndTimeFromDutyHours('09:00', effectiveDutyHours),
           is_day_off_or_leave: true,
           day_note_type: lockedLeave.noteType,
           owner_note: lockedLeave.reason,
@@ -2130,9 +2141,13 @@ function buildDraftsForMonth(params: {
           src.day_note_type === 'day_off' ||
           src.day_note_type === 'vacation' ||
           src.day_note_type === 'holiday';
+        const st = src.start_time ? formatTimeShort(src.start_time) : '09:00';
+        const en = src.end_time
+          ? formatTimeShort(src.end_time)
+          : computeEndTimeFromDutyHours(st, effectiveDutyHours);
         memberMap[day.isoDate] = {
-          start_time: src.start_time ? formatTimeShort(src.start_time) : '09:00',
-          end_time: src.end_time ? formatTimeShort(src.end_time) : '17:00',
+          start_time: st,
+          end_time: en,
           is_day_off_or_leave: isOff,
           day_note_type: isOff
             ? src.day_note_type === 'none'
@@ -2149,11 +2164,16 @@ function buildDraftsForMonth(params: {
             : day.dayKey === 'sunday';
         const defaultStart =
           wh?.open && normalizeHhMm(wh.open) ? normalizeHhMm(wh.open)! : '09:00';
-        const defaultEnd =
-          wh?.close && normalizeHhMm(wh.close) ? normalizeHhMm(wh.close)! : '17:00';
+        const defaultClose =
+          wh?.close && normalizeHhMm(wh.close) ? normalizeHhMm(wh.close)! : null;
+        const defaultEnd = computeEndTimeFromDutyHours(
+          defaultStart,
+          effectiveDutyHours,
+          defaultClose
+        );
         memberMap[day.isoDate] = {
           start_time: defaultStart,
-          end_time: defaultEnd > defaultStart ? defaultEnd : '22:00',
+          end_time: defaultEnd,
           is_day_off_or_leave: isClosed,
           day_note_type: isClosed ? 'day_off' : 'none',
           owner_note: '',
@@ -2207,6 +2227,7 @@ export default function StaffManagementPage() {
     timezone: 'Africa/Casablanca',
     preferred_language: 'en',
     working_hours: null,
+    duty_hours: 8,
     subscription_status: 'paid',
     subscription_expires_at: null,
     grace_period_started_at: null,
@@ -2274,7 +2295,6 @@ export default function StaffManagementPage() {
   const [savingSchedule, setSavingSchedule] = useState<boolean>(false);
   const [addingScheduleForTab, setAddingScheduleForTab] =
     useState<ScheduleTabKey | null>(null);
-  const [generatingNextMonth, setGeneratingNextMonth] = useState<boolean>(false);
   const [uploadingSchedule, setUploadingSchedule] = useState<boolean>(false);
 
   const [backupModalOpen, setBackupModalOpen] = useState<boolean>(false);
@@ -2638,7 +2658,7 @@ export default function StaffManagementPage() {
       const restRes = await supabase
         .from('restaurants')
         .select(
-          'name, logo_url, timezone, preferred_language, working_hours, subscription_status, subscription_expires_at, grace_period_started_at, payment_proof_url'
+          'name, logo_url, timezone, preferred_language, working_hours, duty_hours, subscription_status, subscription_expires_at, grace_period_started_at, payment_proof_url'
         )
         .eq('id', restaurantId)
         .maybeSingle();
@@ -2680,6 +2700,7 @@ export default function StaffManagementPage() {
             (restRes.data.working_hours as Partial<
               Record<WeekDayKey, WorkingDayConfig>
             > | null) ?? null,
+          duty_hours: normalizeDutyHours(restRes.data.duty_hours),
           subscription_status: subStatus,
           subscription_expires_at: expiresAt,
           grace_period_started_at: graceStartedAt,
@@ -2855,6 +2876,10 @@ export default function StaffManagementPage() {
               row.working_hours !== undefined
                 ? row.working_hours
                 : prev.working_hours,
+            duty_hours:
+              row.duty_hours !== undefined
+                ? normalizeDutyHours(row.duty_hours)
+                : prev.duty_hours,
             subscription_status: row.subscription_status
               ? normalizeSubscriptionStatus(row.subscription_status)
               : prev.subscription_status,
@@ -2921,6 +2946,7 @@ export default function StaffManagementPage() {
         rows: currentMonthSchedules,
         locks: approvedLeaveLocksByStaffDate,
         workingHours: restaurantMeta.working_hours,
+        dutyHours: restaurantMeta.duty_hours,
       })
     );
   }, [
@@ -2929,6 +2955,7 @@ export default function StaffManagementPage() {
     currentMonthSchedules,
     approvedLeaveLocksByStaffDate,
     restaurantMeta.working_hours,
+    restaurantMeta.duty_hours,
   ]);
 
   useEffect(() => {
@@ -2939,6 +2966,7 @@ export default function StaffManagementPage() {
         rows: nextMonthSchedules,
         locks: approvedLeaveLocksByStaffDate,
         workingHours: restaurantMeta.working_hours,
+        dutyHours: restaurantMeta.duty_hours,
       })
     );
   }, [
@@ -2947,6 +2975,7 @@ export default function StaffManagementPage() {
     nextMonthSchedules,
     approvedLeaveLocksByStaffDate,
     restaurantMeta.working_hours,
+    restaurantMeta.duty_hours,
   ]);
 
   const scheduleByStaffDate = useMemo(() => {
@@ -2982,6 +3011,7 @@ export default function StaffManagementPage() {
       draftsSource: Record<string, Record<string, CellDraft>>,
       allowAllDaysInRange = false
     ): Omit<MonthlyScheduleRow, 'id'>[] => {
+      const effectiveDutyHours = normalizeDutyHours(restaurantMeta.duty_hours);
       const payload: Omit<MonthlyScheduleRow, 'id'>[] = [];
       for (const day of days) {
         if (!allowAllDaysInRange && !isFutureScheduleDate(day.isoDate)) continue;
@@ -3023,16 +3053,16 @@ export default function StaffManagementPage() {
               ? normalizeHhMm(wh.open)!
               : draft?.start_time || '09:00';
           const defaultClose =
-            wh?.close && normalizeHhMm(wh.close)
-              ? normalizeHhMm(wh.close)!
-              : draft?.end_time || '17:00';
+            wh?.close && normalizeHhMm(wh.close) ? normalizeHhMm(wh.close)! : null;
           const start = draft?.start_time || defaultStart;
           const end =
             draft?.end_time && draft.end_time > start
               ? draft.end_time
-              : defaultClose > start
-              ? defaultClose
-              : '22:00';
+              : computeEndTimeFromDutyHours(
+                  start,
+                  effectiveDutyHours,
+                  defaultClose
+                );
 
           payload.push({
             restaurant_id: restaurantId,
@@ -3054,6 +3084,7 @@ export default function StaffManagementPage() {
       isFutureScheduleDate,
       approvedLeaveLocksByStaffDate,
       restaurantMeta.working_hours,
+      restaurantMeta.duty_hours,
     ]
   );
 
@@ -3131,62 +3162,6 @@ export default function StaffManagementPage() {
       notify('success', t.idCopied);
     } catch {
       notify('error', t.copyFailed);
-    }
-  };
-
-  const handleGenerateNextMonthSchedule = async () => {
-    if (!restaurantId) return;
-    const supabase = getSupabaseClient();
-    if (!supabase) {
-      notify('error', t.missingSupabaseError);
-      return;
-    }
-
-    setGeneratingNextMonth(true);
-    try {
-      const { data: freshStaffData, error: staffErr } = await supabase
-        .from('restaurant_staff')
-        .select('*')
-        .eq('restaurant_id', restaurantId)
-        .order('full_name', { ascending: true });
-      if (staffErr) throw staffErr;
-
-      const members = ((freshStaffData ?? []) as StaffMember[])
-        .filter((m) => m.restaurant_id === restaurantId)
-        .map((m) => ({
-          ...m,
-          role: normalizeStaffRole(m.role),
-        }));
-
-      const payload: Omit<MonthlyScheduleRow, 'id'>[] = [];
-      for (const member of members) {
-        payload.push(
-          ...buildScheduleRowsForStaffAndDays(
-            member,
-            nextMonthDays,
-            nextMonthDrafts,
-            true
-          )
-        );
-      }
-
-      if (payload.length > 0) {
-        const { error } = await supabase
-          .from('staff_monthly_schedules')
-          .upsert(payload, { onConflict: 'staff_id,work_date' });
-        if (error) throw error;
-      }
-
-      setHasNextMonthUnsavedChanges(false);
-      notify('success', `${t.nextMonthGenerated} (${nextMonthTitle})`);
-      await loadAllData();
-    } catch (err) {
-      notify(
-        'error',
-        (err as { message?: string })?.message || t.saveScheduleFailedError
-      );
-    } finally {
-      setGeneratingNextMonth(false);
     }
   };
 
@@ -3697,7 +3672,7 @@ export default function StaffManagementPage() {
       monthTab === 'next_month' ? nextMonthDrafts : currentMonthDrafts;
     const current = sourceDrafts[staffId]?.[day.isoDate] ?? {
       start_time: '09:00',
-      end_time: '17:00',
+      end_time: computeEndTimeFromDutyHours('09:00', normalizeDutyHours(restaurantMeta.duty_hours)),
       is_day_off_or_leave: false,
       day_note_type: 'none' as DayNoteType,
       owner_note: '',
@@ -3998,6 +3973,7 @@ export default function StaffManagementPage() {
 
   const buildInitialScheduleForNewMember = useCallback(
     (staffId: string): Omit<MonthlyScheduleRow, 'id'>[] => {
+      const effectiveDutyHours = normalizeDutyHours(restaurantMeta.duty_hours);
       const startIso = zonedNow.isoDate;
       const combinedDays = [...monthDays, ...nextMonthDays].filter(
         (day, idx, arr) =>
@@ -4059,10 +4035,12 @@ export default function StaffManagementPage() {
         const startNorm =
           wh?.open && normalizeHhMm(wh.open) ? normalizeHhMm(wh.open)! : '09:00';
         const closeNorm =
-          wh?.close && normalizeHhMm(wh.close)
-            ? normalizeHhMm(wh.close)!
-            : '17:00';
-        const safeEnd = closeNorm > startNorm ? closeNorm : '22:00';
+          wh?.close && normalizeHhMm(wh.close) ? normalizeHhMm(wh.close)! : null;
+        const safeEnd = computeEndTimeFromDutyHours(
+          startNorm,
+          effectiveDutyHours,
+          closeNorm
+        );
 
         return {
           restaurant_id: restaurantId,
@@ -4084,6 +4062,7 @@ export default function StaffManagementPage() {
       nextMonthDays,
       leavesList,
       restaurantMeta.working_hours,
+      restaurantMeta.duty_hours,
       t.holiday,
       t.vacation,
     ]
@@ -4577,7 +4556,11 @@ export default function StaffManagementPage() {
         ? formatTimeShort(existing.check_out)
         : schedCell?.is_day_off_or_leave
         ? ''
-        : schedCell?.end_time || '17:00',
+        : schedCell?.end_time ||
+          computeEndTimeFromDutyHours(
+            schedCell?.start_time || '09:00',
+            normalizeDutyHours(restaurantMeta.duty_hours)
+          ),
       breakMinutes: meta.breakMinutes,
       note: meta.textNote,
     });
@@ -5371,29 +5354,6 @@ export default function StaffManagementPage() {
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
-                    {activeScheduleTab === 'next_month' && (
-                      <button
-                        type="button"
-                        disabled={generatingNextMonth}
-                        onClick={handleGenerateNextMonthSchedule}
-                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600/15 border border-emerald-500/35 hover:bg-emerald-600/25 text-emerald-300 text-xs font-black transition cursor-pointer disabled:opacity-50"
-                      >
-                        {generatingNextMonth ? (
-                          <Loader2
-                            className="w-3.5 h-3.5 animate-spin"
-                            aria-hidden
-                          />
-                        ) : (
-                          <CalendarPlus className="w-3.5 h-3.5" aria-hidden />
-                        )}
-                        <span>
-                          {generatingNextMonth
-                            ? t.generatingNextMonth
-                            : addNextMonthScheduleLabel}
-                        </span>
-                      </button>
-                    )}
-
                     <button
                       type="button"
                       disabled={staffList.length === 0}
@@ -6485,7 +6445,7 @@ export default function StaffManagementPage() {
                   </div>
                 )}
 
-                <div className="flex justify-end">
+                <div className="flex justify-end pt-1">
                   <button
                     type="button"
                     onClick={() => setUploadModalState(null)}
@@ -6498,10 +6458,10 @@ export default function StaffManagementPage() {
             </div>
           )}
 
-          {/* نافذة تحميل الجدول (PDF) */}
+          {/* نافذة تحميل جدول PDF */}
           {downloadModalOpen && (
             <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-              <div className="w-full max-w-md rounded-3xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] p-6 space-y-4 max-h-[90vh] overflow-y-auto">
+              <div className="w-full max-w-lg rounded-3xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] p-6 space-y-4">
                 <div className="flex items-center justify-between">
                   <h3 className="text-sm font-black">{t.exportTitle}</h3>
                   <button
@@ -6515,75 +6475,77 @@ export default function StaffManagementPage() {
                 </div>
 
                 <div className="space-y-3 text-xs">
-                  <div>
-                    <label className="block text-[rgb(var(--muted))] mb-1.5 font-bold">
-                      {t.exportRange}
-                    </label>
-                    <div className="space-y-1.5">
-                      <label className="flex items-center gap-2 p-2.5 rounded-xl bg-[rgb(var(--panel-2))] cursor-pointer">
-                        <input
-                          type="radio"
-                          name="exportRange"
-                          checked={exportRangeMode === 'month'}
-                          onChange={() => setExportRangeMode('month')}
-                        />
-                        <span className="font-bold">
-                          {t.exportFullMonth} ({activeMonthTitle})
-                        </span>
-                      </label>
-                      <label className="flex items-center gap-2 p-2.5 rounded-xl bg-[rgb(var(--panel-2))] cursor-pointer">
-                        <input
-                          type="radio"
-                          name="exportRange"
-                          checked={exportRangeMode === 'next_week'}
-                          onChange={() => setExportRangeMode('next_week')}
-                        />
-                        <span className="font-bold">{t.exportNextWeek}</span>
-                      </label>
-                      <label className="flex items-center gap-2 p-2.5 rounded-xl bg-[rgb(var(--panel-2))] cursor-pointer">
-                        <input
-                          type="radio"
-                          name="exportRange"
-                          checked={exportRangeMode === 'custom'}
-                          onChange={() => setExportRangeMode('custom')}
-                        />
-                        <span className="font-bold">{t.exportCustom}</span>
-                      </label>
-                    </div>
+                  <p className="font-black text-[rgb(var(--muted))]">
+                    {t.exportRange}
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setExportRangeMode('month')}
+                      className={`px-3 py-2.5 rounded-xl font-bold border transition cursor-pointer ${
+                        exportRangeMode === 'month'
+                          ? 'bg-indigo-600 text-white border-indigo-500'
+                          : 'bg-[rgb(var(--panel-2))] border-[rgb(var(--line)/0.12)]'
+                      }`}
+                    >
+                      {t.exportFullMonth}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setExportRangeMode('next_week')}
+                      className={`px-3 py-2.5 rounded-xl font-bold border transition cursor-pointer ${
+                        exportRangeMode === 'next_week'
+                          ? 'bg-indigo-600 text-white border-indigo-500'
+                          : 'bg-[rgb(var(--panel-2))] border-[rgb(var(--line)/0.12)]'
+                      }`}
+                    >
+                      {t.exportNextWeek}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setExportRangeMode('custom')}
+                      className={`px-3 py-2.5 rounded-xl font-bold border transition cursor-pointer ${
+                        exportRangeMode === 'custom'
+                          ? 'bg-indigo-600 text-white border-indigo-500'
+                          : 'bg-[rgb(var(--panel-2))] border-[rgb(var(--line)/0.12)]'
+                      }`}
+                    >
+                      {t.exportCustom}
+                    </button>
                   </div>
 
                   {exportRangeMode === 'custom' && (
                     <div className="grid grid-cols-2 gap-2.5">
-                      <div>
-                        <label className="block text-[rgb(var(--muted))] mb-1 font-bold">
+                      <label className="space-y-1">
+                        <span className="font-bold text-[rgb(var(--muted))]">
                           {t.exportFrom}
-                        </label>
+                        </span>
                         <input
                           type="date"
                           value={exportFrom}
                           onChange={(e) => setExportFrom(e.target.value)}
                           className={inputCls}
                         />
-                      </div>
-                      <div>
-                        <label className="block text-[rgb(var(--muted))] mb-1 font-bold">
+                      </label>
+                      <label className="space-y-1">
+                        <span className="font-bold text-[rgb(var(--muted))]">
                           {t.exportTo}
-                        </label>
+                        </span>
                         <input
                           type="date"
                           value={exportTo}
                           onChange={(e) => setExportTo(e.target.value)}
                           className={inputCls}
                         />
-                      </div>
+                      </label>
                     </div>
                   )}
 
-                  <div>
-                    <div className="flex items-center justify-between mb-1.5">
-                      <label className="text-[rgb(var(--muted))] font-bold">
+                  <div className="space-y-2 pt-1">
+                    <div className="flex items-center justify-between">
+                      <p className="font-black text-[rgb(var(--muted))]">
                         {t.exportRoles}
-                      </label>
+                      </p>
                       <button
                         type="button"
                         onClick={() => setExportRoles([...ROLE_ORDER])}
@@ -6594,16 +6556,16 @@ export default function StaffManagementPage() {
                     </div>
                     <div className="flex flex-wrap gap-1.5">
                       {ROLE_ORDER.map((r) => {
-                        const checked = exportRoles.includes(r);
+                        const selected = exportRoles.includes(r);
                         return (
                           <button
                             key={r}
                             type="button"
                             onClick={() => toggleExportRole(r)}
-                            className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition cursor-pointer ${
-                              checked
+                            className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                              selected
                                 ? 'bg-indigo-600 text-white border-indigo-500'
-                                : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] border-[rgb(var(--line)/0.14)]'
+                                : 'bg-[rgb(var(--panel-2))] border-[rgb(var(--line)/0.12)] text-[rgb(var(--muted))]'
                             }`}
                           >
                             {getRoleLabel(r, t)}
@@ -6627,7 +6589,7 @@ export default function StaffManagementPage() {
                     onClick={handleExportSchedulePdf}
                     className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black cursor-pointer"
                   >
-                    <Download className="w-4 h-4" aria-hidden />
+                    <Printer className="w-4 h-4" aria-hidden />
                     <span>{t.exportAction}</span>
                   </button>
                 </div>
@@ -6635,291 +6597,16 @@ export default function StaffManagementPage() {
             </div>
           )}
 
-          {/* نافذة إضافة عضو فريق */}
-          {addTeamModalOpen && (
-            <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-              <form
-                onSubmit={handleCreateMember}
-                className="w-full max-w-md rounded-3xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] p-6 space-y-4"
-              >
-                <div className="flex items-center justify-between">
-                  <h3 className="text-sm font-black">{t.addTeam}</h3>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAddTeamModalOpen(false);
-                      setShowAddPassword(false);
-                    }}
-                    aria-label={t.close}
-                    className="p-1.5 rounded-xl bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] cursor-pointer"
-                  >
-                    <X className="w-4 h-4" aria-hidden />
-                  </button>
-                </div>
-
-                <div className="space-y-2.5 text-xs">
-                  <input
-                    type="text"
-                    value={fullName}
-                    onChange={(e) => setFullName(e.target.value)}
-                    placeholder={t.fullName}
-                    className={inputCls}
-                    required
-                  />
-
-                  <select
-                    value={role}
-                    onChange={(e) =>
-                      setRole(normalizeStaffRole(e.target.value))
-                    }
-                    className={inputCls}
-                  >
-                    {ROLE_ORDER.map((r) => (
-                      <option key={r} value={r}>
-                        {getRoleLabel(r, t)}
-                      </option>
-                    ))}
-                  </select>
-
-                  <input
-                    type="tel"
-                    value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
-                    placeholder={t.phoneNumber}
-                    className={inputCls}
-                  />
-
-                  <input
-                    type="text"
-                    value={username}
-                    onChange={(e) => setUsername(e.target.value)}
-                    placeholder={t.username}
-                    className={inputCls}
-                    required
-                  />
-
-                  <div className="relative">
-                    <input
-                      type={showAddPassword ? 'text' : 'password'}
-                      value={passwordPlain}
-                      onChange={(e) => setPasswordPlain(e.target.value)}
-                      placeholder={t.password}
-                      className={`${inputCls} pe-10`}
-                      required
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowAddPassword((prev) => !prev)}
-                      aria-label={
-                        showAddPassword ? t.hidePassword : t.showPassword
-                      }
-                      className="absolute end-2.5 top-1/2 -translate-y-1/2 p-1 rounded-lg text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] cursor-pointer"
-                    >
-                      {showAddPassword ? (
-                        <EyeOff className="w-4 h-4" aria-hidden />
-                      ) : (
-                        <Eye className="w-4 h-4" aria-hidden />
-                      )}
-                    </button>
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-end gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAddTeamModalOpen(false);
-                      setShowAddPassword(false);
-                    }}
-                    className="px-4 py-2 rounded-xl bg-[rgb(var(--panel-2))] text-xs font-bold cursor-pointer"
-                  >
-                    {t.cancel}
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={savingMember}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black cursor-pointer disabled:opacity-50"
-                  >
-                    {savingMember ? (
-                      <Loader2
-                        className="w-4 h-4 animate-spin"
-                        aria-hidden
-                      />
-                    ) : (
-                      <span>{t.saveMember}</span>
-                    )}
-                  </button>
-                </div>
-              </form>
-            </div>
-          )}
-
-          {/* نافذة تعديل عضو فريق */}
-          {editingMember && (
-            <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-              <form
-                onSubmit={handleUpdateMember}
-                className="w-full max-w-md rounded-3xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] p-6 space-y-4"
-              >
-                <div className="flex items-center justify-between">
-                  <h3 className="text-sm font-black">{t.editMember}</h3>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingMember(null);
-                      setShowEditPassword(false);
-                    }}
-                    aria-label={t.close}
-                    className="p-1.5 rounded-xl bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] cursor-pointer"
-                  >
-                    <X className="w-4 h-4" aria-hidden />
-                  </button>
-                </div>
-
-                <div className="space-y-2.5 text-xs">
-                  <input
-                    type="text"
-                    value={editingMember.full_name}
-                    onChange={(e) =>
-                      setEditingMember({
-                        ...editingMember,
-                        full_name: e.target.value,
-                      })
-                    }
-                    placeholder={t.fullName}
-                    className={inputCls}
-                    required
-                  />
-
-                  <select
-                    value={normalizeStaffRole(editingMember.role)}
-                    onChange={(e) =>
-                      setEditingMember({
-                        ...editingMember,
-                        role: normalizeStaffRole(e.target.value),
-                      })
-                    }
-                    className={inputCls}
-                  >
-                    {ROLE_ORDER.map((r) => (
-                      <option key={r} value={r}>
-                        {getRoleLabel(r, t)}
-                      </option>
-                    ))}
-                  </select>
-
-                  <input
-                    type="tel"
-                    value={editingMember.phone || ''}
-                    onChange={(e) =>
-                      setEditingMember({
-                        ...editingMember,
-                        phone: e.target.value,
-                      })
-                    }
-                    placeholder={t.phoneNumber}
-                    className={inputCls}
-                  />
-
-                  <input
-                    type="text"
-                    value={editingMember.username}
-                    onChange={(e) =>
-                      setEditingMember({
-                        ...editingMember,
-                        username: e.target.value,
-                      })
-                    }
-                    placeholder={t.username}
-                    className={inputCls}
-                    required
-                  />
-
-                  <div className="relative">
-                    <input
-                      type={showEditPassword ? 'text' : 'password'}
-                      value={editingMember.password_plain}
-                      onChange={(e) =>
-                        setEditingMember({
-                          ...editingMember,
-                          password_plain: e.target.value,
-                        })
-                      }
-                      placeholder={t.password}
-                      className={`${inputCls} pe-10`}
-                      required
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowEditPassword((prev) => !prev)}
-                      aria-label={
-                        showEditPassword ? t.hidePassword : t.showPassword
-                      }
-                      className="absolute end-2.5 top-1/2 -translate-y-1/2 p-1 rounded-lg text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] cursor-pointer"
-                    >
-                      {showEditPassword ? (
-                        <EyeOff className="w-4 h-4" aria-hidden />
-                      ) : (
-                        <Eye className="w-4 h-4" aria-hidden />
-                      )}
-                    </button>
-                  </div>
-
-                  <label className="flex items-center gap-2 pt-1 font-bold cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={editingMember.is_active}
-                      onChange={(e) =>
-                        setEditingMember({
-                          ...editingMember,
-                          is_active: e.target.checked,
-                        })
-                      }
-                    />
-                    <span>{t.activeAccount}</span>
-                  </label>
-                </div>
-
-                <div className="flex items-center justify-end gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingMember(null);
-                      setShowEditPassword(false);
-                    }}
-                    className="px-4 py-2 rounded-xl bg-[rgb(var(--panel-2))] text-xs font-bold cursor-pointer"
-                  >
-                    {t.cancel}
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={updatingMember}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black cursor-pointer disabled:opacity-50"
-                  >
-                    {updatingMember ? (
-                      <Loader2
-                        className="w-4 h-4 animate-spin"
-                        aria-hidden
-                      />
-                    ) : (
-                      <span>{t.updateMember}</span>
-                    )}
-                  </button>
-                </div>
-              </form>
-            </div>
-          )}
-
-          {/* نافذة تعديل خلية الجدول الشهري */}
+          {/* نافذة تعديل خلية في الجدول */}
           {editingCell && (
             <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-              <div className="w-full max-w-sm rounded-3xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] p-6 space-y-4">
-                <div className="flex items-center justify-between">
+              <div className="w-full max-w-md rounded-3xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] p-6 space-y-4">
+                <div className="flex items-center justify-between gap-2">
                   <div>
                     <h3 className="text-sm font-black notranslate">
                       {staffNameById.get(editingCell.staffId) || ''}
                     </h3>
-                    <p className="text-[11px] text-[rgb(var(--muted))] font-mono notranslate">
+                    <p className="text-[11px] font-mono text-[rgb(var(--muted))] notranslate">
                       {editingCell.isoDate}
                     </p>
                   </div>
@@ -6934,7 +6621,7 @@ export default function StaffManagementPage() {
                 </div>
 
                 <div className="space-y-3 text-xs">
-                  <label className="flex items-center gap-2 font-bold cursor-pointer">
+                  <label className="flex items-center gap-2.5 p-3 rounded-xl bg-rose-500/10 border border-rose-500/25 cursor-pointer">
                     <input
                       type="checkbox"
                       checked={editDraft.is_day_off_or_leave}
@@ -6950,14 +6637,16 @@ export default function StaffManagementPage() {
                         }))
                       }
                     />
-                    <span className="text-rose-400">{t.dayOffRed}</span>
+                    <span className="font-black text-rose-300">
+                      {t.dayOffRed}
+                    </span>
                   </label>
 
                   {editDraft.is_day_off_or_leave ? (
-                    <div>
-                      <label className="block text-[rgb(var(--muted))] mb-1 font-bold">
+                    <label className="block space-y-1">
+                      <span className="font-bold text-[rgb(var(--muted))]">
                         {t.leaveType}
-                      </label>
+                      </span>
                       <select
                         value={
                           editDraft.day_note_type === 'none'
@@ -6976,29 +6665,36 @@ export default function StaffManagementPage() {
                         <option value="vacation">{t.vacationOption}</option>
                         <option value="holiday">{t.holidayOption}</option>
                       </select>
-                    </div>
+                    </label>
                   ) : (
                     <div className="grid grid-cols-2 gap-2.5">
-                      <div>
-                        <label className="block text-[rgb(var(--muted))] mb-1 font-bold">
+                      <label className="space-y-1">
+                        <span className="font-bold text-[rgb(var(--muted))]">
                           {t.start}
-                        </label>
+                        </span>
                         <input
                           type="time"
                           value={editDraft.start_time}
-                          onChange={(e) =>
+                          onChange={(e) => {
+                            const nextStart = e.target.value;
                             setEditDraft((prev) => ({
                               ...prev,
-                              start_time: e.target.value,
-                            }))
-                          }
+                              start_time: nextStart,
+                              end_time: nextStart
+                                ? computeEndTimeFromDutyHours(
+                                    nextStart,
+                                    normalizeDutyHours(restaurantMeta.duty_hours)
+                                  )
+                                : prev.end_time,
+                            }));
+                          }}
                           className={inputCls}
                         />
-                      </div>
-                      <div>
-                        <label className="block text-[rgb(var(--muted))] mb-1 font-bold">
+                      </label>
+                      <label className="space-y-1">
+                        <span className="font-bold text-[rgb(var(--muted))]">
                           {t.finish}
-                        </label>
+                        </span>
                         <input
                           type="time"
                           value={editDraft.end_time}
@@ -7010,14 +6706,14 @@ export default function StaffManagementPage() {
                           }
                           className={inputCls}
                         />
-                      </div>
+                      </label>
                     </div>
                   )}
 
-                  <div>
-                    <label className="block text-[rgb(var(--muted))] mb-1 font-bold">
+                  <label className="block space-y-1">
+                    <span className="font-bold text-[rgb(var(--muted))]">
                       {t.note}
-                    </label>
+                    </span>
                     <input
                       type="text"
                       value={editDraft.owner_note}
@@ -7029,10 +6725,10 @@ export default function StaffManagementPage() {
                       }
                       className={inputCls}
                     />
-                  </div>
+                  </label>
                 </div>
 
-                <div className="flex items-center justify-end gap-2 pt-1">
+                <div className="flex items-center justify-end gap-2 pt-2">
                   <button
                     type="button"
                     onClick={() => setEditingCell(null)}
@@ -7052,19 +6748,19 @@ export default function StaffManagementPage() {
             </div>
           )}
 
-          {/* نافذة تعديل سجل الحضور */}
+          {/* نافذة تعديل سجل حضور */}
           {editingAttendance && (
             <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
               <form
                 onSubmit={handleSaveAttendanceRecord}
-                className="w-full max-w-sm rounded-3xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] p-6 space-y-4"
+                className="w-full max-w-md rounded-3xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] p-6 space-y-4"
               >
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <div>
                     <h3 className="text-sm font-black notranslate">
                       {staffNameById.get(editingAttendance.staffId) || ''}
                     </h3>
-                    <p className="text-[11px] text-[rgb(var(--muted))] font-mono notranslate">
+                    <p className="text-[11px] font-mono text-[rgb(var(--muted))] notranslate">
                       {editingAttendance.workDate}
                     </p>
                   </div>
@@ -7078,100 +6774,115 @@ export default function StaffManagementPage() {
                   </button>
                 </div>
 
-                <div className="space-y-2.5 text-xs">
-                  <select
-                    value={editingAttendance.status}
-                    onChange={(e) =>
-                      setEditingAttendance({
-                        ...editingAttendance,
-                        status: e.target.value as AttendanceStatus,
-                      })
-                    }
-                    className={inputCls}
-                  >
-                    <option value="present">{t.statusPresent}</option>
-                    <option value="late">{t.statusLate}</option>
-                    <option value="absent">{t.statusAbsent}</option>
-                    <option value="off">{t.statusOff}</option>
-                    <option value="overtime">{t.statusOvertime}</option>
-                  </select>
+                <div className="space-y-3 text-xs">
+                  <label className="block space-y-1">
+                    <span className="font-bold text-[rgb(var(--muted))]">
+                      {t.status}
+                    </span>
+                    <select
+                      value={editingAttendance.status}
+                      onChange={(e) =>
+                        setEditingAttendance((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                status: e.target.value as AttendanceStatus,
+                              }
+                            : null
+                        )
+                      }
+                      className={inputCls}
+                    >
+                      <option value="present">{t.statusPresent}</option>
+                      <option value="late">{t.statusLate}</option>
+                      <option value="overtime">{t.statusOvertime}</option>
+                      <option value="absent">{t.statusAbsent}</option>
+                      <option value="off">{t.statusOff}</option>
+                    </select>
+                  </label>
 
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <div>
-                      <label className="flex items-center gap-1 text-[rgb(var(--muted))] mb-1 font-bold">
-                        <Clock className="w-3.5 h-3.5" aria-hidden />
-                        <span>{t.checkIn}</span>
+                  {(editingAttendance.status === 'present' ||
+                    editingAttendance.status === 'late' ||
+                    editingAttendance.status === 'overtime') && (
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <label className="space-y-1">
+                        <span className="inline-flex items-center gap-1 font-bold text-[rgb(var(--muted))]">
+                          <Clock className="w-3.5 h-3.5" aria-hidden />
+                          {t.checkIn}
+                        </span>
+                        <input
+                          type="time"
+                          value={editingAttendance.checkIn}
+                          onChange={(e) =>
+                            setEditingAttendance((prev) =>
+                              prev ? { ...prev, checkIn: e.target.value } : null
+                            )
+                          }
+                          className={inputCls}
+                        />
                       </label>
-                      <input
-                        type="time"
-                        value={editingAttendance.checkIn}
-                        onChange={(e) =>
-                          setEditingAttendance({
-                            ...editingAttendance,
-                            checkIn: e.target.value,
-                          })
-                        }
-                        className={inputCls}
-                      />
-                    </div>
-                    <div>
-                      <label className="flex items-center gap-1 text-[rgb(var(--muted))] mb-1 font-bold">
-                        <Clock className="w-3.5 h-3.5" aria-hidden />
-                        <span>{t.checkOut}</span>
-                      </label>
-                      <input
-                        type="time"
-                        value={editingAttendance.checkOut}
-                        onChange={(e) =>
-                          setEditingAttendance({
-                            ...editingAttendance,
-                            checkOut: e.target.value,
-                          })
-                        }
-                        className={inputCls}
-                      />
-                    </div>
-                  </div>
 
-                  <div>
-                    <label className="flex items-center gap-1 text-[rgb(var(--muted))] mb-1 font-bold">
+                      <label className="space-y-1">
+                        <span className="inline-flex items-center gap-1 font-bold text-[rgb(var(--muted))]">
+                          <Clock className="w-3.5 h-3.5" aria-hidden />
+                          {t.checkOut}
+                        </span>
+                        <input
+                          type="time"
+                          value={editingAttendance.checkOut}
+                          onChange={(e) =>
+                            setEditingAttendance((prev) =>
+                              prev ? { ...prev, checkOut: e.target.value } : null
+                            )
+                          }
+                          className={inputCls}
+                        />
+                      </label>
+                    </div>
+                  )}
+
+                  <label className="block space-y-1">
+                    <span className="inline-flex items-center gap-1 font-bold text-[rgb(var(--muted))]">
                       <Coffee className="w-3.5 h-3.5" aria-hidden />
-                      <span>{t.breakMin}</span>
-                    </label>
+                      {t.breakMin}
+                    </span>
                     <input
                       type="number"
                       min={0}
-                      max={480}
+                      max={600}
                       value={editingAttendance.breakMinutes}
                       onChange={(e) =>
-                        setEditingAttendance({
-                          ...editingAttendance,
-                          breakMinutes: Math.max(0, Number(e.target.value) || 0),
-                        })
+                        setEditingAttendance((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                breakMinutes: Number(e.target.value) || 0,
+                              }
+                            : null
+                        )
                       }
                       className={inputCls}
                     />
-                  </div>
+                  </label>
 
-                  <div>
-                    <label className="block text-[rgb(var(--muted))] mb-1 font-bold">
+                  <label className="block space-y-1">
+                    <span className="font-bold text-[rgb(var(--muted))]">
                       {t.note}
-                    </label>
+                    </span>
                     <input
                       type="text"
                       value={editingAttendance.note}
                       onChange={(e) =>
-                        setEditingAttendance({
-                          ...editingAttendance,
-                          note: e.target.value,
-                        })
+                        setEditingAttendance((prev) =>
+                          prev ? { ...prev, note: e.target.value } : null
+                        )
                       }
                       className={inputCls}
                     />
-                  </div>
+                  </label>
                 </div>
 
-                <div className="flex items-center justify-end gap-2 pt-1">
+                <div className="flex items-center justify-end gap-2 pt-2">
                   <button
                     type="button"
                     onClick={() => setEditingAttendance(null)}
@@ -7190,8 +6901,319 @@ export default function StaffManagementPage() {
                         aria-hidden
                       />
                     ) : (
-                      <span>{t.saveAttendance}</span>
+                      <Save className="w-4 h-4" aria-hidden />
                     )}
+                    <span>{t.saveAttendance}</span>
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
+
+          {/* نافذة إضافة عضو جديد */}
+          {addTeamModalOpen && (
+            <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+              <form
+                onSubmit={handleCreateMember}
+                className="w-full max-w-md rounded-3xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] p-6 space-y-4"
+              >
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-black">{t.addTeam}</h3>
+                  <button
+                    type="button"
+                    onClick={() => setAddTeamModalOpen(false)}
+                    aria-label={t.close}
+                    className="p-1.5 rounded-xl bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] cursor-pointer"
+                  >
+                    <X className="w-4 h-4" aria-hidden />
+                  </button>
+                </div>
+
+                <div className="space-y-3 text-xs">
+                  <label className="block space-y-1">
+                    <span className="font-bold text-[rgb(var(--muted))]">
+                      {t.fullName}
+                    </span>
+                    <input
+                      type="text"
+                      value={fullName}
+                      onChange={(e) => setFullName(e.target.value)}
+                      required
+                      className={inputCls}
+                    />
+                  </label>
+
+                  <label className="block space-y-1">
+                    <span className="font-bold text-[rgb(var(--muted))]">
+                      {t.role}
+                    </span>
+                    <select
+                      value={role}
+                      onChange={(e) =>
+                        setRole(normalizeStaffRole(e.target.value))
+                      }
+                      className={inputCls}
+                    >
+                      {ROLE_ORDER.map((r) => (
+                        <option key={r} value={r}>
+                          {getRoleLabel(r, t)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label className="block space-y-1">
+                    <span className="font-bold text-[rgb(var(--muted))]">
+                      {t.phoneNumber}
+                    </span>
+                    <input
+                      type="tel"
+                      value={phone}
+                      onChange={(e) => setPhone(e.target.value)}
+                      className={inputCls}
+                    />
+                  </label>
+
+                  <label className="block space-y-1">
+                    <span className="font-bold text-[rgb(var(--muted))]">
+                      {t.username}
+                    </span>
+                    <input
+                      type="text"
+                      value={username}
+                      onChange={(e) => setUsername(e.target.value)}
+                      required
+                      className={inputCls}
+                    />
+                  </label>
+
+                  <label className="block space-y-1">
+                    <span className="font-bold text-[rgb(var(--muted))]">
+                      {t.password}
+                    </span>
+                    <div className="relative">
+                      <input
+                        type={showAddPassword ? 'text' : 'password'}
+                        value={passwordPlain}
+                        onChange={(e) => setPasswordPlain(e.target.value)}
+                        required
+                        className={`${inputCls} pe-10`}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowAddPassword((prev) => !prev)}
+                        aria-label={
+                          showAddPassword ? t.hidePassword : t.showPassword
+                        }
+                        className="p-1.5 rounded-lg text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] absolute end-2 top-1/2 -translate-y-1/2 cursor-pointer"
+                      >
+                        {showAddPassword ? (
+                          <EyeOff className="w-4 h-4" aria-hidden />
+                        ) : (
+                          <Eye className="w-4 h-4" aria-hidden />
+                        )}
+                      </button>
+                    </div>
+                  </label>
+                </div>
+
+                <div className="flex items-center justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setAddTeamModalOpen(false)}
+                    className="px-4 py-2 rounded-xl bg-[rgb(var(--panel-2))] text-xs font-bold cursor-pointer"
+                  >
+                    {t.cancel}
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingMember}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black cursor-pointer disabled:opacity-50"
+                  >
+                    {savingMember ? (
+                      <Loader2
+                        className="w-4 h-4 animate-spin"
+                        aria-hidden
+                      />
+                    ) : (
+                      <Save className="w-4 h-4" aria-hidden />
+                    )}
+                    <span>{t.saveMember}</span>
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
+
+          {/* نافذة تعديل عضو */}
+          {editingMember && (
+            <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+              <form
+                onSubmit={handleUpdateMember}
+                className="w-full max-w-md rounded-3xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] p-6 space-y-4"
+              >
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-black">{t.editMember}</h3>
+                  <button
+                    type="button"
+                    onClick={() => setEditingMember(null)}
+                    aria-label={t.close}
+                    className="p-1.5 rounded-xl bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] cursor-pointer"
+                  >
+                    <X className="w-4 h-4" aria-hidden />
+                  </button>
+                </div>
+
+                <div className="space-y-3 text-xs">
+                  <label className="block space-y-1">
+                    <span className="font-bold text-[rgb(var(--muted))]">
+                      {t.fullName}
+                    </span>
+                    <input
+                      type="text"
+                      value={editingMember.full_name}
+                      onChange={(e) =>
+                        setEditingMember((prev) =>
+                          prev ? { ...prev, full_name: e.target.value } : null
+                        )
+                      }
+                      required
+                      className={inputCls}
+                    />
+                  </label>
+
+                  <label className="block space-y-1">
+                    <span className="font-bold text-[rgb(var(--muted))]">
+                      {t.role}
+                    </span>
+                    <select
+                      value={editingMember.role}
+                      onChange={(e) =>
+                        setEditingMember((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                role: normalizeStaffRole(e.target.value),
+                              }
+                            : null
+                        )
+                      }
+                      className={inputCls}
+                    >
+                      {ROLE_ORDER.map((r) => (
+                        <option key={r} value={r}>
+                          {getRoleLabel(r, t)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label className="block space-y-1">
+                    <span className="font-bold text-[rgb(var(--muted))]">
+                      {t.phoneNumber}
+                    </span>
+                    <input
+                      type="tel"
+                      value={editingMember.phone || ''}
+                      onChange={(e) =>
+                        setEditingMember((prev) =>
+                          prev ? { ...prev, phone: e.target.value } : null
+                        )
+                      }
+                      className={inputCls}
+                    />
+                  </label>
+
+                  <label className="block space-y-1">
+                    <span className="font-bold text-[rgb(var(--muted))]">
+                      {t.username}
+                    </span>
+                    <input
+                      type="text"
+                      value={editingMember.username}
+                      onChange={(e) =>
+                        setEditingMember((prev) =>
+                          prev ? { ...prev, username: e.target.value } : null
+                        )
+                      }
+                      required
+                      className={inputCls}
+                    />
+                  </label>
+
+                  <label className="block space-y-1">
+                    <span className="font-bold text-[rgb(var(--muted))]">
+                      {t.password}
+                    </span>
+                    <div className="relative">
+                      <input
+                        type={showEditPassword ? 'text' : 'password'}
+                        value={editingMember.password_plain}
+                        onChange={(e) =>
+                          setEditingMember((prev) =>
+                            prev
+                              ? { ...prev, password_plain: e.target.value }
+                              : null
+                          )
+                        }
+                        required
+                        className={`${inputCls} pe-10`}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowEditPassword((prev) => !prev)}
+                        aria-label={
+                          showEditPassword ? t.hidePassword : t.showPassword
+                        }
+                        className="p-1.5 rounded-lg text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] absolute end-2 top-1/2 -translate-y-1/2 cursor-pointer"
+                      >
+                        {showEditPassword ? (
+                          <EyeOff className="w-4 h-4" aria-hidden />
+                        ) : (
+                          <Eye className="w-4 h-4" aria-hidden />
+                        )}
+                      </button>
+                    </div>
+                  </label>
+
+                  <label className="flex items-center gap-2.5 p-3 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={editingMember.is_active}
+                      onChange={(e) =>
+                        setEditingMember((prev) =>
+                          prev
+                            ? { ...prev, is_active: e.target.checked }
+                            : null
+                        )
+                      }
+                    />
+                    <span className="font-bold">{t.activeAccount}</span>
+                  </label>
+                </div>
+
+                <div className="flex items-center justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditingMember(null)}
+                    className="px-4 py-2 rounded-xl bg-[rgb(var(--panel-2))] text-xs font-bold cursor-pointer"
+                  >
+                    {t.cancel}
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={updatingMember}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black cursor-pointer disabled:opacity-50"
+                  >
+                    {updatingMember ? (
+                      <Loader2
+                        className="w-4 h-4 animate-spin"
+                        aria-hidden
+                      />
+                    ) : (
+                      <Save className="w-4 h-4" aria-hidden />
+                    )}
+                    <span>{t.updateMember}</span>
                   </button>
                 </div>
               </form>

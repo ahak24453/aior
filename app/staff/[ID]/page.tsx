@@ -636,6 +636,28 @@ function buildCalendarGridForMonth(
   return cells;
 }
 
+function hasShiftStartPassed(
+  schedule: MonthlyScheduleRow | null,
+  nowHhMm: string
+): boolean {
+  if (!schedule || schedule.is_day_off_or_leave || !schedule.start_time) {
+    return false;
+  }
+  const startMin = parseHhMmToMinutes(schedule.start_time);
+  const nowMin = parseHhMmToMinutes(nowHhMm);
+  if (startMin === null || nowMin === null) return false;
+
+  const endMin = parseHhMmToMinutes(schedule.end_time);
+  const isOvernight = endMin !== null && endMin <= startMin;
+
+  if (!isOvernight) {
+    return nowMin >= startMin;
+  }
+
+  // Overnight shift: e.g. 22:00 -> 06:00. Started if >= 22:00 or <= 06:00.
+  return nowMin >= startMin || (endMin !== null && nowMin <= endMin);
+}
+
 function isWithinScheduleWindow(params: {
   schedule: MonthlyScheduleRow | null;
   nowHhMm: string;
@@ -1918,6 +1940,11 @@ export default function RestaurantStaffPortalPage() {
     [todayIntervals.breaks]
   );
 
+  const isShiftStartPassed = useMemo(
+    () => hasShiftStartPassed(todaySchedule, restaurantNowHhMm),
+    [todaySchedule, restaurantNowHhMm]
+  );
+
   const isWithinShiftWindow = useMemo(
     () =>
       isWithinScheduleWindow({
@@ -1932,12 +1959,16 @@ export default function RestaurantStaffPortalPage() {
     if (pageUnavailable || !isAtRestaurantSite || isPunchBusy || hasOpenShift) {
       return false;
     }
+    if (isShiftStartPassed) {
+      return false;
+    }
     return isWithinShiftWindow;
   }, [
     pageUnavailable,
     isAtRestaurantSite,
     isPunchBusy,
     hasOpenShift,
+    isShiftStartPassed,
     isWithinShiftWindow,
   ]);
 
@@ -2665,16 +2696,26 @@ export default function RestaurantStaffPortalPage() {
         scheduleByDate.get(activeWorkDate) ||
         null;
 
-      if (
-        actionType === 'check_in' &&
-        !isWithinScheduleWindow({
-          schedule: schedRow,
-          nowHhMm: nowTime,
-          graceBeforeMinutes: EARLY_CHECKIN_GRACE_MINUTES,
-        })
-      ) {
-        notify('error', 'Outside scheduled shift window.');
-        return;
+      if (actionType === 'check_in') {
+        if (hasShiftStartPassed(schedRow, nowTime)) {
+          notify(
+            'error',
+            `Check-in is closed because shift start time (${formatTimeHhMm(
+              schedRow?.start_time
+            )}) has already passed.`
+          );
+          return;
+        }
+        if (
+          !isWithinScheduleWindow({
+            schedule: schedRow,
+            nowHhMm: nowTime,
+            graceBeforeMinutes: EARLY_CHECKIN_GRACE_MINUTES,
+          })
+        ) {
+          notify('error', 'Outside scheduled shift window.');
+          return;
+        }
       }
 
       const { data: latestRow } = await supabase
@@ -2831,6 +2872,13 @@ export default function RestaurantStaffPortalPage() {
       !pendingFaceAction ||
       !staffMember
     ) {
+      return;
+    }
+
+    if (pendingFaceAction === 'check_in' && !canCheckInNow) {
+      setFaceModalOpen(false);
+      setPendingFaceAction(null);
+      notify('error', 'Shift start time has already passed.');
       return;
     }
 
@@ -3418,7 +3466,10 @@ export default function RestaurantStaffPortalPage() {
                       <div className="text-[11px] font-bold text-[rgb(var(--muted))]">
                         Worked Duration
                       </div>
-                      <div className="text-sm font-mono font-black text-indigo-400 tabular-nums mt-1 notranslate" translate="no">
+                      <div
+                        className="text-sm font-mono font-black text-indigo-400 tabular-nums mt-1 notranslate"
+                        translate="no"
+                      >
                         {formatDurationHoursMinutes(todayWorkedMinutes, lang)}
                       </div>
                     </div>
@@ -3427,7 +3478,10 @@ export default function RestaurantStaffPortalPage() {
                       <div className="text-[11px] font-bold text-[rgb(var(--muted))]">
                         Break
                       </div>
-                      <div className="text-sm font-mono font-black text-amber-400 tabular-nums mt-1 notranslate" translate="no">
+                      <div
+                        className="text-sm font-mono font-black text-amber-400 tabular-nums mt-1 notranslate"
+                        translate="no"
+                      >
                         {formatDurationHoursMinutes(todayBreakMinutes, lang)}
                       </div>
                     </div>
@@ -3501,6 +3555,10 @@ export default function RestaurantStaffPortalPage() {
                               todayWorkedMinutes,
                               lang
                             )}`
+                          : isShiftStartPassed
+                          ? `Shift Started (${formatTimeHhMm(
+                              todaySchedule?.start_time
+                            )})`
                           : !isWithinShiftWindow
                           ? 'Outside Shift Window'
                           : 'Check In'}
@@ -3573,13 +3631,19 @@ export default function RestaurantStaffPortalPage() {
                       <span className="text-xs font-bold text-[rgb(var(--muted))]">
                         Pending Leave Requests
                       </span>
-                      <span className="text-lg font-black text-amber-400 tabular-nums notranslate" translate="no">
+                      <span
+                        className="text-lg font-black text-amber-400 tabular-nums notranslate"
+                        translate="no"
+                      >
                         {pendingLeaves.length}
                       </span>
                     </div>
                     {pendingLeaves[0] ? (
                       <div className="flex items-center justify-between gap-2 flex-wrap text-xs">
-                        <span className="font-mono text-[11px] text-[rgb(var(--muted))] notranslate" translate="no">
+                        <span
+                          className="font-mono text-[11px] text-[rgb(var(--muted))] notranslate"
+                          translate="no"
+                        >
                           {formatLeaveTypeLabel(pendingLeaves[0].leave_type)}:{' '}
                           {pendingLeaves[0].date_from} → {pendingLeaves[0].date_to}
                         </span>
@@ -3610,7 +3674,10 @@ export default function RestaurantStaffPortalPage() {
                         <div className="text-[10px] font-bold text-amber-400">
                           Late
                         </div>
-                        <div className="text-xs sm:text-sm font-black text-amber-300 tabular-nums mt-0.5 notranslate" translate="no">
+                        <div
+                          className="text-xs sm:text-sm font-black text-amber-300 tabular-nums mt-0.5 notranslate"
+                          translate="no"
+                        >
                           {formatDurationHoursMinutes(todayMetrics.lateMinutes, lang)}
                         </div>
                       </div>
@@ -3619,7 +3686,10 @@ export default function RestaurantStaffPortalPage() {
                         <div className="text-[10px] font-bold text-rose-400">
                           Absent
                         </div>
-                        <div className="text-xs sm:text-sm font-black text-rose-300 tabular-nums mt-0.5 notranslate" translate="no">
+                        <div
+                          className="text-xs sm:text-sm font-black text-rose-300 tabular-nums mt-0.5 notranslate"
+                          translate="no"
+                        >
                           {todayMetrics.isAbsent ? '1' : '0'}
                         </div>
                       </div>
@@ -3628,7 +3698,10 @@ export default function RestaurantStaffPortalPage() {
                         <div className="text-[10px] font-bold text-emerald-400">
                           Overtime
                         </div>
-                        <div className="text-xs sm:text-sm font-black text-emerald-300 tabular-nums mt-0.5 notranslate" translate="no">
+                        <div
+                          className="text-xs sm:text-sm font-black text-emerald-300 tabular-nums mt-0.5 notranslate"
+                          translate="no"
+                        >
                           {formatDurationHoursMinutes(
                             todayMetrics.overtimeMinutes,
                             lang
@@ -3693,7 +3766,10 @@ export default function RestaurantStaffPortalPage() {
                           />
                           <span>Weekly Schedule</span>
                         </h3>
-                        <p className="text-[11px] font-mono text-[rgb(var(--muted))] tabular-nums notranslate" translate="no">
+                        <p
+                          className="text-[11px] font-mono text-[rgb(var(--muted))] tabular-nums notranslate"
+                          translate="no"
+                        >
                           {displayedWeek.label}
                         </p>
                       </div>
@@ -3766,7 +3842,10 @@ export default function RestaurantStaffPortalPage() {
                                   </span>
                                 )}
                               </div>
-                              <div className="text-[11px] font-mono text-[rgb(var(--muted))] tabular-nums notranslate" translate="no">
+                              <div
+                                className="text-[11px] font-mono text-[rgb(var(--muted))] tabular-nums notranslate"
+                                translate="no"
+                              >
                                 {iso}
                               </div>
                             </div>
@@ -3782,13 +3861,19 @@ export default function RestaurantStaffPortalPage() {
                                 <div className="rounded-xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.08)] p-2 space-y-0.5">
                                   <div className="text-[10px] text-[rgb(var(--muted))] flex items-center justify-between gap-1">
                                     <span>In</span>
-                                    <span className="font-mono font-black text-emerald-400 tabular-nums notranslate" translate="no">
+                                    <span
+                                      className="font-mono font-black text-emerald-400 tabular-nums notranslate"
+                                      translate="no"
+                                    >
                                       {formatTimeHhMm(row?.start_time)}
                                     </span>
                                   </div>
                                   <div className="text-[10px] text-[rgb(var(--muted))] flex items-center justify-between gap-1">
                                     <span>Out</span>
-                                    <span className="font-mono font-black text-rose-400 tabular-nums notranslate" translate="no">
+                                    <span
+                                      className="font-mono font-black text-rose-400 tabular-nums notranslate"
+                                      translate="no"
+                                    >
                                       {formatTimeHhMm(row?.end_time)}
                                     </span>
                                   </div>
@@ -3819,7 +3904,10 @@ export default function RestaurantStaffPortalPage() {
                         <Clock className="w-4 h-4 text-indigo-500" aria-hidden />
                         <span>My Attendance</span>
                       </h3>
-                      <span className="text-xs font-mono text-[rgb(var(--muted))] tabular-nums notranslate" translate="no">
+                      <span
+                        className="text-xs font-mono text-[rgb(var(--muted))] tabular-nums notranslate"
+                        translate="no"
+                      >
                         {monthStartIso} → {monthEndIso}
                       </span>
                     </div>
@@ -3869,7 +3957,10 @@ export default function RestaurantStaffPortalPage() {
                                   row.isToday ? 'bg-indigo-500/10 font-bold' : ''
                                 }
                               >
-                                <td className="px-3 py-2.5 whitespace-nowrap font-mono text-[11px] notranslate" translate="no">
+                                <td
+                                  className="px-3 py-2.5 whitespace-nowrap font-mono text-[11px] notranslate"
+                                  translate="no"
+                                >
                                   {row.iso}
                                   {row.isToday && (
                                     <span className="ms-2 px-1.5 py-0.5 rounded bg-indigo-600 text-white text-[10px] font-sans">
@@ -3877,16 +3968,28 @@ export default function RestaurantStaffPortalPage() {
                                     </span>
                                   )}
                                 </td>
-                                <td className="px-3 py-2.5 text-center font-mono tabular-nums whitespace-nowrap notranslate" translate="no">
+                                <td
+                                  className="px-3 py-2.5 text-center font-mono tabular-nums whitespace-nowrap notranslate"
+                                  translate="no"
+                                >
                                   {row.schedLabel}
                                 </td>
-                                <td className="px-3 py-2.5 text-center font-mono tabular-nums notranslate" translate="no">
+                                <td
+                                  className="px-3 py-2.5 text-center font-mono tabular-nums notranslate"
+                                  translate="no"
+                                >
                                   {row.checkInLabel}
                                 </td>
-                                <td className="px-3 py-2.5 text-center font-mono tabular-nums text-amber-400 notranslate" translate="no">
+                                <td
+                                  className="px-3 py-2.5 text-center font-mono tabular-nums text-amber-400 notranslate"
+                                  translate="no"
+                                >
                                   {formatDurationHoursMinutes(row.breakMins, lang)}
                                 </td>
-                                <td className="px-3 py-2.5 text-center font-mono tabular-nums notranslate" translate="no">
+                                <td
+                                  className="px-3 py-2.5 text-center font-mono tabular-nums notranslate"
+                                  translate="no"
+                                >
                                   {row.checkOutLabel}
                                 </td>
                                 <td className="px-3 py-2.5 text-center whitespace-nowrap">
@@ -3896,7 +3999,10 @@ export default function RestaurantStaffPortalPage() {
                                     {row.punctLabel}
                                   </span>
                                 </td>
-                                <td className="px-3 py-2.5 text-center font-mono tabular-nums text-indigo-400 font-bold notranslate" translate="no">
+                                <td
+                                  className="px-3 py-2.5 text-center font-mono tabular-nums text-indigo-400 font-bold notranslate"
+                                  translate="no"
+                                >
                                   {formatDurationHoursMinutes(row.workedMins, lang)}
                                 </td>
                               </tr>
@@ -4014,7 +4120,10 @@ export default function RestaurantStaffPortalPage() {
                                   <span className="font-black">
                                     {formatLeaveTypeLabel(lv.leave_type)}
                                   </span>
-                                  <span className="font-mono text-[rgb(var(--muted))] notranslate" translate="no">
+                                  <span
+                                    className="font-mono text-[rgb(var(--muted))] notranslate"
+                                    translate="no"
+                                  >
                                     {lv.date_from} → {lv.date_to}
                                   </span>
                                 </div>
@@ -4101,7 +4210,10 @@ export default function RestaurantStaffPortalPage() {
                     <span>Previous day</span>
                   </button>
 
-                  <div className="px-3.5 py-2 rounded-xl bg-indigo-500/15 border border-indigo-500/35 text-xs font-mono font-black text-indigo-300 tabular-nums notranslate" translate="no">
+                  <div
+                    className="px-3.5 py-2 rounded-xl bg-indigo-500/15 border border-indigo-500/35 text-xs font-mono font-black text-indigo-300 tabular-nums notranslate"
+                    translate="no"
+                  >
                     {selectedReservationDate}
                   </div>
 
@@ -4216,7 +4328,10 @@ export default function RestaurantStaffPortalPage() {
                                 : 'bg-transparent border-transparent text-[rgb(var(--muted))]/40'
                             }`}
                           >
-                            <span className="text-[11px] font-mono font-black tabular-nums notranslate" translate="no">
+                            <span
+                              className="text-[11px] font-mono font-black tabular-nums notranslate"
+                              translate="no"
+                            >
                               {cell.dayNum}
                             </span>
                             {count > 0 && (
@@ -4295,7 +4410,10 @@ export default function RestaurantStaffPortalPage() {
                             <span className="text-sm font-black truncate">
                               {resv.guest_name}
                             </span>
-                            <span className="text-xs font-mono font-bold text-indigo-400 tabular-nums notranslate" translate="no">
+                            <span
+                              className="text-xs font-mono font-bold text-indigo-400 tabular-nums notranslate"
+                              translate="no"
+                            >
                               {resTime}
                             </span>
                           </div>
@@ -4327,11 +4445,17 @@ export default function RestaurantStaffPortalPage() {
                         </div>
 
                         <div className="flex flex-wrap items-center gap-3 text-xs text-[rgb(var(--muted))]">
-                          <span className="inline-flex items-center gap-1 font-mono notranslate" translate="no">
+                          <span
+                            className="inline-flex items-center gap-1 font-mono notranslate"
+                            translate="no"
+                          >
                             <Phone className="w-3.5 h-3.5 text-emerald-400" />
                             {resv.guest_phone || '—'}
                           </span>
-                          <span className="inline-flex items-center gap-1 font-bold text-[rgb(var(--fg))] notranslate" translate="no">
+                          <span
+                            className="inline-flex items-center gap-1 font-bold text-[rgb(var(--fg))] notranslate"
+                            translate="no"
+                          >
                             <Users className="w-3.5 h-3.5 text-indigo-400" />
                             {resv.party_size}
                           </span>
@@ -4696,7 +4820,10 @@ export default function RestaurantStaffPortalPage() {
                   </span>
                 </span>
                 {faceVerifyState.score !== null && (
-                  <span className="font-mono font-black tabular-nums notranslate" translate="no">
+                  <span
+                    className="font-mono font-black tabular-nums notranslate"
+                    translate="no"
+                  >
                     {faceVerifyState.score}%
                   </span>
                 )}
@@ -4741,7 +4868,8 @@ export default function RestaurantStaffPortalPage() {
               disabled={
                 isPunchBusy ||
                 faceVerifyState.status === 'verifying' ||
-                Boolean(cameraError)
+                Boolean(cameraError) ||
+                (pendingFaceAction === 'check_in' && !canCheckInNow)
               }
               onClick={handleVerifyAndConfirmFace}
               className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-indigo-500 to-violet-600 hover:from-indigo-400 hover:to-violet-500 text-white text-xs sm:text-sm font-black flex items-center justify-center gap-2 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
