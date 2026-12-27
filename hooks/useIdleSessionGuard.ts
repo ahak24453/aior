@@ -4,29 +4,102 @@ import { useEffect, useRef } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 const IDLE_TIMEOUT_MS = 10 * 60 * 1000; // 10 دقائق
+const HOME_PATH = '/';
 
-function clearAllBrowserCookies() {
+const PRESERVED_COOKIE_PREFIXES = ['googtrans', 'NEXT_LOCALE'];
+const PRESERVED_LOCAL_STORAGE_KEYS = new Set(['theme', 'cookie-ok']);
+
+const STAFF_ROUTE_PATTERN = /^\/staff(?:\/|$)/i;
+
+export function isStaffExemptPathname(pathname?: string | null): boolean {
+  const target =
+    pathname ?? (typeof window !== 'undefined' ? window.location.pathname : '');
+  if (!target) return false;
+
+  const normalized = target.toLowerCase();
+  if (STAFF_ROUTE_PATTERN.test(normalized)) return true;
+
+  // دعم احتياطي في حال وجود بادئة لغة مثل /ar/staff/... أو /fr/staff/...
+  return /^\/[a-z]{2}(?:-[a-z]{2})?\/staff(?:\/|$)/i.test(normalized);
+}
+
+function clearSessionCookies() {
   if (typeof document === 'undefined') return;
   const cookies = document.cookie ? document.cookie.split(';') : [];
+  const host = window.location.hostname;
+  const isDomainHost = Boolean(
+    host && host !== 'localhost' && !/^\d+\.\d+\.\d+\.\d+$/.test(host)
+  );
+
   for (const raw of cookies) {
     const eqIdx = raw.indexOf('=');
     const name = (eqIdx > -1 ? raw.slice(0, eqIdx) : raw).trim();
     if (!name) continue;
-    document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/`;
+    if (PRESERVED_COOKIE_PREFIXES.some((prefix) => name.startsWith(prefix))) {
+      continue;
+    }
+
     document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/; SameSite=Lax`;
+    if (isDomainHost) {
+      document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/; domain=${host}; SameSite=Lax`;
+      document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/; domain=.${host}; SameSite=Lax`;
+    }
   }
 }
 
-export function performFullSessionCleanupAndLogout(
+export function buildHomeRedirectUrl(
+  reason = 'idle_timeout',
+  restaurantId?: string
+): string {
+  const params = new URLSearchParams();
+  if (reason) params.set('reason', reason);
+  if (restaurantId) params.set('restaurantId', restaurantId);
+  const query = params.toString();
+  return query ? `${HOME_PATH}?${query}` : HOME_PATH;
+}
+
+function isAuthStorageKey(key: string): boolean {
+  if (PRESERVED_LOCAL_STORAGE_KEYS.has(key)) return false;
+  if (key.startsWith('sb-') && key.includes('auth')) return true;
+  if (key.startsWith('aior_session_')) return true;
+  if (key === 'supabase.auth.token') return true;
+  return false;
+}
+
+export async function performFullSessionCleanupAndLogout(
   supabase: SupabaseClient | null,
-  redirectTo = '/login?reason=idle_timeout'
-) {
+  redirectTo = buildHomeRedirectUrl('idle_timeout'),
+  options?: { skipStaffRoutes?: boolean }
+): Promise<boolean> {
+  const skipStaffRoutes = options?.skipStaffRoutes ?? true;
+  if (skipStaffRoutes && isStaffExemptPathname()) {
+    return false;
+  }
+
+  const safeRedirect =
+    redirectTo && redirectTo.startsWith('/')
+      ? redirectTo
+      : buildHomeRedirectUrl('idle_timeout');
+
   if (supabase) {
-    void supabase.auth.signOut({ scope: 'local' }).catch(() => {});
+    try {
+      await supabase.auth.signOut({ scope: 'local' });
+    } catch {
+      // ignore
+    }
   }
 
   try {
-    localStorage.clear();
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const k = localStorage.key(i);
+      if (k && isAuthStorageKey(k)) {
+        keysToRemove.push(k);
+      }
+    }
+    for (const k of keysToRemove) {
+      localStorage.removeItem(k);
+    }
   } catch {
     // ignore
   }
@@ -37,16 +110,18 @@ export function performFullSessionCleanupAndLogout(
     // ignore
   }
 
-  clearAllBrowserCookies();
+  clearSessionCookies();
 
   if (typeof window !== 'undefined') {
     try {
-      window.history.replaceState(null, '', redirectTo);
+      window.history.replaceState(null, '', safeRedirect);
     } catch {
       // ignore
     }
-    window.location.replace(redirectTo);
+    window.location.replace(safeRedirect);
   }
+
+  return true;
 }
 
 export function useIdleSessionGuard(
@@ -54,18 +129,36 @@ export function useIdleSessionGuard(
   restaurantId?: string
 ) {
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const loggingOutRef = useRef(false);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
 
-    const redirectTarget = restaurantId
-      ? `/login?reason=idle_timeout&restaurantId=${encodeURIComponent(restaurantId)}`
-      : '/login?reason=idle_timeout';
+    const redirectTarget = buildHomeRedirectUrl('idle_timeout', restaurantId);
 
-    const resetTimer = () => {
-      if (timerRef.current) clearTimeout(timerRef.current);
+    const clearTimer = () => {
+      if (timerRef.current) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+    };
 
-      const now = Date.now();
+    const isExempt = () => isStaffExemptPathname(window.location.pathname);
+
+    const triggerLogout = () => {
+      if (isExempt()) {
+        clearTimer();
+        return;
+      }
+      if (loggingOutRef.current) return;
+      loggingOutRef.current = true;
+      clearTimer();
+      void performFullSessionCleanupAndLogout(supabase, redirectTarget, {
+        skipStaffRoutes: true,
+      });
+    };
+
+    const writeActivityCookies = (now: number) => {
       try {
         document.cookie = `aior_last_activity=${now}; path=/; SameSite=Lax; max-age=86400`;
         if (restaurantId) {
@@ -76,21 +169,58 @@ export function useIdleSessionGuard(
       } catch {
         // ignore
       }
-
-      timerRef.current = setTimeout(() => {
-        performFullSessionCleanupAndLogout(supabase, redirectTarget);
-      }, IDLE_TIMEOUT_MS);
     };
 
-    // فحص فوري إذا كان الكوكي منتهي أصلاً عند الرجوع للتبويب
-    const checkExistingCookie = () => {
+    const readLastActivity = (): number => {
       const match = document.cookie.match(/(?:^|;\s*)aior_last_activity=([^;]+)/);
-      const last = match ? Number(match[1]) : NaN;
-      if (Number.isFinite(last) && Date.now() - last > IDLE_TIMEOUT_MS) {
-        performFullSessionCleanupAndLogout(supabase, redirectTarget);
+      const parsed = match ? Number(match[1]) : NaN;
+      return Number.isFinite(parsed) ? parsed : NaN;
+    };
+
+    const scheduleLogout = (delayMs: number) => {
+      clearTimer();
+      timerRef.current = setTimeout(triggerLogout, Math.max(0, delayMs));
+    };
+
+    const resetTimer = () => {
+      if (loggingOutRef.current || isExempt()) {
+        clearTimer();
         return;
       }
-      resetTimer();
+      const now = Date.now();
+      writeActivityCookies(now);
+      scheduleLogout(IDLE_TIMEOUT_MS);
+    };
+
+    const checkExistingCookie = () => {
+      if (loggingOutRef.current) return;
+      if (isExempt()) {
+        clearTimer();
+        return;
+      }
+      const last = readLastActivity();
+      if (!Number.isFinite(last)) {
+        resetTimer();
+        return;
+      }
+      const elapsed = Date.now() - last;
+      if (elapsed >= IDLE_TIMEOUT_MS) {
+        triggerLogout();
+        return;
+      }
+      scheduleLogout(IDLE_TIMEOUT_MS - elapsed);
+    };
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        checkExistingCookie();
+      }
+    };
+
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === 'aior_force_logout_ts' && e.newValue && !isExempt()) {
+        triggerLogout();
+      }
     };
 
     const events: Array<keyof WindowEventMap> = [
@@ -105,16 +235,18 @@ export function useIdleSessionGuard(
     for (const ev of events) {
       window.addEventListener(ev, resetTimer, { passive: true });
     }
-    document.addEventListener('visibilitychange', checkExistingCookie);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('storage', onStorage);
 
     checkExistingCookie();
 
     return () => {
-      if (timerRef.current) clearTimeout(timerRef.current);
+      clearTimer();
       for (const ev of events) {
         window.removeEventListener(ev, resetTimer);
       }
-      document.removeEventListener('visibilitychange', checkExistingCookie);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('storage', onStorage);
     };
   }, [supabase, restaurantId]);
 }

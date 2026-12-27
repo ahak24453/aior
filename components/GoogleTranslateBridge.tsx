@@ -26,11 +26,15 @@ function readGoogTransTarget(): string {
   if (typeof document === 'undefined') return 'en';
   const match = document.cookie.match(/(?:^|;\s*)googtrans=([^;]+)/);
   if (!match) return 'en';
-  const raw = decodeURIComponent(match[1]).trim();
-  if (!raw) return 'en';
-  const parts = raw.split('/').filter(Boolean);
-  const target = (parts[parts.length - 1] || 'en').toLowerCase().slice(0, 2);
-  return SUPPORTED.has(target) ? target : 'en';
+  try {
+    const raw = decodeURIComponent(match[1]).trim();
+    if (!raw) return 'en';
+    const parts = raw.split('/').filter(Boolean);
+    const target = (parts[parts.length - 1] || 'en').toLowerCase().slice(0, 2);
+    return SUPPORTED.has(target) ? target : 'en';
+  } catch {
+    return 'en';
+  }
 }
 
 function applyComboLanguage(target: string): boolean {
@@ -50,6 +54,28 @@ export function GoogleTranslateBridge() {
     document.documentElement.dir = activeLang === 'ar' ? 'rtl' : 'ltr';
 
     let retryTimer: number | undefined;
+    let hideRaf: number | undefined;
+
+    const hideBanner = () => {
+      if (document.body.style.top && document.body.style.top !== '0px') {
+        document.body.style.top = '0px';
+      }
+      if (document.documentElement.style.top && document.documentElement.style.top !== '0px') {
+        document.documentElement.style.top = '0px';
+      }
+      const selectors = [
+        '.goog-te-banner-frame',
+        '.goog-te-balloon-frame',
+        'iframe.skiptranslate',
+        '#goog-gt-tt',
+      ];
+      for (const selector of selectors) {
+        document.querySelectorAll<HTMLElement>(selector).forEach((el) => {
+          if (el.style.display !== 'none') el.style.display = 'none';
+          if (el.style.visibility !== 'hidden') el.style.visibility = 'hidden';
+        });
+      }
+    };
 
     const initTranslate = () => {
       const translateApi = window.google?.translate;
@@ -71,11 +97,13 @@ export function GoogleTranslateBridge() {
         let attempts = 0;
         retryTimer = window.setInterval(() => {
           attempts += 1;
-          if (applyComboLanguage(activeLang) || attempts >= 20) {
+          if (applyComboLanguage(activeLang) || attempts >= 24) {
             window.clearInterval(retryTimer);
           }
+          hideBanner();
         }, 250);
       }
+      hideBanner();
     };
 
     window.googleTranslateElementInit = initTranslate;
@@ -83,28 +111,14 @@ export function GoogleTranslateBridge() {
       initTranslate();
     }
 
-    const hideBanner = () => {
-      if (document.body.style.top && document.body.style.top !== '0px') {
-        document.body.style.top = '0px';
-      }
-      const selectors = [
-        '.goog-te-banner-frame',
-        '.goog-te-balloon-frame',
-        'iframe.skiptranslate',
-        '#goog-gt-tt',
-      ];
-      for (const selector of selectors) {
-        document.querySelectorAll<HTMLElement>(selector).forEach((el) => {
-          el.style.display = 'none';
-          el.style.visibility = 'hidden';
-        });
-      }
-    };
-
     hideBanner();
 
     const observer = new MutationObserver(() => {
-      hideBanner();
+      if (hideRaf !== undefined) return;
+      hideRaf = window.requestAnimationFrame(() => {
+        hideRaf = undefined;
+        hideBanner();
+      });
     });
 
     observer.observe(document.body, {
@@ -115,9 +129,8 @@ export function GoogleTranslateBridge() {
     });
 
     return () => {
-      if (retryTimer !== undefined) {
-        window.clearInterval(retryTimer);
-      }
+      if (retryTimer !== undefined) window.clearInterval(retryTimer);
+      if (hideRaf !== undefined) window.cancelAnimationFrame(hideRaf);
       observer.disconnect();
     };
   }, []);

@@ -40,11 +40,26 @@ import {
   type LanguageTarget,
   type SupabaseLikeClient,
 } from '@/components/language';
+import {
+  evaluateSubscription,
+  SubscriptionBadge,
+  SubscriptionGate,
+  type RestaurantSubscriptionInput,
+} from '@/components/subscription';
+import {
+  buildHomeRedirectUrl,
+  performFullSessionCleanupAndLogout,
+  useIdleSessionGuard,
+} from '@/hooks/useIdleSessionGuard';
 
 type AttendanceStatus = 'present' | 'late' | 'absent' | 'off' | 'overtime';
 
-interface RestaurantRow {
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+interface RestaurantRow extends RestaurantSubscriptionInput {
   id: string;
+  owner_id?: string | null;
   name: string;
   logo_url: string | null;
   currency_code: string;
@@ -226,7 +241,11 @@ function computeStaffPayroll(
   const multiplier = sanitizeMultiplier(overtimeMultiplier, DEFAULT_OVERTIME_MULTIPLIER);
 
   const staffAttendance = attendance
-    .filter((a) => a.staff_id === staff.id && a.restaurant_id === staff.restaurant_id)
+    .filter(
+      (a) =>
+        a.staff_id === staff.id &&
+        (!a.restaurant_id || a.restaurant_id === staff.restaurant_id)
+    )
     .sort((a, b) => a.work_date.localeCompare(b.work_date));
 
   let presentDays = 0;
@@ -571,7 +590,7 @@ function ProfitLossChart({
           <BarChart3 className="w-4 h-4 text-indigo-400" aria-hidden />
           <h3 className="text-xs font-black uppercase tracking-wide">Profit vs Loss Chart</h3>
         </div>
-        <div className="flex items-center gap-3 text-[10px] font-black tabular-nums notranslate" translate="no">
+        <div className="flex flex-wrap items-center gap-3 text-[10px] font-black tabular-nums notranslate" translate="no">
           <span className="text-emerald-400">P: {totalProfits.toFixed(2)}</span>
           <span className="text-rose-400">L: {totalLosses.toFixed(2)}</span>
           <span className={netProfit >= 0 ? 'text-indigo-400' : 'text-amber-400'}>
@@ -603,9 +622,9 @@ function ProfitLossChart({
 
           return (
             <div key={item.label}>
-              <div className="flex justify-between font-bold mb-1">
-                <span className={textClass}>{item.label}</span>
-                <span className="tabular-nums notranslate" translate="no">
+              <div className="flex justify-between gap-2 font-bold mb-1">
+                <span className={`${textClass} truncate`}>{item.label}</span>
+                <span className="tabular-nums shrink-0 notranslate" translate="no">
                   {item.tone === 'net' && item.amount >= 0 ? '+' : ''}
                   {item.amount.toFixed(2)} {currency}
                 </span>
@@ -635,7 +654,7 @@ function StatusBadge({ status }: { status: AttendanceStatus }) {
   const cfg = styles[status];
   return (
     <span
-      className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-black border ${cfg.cls}`}
+      className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-black border shrink-0 ${cfg.cls}`}
     >
       {cfg.label}
     </span>
@@ -653,7 +672,8 @@ export default function FinancePayrollPage() {
       searchParams?.get('restaurantId') ??
       searchParams?.get('id') ??
       '';
-    return Array.isArray(raw) ? raw[0] : raw;
+    const val = Array.isArray(raw) ? raw[0] : raw;
+    return val && UUID_REGEX.test(val.trim()) ? val.trim() : '';
   }, [params, searchParams]);
 
   const supabase = useMemo(() => getSupabase(), []);
@@ -661,6 +681,8 @@ export default function FinancePayrollPage() {
     () => supabase as unknown as SupabaseLikeClient | null,
     [supabase]
   );
+
+  useIdleSessionGuard(supabase, restaurantId || undefined);
 
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
   const [activeTab, setActiveTab] = useState<'overview' | 'payroll' | 'pnl'>('payroll');
@@ -673,6 +695,8 @@ export default function FinancePayrollPage() {
   const [loading, setLoading] = useState(true);
   const [savingSalaryId, setSavingSalaryId] = useState<string | null>(null);
   const [savingOvertime, setSavingOvertime] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
+  const [graceModalOpen, setGraceModalOpen] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
   const [restaurant, setRestaurant] = useState<RestaurantRow | null>(null);
@@ -715,6 +739,33 @@ export default function FinancePayrollPage() {
     syncGoogleTranslateCookie: shouldTranslateWithGoogle,
   });
 
+  const subEval = useMemo(
+    () => evaluateSubscription(restaurant, { lockOnSuspended: true }),
+    [restaurant]
+  );
+  const isBlocked = subEval.isLocked;
+
+  const paymentHref = restaurant?.id
+    ? `/admin/${encodeURIComponent(restaurant.id)}/payment`
+    : '/admin';
+
+  const handleLogout = useCallback(async () => {
+    setLoggingOut(true);
+    try {
+      try {
+        window.localStorage.setItem('aior_force_logout_ts', String(Date.now()));
+      } catch {
+        // ignore
+      }
+      await performFullSessionCleanupAndLogout(
+        supabase,
+        buildHomeRedirectUrl('logout', restaurant?.id || restaurantId || undefined)
+      );
+    } finally {
+      setLoggingOut(false);
+    }
+  }, [supabase, restaurant?.id, restaurantId]);
+
   useEffect(() => {
     try {
       const saved = localStorage.getItem('theme');
@@ -747,11 +798,22 @@ export default function FinancePayrollPage() {
     }
     setLoading(true);
     try {
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+
+      if (!user) {
+        setRestaurant(null);
+        setLoading(false);
+        return;
+      }
+
       let restQuery = supabase
         .from('restaurants')
         .select(
-          'id, name, logo_url, currency_code, timezone, preferred_language, working_hours, duty_hours'
-        );
+          'id, owner_id, name, logo_url, currency_code, timezone, preferred_language, working_hours, duty_hours, is_active, subscription_status, subscription_expires_at, grace_period_started_at, payment_proof_url'
+        )
+        .eq('owner_id', user.id);
 
       if (restaurantId) restQuery = restQuery.eq('id', restaurantId);
       else restQuery = restQuery.eq('is_active', true).limit(1);
@@ -776,6 +838,7 @@ export default function FinancePayrollPage() {
 
       const restRow: RestaurantRow = {
         id: String(rawRest.id ?? ''),
+        owner_id: typeof rawRest.owner_id === 'string' ? rawRest.owner_id : null,
         name: String(rawRest.name ?? 'AIOR OS'),
         logo_url: typeof rawRest.logo_url === 'string' ? rawRest.logo_url : null,
         currency_code: String(rawRest.currency_code ?? 'USD'),
@@ -783,8 +846,25 @@ export default function FinancePayrollPage() {
         preferred_language: normalizeAppLanguage(rawRest.preferred_language),
         working_hours: workingHours,
         duty_hours: dutyHours,
+        is_active: typeof rawRest.is_active === 'boolean' ? rawRest.is_active : true,
+        subscription_status:
+          (rawRest.subscription_status as RestaurantSubscriptionInput['subscription_status']) ??
+          null,
+        subscription_expires_at:
+          typeof rawRest.subscription_expires_at === 'string'
+            ? rawRest.subscription_expires_at
+            : null,
+        grace_period_started_at:
+          typeof rawRest.grace_period_started_at === 'string'
+            ? rawRest.grace_period_started_at
+            : null,
+        payment_proof_url:
+          typeof rawRest.payment_proof_url === 'string' ? rawRest.payment_proof_url : null,
       };
       setRestaurant(restRow);
+
+      const evalNow = evaluateSubscription(restRow, { lockOnSuspended: true });
+      setGraceModalOpen(evalNow.isInGrace);
 
       let localMultiplier: number | null = null;
       try {
@@ -861,13 +941,12 @@ export default function FinancePayrollPage() {
         (s) => s.restaurant_id === restRow.id
       );
       const attRows = ((attRes.data ?? []) as AttendanceRow[]).filter(
-        (a) => a.restaurant_id === restRow.id
+        (a) => !a.restaurant_id || a.restaurant_id === restRow.id
       );
       const orderRows = ((ordersRes.data ?? []) as OrderMonthRow[]).filter((o) => {
         if (o.restaurant_id !== restRow.id) return false;
         if (o.status === 'cancelled' || o.payment_status === 'refunded') return false;
-        const created = new Date(o.created_at);
-        return created >= new Date(startIso) && created <= new Date(endIso);
+        return true;
       });
 
       setStaffList(staffRows);
@@ -1132,7 +1211,7 @@ export default function FinancePayrollPage() {
       suppressHydrationWarning
       className={`${
         theme === 'dark' ? 'dark' : ''
-      } min-h-dvh bg-[rgb(var(--bg))] text-[rgb(var(--fg))] pb-10`}
+      } min-h-dvh w-full max-w-full overflow-x-clip bg-[rgb(var(--bg))] text-[rgb(var(--fg))] pb-10`}
     >
       <style>{`
         :root { --bg:241 244 249; --panel:255 255 255; --panel-2:244 246 250; --fg:12 15 24; --muted:95 103 118; --line:0 0 0; }
@@ -1141,7 +1220,7 @@ export default function FinancePayrollPage() {
 
       {/* TOP BAR */}
       <header className="sticky top-0 z-30 bg-[rgb(var(--panel)/0.95)] backdrop-blur-xl border-b border-[rgb(var(--line)/0.1)]">
-        <div className="max-w-5xl mx-auto px-3 sm:px-5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+        <div className="max-w-5xl mx-auto px-3 sm:px-5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 min-w-0">
           <div className="flex items-center gap-2 min-w-0">
             <Link
               href={backHref}
@@ -1161,50 +1240,62 @@ export default function FinancePayrollPage() {
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 flex-wrap">
-            <button
-              type="button"
-              onClick={() => setActiveTab('overview')}
-              className={`px-2.5 py-2 rounded-xl text-xs font-black transition cursor-pointer ${
-                activeTab === 'overview'
-                  ? 'bg-indigo-600 text-white'
-                  : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))]'
-              }`}
-            >
-              Overview
-            </button>
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 sm:pb-0 shrink-0">
+            {!isBlocked && (
+              <SubscriptionBadge
+                evaluation={subEval}
+                lang={restaurantLang}
+                onClick={() => setGraceModalOpen(true)}
+              />
+            )}
 
-            <button
-              type="button"
-              onClick={() => setActiveTab('payroll')}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-xs font-black transition cursor-pointer ${
-                activeTab === 'payroll'
-                  ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/25'
-                  : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))]'
-              }`}
-            >
-              <BadgeDollarSign className="w-3.5 h-3.5 shrink-0" aria-hidden />
-              <span>Staff Payroll</span>
-            </button>
+            {!isBlocked && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('overview')}
+                  className={`px-2.5 py-2 rounded-xl text-xs font-black transition cursor-pointer shrink-0 whitespace-nowrap ${
+                    activeTab === 'overview'
+                      ? 'bg-indigo-600 text-white'
+                      : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))]'
+                  }`}
+                >
+                  Overview
+                </button>
 
-            <button
-              type="button"
-              onClick={() => setActiveTab('pnl')}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-xs font-black transition cursor-pointer ${
-                activeTab === 'pnl'
-                  ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/25'
-                  : 'bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40'
-              }`}
-            >
-              <BarChart3 className="w-3.5 h-3.5 shrink-0" aria-hidden />
-              <span>Profit &amp; Loss</span>
-            </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('payroll')}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-xs font-black transition cursor-pointer shrink-0 whitespace-nowrap ${
+                    activeTab === 'payroll'
+                      ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/25'
+                      : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))]'
+                  }`}
+                >
+                  <BadgeDollarSign className="w-3.5 h-3.5 shrink-0" aria-hidden />
+                  <span>Staff Payroll</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('pnl')}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-xs font-black transition cursor-pointer shrink-0 whitespace-nowrap ${
+                    activeTab === 'pnl'
+                      ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/25'
+                      : 'bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40'
+                  }`}
+                >
+                  <BarChart3 className="w-3.5 h-3.5 shrink-0" aria-hidden />
+                  <span>Profit &amp; Loss</span>
+                </button>
+              </>
+            )}
 
             <button
               type="button"
               onClick={toggleTheme}
               aria-label="Toggle theme"
-              className="w-9 h-9 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] flex items-center justify-center cursor-pointer"
+              className="w-9 h-9 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] flex items-center justify-center cursor-pointer shrink-0"
             >
               {theme === 'dark' ? (
                 <Sun className="w-4 h-4 text-amber-400" aria-hidden />
@@ -1216,391 +1307,407 @@ export default function FinancePayrollPage() {
         </div>
       </header>
 
-      <main className="max-w-5xl mx-auto px-3 sm:px-5 pt-4 space-y-3">
-        {/* MONTH, SEARCH, OVERTIME SETTING & TOTAL (HIDDEN IN P&L) */}
-        {activeTab !== 'pnl' && (
-          <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-3 flex flex-col md:flex-row md:items-center justify-between gap-2.5">
-            <div className="flex flex-wrap items-center gap-2 flex-1">
-              <div className="flex items-center gap-1.5">
-                <Calendar className="w-4 h-4 text-indigo-400 shrink-0" aria-hidden />
-                <input
-                  id="payroll-month"
-                  type="month"
-                  value={selectedMonth}
-                  onChange={(e) => setSelectedMonth(e.target.value)}
-                  className="bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] rounded-xl px-2.5 py-1.5 text-xs font-black tabular-nums"
-                />
-              </div>
-
-              {activeTab === 'payroll' && (
-                <div className="relative flex-1 min-w-[160px] max-w-xs">
-                  <Search
-                    className="w-3.5 h-3.5 text-[rgb(var(--muted))] absolute start-3 top-1/2 -translate-y-1/2"
-                    aria-hidden
-                  />
-                  <input
-                    type="search"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Search staff..."
-                    aria-label="Search staff"
-                    className="w-full bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] rounded-xl ps-8 pe-3 py-1.5 text-xs font-semibold focus:outline-none focus:border-indigo-500"
-                  />
-                </div>
-              )}
-
-              <button
-                type="button"
-                onClick={() => {
-                  setOvertimeDraft(String(overtimeMultiplier));
-                  setIsOvertimeModalOpen(true);
-                }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-black bg-indigo-600/15 border border-indigo-500/35 text-indigo-300 hover:bg-indigo-600 hover:text-white transition cursor-pointer shrink-0"
-              >
-                <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden />
-                <span>Over Time Setting</span>
-                <span className="px-1.5 py-0.5 rounded-md bg-black/25 text-[10px] tabular-nums">
-                  {overtimeMultiplier}x
-                </span>
-              </button>
-            </div>
-
-            <div className="text-start md:text-end shrink-0">
-              <div className="text-[10px] font-bold text-[rgb(var(--muted))] uppercase">
-                Generated Total
-              </div>
-              <div
-                className="text-sm font-black text-emerald-400 tabular-nums notranslate"
-                translate="no"
-              >
-                {totalNetMonthlyPayroll.toFixed(2)} {currency}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {statusMessage && (
-          <div className="rounded-xl bg-indigo-500/10 border border-indigo-500/30 px-3 py-2 text-xs font-semibold text-indigo-300 flex items-center justify-between gap-2">
-            <span>{statusMessage}</span>
-            <button
-              type="button"
-              onClick={() => setStatusMessage(null)}
-              className="text-[11px] underline cursor-pointer"
-            >
-              Dismiss
-            </button>
-          </div>
-        )}
-
+      <main className="max-w-5xl mx-auto px-3 sm:px-5 pt-4 space-y-3 min-w-0">
         {loading ? (
           <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-8 flex items-center justify-center gap-2 text-xs font-bold text-[rgb(var(--muted))]">
             <Loader2 className="w-4 h-4 animate-spin text-indigo-500" aria-hidden />
             <span>Loading staff_attendance...</span>
           </div>
-        ) : activeTab === 'overview' ? (
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-            <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-3.5">
-              <div className="flex items-center gap-2 text-xs font-bold text-[rgb(var(--muted))]">
-                <Users className="w-4 h-4 text-indigo-400" aria-hidden />
-                <span>Active Staff</span>
-              </div>
-              <div className="text-xl font-black mt-1.5 tabular-nums">{staffList.length}</div>
-            </div>
-            <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-3.5">
-              <div className="flex items-center gap-2 text-xs font-bold text-[rgb(var(--muted))]">
-                <Receipt className="w-4 h-4 text-emerald-400" aria-hidden />
-                <span>Overtime Rate</span>
-              </div>
-              <div className="text-xl font-black mt-1.5 tabular-nums">{overtimeMultiplier}x</div>
-            </div>
-            <div className="col-span-2 sm:col-span-1 bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-3.5">
-              <div className="flex items-center gap-2 text-xs font-bold text-[rgb(var(--muted))]">
-                <TrendingUp className="w-4 h-4 text-violet-400" aria-hidden />
-                <span>Net Monthly Payout</span>
-              </div>
-              <div
-                className="text-xl font-black mt-1.5 tabular-nums text-emerald-400 notranslate"
-                translate="no"
-              >
-                {totalNetMonthlyPayroll.toFixed(2)} {currency}
-              </div>
-            </div>
-          </div>
-        ) : activeTab === 'pnl' ? (
-          <div className="space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2 bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl px-4 py-2.5">
-              <div className="flex items-center gap-2">
-                <Calendar className="w-4 h-4 text-indigo-400 shrink-0" aria-hidden />
-                <input
-                  id="pnl-month-filter"
-                  type="month"
-                  aria-label="Filter Profit & Loss by month"
-                  value={selectedMonth}
-                  onChange={(e) => setSelectedMonth(e.target.value)}
-                  className="bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] rounded-xl px-2.5 py-1.5 text-xs font-black tabular-nums"
-                />
-              </div>
+        ) : (
+          <SubscriptionGate
+            restaurant={restaurant}
+            paymentHref={paymentHref}
+            onLogout={handleLogout}
+            loggingOut={loggingOut}
+            lockOnSuspended={true}
+            graceModalOpen={graceModalOpen}
+            onGraceModalChange={setGraceModalOpen}
+            dir={dir}
+            lang={restaurantLang}
+          >
+            <div className="space-y-3">
+              {/* MONTH, SEARCH, OVERTIME SETTING & TOTAL (HIDDEN IN P&L) */}
+              {activeTab !== 'pnl' && (
+                <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-3 flex flex-col md:flex-row md:items-center justify-between gap-2.5">
+                  <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <Calendar className="w-4 h-4 text-indigo-400 shrink-0" aria-hidden />
+                      <input
+                        id="payroll-month"
+                        type="month"
+                        value={selectedMonth}
+                        onChange={(e) => setSelectedMonth(e.target.value)}
+                        className="bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] rounded-xl px-2.5 py-1.5 text-xs font-black tabular-nums"
+                      />
+                    </div>
 
-              <button
-                type="button"
-                onClick={() =>
-                  downloadProfitAndLossPdf({
-                    restaurant,
-                    month: selectedMonth,
-                    dir,
-                    ordersRevenue: pnlSummary.ordersRevenue,
-                    totalProfits: pnlSummary.totalProfits,
-                    payrollTotal: totalNetMonthlyPayroll,
-                    tipsTotal: pnlSummary.tipsTotal,
-                    rent: pnlSummary.rent,
-                    electricity: pnlSummary.electricity,
-                    internet: pnlSummary.internet,
-                    suppliers: pnlSummary.suppliers,
-                    customLosses: pnlSummary.customLosses,
-                    totalLosses: pnlSummary.totalLosses,
-                    netProfit: pnlSummary.netProfit,
-                  })
-                }
-                className="h-8 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <Download className="w-3.5 h-3.5" aria-hidden />
-                <span>Download P&amp;L</span>
-              </button>
-            </div>
+                    {activeTab === 'payroll' && (
+                      <div className="relative flex-1 min-w-[160px] max-w-xs">
+                        <Search
+                          className="w-3.5 h-3.5 text-[rgb(var(--muted))] absolute start-3 top-1/2 -translate-y-1/2"
+                          aria-hidden
+                        />
+                        <input
+                          type="search"
+                          value={searchQuery}
+                          onChange={(e) => setSearchQuery(e.target.value)}
+                          placeholder="Search staff..."
+                          aria-label="Search staff"
+                          className="w-full bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] rounded-xl ps-8 pe-3 py-1.5 text-xs font-semibold focus:outline-none focus:border-indigo-500"
+                        />
+                      </div>
+                    )}
 
-            {/* PROFITS (ABOVE LOSSES) */}
-            <div className="bg-[rgb(var(--panel))] border border-emerald-500/25 rounded-2xl p-3.5 space-y-2">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2 text-emerald-400">
-                  <TrendingUp className="w-4 h-4" aria-hidden />
-                  <h3 className="text-xs font-black uppercase">Profits</h3>
-                </div>
-                <span className="text-xs font-black text-emerald-400 tabular-nums notranslate" translate="no">
-                  {pnlSummary.totalProfits.toFixed(2)} {currency}
-                </span>
-              </div>
-
-              <div className="flex items-center justify-between gap-2 bg-[rgb(var(--panel-2))] rounded-lg px-3 py-1.5 text-xs">
-                <span className="font-bold">Orders ({pnlSummary.ordersCount})</span>
-                <span className="font-black text-emerald-400 tabular-nums notranslate" translate="no">
-                  {pnlSummary.ordersRevenue.toFixed(2)} {currency}
-                </span>
-              </div>
-            </div>
-
-            {/* LOSSES */}
-            <div className="bg-[rgb(var(--panel))] border border-rose-500/25 rounded-2xl p-3.5 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 text-rose-400">
-                  <TrendingDown className="w-4 h-4" aria-hidden />
-                  <h3 className="text-xs font-black uppercase">Losses</h3>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-black text-rose-400 tabular-nums notranslate" translate="no">
-                    {pnlSummary.totalLosses.toFixed(2)} {currency}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setIsAddLossModalOpen(true)}
-                    className="h-7 px-2.5 rounded-lg bg-rose-600/15 border border-rose-500/35 text-rose-300 hover:bg-rose-600 hover:text-white text-[11px] font-black inline-flex items-center gap-1 cursor-pointer transition"
-                  >
-                    <Plus className="w-3.5 h-3.5" aria-hidden />
-                    <span>Add</span>
-                  </button>
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between gap-2 bg-[rgb(var(--panel-2))] rounded-lg px-3 py-1.5 text-xs">
-                <span className="font-bold">Payroll</span>
-                <span className="font-black text-indigo-300 tabular-nums notranslate" translate="no">
-                  {totalNetMonthlyPayroll.toFixed(2)} {currency}
-                </span>
-              </div>
-
-              <div className="flex items-center justify-between gap-2 bg-[rgb(var(--panel-2))] rounded-lg px-3 py-1.5 text-xs">
-                <span className="font-bold">Tips</span>
-                <span className="font-black text-amber-300 tabular-nums notranslate" translate="no">
-                  {pnlSummary.tipsTotal.toFixed(2)} {currency}
-                </span>
-              </div>
-
-              {(
-                [
-                  ['rent', 'Rent'],
-                  ['electricity', 'Electricity'],
-                  ['internet', 'Internet'],
-                  ['suppliers', 'Suppliers'],
-                ] as const
-              ).map(([key, label]) => (
-                <div key={key} className="flex items-center justify-between gap-2">
-                  <label className="text-xs font-bold text-[rgb(var(--muted))]">{label}</label>
-                  <div className="relative w-36">
-                    <input
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      value={pnlDraft[key]}
-                      onChange={(e) => persistPnlDraft({ ...pnlDraft, [key]: e.target.value })}
-                      className="w-full bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] rounded-lg px-2.5 py-1.5 pe-11 text-xs font-black tabular-nums text-end"
-                    />
-                    <span className="absolute end-2 top-1/2 -translate-y-1/2 text-[9px] font-bold text-[rgb(var(--muted))]">
-                      {currency}
-                    </span>
-                  </div>
-                </div>
-              ))}
-
-              {pnlSummary.customLosses.map((item) => (
-                <div
-                  key={item.id}
-                  className="flex items-center justify-between gap-2 bg-[rgb(var(--panel-2))] rounded-lg px-3 py-1.5 text-xs"
-                >
-                  <span className="font-bold truncate">{item.label}</span>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <span className="font-black text-rose-300 tabular-nums notranslate" translate="no">
-                      {item.amount.toFixed(2)} {currency}
-                    </span>
                     <button
                       type="button"
-                      onClick={() => handleRemoveLossItem(item.id)}
-                      aria-label={`Remove ${item.label}`}
-                      className="text-[rgb(var(--muted))] hover:text-rose-400 cursor-pointer"
+                      onClick={() => {
+                        setOvertimeDraft(String(overtimeMultiplier));
+                        setIsOvertimeModalOpen(true);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-black bg-indigo-600/15 border border-indigo-500/35 text-indigo-300 hover:bg-indigo-600 hover:text-white transition cursor-pointer shrink-0 whitespace-nowrap"
                     >
-                      <Trash2 className="w-3.5 h-3.5" aria-hidden />
+                      <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden />
+                      <span>Over Time Setting</span>
+                      <span className="px-1.5 py-0.5 rounded-md bg-black/25 text-[10px] tabular-nums">
+                        {overtimeMultiplier}x
+                      </span>
                     </button>
                   </div>
+
+                  <div className="text-start md:text-end shrink-0">
+                    <div className="text-[10px] font-bold text-[rgb(var(--muted))] uppercase">
+                      Generated Total
+                    </div>
+                    <div
+                      className="text-sm font-black text-emerald-400 tabular-nums notranslate"
+                      translate="no"
+                    >
+                      {totalNetMonthlyPayroll.toFixed(2)} {currency}
+                    </div>
+                  </div>
                 </div>
-              ))}
-            </div>
+              )}
 
-            <ProfitLossChart
-              items={chartItems}
-              totalProfits={pnlSummary.totalProfits}
-              totalLosses={pnlSummary.totalLosses}
-              netProfit={pnlSummary.netProfit}
-              currency={currency}
-            />
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-            {filteredStaff.length === 0 ? (
-              <div className="col-span-full bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-6 text-center text-xs font-bold text-[rgb(var(--muted))]">
-                No matching staff members found.
-              </div>
-            ) : (
-              filteredStaff.map((staff) => {
-                const calc =
-                  payrollCalculations[staff.id] ??
-                  computeStaffPayroll(
-                    staff,
-                    0,
-                    daysInMonth,
-                    attendance,
-                    overtimeMultiplier,
-                    dutyHoursPerDay
-                  );
-                const isSavingThis = savingSalaryId === staff.id;
-
-                return (
-                  <div
-                    key={staff.id}
-                    className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-xl p-3 space-y-2"
+              {statusMessage && (
+                <div className="rounded-xl bg-indigo-500/10 border border-indigo-500/30 px-3 py-2 text-xs font-semibold text-indigo-300 flex items-center justify-between gap-2">
+                  <span>{statusMessage}</span>
+                  <button
+                    type="button"
+                    onClick={() => setStatusMessage(null)}
+                    className="text-[11px] underline cursor-pointer shrink-0"
                   >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
-                          <h2 className="text-xs font-black truncate">{staff.full_name}</h2>
-                          <span className="px-1.5 py-0.5 rounded-md bg-indigo-500/15 text-indigo-300 text-[9px] font-black uppercase shrink-0">
-                            {staff.role}
-                          </span>
-                        </div>
-                        <p className="text-[10px] text-[rgb(var(--muted))] mt-0.5 tabular-nums">
-                          {calc.presentDays}P · {calc.lateDays}L ({calc.totalLateMinutes}m) ·{' '}
-                          {calc.absentDays}A · {calc.totalOvertimeMinutes}m OT · {calc.recordedDays}d
-                        </p>
+                    Dismiss
+                  </button>
+                </div>
+              )}
+
+              {activeTab === 'overview' ? (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-3.5">
+                    <div className="flex items-center gap-2 text-xs font-bold text-[rgb(var(--muted))]">
+                      <Users className="w-4 h-4 text-indigo-400" aria-hidden />
+                      <span>Active Staff</span>
+                    </div>
+                    <div className="text-xl font-black mt-1.5 tabular-nums">{staffList.length}</div>
+                  </div>
+                  <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-3.5">
+                    <div className="flex items-center gap-2 text-xs font-bold text-[rgb(var(--muted))]">
+                      <Receipt className="w-4 h-4 text-emerald-400" aria-hidden />
+                      <span>Overtime Rate</span>
+                    </div>
+                    <div className="text-xl font-black mt-1.5 tabular-nums">{overtimeMultiplier}x</div>
+                  </div>
+                  <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-3.5">
+                    <div className="flex items-center gap-2 text-xs font-bold text-[rgb(var(--muted))]">
+                      <TrendingUp className="w-4 h-4 text-violet-400" aria-hidden />
+                      <span>Net Monthly Payout</span>
+                    </div>
+                    <div
+                      className="text-xl font-black mt-1.5 tabular-nums text-emerald-400 notranslate"
+                      translate="no"
+                    >
+                      {totalNetMonthlyPayroll.toFixed(2)} {currency}
+                    </div>
+                  </div>
+                </div>
+              ) : activeTab === 'pnl' ? (
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl px-4 py-2.5">
+                    <div className="flex items-center gap-2">
+                      <Calendar className="w-4 h-4 text-indigo-400 shrink-0" aria-hidden />
+                      <input
+                        id="pnl-month-filter"
+                        type="month"
+                        aria-label="Filter Profit & Loss by month"
+                        value={selectedMonth}
+                        onChange={(e) => setSelectedMonth(e.target.value)}
+                        className="bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] rounded-xl px-2.5 py-1.5 text-xs font-black tabular-nums"
+                      />
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        downloadProfitAndLossPdf({
+                          restaurant,
+                          month: selectedMonth,
+                          dir,
+                          ordersRevenue: pnlSummary.ordersRevenue,
+                          totalProfits: pnlSummary.totalProfits,
+                          payrollTotal: totalNetMonthlyPayroll,
+                          tipsTotal: pnlSummary.tipsTotal,
+                          rent: pnlSummary.rent,
+                          electricity: pnlSummary.electricity,
+                          internet: pnlSummary.internet,
+                          suppliers: pnlSummary.suppliers,
+                          customLosses: pnlSummary.customLosses,
+                          totalLosses: pnlSummary.totalLosses,
+                          netProfit: pnlSummary.netProfit,
+                        })
+                      }
+                      className="h-8 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                    >
+                      <Download className="w-3.5 h-3.5" aria-hidden />
+                      <span>Download P&amp;L</span>
+                    </button>
+                  </div>
+
+                  {/* PROFITS */}
+                  <div className="bg-[rgb(var(--panel))] border border-emerald-500/25 rounded-2xl p-3.5 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2 text-emerald-400">
+                        <TrendingUp className="w-4 h-4" aria-hidden />
+                        <h3 className="text-xs font-black uppercase">Profits</h3>
                       </div>
+                      <span className="text-xs font-black text-emerald-400 tabular-nums notranslate" translate="no">
+                        {pnlSummary.totalProfits.toFixed(2)} {currency}
+                      </span>
+                    </div>
 
-                      <div className="flex items-center gap-1 shrink-0">
+                    <div className="flex items-center justify-between gap-2 bg-[rgb(var(--panel-2))] rounded-lg px-3 py-1.5 text-xs">
+                      <span className="font-bold">Orders ({pnlSummary.ordersCount})</span>
+                      <span className="font-black text-emerald-400 tabular-nums notranslate" translate="no">
+                        {pnlSummary.ordersRevenue.toFixed(2)} {currency}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* LOSSES */}
+                  <div className="bg-[rgb(var(--panel))] border border-rose-500/25 rounded-2xl p-3.5 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-rose-400">
+                        <TrendingDown className="w-4 h-4" aria-hidden />
+                        <h3 className="text-xs font-black uppercase">Losses</h3>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-black text-rose-400 tabular-nums notranslate" translate="no">
+                          {pnlSummary.totalLosses.toFixed(2)} {currency}
+                        </span>
                         <button
                           type="button"
-                          onClick={() => downloadStaffPayrollPdf(calc, restaurant, selectedMonth, dir)}
-                          className="h-7 px-2 rounded-lg bg-emerald-600/15 border border-emerald-500/35 text-emerald-400 hover:bg-emerald-600 hover:text-white inline-flex items-center gap-1 text-[10px] font-black transition cursor-pointer"
+                          onClick={() => setIsAddLossModalOpen(true)}
+                          className="h-7 px-2.5 rounded-lg bg-rose-600/15 border border-rose-500/35 text-rose-300 hover:bg-rose-600 hover:text-white text-[11px] font-black inline-flex items-center gap-1 cursor-pointer transition shrink-0"
                         >
-                          <FileText className="w-3 h-3" aria-hidden />
-                          <span>PDF</span>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => setSelectedStaffId(staff.id)}
-                          className="h-7 px-2 rounded-lg bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] hover:border-indigo-500/40 inline-flex items-center gap-1 text-[10px] font-black transition cursor-pointer"
-                        >
-                          <Eye className="w-3 h-3 text-indigo-400" aria-hidden />
-                          <span>View</span>
+                          <Plus className="w-3.5 h-3.5" aria-hidden />
+                          <span>Add</span>
                         </button>
                       </div>
                     </div>
 
-                    <div className="flex items-center justify-between gap-2 pt-1">
-                      <div className="flex items-center gap-1.5">
-                        <div className="relative w-32">
+                    <div className="flex items-center justify-between gap-2 bg-[rgb(var(--panel-2))] rounded-lg px-3 py-1.5 text-xs">
+                      <span className="font-bold">Payroll</span>
+                      <span className="font-black text-indigo-300 tabular-nums notranslate" translate="no">
+                        {totalNetMonthlyPayroll.toFixed(2)} {currency}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 bg-[rgb(var(--panel-2))] rounded-lg px-3 py-1.5 text-xs">
+                      <span className="font-bold">Tips</span>
+                      <span className="font-black text-amber-300 tabular-nums notranslate" translate="no">
+                        {pnlSummary.tipsTotal.toFixed(2)} {currency}
+                      </span>
+                    </div>
+
+                    {(
+                      [
+                        ['rent', 'Rent'],
+                        ['electricity', 'Electricity'],
+                        ['internet', 'Internet'],
+                        ['suppliers', 'Suppliers'],
+                      ] as const
+                    ).map(([key, label]) => (
+                      <div key={key} className="flex items-center justify-between gap-2">
+                        <label className="text-xs font-bold text-[rgb(var(--muted))]">{label}</label>
+                        <div className="relative w-36 shrink-0">
                           <input
                             type="number"
                             min="0"
                             step="0.01"
-                            value={salaryInputs[staff.id] ?? ''}
-                            onChange={(e) =>
-                              setSalaryInputs((prev) => ({
-                                ...prev,
-                                [staff.id]: e.target.value,
-                              }))
-                            }
-                            placeholder="Salary"
-                            aria-label={`Monthly salary for ${staff.full_name}`}
-                            className="w-full bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] rounded-lg px-2 py-1 pe-10 text-[11px] font-black tabular-nums focus:outline-none focus:border-indigo-500"
+                            value={pnlDraft[key]}
+                            onChange={(e) => persistPnlDraft({ ...pnlDraft, [key]: e.target.value })}
+                            className="w-full bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] rounded-lg px-2.5 py-1.5 pe-11 text-xs font-black tabular-nums text-end"
                           />
-                          <span
-                            className="absolute end-2 top-1/2 -translate-y-1/2 text-[9px] font-black text-[rgb(var(--muted))] notranslate"
-                            translate="no"
-                          >
+                          <span className="absolute end-2 top-1/2 -translate-y-1/2 text-[9px] font-bold text-[rgb(var(--muted))]">
                             {currency}
                           </span>
                         </div>
-
-                        <button
-                          type="button"
-                          disabled={isSavingThis}
-                          onClick={() =>
-                            persistStaffSalary(
-                              staff.id,
-                              Math.max(0, Number(salaryInputs[staff.id] ?? 0) || 0)
-                            )
-                          }
-                          className="h-7 px-2.5 rounded-lg bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] hover:border-indigo-500/40 text-[10px] font-black inline-flex items-center gap-1 cursor-pointer disabled:opacity-50 shrink-0"
-                        >
-                          {isSavingThis ? (
-                            <Loader2 className="w-3 h-3 animate-spin" aria-hidden />
-                          ) : (
-                            <Save className="w-3 h-3 text-indigo-400" aria-hidden />
-                          )}
-                          <span>Save</span>
-                        </button>
                       </div>
+                    ))}
 
-                      <span className="font-black text-[11px] text-emerald-400 tabular-nums notranslate" translate="no">
-                        Net: {calc.netPay.toFixed(2)} {currency}
-                      </span>
-                    </div>
-
-                    <div className="pt-1 border-t border-[rgb(var(--line)/0.08)] text-[10px] text-[rgb(var(--muted))] tabular-nums">
-                      A:-{calc.absenceDeduction.toFixed(2)} · L:-{calc.lateDeduction.toFixed(2)} · OT:+
-                      {calc.overtimePay.toFixed(2)} ({calc.overtimeMultiplier}x)
-                    </div>
+                    {pnlSummary.customLosses.map((item) => (
+                      <div
+                        key={item.id}
+                        className="flex items-center justify-between gap-2 bg-[rgb(var(--panel-2))] rounded-lg px-3 py-1.5 text-xs"
+                      >
+                        <span className="font-bold truncate">{item.label}</span>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span className="font-black text-rose-300 tabular-nums notranslate" translate="no">
+                            {item.amount.toFixed(2)} {currency}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveLossItem(item.id)}
+                            aria-label={`Remove ${item.label}`}
+                            className="text-[rgb(var(--muted))] hover:text-rose-400 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" aria-hidden />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
                   </div>
-                );
-              })
-            )}
-          </div>
+
+                  <ProfitLossChart
+                    items={chartItems}
+                    totalProfits={pnlSummary.totalProfits}
+                    totalLosses={pnlSummary.totalLosses}
+                    netProfit={pnlSummary.netProfit}
+                    currency={currency}
+                  />
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                  {filteredStaff.length === 0 ? (
+                    <div className="col-span-full bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-6 text-center text-xs font-bold text-[rgb(var(--muted))]">
+                      No matching staff members found.
+                    </div>
+                  ) : (
+                    filteredStaff.map((staff) => {
+                      const calc =
+                        payrollCalculations[staff.id] ??
+                        computeStaffPayroll(
+                          staff,
+                          0,
+                          daysInMonth,
+                          attendance,
+                          overtimeMultiplier,
+                          dutyHoursPerDay
+                        );
+                      const isSavingThis = savingSalaryId === staff.id;
+
+                      return (
+                        <div
+                          key={staff.id}
+                          className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-xl p-3 space-y-2 min-w-0"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <h2 className="text-xs font-black truncate">{staff.full_name}</h2>
+                                <span className="px-1.5 py-0.5 rounded-md bg-indigo-500/15 text-indigo-300 text-[9px] font-black uppercase shrink-0">
+                                  {staff.role}
+                                </span>
+                              </div>
+                              <p className="text-[10px] text-[rgb(var(--muted))] mt-0.5 tabular-nums">
+                                {calc.presentDays}P · {calc.lateDays}L ({calc.totalLateMinutes}m) ·{' '}
+                                {calc.absentDays}A · {calc.totalOvertimeMinutes}m OT · {calc.recordedDays}d
+                              </p>
+                            </div>
+
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => downloadStaffPayrollPdf(calc, restaurant, selectedMonth, dir)}
+                                className="h-7 px-2 rounded-lg bg-emerald-600/15 border border-emerald-500/35 text-emerald-400 hover:bg-emerald-600 hover:text-white inline-flex items-center gap-1 text-[10px] font-black transition cursor-pointer"
+                              >
+                                <FileText className="w-3 h-3" aria-hidden />
+                                <span>PDF</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => setSelectedStaffId(staff.id)}
+                                className="h-7 px-2 rounded-lg bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] hover:border-indigo-500/40 inline-flex items-center gap-1 text-[10px] font-black transition cursor-pointer"
+                              >
+                                <Eye className="w-3 h-3 text-indigo-400" aria-hidden />
+                                <span>View</span>
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                            <div className="flex items-center gap-1.5">
+                              <div className="relative w-32">
+                                <input
+                                  type="number"
+                                  min="0"
+                                  step="0.01"
+                                  value={salaryInputs[staff.id] ?? ''}
+                                  onChange={(e) =>
+                                    setSalaryInputs((prev) => ({
+                                      ...prev,
+                                      [staff.id]: e.target.value,
+                                    }))
+                                  }
+                                  placeholder="Salary"
+                                  aria-label={`Monthly salary for ${staff.full_name}`}
+                                  className="w-full bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] rounded-lg px-2 py-1 pe-10 text-[11px] font-black tabular-nums focus:outline-none focus:border-indigo-500"
+                                />
+                                <span
+                                  className="absolute end-2 top-1/2 -translate-y-1/2 text-[9px] font-black text-[rgb(var(--muted))] notranslate"
+                                  translate="no"
+                                >
+                                  {currency}
+                                </span>
+                              </div>
+
+                              <button
+                                type="button"
+                                disabled={isSavingThis}
+                                onClick={() =>
+                                  persistStaffSalary(
+                                    staff.id,
+                                    Math.max(0, Number(salaryInputs[staff.id] ?? 0) || 0)
+                                  )
+                                }
+                                className="h-7 px-2.5 rounded-lg bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] hover:border-indigo-500/40 text-[10px] font-black inline-flex items-center gap-1 cursor-pointer disabled:opacity-50 shrink-0"
+                              >
+                                {isSavingThis ? (
+                                  <Loader2 className="w-3 h-3 animate-spin" aria-hidden />
+                                ) : (
+                                  <Save className="w-3 h-3 text-indigo-400" aria-hidden />
+                                )}
+                                <span>Save</span>
+                              </button>
+                            </div>
+
+                            <span className="font-black text-[11px] text-emerald-400 tabular-nums notranslate" translate="no">
+                              Net: {calc.netPay.toFixed(2)} {currency}
+                            </span>
+                          </div>
+
+                          <div className="pt-1 border-t border-[rgb(var(--line)/0.08)] text-[10px] text-[rgb(var(--muted))] tabular-nums">
+                            A:-{calc.absenceDeduction.toFixed(2)} · L:-{calc.lateDeduction.toFixed(2)} · OT:+
+                            {calc.overtimePay.toFixed(2)} ({calc.overtimeMultiplier}x)
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              )}
+            </div>
+          </SubscriptionGate>
         )}
       </main>
 
@@ -1614,7 +1721,7 @@ export default function FinancePayrollPage() {
             role="dialog"
             aria-modal="true"
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-sm bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] rounded-3xl overflow-hidden"
+            className="w-full max-w-sm bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] rounded-3xl overflow-hidden max-h-[85dvh] overflow-y-auto"
           >
             <div className="p-4 border-b border-[rgb(var(--line)/0.1)] flex items-center justify-between">
               <h2 className="text-sm font-black">Add Loss</h2>
@@ -1677,7 +1784,7 @@ export default function FinancePayrollPage() {
             aria-modal="true"
             aria-labelledby="overtime-modal-title"
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] rounded-3xl overflow-hidden"
+            className="w-full max-w-md bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] rounded-3xl overflow-hidden max-h-[85dvh] overflow-y-auto"
           >
             <div className="p-4 border-b border-[rgb(var(--line)/0.1)] flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">

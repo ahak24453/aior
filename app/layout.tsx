@@ -3,6 +3,7 @@ import { Inter } from 'next/font/google';
 import { cookies } from 'next/headers';
 import Script from 'next/script';
 import { GoogleTranslateBridge } from '@/components/GoogleTranslateBridge';
+import { SwRegister } from '@/components/SwRegister';
 import './globals.css';
 
 const inter = Inter({
@@ -37,12 +38,16 @@ export const viewport: Viewport = {
 
 function parseGoogTransTargetLang(rawCookie: string | undefined): string {
   if (!rawCookie) return 'en';
-  const decoded = decodeURIComponent(rawCookie).trim();
-  if (!decoded) return 'en';
-  const parts = decoded.split('/').filter(Boolean);
-  const target = parts[parts.length - 1]?.trim().toLowerCase().slice(0, 2);
-  if (target && SUPPORTED_LANGS.has(target)) {
-    return target;
+  try {
+    const decoded = decodeURIComponent(rawCookie).trim();
+    if (!decoded) return 'en';
+    const parts = decoded.split('/').filter(Boolean);
+    const target = parts[parts.length - 1]?.trim().toLowerCase().slice(0, 2);
+    if (target && SUPPORTED_LANGS.has(target)) {
+      return target;
+    }
+  } catch {
+    // ignore malformed cookie
   }
   return 'en';
 }
@@ -68,21 +73,6 @@ export default async function RootLayout({
         suppressHydrationWarning
         className={`${inter.className} ${inter.variable} font-sans antialiased min-h-dvh selection:bg-indigo-600 selection:text-white`}
       >
-        <style>{`
-          .goog-te-banner-frame,
-          .goog-te-balloon-frame,
-          #goog-gt-tt,
-          .goog-te-gadget-icon,
-          iframe.skiptranslate {
-            display: none !important;
-            visibility: hidden !important;
-          }
-          body {
-            top: 0 !important;
-            position: static !important;
-          }
-        `}</style>
-
         <div
           id="google_translate_element"
           className="fixed -top-[9999px] -start-[9999px] opacity-0 pointer-events-none"
@@ -90,6 +80,7 @@ export default async function RootLayout({
         />
 
         <GoogleTranslateBridge />
+        <SwRegister />
         {children}
 
         <Script

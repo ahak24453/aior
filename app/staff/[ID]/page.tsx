@@ -229,7 +229,7 @@ const WEEK_DAYS_MON_TO_SUN: {
 ];
 
 /* ============================================================
-   TIMEZONE-SAFE & GRACE-PERIOD AVAILABILITY HELPERS
+   TIMEZONE-SAFE & SHIFT WINDOW HELPERS
    ============================================================ */
 function normalizeTimezone(tz: string | null | undefined): string {
   const candidate = (tz || '').trim() || DEFAULT_TIMEZONE;
@@ -636,29 +636,26 @@ function buildCalendarGridForMonth(
   return cells;
 }
 
-function hasShiftStartPassed(
+function isShiftEndedForStart(
   schedule: MonthlyScheduleRow | null,
   nowHhMm: string
 ): boolean {
-  if (!schedule || schedule.is_day_off_or_leave || !schedule.start_time) {
-    return false;
-  }
+  if (!schedule || schedule.is_day_off_or_leave) return true;
+  if (!schedule.start_time || !schedule.end_time) return false;
+
   const startMin = parseHhMmToMinutes(schedule.start_time);
-  const nowMin = parseHhMmToMinutes(nowHhMm);
-  if (startMin === null || nowMin === null) return false;
-
   const endMin = parseHhMmToMinutes(schedule.end_time);
-  const isOvernight = endMin !== null && endMin <= startMin;
+  const nowMin = parseHhMmToMinutes(nowHhMm);
+  if (startMin === null || endMin === null || nowMin === null) return false;
 
+  const isOvernight = endMin <= startMin;
   if (!isOvernight) {
-    return nowMin >= startMin;
+    return nowMin > endMin;
   }
-
-  // Overnight shift: e.g. 22:00 -> 06:00. Started if >= 22:00 or <= 06:00.
-  return nowMin >= startMin || (endMin !== null && nowMin <= endMin);
+  return nowMin > endMin && nowMin < startMin;
 }
 
-function isWithinScheduleWindow(params: {
+function isWithinShiftWindowForStart(params: {
   schedule: MonthlyScheduleRow | null;
   nowHhMm: string;
   graceBeforeMinutes?: number;
@@ -1254,7 +1251,7 @@ export default function RestaurantStaffPortalPage() {
   );
 
   /* ============================================================
-     DIRECT RESTAURANT AVAILABILITY (grace_period_started_at)
+     RESTAURANT AVAILABILITY (grace_period_started_at - neutral msg)
      ============================================================ */
   const loadRestaurantInfo = useCallback(async () => {
     if (!routeParamId) {
@@ -1940,14 +1937,14 @@ export default function RestaurantStaffPortalPage() {
     [todayIntervals.breaks]
   );
 
-  const isShiftStartPassed = useMemo(
-    () => hasShiftStartPassed(todaySchedule, restaurantNowHhMm),
+  const isShiftEndedForStart = useMemo(
+    () => isShiftEndedForStart(todaySchedule, restaurantNowHhMm),
     [todaySchedule, restaurantNowHhMm]
   );
 
   const isWithinShiftWindow = useMemo(
     () =>
-      isWithinScheduleWindow({
+      isWithinShiftWindowForStart({
         schedule: todaySchedule,
         nowHhMm: restaurantNowHhMm,
         graceBeforeMinutes: EARLY_CHECKIN_GRACE_MINUTES,
@@ -1955,11 +1952,11 @@ export default function RestaurantStaffPortalPage() {
     [todaySchedule, restaurantNowHhMm]
   );
 
-  const canCheckInNow = useMemo(() => {
+  const canStartShiftNow = useMemo(() => {
     if (pageUnavailable || !isAtRestaurantSite || isPunchBusy || hasOpenShift) {
       return false;
     }
-    if (isShiftStartPassed) {
+    if (isShiftEndedForStart) {
       return false;
     }
     return isWithinShiftWindow;
@@ -1968,7 +1965,7 @@ export default function RestaurantStaffPortalPage() {
     isAtRestaurantSite,
     isPunchBusy,
     hasOpenShift,
-    isShiftStartPassed,
+    isShiftEndedForStart,
     isWithinShiftWindow,
   ]);
 
@@ -2697,17 +2694,17 @@ export default function RestaurantStaffPortalPage() {
         null;
 
       if (actionType === 'check_in') {
-        if (hasShiftStartPassed(schedRow, nowTime)) {
+        if (isShiftEndedForStart(schedRow, nowTime)) {
           notify(
             'error',
-            `Check-in is closed because shift start time (${formatTimeHhMm(
-              schedRow?.start_time
-            )}) has already passed.`
+            schedRow?.end_time
+              ? `Shift window ended at ${formatTimeHhMm(schedRow.end_time)}.`
+              : 'Shift is not available for check-in.'
           );
           return;
         }
         if (
-          !isWithinScheduleWindow({
+          !isWithinShiftWindowForStart({
             schedule: schedRow,
             nowHhMm: nowTime,
             graceBeforeMinutes: EARLY_CHECKIN_GRACE_MINUTES,
@@ -2735,17 +2732,15 @@ export default function RestaurantStaffPortalPage() {
         ? null
         : parseHhMmToMinutes(schedRow?.start_time);
 
-      const firstCheckIn = currentAtt?.check_in || shifts[0]?.start || nowTime;
-      const firstInMin = parseHhMmToMinutes(firstCheckIn);
-      const lateMinutes =
-        schedStartMin !== null && firstInMin !== null
-          ? Math.max(0, firstInMin - schedStartMin)
-          : 0;
-
-      let nextCheckIn = firstCheckIn;
+      let nextCheckIn =
+        currentAtt?.check_in || shifts[0]?.start || nowTime;
       let nextCheckOut: string | null = currentAtt?.check_out || null;
       let workedDurationStr: string | null = null;
-      let overtimeMinutes = 0;
+      let overtimeMinutes = computeOvertimeMinutesFromSchedule({
+        schedule: schedRow,
+        checkOut: currentAtt?.check_out,
+        fallbackDbOvertime: currentAtt?.overtime_minutes,
+      });
 
       if (actionType === 'check_in') {
         const hasOpen = shifts.some((s) => s.end === null);
@@ -2790,12 +2785,13 @@ export default function RestaurantStaffPortalPage() {
         } else {
           breaks.push({ start: nowTime, end: null });
         }
-        overtimeMinutes = computeOvertimeMinutesFromSchedule({
-          schedule: schedRow,
-          checkOut: currentAtt?.check_out,
-          fallbackDbOvertime: currentAtt?.overtime_minutes,
-        });
       }
+
+      const firstInMin = parseHhMmToMinutes(nextCheckIn);
+      const lateMinutes =
+        schedStartMin !== null && firstInMin !== null
+          ? Math.max(0, firstInMin - schedStartMin)
+          : 0;
 
       const gpsLabel = `GPS ${liveDistance}m/${freshRange}m${
         verifiedFace ? ' | FaceVerified' : ''
@@ -2809,9 +2805,9 @@ export default function RestaurantStaffPortalPage() {
       );
 
       const finalStatus: AttendanceStatus =
-        actionType === 'check_out' && overtimeMinutes > 0
+        overtimeMinutes > 0
           ? 'overtime'
-          : lateMinutes > 2
+          : lateMinutes > 0
           ? 'late'
           : 'present';
 
@@ -2832,9 +2828,19 @@ export default function RestaurantStaffPortalPage() {
       if (error) throw error;
 
       if (actionType === 'check_in') {
-        notify('success', `Checked in: ${nowTime}`);
+        notify(
+          'success',
+          lateMinutes > 0
+            ? `Shift started: ${nowTime} (Late +${lateMinutes}m)`
+            : `Shift started: ${nowTime}`
+        );
       } else if (actionType === 'check_out') {
-        notify('success', `Checked out: ${nowTime}`);
+        notify(
+          'success',
+          overtimeMinutes > 0
+            ? `Checked out: ${nowTime} (Overtime +${overtimeMinutes}m)`
+            : `Checked out: ${nowTime}`
+        );
       } else {
         const openedBreak = breaks.some((b) => b.end === null);
         notify('success', openedBreak ? 'Break started' : 'Break ended');
@@ -2852,7 +2858,7 @@ export default function RestaurantStaffPortalPage() {
 
   const handleAttendancePunch = async (actionType: PunchActionType) => {
     if (punchLockRef.current || isPunchBusy || pageUnavailable) return;
-    if (actionType === 'check_in' && (!canCheckInNow || hasOpenShift)) return;
+    if (actionType === 'check_in' && (!canStartShiftNow || hasOpenShift)) return;
     if (actionType === 'check_out' && !hasOpenShift) return;
     if (actionType === 'break_toggle' && !hasOpenShift && !hasOpenBreak) return;
 
@@ -2875,10 +2881,10 @@ export default function RestaurantStaffPortalPage() {
       return;
     }
 
-    if (pendingFaceAction === 'check_in' && !canCheckInNow) {
+    if (pendingFaceAction === 'check_in' && !canStartShiftNow) {
       setFaceModalOpen(false);
       setPendingFaceAction(null);
-      notify('error', 'Shift start time has already passed.');
+      notify('error', 'Shift start is not available now.');
       return;
     }
 
@@ -3049,7 +3055,7 @@ export default function RestaurantStaffPortalPage() {
           lang
         )}`;
         punctCls = 'bg-emerald-500/15 text-emerald-400';
-      } else if (lateDiff > 2 || att?.status === 'late') {
+      } else if (lateDiff > 0 || att?.status === 'late') {
         punctLabel = `Late +${formatDurationHoursMinutes(lateDiff, lang)}`;
         punctCls = 'bg-amber-500/15 text-amber-400';
       } else if (
@@ -3538,9 +3544,10 @@ export default function RestaurantStaffPortalPage() {
                   </div>
 
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                    {/* Start Shift / Check In: ALWAYS VISIBLE */}
                     <button
                       type="button"
-                      disabled={!canCheckInNow}
+                      disabled={!canStartShiftNow}
                       onClick={() => handleAttendancePunch('check_in')}
                       className="py-3 px-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black flex items-center justify-center gap-2 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                     >
@@ -3551,17 +3558,17 @@ export default function RestaurantStaffPortalPage() {
                       )}
                       <span className="truncate">
                         {hasOpenShift
-                          ? `Working: ${formatDurationHoursMinutes(
+                          ? `Shift Started (${formatDurationHoursMinutes(
                               todayWorkedMinutes,
                               lang
-                            )}`
-                          : isShiftStartPassed
-                          ? `Shift Started (${formatTimeHhMm(
-                              todaySchedule?.start_time
+                            )})`
+                          : isShiftEndedForStart
+                          ? `Shift Ended (${formatTimeHhMm(
+                              todaySchedule?.end_time
                             )})`
                           : !isWithinShiftWindow
-                          ? 'Outside Shift Window'
-                          : 'Check In'}
+                          ? 'Start Shift'
+                          : 'Start Shift'}
                       </span>
                     </button>
 
@@ -4772,7 +4779,7 @@ export default function RestaurantStaffPortalPage() {
               <p className="text-[11px] text-slate-400">
                 {pendingFaceAction === 'check_out'
                   ? 'Align your face inside the circle to check out.'
-                  : 'Align your face inside the circle to check in.'}
+                  : 'Align your face inside the circle to start your shift.'}
               </p>
             </div>
 
@@ -4869,7 +4876,7 @@ export default function RestaurantStaffPortalPage() {
                 isPunchBusy ||
                 faceVerifyState.status === 'verifying' ||
                 Boolean(cameraError) ||
-                (pendingFaceAction === 'check_in' && !canCheckInNow)
+                (pendingFaceAction === 'check_in' && !canStartShiftNow)
               }
               onClick={handleVerifyAndConfirmFace}
               className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-indigo-500 to-violet-600 hover:from-indigo-400 hover:to-violet-500 text-white text-xs sm:text-sm font-black flex items-center justify-center gap-2 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"

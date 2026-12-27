@@ -23,18 +23,21 @@
     background-color: rgb(var(--bg));
     color: rgb(var(--fg));
     top: 0 !important;
-    position: static !important;
   }
 }
 
 /* Hide Google Translate toolbar & popups */
+.goog-te-banner-frame,
 .goog-te-banner-frame.skiptranslate,
 .goog-te-balloon-frame,
 #goog-gt-tt,
+.goog-te-gadget-icon,
 .goog-tooltip,
 .goog-tooltip:hover,
+iframe.skiptranslate,
 .skiptranslate iframe {
   display: none !important;
+  visibility: hidden !important;
 }
 
 .goog-text-highlight {

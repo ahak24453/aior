@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import { useParams, useSearchParams } from 'next/navigation';
+import { useParams, useSearchParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import {
   Calendar,
@@ -23,6 +23,7 @@ import {
   Hourglass,
   Moon,
   Sun,
+  LogOut,
 } from 'lucide-react';
 import MenuImageUploader from '@/components/MenuImageUploader';
 import {
@@ -31,14 +32,27 @@ import {
   normalizeAppLanguage,
   type AppLanguage,
 } from '@/components/language';
+import {
+  evaluateSubscription,
+  SubscriptionBadge,
+  type RestaurantSubscriptionInput,
+} from '@/components/subscription';
+import {
+  buildHomeRedirectUrl,
+  performFullSessionCleanupAndLogout,
+  useIdleSessionGuard,
+} from '@/hooks/useIdleSessionGuard';
 
 type SubscriptionStatus = 'paid' | 'unpaid' | 'suspended';
 type PreferredLanguage = AppLanguage;
 
 const PLATFORM_OWNER_ID = '2d23d212-3f06-4a6a-828e-dcd7a1f56948';
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-interface RestaurantPaymentRow {
+interface RestaurantPaymentRow extends RestaurantSubscriptionInput {
   id: string;
+  owner_id?: string | null;
   name: string;
   logo_url: string | null;
   subscription_status: SubscriptionStatus;
@@ -65,6 +79,8 @@ const COPY: Record<
   {
     dir: 'ltr' | 'rtl';
     back: string;
+    logout: string;
+    loggingOut: string;
     themeLabel: string;
     loading: string;
     supabaseMissing: string;
@@ -104,6 +120,8 @@ const COPY: Record<
   en: {
     dir: 'ltr',
     back: 'Back',
+    logout: 'Logout',
+    loggingOut: 'Logging out...',
     themeLabel: 'Theme',
     loading: 'Loading payment details...',
     supabaseMissing: 'Supabase is not configured.',
@@ -144,6 +162,8 @@ const COPY: Record<
   fr: {
     dir: 'ltr',
     back: 'Back',
+    logout: 'Déconnexion',
+    loggingOut: 'Déconnexion...',
     themeLabel: 'Thème',
     loading: 'Chargement des informations de paiement...',
     supabaseMissing: 'Supabase n’est pas configuré.',
@@ -184,6 +204,8 @@ const COPY: Record<
   es: {
     dir: 'ltr',
     back: 'Back',
+    logout: 'Cerrar sesión',
+    loggingOut: 'Cerrando sesión...',
     themeLabel: 'Tema',
     loading: 'Cargando datos de pago...',
     supabaseMissing: 'Supabase no está configurado.',
@@ -224,6 +246,8 @@ const COPY: Record<
   ru: {
     dir: 'ltr',
     back: 'Back',
+    logout: 'Выйти',
+    loggingOut: 'Выход...',
     themeLabel: 'Тема',
     loading: 'Загрузка данных об оплате...',
     supabaseMissing: 'Supabase не настроен.',
@@ -264,6 +288,8 @@ const COPY: Record<
   ar: {
     dir: 'rtl',
     back: 'Back',
+    logout: 'تسجيل الخروج',
+    loggingOut: 'جاري الخروج...',
     themeLabel: 'المظهر',
     loading: 'جاري تحميل بيانات الدفع...',
     supabaseMissing: 'إعدادات Supabase غير متوفرة.',
@@ -435,7 +461,6 @@ function computePaymentDatesInfo(
     ? Date.parse(row.grace_period_started_at)
     : Number.NaN;
 
-  // Payment Due Date + 14 days (يُخزن أيضاً في grace_period_started_at)
   const graceTargetMs =
     dueMs !== null
       ? dueMs + GRACE_PERIOD_DAYS * MS_PER_DAY
@@ -472,6 +497,7 @@ function computePaymentDatesInfo(
 export default function AdminRestaurantPaymentPage() {
   const params = useParams<Record<string, string | string[]>>();
   const searchParams = useSearchParams();
+  const router = useRouter();
 
   const restaurantId = useMemo(() => {
     const fromParams =
@@ -483,6 +509,9 @@ export default function AdminRestaurantPaymentPage() {
     return (val || searchParams?.get('id') || '').trim();
   }, [params, searchParams]);
 
+  const supabase = useMemo(() => getSupabaseClient(), []);
+  useIdleSessionGuard(supabase, restaurantId || undefined);
+
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
   const [restaurant, setRestaurant] = useState<RestaurantPaymentRow | null>(null);
   const [ownerContact, setOwnerContact] = useState<OwnerContactInfo>({
@@ -493,6 +522,7 @@ export default function AdminRestaurantPaymentPage() {
   const [pendingProofValue, setPendingProofValue] = useState<string | null>(null);
   const [proofPreviewUrl, setProofPreviewUrl] = useState<string | null>(null);
   const [savingProof, setSavingProof] = useState<boolean>(false);
+  const [loggingOut, setLoggingOut] = useState<boolean>(false);
   const [showPendingBanner, setShowPendingBanner] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -528,14 +558,25 @@ export default function AdminRestaurantPaymentPage() {
     setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
   }, []);
 
+  const handleLogout = useCallback(async () => {
+    setLoggingOut(true);
+    try {
+      await performFullSessionCleanupAndLogout(
+        supabase,
+        buildHomeRedirectUrl('logout', restaurantId || undefined)
+      );
+    } finally {
+      setLoggingOut(false);
+    }
+  }, [supabase, restaurantId]);
+
   const loadRestaurant = useCallback(async () => {
-    const supabase = getSupabaseClient();
     if (!supabase) {
       setErrorMsg(COPY.en.supabaseMissing);
       setLoading(false);
       return;
     }
-    if (!restaurantId) {
+    if (!restaurantId || !UUID_REGEX.test(restaurantId)) {
       setErrorMsg(COPY.en.missingRestaurantId);
       setLoading(false);
       return;
@@ -547,13 +588,23 @@ export default function AdminRestaurantPaymentPage() {
     setProofBroken(false);
 
     try {
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+
+      if (!user) {
+        router.replace(buildHomeRedirectUrl('unauthenticated'));
+        return;
+      }
+
       const [restaurantRes, ownerProfileRes] = await Promise.all([
         supabase
           .from('restaurants')
           .select(
-            'id, name, logo_url, subscription_status, subscription_expires_at, grace_period_started_at, payment_proof_url, preferred_language, is_active'
+            'id, owner_id, name, logo_url, timezone, subscription_status, subscription_expires_at, grace_period_started_at, payment_proof_url, preferred_language, is_active'
           )
           .eq('id', restaurantId)
+          .eq('owner_id', user.id)
           .maybeSingle(),
         supabase
           .from('profiles')
@@ -564,10 +615,9 @@ export default function AdminRestaurantPaymentPage() {
 
       if (restaurantRes.error) throw restaurantRes.error;
       if (!restaurantRes.data) {
-        setRestaurant(null);
-        setProofPreviewUrl(null);
-        setPendingProofValue(null);
-        setErrorMsg(COPY.en.restaurantNotFound);
+        router.replace(
+          buildHomeRedirectUrl('unauthorized_restaurant', restaurantId)
+        );
         return;
       }
 
@@ -602,7 +652,6 @@ export default function AdminRestaurantPaymentPage() {
           ? row.grace_period_started_at
           : null;
 
-      // مزامنة grace_period_started_at لتكون Payment Due Date + 14 يوم إن لم تكن مضبوطة
       if (expiresAt) {
         const expiresMs = Date.parse(expiresAt);
         if (!Number.isNaN(expiresMs)) {
@@ -621,7 +670,8 @@ export default function AdminRestaurantPaymentPage() {
             const { error: syncErr } = await supabase
               .from('restaurants')
               .update({ grace_period_started_at: expectedGraceIso })
-              .eq('id', String(row.id));
+              .eq('id', String(row.id))
+              .eq('owner_id', user.id);
             if (!syncErr) {
               graceStartedAt = expectedGraceIso;
             }
@@ -641,6 +691,8 @@ export default function AdminRestaurantPaymentPage() {
 
       setRestaurant({
         id: String(row.id),
+        owner_id: typeof row.owner_id === 'string' ? row.owner_id : null,
+        timezone: typeof row.timezone === 'string' ? row.timezone : null,
         name: String(row.name ?? 'Restaurant'),
         logo_url: resolvedLogo,
         subscription_status: status,
@@ -661,7 +713,7 @@ export default function AdminRestaurantPaymentPage() {
     } finally {
       setLoading(false);
     }
-  }, [restaurantId]);
+  }, [restaurantId, supabase, router]);
 
   useEffect(() => {
     void loadRestaurant();
@@ -678,19 +730,21 @@ export default function AdminRestaurantPaymentPage() {
     }
   }, [ownerContact.email]);
 
-  const handleProofUploaded = useCallback(async (storagePathOrUrl: string) => {
-    const supabase = getSupabaseClient();
-    const storedValue = storagePathOrUrl.startsWith('http')
-      ? storagePathOrUrl
-      : `${PROOF_BUCKET}/${storagePathOrUrl.replace(/^\/+/, '')}`;
+  const handleProofUploaded = useCallback(
+    async (storagePathOrUrl: string) => {
+      const storedValue = storagePathOrUrl.startsWith('http')
+        ? storagePathOrUrl
+        : `${PROOF_BUCKET}/${storagePathOrUrl.replace(/^\/+/, '')}`;
 
-    setPendingProofValue(storedValue);
-    setProofBroken(false);
-    setErrorMsg(null);
+      setPendingProofValue(storedValue);
+      setProofBroken(false);
+      setErrorMsg(null);
 
-    const preview = await resolveMediaUrl(storedValue, supabase, PROOF_BUCKET);
-    setProofPreviewUrl(preview);
-  }, []);
+      const preview = await resolveMediaUrl(storedValue, supabase, PROOF_BUCKET);
+      setProofPreviewUrl(preview);
+    },
+    [supabase]
+  );
 
   const handleSaveProof = useCallback(async () => {
     if (!restaurant) return;
@@ -701,7 +755,6 @@ export default function AdminRestaurantPaymentPage() {
       return;
     }
 
-    const supabase = getSupabaseClient();
     if (!supabase) {
       setErrorMsg(currentCopy.supabaseMissing);
       return;
@@ -715,7 +768,6 @@ export default function AdminRestaurantPaymentPage() {
       const previousPath = extractProofStoragePath(previousProof);
       const nextPath = extractProofStoragePath(pendingProofValue);
 
-      // 1) مسح الصورة القديمة من قاعدة البيانات (تصفير payment_proof_url) ومن Storage إن تغيرت
       if (previousProof && previousProof !== pendingProofValue) {
         await supabase
           .from('restaurants')
@@ -727,7 +779,6 @@ export default function AdminRestaurantPaymentPage() {
         }
       }
 
-      // 2) حفظ الصورة الجديدة في قاعدة البيانات
       const { error } = await supabase
         .from('restaurants')
         .update({ payment_proof_url: pendingProofValue })
@@ -746,7 +797,12 @@ export default function AdminRestaurantPaymentPage() {
     } finally {
       setSavingProof(false);
     }
-  }, [pendingProofValue, restaurant]);
+  }, [pendingProofValue, restaurant, supabase]);
+
+  const subEval = useMemo(
+    () => evaluateSubscription(restaurant, { lockOnSuspended: true }),
+    [restaurant]
+  );
 
   const dueInfo = useMemo(() => {
     if (!restaurant) {
@@ -815,7 +871,7 @@ export default function AdminRestaurantPaymentPage() {
       lang={lang}
       className={`${
         theme === 'dark' ? 'dark' : ''
-      } min-h-dvh w-full bg-[rgb(var(--bg))] text-[rgb(var(--fg))] px-4 py-6 sm:px-6 sm:py-10 transition-colors`}
+      } min-h-dvh w-full max-w-full overflow-x-clip bg-[rgb(var(--bg))] text-[rgb(var(--fg))] px-4 py-6 sm:px-6 sm:py-10 transition-colors`}
     >
       <style>{`
         :root { --bg:241 244 249; --panel:255 255 255; --panel-2:245 247 251; --fg:12 15 24; --muted:95 103 118; --line:0 0 0; }
@@ -826,7 +882,7 @@ export default function AdminRestaurantPaymentPage() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <Link
             href={backHref}
-            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] text-xs font-bold text-[rgb(var(--fg))] hover:border-indigo-500/50 transition"
+            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] text-xs font-bold text-[rgb(var(--fg))] hover:border-indigo-500/50 transition shrink-0 whitespace-nowrap"
           >
             <ArrowLeft
               className={`w-4 h-4 ${isRtl ? 'rotate-180' : ''}`}
@@ -835,19 +891,39 @@ export default function AdminRestaurantPaymentPage() {
             <span>{t.back}</span>
           </Link>
 
-          <button
-            type="button"
-            onClick={toggleTheme}
-            aria-label={t.themeLabel}
-            title={t.themeLabel}
-            className="inline-flex items-center justify-center w-9 h-9 rounded-xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] text-[rgb(var(--fg))] hover:border-indigo-500/50 transition cursor-pointer"
-          >
-            {theme === 'dark' ? (
-              <Sun className="w-4 h-4 text-amber-400" aria-hidden />
-            ) : (
-              <Moon className="w-4 h-4 text-indigo-600" aria-hidden />
+          <div className="flex items-center gap-2 shrink-0">
+            {restaurant && (
+              <SubscriptionBadge evaluation={subEval} />
             )}
-          </button>
+
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label={t.themeLabel}
+              title={t.themeLabel}
+              className="inline-flex items-center justify-center w-9 h-9 rounded-xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] text-[rgb(var(--fg))] hover:border-indigo-500/50 transition cursor-pointer shrink-0"
+            >
+              {theme === 'dark' ? (
+                <Sun className="w-4 h-4 text-amber-400" aria-hidden />
+              ) : (
+                <Moon className="w-4 h-4 text-indigo-600" aria-hidden />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleLogout()}
+              disabled={loggingOut}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-rose-500/10 border border-rose-500/25 text-rose-500 hover:bg-rose-500/20 text-xs font-bold transition cursor-pointer disabled:opacity-60 shrink-0 whitespace-nowrap"
+            >
+              {loggingOut ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden />
+              ) : (
+                <LogOut className="w-3.5 h-3.5" aria-hidden />
+              )}
+              <span>{loggingOut ? t.loggingOut : t.logout}</span>
+            </button>
+          </div>
         </div>
 
         {!loading && restaurant && isSuspended && (
@@ -932,7 +1008,7 @@ export default function AdminRestaurantPaymentPage() {
           </div>
         ) : (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-            <section className="lg:col-span-6 rounded-3xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] p-5 sm:p-6 space-y-5 shadow-xl">
+            <section className="lg:col-span-6 rounded-3xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] p-5 sm:p-6 space-y-5 shadow-xl min-w-0">
               <div className="flex items-center gap-4 min-w-0">
                 {restaurant.logo_url && !logoBroken ? (
                   <img
@@ -961,10 +1037,10 @@ export default function AdminRestaurantPaymentPage() {
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                <div className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)] p-4 space-y-1">
+                <div className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)] p-4 space-y-1 min-w-0">
                   <div className="flex items-center gap-1.5 text-xs text-[rgb(var(--muted))] font-bold">
-                    <Calendar className="w-4 h-4 text-indigo-500 dark:text-indigo-400" aria-hidden />
-                    <span>{t.dueDateLabel}</span>
+                    <Calendar className="w-4 h-4 text-indigo-500 dark:text-indigo-400 shrink-0" aria-hidden />
+                    <span className="truncate">{t.dueDateLabel}</span>
                   </div>
                   <div className="text-base font-black tabular-nums">
                     {dueInfo.dueDateLabel}
@@ -984,10 +1060,10 @@ export default function AdminRestaurantPaymentPage() {
                   )}
                 </div>
 
-                <div className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)] p-4 space-y-1">
+                <div className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)] p-4 space-y-1 min-w-0">
                   <div className="flex items-center gap-1.5 text-xs text-[rgb(var(--muted))] font-bold">
-                    <Hourglass className="w-4 h-4 text-amber-500 dark:text-amber-400" aria-hidden />
-                    <span>{t.remainingDaysToPayLabel}</span>
+                    <Hourglass className="w-4 h-4 text-amber-500 dark:text-amber-400 shrink-0" aria-hidden />
+                    <span className="truncate">{t.remainingDaysToPayLabel}</span>
                   </div>
                   <div className="text-base font-black tabular-nums">
                     {dueInfo.remainingDaysToPay !== null
@@ -1049,7 +1125,7 @@ export default function AdminRestaurantPaymentPage() {
               </div>
             </section>
 
-            <section className="lg:col-span-6 rounded-3xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] p-5 sm:p-6 space-y-4 shadow-xl flex flex-col">
+            <section className="lg:col-span-6 rounded-3xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] p-5 sm:p-6 space-y-4 shadow-xl flex flex-col min-w-0">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 text-sm font-black">
                   <ImageIcon className="w-4 h-4 text-indigo-500 dark:text-indigo-400" aria-hidden />
@@ -1060,7 +1136,7 @@ export default function AdminRestaurantPaymentPage() {
                   <button
                     type="button"
                     onClick={() => setLightboxOpen(true)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-xs font-bold text-indigo-600 dark:text-indigo-300 hover:border-indigo-500/50 transition cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-xs font-bold text-indigo-600 dark:text-indigo-300 hover:border-indigo-500/50 transition cursor-pointer shrink-0"
                   >
                     <Maximize2 className="w-3.5 h-3.5" aria-hidden />
                     <span>{t.zoom}</span>

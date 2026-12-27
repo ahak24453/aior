@@ -11,7 +11,6 @@ import {
 } from 'react';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { useParams, usePathname, useRouter } from 'next/navigation';
-import Link from 'next/link';
 import {
   ArrowLeft,
   Settings,
@@ -39,24 +38,29 @@ import {
   KeyRound,
   Eye,
   EyeOff,
-  Lock,
-  CreditCard,
   Languages,
-  AlertTriangle,
-  Calendar,
-  ShieldCheck,
-  ImagePlus,
-  LogOut,
-  X,
 } from 'lucide-react';
 import MenuImageUploader from '@/components/MenuImageUploader';
 import type { ParsedCoords } from '@/lib/googleMaps';
+import {
+  DEFAULT_LANGUAGE,
+  useManagedLanguage,
+  type AppLanguage,
+  type SupabaseLikeClient,
+} from '@/components/language';
+import {
+  evaluateSubscription,
+  SubscriptionBadge,
+  SubscriptionGate,
+  type RestaurantSubscriptionInput,
+} from '@/components/subscription';
+import {
+  buildHomeRedirectUrl,
+  performFullSessionCleanupAndLogout,
+  useIdleSessionGuard,
+} from '@/hooks/useIdleSessionGuard';
 
-type AppLanguage = 'en' | 'fr' | 'es' | 'ru' | 'ar';
 type DbLangCode = AppLanguage;
-
-type SubscriptionDbStatus = 'paid' | 'unpaid' | 'suspended';
-type SubscriptionPhase = 'active' | 'grace' | 'locked';
 
 type WeekDayKey =
   | 'monday'
@@ -79,14 +83,6 @@ interface DeliveryPlatformItem {
   id: string;
   name: string;
   url: string;
-}
-
-interface RestaurantSubscriptionInput {
-  timezone?: string | null;
-  subscription_status?: string | null;
-  subscription_expires_at?: string | null;
-  grace_period_started_at?: string | null;
-  payment_proof_url?: string | null;
 }
 
 interface RestaurantRow extends RestaurantSubscriptionInput {
@@ -114,25 +110,9 @@ interface RestaurantRow extends RestaurantSubscriptionInput {
   updated_at?: string;
 }
 
-interface SubscriptionEvaluation {
-  phase: SubscriptionPhase;
-  isActive: boolean;
-  isInGrace: boolean;
-  isLocked: boolean;
-  status: SubscriptionDbStatus;
-  currentDayKey: string | null;
-  expiresDayKey: string | null;
-  graceDayKey: string | null;
-  daysRemaining: number | null;
-  expiresLabel: string | null;
-  graceLabel: string | null;
-  hasProof: boolean;
-}
-
 const STORAGE_BUCKET = 'restaurant-media';
 const LOGO_FOLDER = 'logos';
 const DEFAULT_EDIT_VOID_PASSWORD = '1234';
-const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -167,36 +147,7 @@ const LANGUAGE_LABELS: Record<DbLangCode, string> = {
   ru: 'Russian (RU)',
 };
 
-const SUBSCRIPTION_TEXT = {
-  lockedPageInPrefix: 'locked page in',
-  lockedPageInSuffix: 'days',
-  graceTitle: 'Your Subscription Has Expired',
-  graceSubtitle:
-    'Your subscription expired on {expiresDate}. You can continue working until {graceDate} (grace period end).',
-  graceExpiresLabel: 'Subscription expired at',
-  graceEndsLabel: 'Grace period ends at',
-  graceDaysLeftLabel: 'Days remaining',
-  graceWarningNote:
-    'Important: If the grace period passes without renewal, customers will no longer see your restaurant and your account will be frozen.',
-  continueBtn: 'Continue',
-  goToPaymentBtn: 'Go to Payment',
-  lockedTitle: 'Account & Modules Locked',
-  lockedSubtitle:
-    'You have passed the allowed renewal date and exceeded the grace period. All modules and workspace controls are locked except Payment and Logout.',
-  lockedReasonLabel: 'Status',
-  lockedGraceDateLabel: 'Grace period ended on',
-  lockedProofStepTitle: 'How to unlock your modules',
-  lockedProofStepBody:
-    'Once you complete payment, attach your payment screenshot on the Payment page. Our team will review and verify it, then unlock all modules for your restaurant.',
-  proofUploadedBadge: 'Payment proof attached',
-  openPaymentPageBtn: 'Payment Page',
-  logout: 'Logout',
-  loggingOut: 'Logging out...',
-  close: 'Close',
-} as const;
-
 const SETTINGS_TEXT = {
-  ...SUBSCRIPTION_TEXT,
   back: 'Back',
   loading: 'Loading...',
   themeToggle: 'Toggle theme',
@@ -267,10 +218,6 @@ const SETTINGS_TEXT = {
   invalidRange:
     'Check-in / check-out range must be an integer between 1 and 10000 meters.',
   rlsError: 'No row updated (check RLS policies on public.restaurants).',
-  subscriptionLockedTitle: 'Subscription Inactive or Unpaid',
-  subscriptionLockedDesc:
-    'Restaurant settings are locked until the subscription is paid and active.',
-  goToPayment: 'Go to Payment',
 } as const;
 
 const DAY_LABELS: Record<WeekDayKey, string> = {
@@ -400,174 +347,6 @@ const TIMEZONES: { value: string; label: string }[] = [
   { value: 'Asia/Amman', label: 'Asia/Amman (GMT+3)' },
   { value: 'UTC', label: 'UTC (GMT+0)' },
 ];
-
-/* ============================================================
-   MERGED LANGUAGE HELPERS (DB DIRECTION ONLY; COOKIE TRANSLATE OWNED BY ROOT)
-   ============================================================ */
-function normalizeAppLanguage(val: unknown): AppLanguage {
-  if (typeof val !== 'string') return 'en';
-  const cleaned = val.trim().toLowerCase().slice(0, 2);
-  if (
-    cleaned === 'en' ||
-    cleaned === 'fr' ||
-    cleaned === 'es' ||
-    cleaned === 'ru' ||
-    cleaned === 'ar'
-  ) {
-    return cleaned;
-  }
-  return 'en';
-}
-
-function getLanguageDirection(lang: AppLanguage): 'ltr' | 'rtl' {
-  return lang === 'ar' ? 'rtl' : 'ltr';
-}
-
-/* ============================================================
-   MERGED SUBSCRIPTION HELPERS
-   ============================================================ */
-function normalizeSubscriptionStatus(val: unknown): SubscriptionDbStatus {
-  if (val === 'paid' || val === 'unpaid' || val === 'suspended') {
-    return val;
-  }
-  return 'paid';
-}
-
-function getSafeTimezone(timeZone?: string | null): string {
-  const clean = typeof timeZone === 'string' ? timeZone.trim() : '';
-  return clean || 'Africa/Casablanca';
-}
-
-function getCalendarDayKeyInTimezone(
-  isoOrDate: string | Date | null | undefined,
-  timeZone?: string | null
-): string | null {
-  if (!isoOrDate) return null;
-  const raw = typeof isoOrDate === 'string' ? isoOrDate.trim() : '';
-  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
-
-  const date = typeof isoOrDate === 'string' ? new Date(raw) : isoOrDate;
-  if (Number.isNaN(date.getTime())) return null;
-
-  const safeTz = getSafeTimezone(timeZone);
-  try {
-    const parts = new Intl.DateTimeFormat('en-CA', {
-      timeZone: safeTz,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).formatToParts(date);
-
-    const year = parts.find((p) => p.type === 'year')?.value;
-    const month = parts.find((p) => p.type === 'month')?.value;
-    const day = parts.find((p) => p.type === 'day')?.value;
-    if (year && month && day) return `${year}-${month}-${day}`;
-  } catch {
-    // fallback to UTC
-  }
-  return date.toISOString().slice(0, 10);
-}
-
-function dayKeyToUtcMs(dayKey: string): number {
-  const [y, m, d] = dayKey.split('-').map(Number);
-  return Date.UTC(y, (m || 1) - 1, d || 1);
-}
-
-function formatSubscriptionDateLabel(
-  iso: string | null | undefined,
-  timeZone?: string | null
-): string | null {
-  const dayKey = getCalendarDayKeyInTimezone(iso, timeZone);
-  if (!dayKey) return null;
-  const parsed = new Date(`${dayKey}T00:00:00.000Z`);
-  if (Number.isNaN(parsed.getTime())) return dayKey;
-  try {
-    return new Intl.DateTimeFormat('en-US', {
-      year: 'numeric',
-      month: 'short',
-      day: 'numeric',
-      timeZone: 'UTC',
-    }).format(parsed);
-  } catch {
-    return dayKey;
-  }
-}
-
-function evaluateSubscription(
-  restaurant: RestaurantSubscriptionInput | null | undefined,
-  options?: {
-    now?: Date | string | number;
-    lockOnSuspended?: boolean;
-  }
-): SubscriptionEvaluation {
-  const tz = getSafeTimezone(restaurant?.timezone);
-  const status = normalizeSubscriptionStatus(restaurant?.subscription_status);
-
-  const nowInput = options?.now ?? new Date();
-  const nowDate = nowInput instanceof Date ? nowInput : new Date(nowInput);
-
-  const currentDayKey = getCalendarDayKeyInTimezone(nowDate, tz);
-  const expiresDayKey = getCalendarDayKeyInTimezone(
-    restaurant?.subscription_expires_at,
-    tz
-  );
-  const graceDayKey = getCalendarDayKeyInTimezone(
-    restaurant?.grace_period_started_at,
-    tz
-  );
-
-  const isLockedByGraceDate = Boolean(
-    currentDayKey && graceDayKey && currentDayKey >= graceDayKey
-  );
-  const isLockedByStatus = Boolean(
-    options?.lockOnSuspended && status === 'suspended'
-  );
-  const isLocked = isLockedByGraceDate || isLockedByStatus;
-
-  const isInGrace =
-    !isLocked &&
-    Boolean(currentDayKey && expiresDayKey && currentDayKey >= expiresDayKey);
-
-  const phase: SubscriptionPhase = isLocked
-    ? 'locked'
-    : isInGrace
-    ? 'grace'
-    : 'active';
-
-  const daysRemaining =
-    currentDayKey && graceDayKey
-      ? Math.max(
-          0,
-          Math.round(
-            (dayKeyToUtcMs(graceDayKey) - dayKeyToUtcMs(currentDayKey)) /
-              MS_PER_DAY
-          )
-        )
-      : null;
-
-  return {
-    phase,
-    isActive: phase === 'active',
-    isInGrace,
-    isLocked,
-    status,
-    currentDayKey,
-    expiresDayKey,
-    graceDayKey,
-    daysRemaining,
-    expiresLabel: formatSubscriptionDateLabel(
-      restaurant?.subscription_expires_at,
-      tz
-    ),
-    graceLabel: formatSubscriptionDateLabel(
-      restaurant?.grace_period_started_at,
-      tz
-    ),
-    hasProof: Boolean(
-      restaurant?.payment_proof_url && restaurant.payment_proof_url.trim()
-    ),
-  };
-}
 
 function createPlatformId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -778,6 +557,9 @@ export default function RestaurantSettingsPage() {
   const [restaurantUuid, setRestaurantUuid] = useState<string>('');
   const activeRestaurantId = restaurantUuid || routeParamId;
 
+  const supabase = useMemo(() => getSupabaseClient(), []);
+  useIdleSessionGuard(supabase, activeRestaurantId || undefined);
+
   const paymentHref = useMemo(
     () =>
       activeRestaurantId
@@ -787,13 +569,11 @@ export default function RestaurantSettingsPage() {
   );
 
   const [mounted, setMounted] = useState(false);
-  const [restaurantLang, setRestaurantLang] = useState<DbLangCode>('en');
   const [graceModalOpen, setGraceModalOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const [theme, setTheme] = useState<'light' | 'dark'>('dark');
 
-  const [subscriptionInput, setSubscriptionInput] =
-    useState<RestaurantSubscriptionInput | null>(null);
+  const [restaurantRow, setRestaurantRow] = useState<RestaurantRow | null>(null);
 
   const [name, setName] = useState('');
   const [logoUrl, setLogoUrl] = useState<string | null>(null);
@@ -853,17 +633,27 @@ export default function RestaurantSettingsPage() {
 
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
-  const dir = getLanguageDirection(restaurantLang);
+  const langState = useManagedLanguage({
+    supabase: supabase as SupabaseLikeClient | null,
+    target: { scope: 'restaurant', recordId: activeRestaurantId || null },
+    initialDbLanguage: restaurantRow?.preferred_language ?? DEFAULT_LANGUAGE,
+    askAdminOnOpen: false,
+    syncDocument: true,
+    syncGoogleTranslateCookie: true,
+  });
+
+  const effectiveLang = langState.language;
+  const dir = langState.dir;
   const isRtl = dir === 'rtl';
   const activeMapCenter: ParsedCoords = coords ?? DEFAULT_COORDS;
 
   const subEval = useMemo(
     () =>
-      evaluateSubscription(subscriptionInput, {
+      evaluateSubscription(restaurantRow, {
         now: nowMs,
         lockOnSuspended: true,
       }),
-    [subscriptionInput, nowMs]
+    [restaurantRow, nowMs]
   );
 
   const subscriptionLocked = subEval.isLocked;
@@ -879,12 +669,6 @@ export default function RestaurantSettingsPage() {
       // ignore
     }
   }, []);
-
-  useEffect(() => {
-    if (!mounted) return;
-    document.documentElement.lang = restaurantLang;
-    document.documentElement.dir = dir;
-  }, [mounted, restaurantLang, dir]);
 
   useEffect(() => {
     const id = window.setInterval(() => setNowMs(Date.now()), 30_000);
@@ -930,22 +714,19 @@ export default function RestaurantSettingsPage() {
   const handleLogout = useCallback(async () => {
     setLoggingOut(true);
     try {
-      const supabase = getSupabaseClient();
-      if (supabase) {
-        await supabase.auth.signOut();
-      }
-      router.push('/');
+      await performFullSessionCleanupAndLogout(
+        supabase,
+        buildHomeRedirectUrl('logout', activeRestaurantId || undefined)
+      );
     } finally {
       setLoggingOut(false);
     }
-  }, [router]);
+  }, [supabase, activeRestaurantId]);
 
   const deleteStorageLogoIfExists = useCallback(
     async (url: string | null | undefined) => {
       const storagePath = extractStoragePath(url, STORAGE_BUCKET);
-      if (!storagePath) return;
-      const supabase = getSupabaseClient();
-      if (!supabase) return;
+      if (!storagePath || !supabase) return;
       const { error } = await supabase.storage
         .from(STORAGE_BUCKET)
         .remove([storagePath]);
@@ -953,7 +734,7 @@ export default function RestaurantSettingsPage() {
         console.warn('Failed to remove old logo from bucket:', error.message);
       }
     },
-    []
+    [supabase]
   );
 
   const applyNewCoords = useCallback((nextCoords: ParsedCoords) => {
@@ -1029,7 +810,6 @@ export default function RestaurantSettingsPage() {
 
   const loadSettings = useCallback(async () => {
     if (!routeParamId) return;
-    const supabase = getSupabaseClient();
     if (!supabase) {
       notify('error', 'Supabase is not configured.');
       setLoading(false);
@@ -1038,11 +818,21 @@ export default function RestaurantSettingsPage() {
 
     setLoading(true);
     try {
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+
+      if (!user) {
+        router.replace(buildHomeRedirectUrl('unauthenticated'));
+        return;
+      }
+
       let query = supabase
         .from('restaurants')
         .select(
           'id, owner_id, slug, name, logo_url, currency_code, is_active, working_hours, checkin_checkout_range_meters, country_code, timezone, google_maps_url, latitude, longitude, accepts_whatsapp_orders, has_company_delivery, delivery_platform_name, delivery_platform_url, whatsapp_phone, preferred_language, subscription_status, subscription_expires_at, grace_period_started_at, payment_proof_url, edit_void_password, updated_at'
-        );
+        )
+        .eq('owner_id', user.id);
 
       query = UUID_RE.test(routeParamId)
         ? query.eq('id', routeParamId)
@@ -1052,30 +842,20 @@ export default function RestaurantSettingsPage() {
       if (error) throw error;
 
       if (!data) {
-        setRestaurantUuid('');
-        notify('error', t.restaurantNotFound);
+        router.replace(
+          buildHomeRedirectUrl('unauthorized_restaurant', routeParamId)
+        );
         return;
       }
 
       const row = data as RestaurantRow;
+      setRestaurantRow(row);
       setRestaurantUuid(String(row.id));
 
-      const subPayload: RestaurantSubscriptionInput = {
-        timezone: row.timezone,
-        subscription_status: row.subscription_status,
-        subscription_expires_at: row.subscription_expires_at,
-        grace_period_started_at: row.grace_period_started_at,
-        payment_proof_url: row.payment_proof_url,
-      };
-      setSubscriptionInput(subPayload);
-
-      const initialEval = evaluateSubscription(subPayload, {
+      const initialEval = evaluateSubscription(row, {
         lockOnSuspended: true,
       });
       setGraceModalOpen(initialEval.isInGrace);
-
-      const dbLang = normalizeAppLanguage(row.preferred_language);
-      setRestaurantLang(dbLang);
 
       setName(typeof row.name === 'string' ? row.name : '');
       const currentLogo =
@@ -1149,10 +929,10 @@ export default function RestaurantSettingsPage() {
     } finally {
       setLoading(false);
     }
-  }, [routeParamId, t.restaurantNotFound, notify]);
+  }, [routeParamId, supabase, router, notify]);
 
   useEffect(() => {
-    loadSettings();
+    void loadSettings();
   }, [loadSettings]);
 
   const handleCountryChange = (nextCode: string) => {
@@ -1164,10 +944,7 @@ export default function RestaurantSettingsPage() {
     }
   };
 
-  const updateDayHour = (
-    day: WeekDayKey,
-    patch: Partial<DayWorkingHours>
-  ) => {
+  const updateDayHour = (day: WeekDayKey, patch: Partial<DayWorkingHours>) => {
     setWorkingHours((prev) => ({
       ...prev,
       [day]: {
@@ -1217,7 +994,6 @@ export default function RestaurantSettingsPage() {
       return;
     }
 
-    const supabase = getSupabaseClient();
     const targetId = restaurantUuid || routeParamId;
     if (!supabase || !targetId || !UUID_RE.test(targetId)) {
       setPasswordFeedback({ type: 'error', text: t.invalidId });
@@ -1261,7 +1037,6 @@ export default function RestaurantSettingsPage() {
     e.preventDefault();
     if (subscriptionLocked) return;
 
-    const supabase = getSupabaseClient();
     if (!supabase) {
       notify('error', 'Supabase client is unavailable.');
       return;
@@ -1394,9 +1169,8 @@ export default function RestaurantSettingsPage() {
     return list;
   }, [activeMapCenter.lat, activeMapCenter.lng, mapZoom]);
 
-  const graceSubtitleText = t.graceSubtitle
-    .replace('{expiresDate}', subEval.expiresLabel || '—')
-    .replace('{graceDate}', subEval.graceLabel || '—');
+  const displayedLang: DbLangCode =
+    (restaurantRow?.preferred_language as DbLangCode | null) || effectiveLang;
 
   return (
     <div
@@ -1407,159 +1181,70 @@ export default function RestaurantSettingsPage() {
         theme === 'dark' ? 'dark' : ''
       } bg-[rgb(var(--bg))] text-[rgb(var(--fg))] min-h-dvh w-full max-w-full overflow-x-clip`}
     >
-      <header className="sticky top-0 z-30 border-b border-[rgb(var(--line)/0.08)] bg-[rgb(var(--bg)/0.92)] backdrop-blur-xl">
-        <div className="max-w-4xl mx-auto px-2.5 sm:px-6 h-14 sm:h-20 flex items-center justify-between gap-2 min-w-0">
-          <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
-            <button
-              type="button"
-              onClick={() => router.push(`/admin/${routeParamId}`)}
-              className="inline-flex items-center gap-1 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 px-2.5 sm:px-3 py-2 rounded-xl text-xs font-bold transition cursor-pointer shrink-0"
-            >
-              <ArrowLeft
-                className="w-4 h-4 rtl:rotate-180 shrink-0"
-                aria-hidden
-              />
-              <span className="hidden sm:inline">{t.back}</span>
-            </button>
-
-            {logoUrl ? (
-              <img
-                src={logoUrl}
-                alt={name || t.pageTitle}
-                className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl object-cover bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] shadow-md shrink-0"
-              />
-            ) : (
-              <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl bg-gradient-to-tr from-indigo-600 to-violet-500 flex items-center justify-center shadow-lg shadow-indigo-600/25 shrink-0">
-                <Settings className="w-4 h-4 text-white" aria-hidden />
-              </div>
-            )}
-
-            <h1 className="text-xs sm:text-base font-black truncate max-w-[200px] sm:max-w-[360px]">
-              {t.pageTitle}
-            </h1>
-          </div>
-
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            {subEval.isInGrace && subEval.daysRemaining !== null && (
+      <SubscriptionGate
+        restaurant={restaurantRow}
+        paymentHref={paymentHref}
+        onLogout={handleLogout}
+        loggingOut={loggingOut}
+        lockOnSuspended={true}
+        graceModalOpen={graceModalOpen}
+        onGraceModalChange={setGraceModalOpen}
+        dir={dir}
+      >
+        <header className="sticky top-0 z-30 border-b border-[rgb(var(--line)/0.08)] bg-[rgb(var(--bg)/0.92)] backdrop-blur-xl">
+          <div className="max-w-4xl mx-auto px-2.5 sm:px-6 h-14 sm:h-20 flex items-center justify-between gap-2 min-w-0">
+            <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
               <button
                 type="button"
-                onClick={() => setGraceModalOpen(true)}
-                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-amber-500/15 border border-amber-400/40 text-amber-300 text-[11px] sm:text-xs font-black shrink-0 animate-pulse cursor-pointer"
+                onClick={() => router.push(`/admin/${routeParamId}`)}
+                className="inline-flex items-center gap-1 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 px-2.5 sm:px-3 py-2 rounded-xl text-xs font-bold transition cursor-pointer shrink-0 whitespace-nowrap"
               >
-                <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden />
-                <span className="tabular-nums">
-                  {t.lockedPageInPrefix} {subEval.daysRemaining}{' '}
-                  {t.lockedPageInSuffix}
-                </span>
+                <ArrowLeft
+                  className="w-4 h-4 rtl:rotate-180 shrink-0"
+                  aria-hidden
+                />
+                <span className="hidden sm:inline">{t.back}</span>
               </button>
-            )}
 
-            <button
-              type="button"
-              onClick={toggleTheme}
-              aria-label={t.themeToggle}
-              className="w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] transition cursor-pointer shrink-0"
-            >
-              {theme === 'dark' ? (
-                <Sun className="w-4 h-4" aria-hidden />
+              {logoUrl ? (
+                <img
+                  src={logoUrl}
+                  alt={name || t.pageTitle}
+                  className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl object-cover bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] shadow-md shrink-0"
+                />
               ) : (
-                <Moon className="w-4 h-4" aria-hidden />
-              )}
-            </button>
-          </div>
-        </div>
-      </header>
-
-      {subscriptionLocked ? (
-        <main className="mx-auto w-full max-w-2xl px-4 py-12 sm:py-16">
-          <section
-            role="alert"
-            className="rounded-3xl border border-rose-500/35 bg-[rgb(var(--panel))] p-6 sm:p-8 shadow-2xl space-y-6"
-          >
-            <div className="flex items-start gap-4">
-              <div className="w-12 h-12 rounded-2xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center shrink-0">
-                <Lock className="w-6 h-6 text-rose-400" aria-hidden />
-              </div>
-              <div className="space-y-1.5 min-w-0">
-                <h2 className="text-lg sm:text-2xl font-black text-rose-400">
-                  {t.lockedTitle}
-                </h2>
-                <p className="text-xs sm:text-sm text-[rgb(var(--muted))] leading-relaxed">
-                  {t.lockedSubtitle}
-                </p>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-              <div className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] p-3.5">
-                <span className="block text-[rgb(var(--muted))] font-bold mb-1">
-                  {t.lockedReasonLabel}
-                </span>
-                <span
-                  className="font-black text-rose-400 uppercase notranslate"
-                  translate="no"
-                >
-                  {subEval.status}
-                </span>
-              </div>
-              <div className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] p-3.5">
-                <span className="block text-[rgb(var(--muted))] font-bold mb-1">
-                  {t.lockedGraceDateLabel}
-                </span>
-                <span
-                  className="font-black tabular-nums flex items-center gap-1.5 notranslate"
-                  translate="no"
-                >
-                  <Calendar className="w-3.5 h-3.5 text-rose-400" aria-hidden />
-                  {subEval.graceLabel || '—'}
-                </span>
-              </div>
-            </div>
-
-            <div className="rounded-2xl bg-indigo-500/10 border border-indigo-500/25 p-4 sm:p-5 space-y-2.5">
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <div className="flex items-center gap-2 text-xs sm:text-sm font-black text-indigo-300">
-                  <ShieldCheck className="w-4 h-4 shrink-0" aria-hidden />
-                  <span>{t.lockedProofStepTitle}</span>
+                <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl bg-gradient-to-tr from-indigo-600 to-violet-500 flex items-center justify-center shadow-lg shadow-indigo-600/25 shrink-0">
+                  <Settings className="w-4 h-4 text-white" aria-hidden />
                 </div>
-                {subEval.hasProof && (
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[11px] font-bold">
-                    <ImagePlus className="w-3.5 h-3.5" aria-hidden />
-                    {t.proofUploadedBadge}
-                  </span>
-                )}
-              </div>
-              <p className="text-xs sm:text-sm text-[rgb(var(--muted))] leading-relaxed">
-                {t.lockedProofStepBody}
-              </p>
+              )}
+
+              <h1 className="text-xs sm:text-base font-black truncate max-w-[200px] sm:max-w-[360px]">
+                {t.pageTitle}
+              </h1>
             </div>
 
-            <div className="pt-1 flex flex-col sm:flex-row gap-3">
-              <Link
-                href={paymentHref}
-                className="flex-1 inline-flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white font-black py-3.5 px-5 text-sm shadow-lg shadow-indigo-600/30 transition"
-              >
-                <CreditCard className="w-4 h-4 shrink-0" aria-hidden />
-                <span>{t.openPaymentPageBtn}</span>
-              </Link>
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              <SubscriptionBadge
+                evaluation={subEval}
+                onClick={() => setGraceModalOpen(true)}
+              />
 
               <button
                 type="button"
-                onClick={handleLogout}
-                disabled={loggingOut}
-                className="inline-flex items-center justify-center gap-2 rounded-2xl bg-rose-500/10 border border-rose-500/25 text-rose-400 hover:bg-rose-500/20 font-black py-3.5 px-5 text-sm transition cursor-pointer disabled:opacity-60"
+                onClick={toggleTheme}
+                aria-label={t.themeToggle}
+                className="w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] transition cursor-pointer shrink-0"
               >
-                {loggingOut ? (
-                  <Loader2 className="w-4 h-4 animate-spin" aria-hidden />
+                {theme === 'dark' ? (
+                  <Sun className="w-4 h-4" aria-hidden />
                 ) : (
-                  <LogOut className="w-4 h-4" aria-hidden />
+                  <Moon className="w-4 h-4" aria-hidden />
                 )}
-                <span>{loggingOut ? t.loggingOut : t.logout}</span>
               </button>
             </div>
-          </section>
-        </main>
-      ) : (
+          </div>
+        </header>
+
         <main className="max-w-4xl mx-auto px-3 sm:px-6 py-5 sm:py-8 space-y-5 sm:space-y-6">
           {feedback && (
             <div
@@ -1618,7 +1303,7 @@ export default function RestaurantSettingsPage() {
                       type="text"
                       readOnly
                       aria-readonly="true"
-                      value={LANGUAGE_LABELS[restaurantLang]}
+                      value={LANGUAGE_LABELS[displayedLang] ?? 'English (EN)'}
                       className={`${inputCls} bg-[rgb(var(--panel-2)/0.65)] text-[rgb(var(--muted))] cursor-not-allowed notranslate`}
                       translate="no"
                     />
@@ -1887,9 +1572,7 @@ export default function RestaurantSettingsPage() {
                                     name: e.target.value,
                                   })
                                 }
-                                placeholder={
-                                  t.deliveryPlatformNamePlaceholder
-                                }
+                                placeholder={t.deliveryPlatformNamePlaceholder}
                                 className={`${inputCls} notranslate`}
                               />
                             </div>
@@ -1910,9 +1593,7 @@ export default function RestaurantSettingsPage() {
                                     url: e.target.value,
                                   })
                                 }
-                                placeholder={
-                                  t.deliveryPlatformUrlPlaceholder
-                                }
+                                placeholder={t.deliveryPlatformUrlPlaceholder}
                                 className={`${inputCls} notranslate`}
                               />
                             </div>
@@ -2264,109 +1945,7 @@ export default function RestaurantSettingsPage() {
             </form>
           )}
         </main>
-      )}
-
-      {/* GRACE PERIOD MODAL */}
-      {graceModalOpen && !subscriptionLocked && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          dir={dir}
-          onClick={() => setGraceModalOpen(false)}
-          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-3xl border border-amber-400/35 bg-[#0d1019] p-5 sm:p-6 shadow-2xl space-y-4 text-[#f4f6fa]"
-          >
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="w-10 h-10 rounded-2xl bg-amber-500/15 border border-amber-400/35 flex items-center justify-center shrink-0">
-                  <AlertTriangle
-                    className="w-5 h-5 text-amber-300"
-                    aria-hidden
-                  />
-                </div>
-                <h2 className="text-base font-black text-amber-300">
-                  {t.graceTitle}
-                </h2>
-              </div>
-              <button
-                type="button"
-                aria-label={t.close}
-                onClick={() => setGraceModalOpen(false)}
-                className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/15 flex items-center justify-center cursor-pointer shrink-0"
-              >
-                <X className="w-4 h-4" aria-hidden />
-              </button>
-            </div>
-
-            <p className="text-xs sm:text-sm text-[#98a1b2] leading-relaxed">
-              {graceSubtitleText}
-            </p>
-
-            <div className="rounded-2xl bg-[#131724] border border-white/10 p-3.5 space-y-2 text-xs">
-              {subEval.expiresLabel && (
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[#98a1b2] font-bold">
-                    {t.graceExpiresLabel}
-                  </span>
-                  <span
-                    className="font-black tabular-nums notranslate"
-                    translate="no"
-                  >
-                    {subEval.expiresLabel}
-                  </span>
-                </div>
-              )}
-              {subEval.graceLabel && (
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-amber-300 font-bold">
-                    {t.graceEndsLabel}
-                  </span>
-                  <span
-                    className="font-black text-amber-300 tabular-nums notranslate"
-                    translate="no"
-                  >
-                    {subEval.graceLabel}
-                  </span>
-                </div>
-              )}
-              {subEval.daysRemaining !== null && (
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[#98a1b2] font-bold">
-                    {t.graceDaysLeftLabel}
-                  </span>
-                  <span className="font-black tabular-nums">
-                    {subEval.daysRemaining} {t.lockedPageInSuffix}
-                  </span>
-                </div>
-              )}
-            </div>
-
-            <div className="rounded-2xl bg-rose-500/10 border border-rose-500/25 p-3 text-xs text-rose-300 leading-relaxed font-semibold">
-              {t.graceWarningNote}
-            </div>
-
-            <div className="flex flex-col sm:flex-row gap-2 pt-1">
-              <Link
-                href={paymentHref}
-                className="flex-1 inline-flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white font-black py-3 px-4 text-xs sm:text-sm transition"
-              >
-                <CreditCard className="w-4 h-4 shrink-0" aria-hidden />
-                <span>{t.goToPaymentBtn}</span>
-              </Link>
-              <button
-                type="button"
-                onClick={() => setGraceModalOpen(false)}
-                className="rounded-2xl bg-white/10 hover:bg-white/15 font-bold py-3 px-4 text-xs sm:text-sm transition cursor-pointer"
-              >
-                {t.continueBtn}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      </SubscriptionGate>
     </div>
   );
 }

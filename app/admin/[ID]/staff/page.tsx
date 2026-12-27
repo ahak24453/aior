@@ -123,6 +123,7 @@ export interface SubscriptionEvaluation {
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 const LANGUAGE_COOKIE_NAME = 'restaurant_preferred_lang';
+const MAX_EXCEL_BYTES = 10 * 1024 * 1024;
 
 const SUBSCRIPTION_TEXT = {
   lockedPageInPrefix: 'locked page in',
@@ -327,17 +328,33 @@ function syncTranslationCookies(lang: PreferredLanguage): void {
     lang
   )}; path=/; max-age=${maxAge}; SameSite=Lax`;
 
+  const host = window.location.hostname;
   if (lang === 'en') {
     document.cookie = 'googtrans=; path=/; max-age=0; SameSite=Lax';
-    document.cookie = `googtrans=; path=/; domain=${window.location.hostname}; max-age=0; SameSite=Lax`;
+    if (host) {
+      document.cookie = `googtrans=; path=/; domain=${host}; max-age=0; SameSite=Lax`;
+    }
   } else {
     const googValue = `/en/${lang}`;
     document.cookie = `googtrans=${googValue}; path=/; max-age=${maxAge}; SameSite=Lax`;
-    document.cookie = `googtrans=${googValue}; path=/; domain=${window.location.hostname}; max-age=${maxAge}; SameSite=Lax`;
+    if (host) {
+      document.cookie = `googtrans=${googValue}; path=/; domain=${host}; max-age=${maxAge}; SameSite=Lax`;
+    }
   }
 
   document.documentElement.lang = lang;
   document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
+}
+
+function isSafeImageUrl(url: string | null | undefined): boolean {
+  if (!url) return false;
+  const clean = url.trim();
+  return (
+    clean.startsWith('https://') ||
+    clean.startsWith('http://') ||
+    clean.startsWith('/') ||
+    clean.startsWith('data:image/')
+  );
 }
 
 function SubscriptionBadge({
@@ -810,9 +827,6 @@ const UI_COPY = {
   backupDownloadSchedule: 'Download Schedule (Excel)',
   backupDownloadAttendancePdf: 'Download Attendance (PDF)',
   backupDownloadAttendanceExcel: 'Download Attendance (Excel)',
-  generatingNextMonth: 'Generating...',
-  nextMonthGenerated:
-    'Next month schedule created for all staff in the database.',
   attendanceTab: 'Attendance',
   leavesTab: 'Leaves & Holidays',
   overtimeTab: 'Extra time Approval',
@@ -953,6 +967,7 @@ const UI_COPY = {
   excelNoticesTitle: 'Approved Leaves & Holidays Notices',
   excelReasonPrefix: 'Reason',
   excelFileReadError: 'Failed to read Excel file.',
+  excelFileSizeError: 'Excel file exceeds the 10MB limit.',
   excelSheetError: 'Workbook does not contain a valid worksheet.',
   excelHeaderError:
     'Could not detect column headers or dates in Excel file.',
@@ -983,21 +998,6 @@ const UI_COPY = {
   roleDelivery: 'Delivery Driver',
   roleCleaner: 'Cleaner',
   roleHostess: 'Hostess',
-  graceTitle: 'Subscription Grace Period Notice',
-  graceFreezeWarning:
-    'Freeze warning: The restaurant subscription is in its grace period and will be frozen/locked once the grace period start date is reached.',
-  subscriptionExpiresLabel: 'Subscription Expires At',
-  graceStartedLabel: 'Grace Period / Freeze Date',
-  timezoneLabel: 'Restaurant Timezone',
-  continueBtn: 'Continue',
-  paymentBtn: 'Payment',
-  paymentPageBtn: 'Payment Page',
-  logoutBtn: 'Logout',
-  lockedTitle: 'Subscription Frozen & Page Locked',
-  lockedDesc:
-    'The grace period start date has been reached or passed according to the restaurant timezone. Please complete payment on the Payment Page to restore access.',
-  paymentScreenshotHint:
-    'On the Payment Page, please attach a clear payment screenshot/receipt so your subscription can be reviewed and reactivated.',
 } as const;
 
 type UiCopy = typeof UI_COPY;
@@ -1132,7 +1132,7 @@ function getZonedDateParts(timeZone: string): {
   const now = new Date();
   try {
     const parts = new Intl.DateTimeFormat('en-CA', {
-      timeZone: timeZone || 'Africa/Casablanca',
+      timeZone: getSafeTimezone(timeZone),
       year: 'numeric',
       month: '2-digit',
       day: '2-digit',
@@ -1156,9 +1156,9 @@ function getZonedDateParts(timeZone: string): {
       ).padStart(2, '0')}`,
     };
   } catch {
-    const year = now.getFullYear();
-    const month = now.getMonth() + 1;
-    const day = now.getDate();
+    const year = now.getUTCFullYear();
+    const month = now.getUTCMonth() + 1;
+    const day = now.getUTCDate();
     return {
       year,
       month,
@@ -1202,7 +1202,7 @@ function enumerateIsoDatesInRange(
   if (Number.isNaN(start) || Number.isNaN(end) || end < start) return [];
 
   const result: { isoDate: string; dayKey: WeekDayKey }[] = [];
-  const dayMs = 24 * 60 * 60 * 1000;
+  const dayMs = MS_PER_DAY;
   const maxDays = 180;
 
   for (let ts = start, count = 0; ts <= end && count < maxDays; ts += dayMs, count++) {
@@ -1231,7 +1231,7 @@ function enumerateDaysBetween(fromIso: string, toIso: string): MonthDayMeta[] {
 function addDaysIso(isoDate: string, days: number): string {
   const base = Date.parse(`${isoDate}T00:00:00Z`);
   if (Number.isNaN(base)) return isoDate;
-  return new Date(base + days * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  return new Date(base + days * MS_PER_DAY).toISOString().slice(0, 10);
 }
 
 function getCurrentWeekMondayToSundayRange(isoDate: string): {
@@ -1268,6 +1268,13 @@ function normalizeHhMm(raw: string): string | null {
   const min = Number(m[2]);
   if (h < 0 || h > 23 || min < 0 || min > 59) return null;
   return `${String(h).padStart(2, '0')}:${String(min).padStart(2, '0')}`;
+}
+
+function isEndAfterStart(startHhMm: string, endHhMm: string): boolean {
+  const s = parseTimeToMinutes(startHhMm);
+  const e = parseTimeToMinutes(endHhMm);
+  if (s === null || e === null) return false;
+  return e > s;
 }
 
 function extractExcelCellText(value: ExcelJS.CellValue): string {
@@ -1333,13 +1340,24 @@ function escapeHtml(value: string): string {
 function formatPrintTimestamp(timeZone: string): string {
   try {
     return new Intl.DateTimeFormat('en-US', {
-      timeZone: timeZone || 'Africa/Casablanca',
+      timeZone: getSafeTimezone(timeZone),
       dateStyle: 'full',
       timeStyle: 'medium',
     }).format(new Date());
   } catch {
     return new Date().toISOString();
   }
+}
+
+function triggerBlobDownload(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 async function downloadHorizontalScheduleXlsx(params: {
@@ -1384,7 +1402,9 @@ async function downloadHorizontalScheduleXlsx(params: {
 
   const bannerStartCol = Math.min(4, totalCols);
   const bannerEndCol = Math.max(bannerStartCol, totalCols - 2);
-  sheet.mergeCells(1, bannerStartCol, 1, bannerEndCol);
+  if (bannerEndCol > bannerStartCol) {
+    sheet.mergeCells(1, bannerStartCol, 1, bannerEndCol);
+  }
   const titleCell = sheet.getCell(1, bannerStartCol);
   titleCell.value = `${(restaurantName || 'RESTAURANT').toUpperCase()} — ${t.reportScheduleTitle.toUpperCase()}`;
   titleCell.font = { bold: true, size: 18, color: { argb: 'FF000000' } };
@@ -1411,30 +1431,34 @@ async function downloadHorizontalScheduleXlsx(params: {
   const toValStart = Math.min(totalCols, toLabelCol + 1);
   const toValEnd = totalCols;
 
-  const fromLabelCell = sheet.getCell(3, fromLabelCol);
-  fromLabelCell.value = t.exportFrom.toUpperCase();
-  fromLabelCell.font = { bold: true, size: 10, color: { argb: 'FF000000' } };
-  fromLabelCell.alignment = { horizontal: 'center', vertical: 'middle' };
-  fromLabelCell.fill = {
-    type: 'pattern',
-    pattern: 'solid',
-    fgColor: { argb: 'FFFFC000' },
-  };
-  fromLabelCell.border = mediumBorder;
+  if (fromLabelCol <= totalCols) {
+    const fromLabelCell = sheet.getCell(3, fromLabelCol);
+    fromLabelCell.value = t.exportFrom.toUpperCase();
+    fromLabelCell.font = { bold: true, size: 10, color: { argb: 'FF000000' } };
+    fromLabelCell.alignment = { horizontal: 'center', vertical: 'middle' };
+    fromLabelCell.fill = {
+      type: 'pattern',
+      pattern: 'solid',
+      fgColor: { argb: 'FFFFC000' },
+    };
+    fromLabelCell.border = mediumBorder;
 
-  if (fromValEnd >= fromValStart) {
-    sheet.mergeCells(3, fromValStart, 3, fromValEnd);
-    const fromValCell = sheet.getCell(3, fromValStart);
-    fromValCell.value = formatLongDate(fromIso);
-    fromValCell.font = { bold: true, size: 10, color: { argb: 'FF000000' } };
-    fromValCell.alignment = { horizontal: 'center', vertical: 'middle' };
-    for (let c = fromValStart; c <= fromValEnd; c++) {
-      sheet.getCell(3, c).border = mediumBorder;
-      sheet.getCell(3, c).fill = {
-        type: 'pattern',
-        pattern: 'solid',
-        fgColor: { argb: 'FFFFFFFF' },
-      };
+    if (fromValEnd >= fromValStart && fromValStart <= totalCols) {
+      if (fromValEnd > fromValStart) {
+        sheet.mergeCells(3, fromValStart, 3, fromValEnd);
+      }
+      const fromValCell = sheet.getCell(3, fromValStart);
+      fromValCell.value = formatLongDate(fromIso);
+      fromValCell.font = { bold: true, size: 10, color: { argb: 'FF000000' } };
+      fromValCell.alignment = { horizontal: 'center', vertical: 'middle' };
+      for (let c = fromValStart; c <= fromValEnd; c++) {
+        sheet.getCell(3, c).border = mediumBorder;
+        sheet.getCell(3, c).fill = {
+          type: 'pattern',
+          pattern: 'solid',
+          fgColor: { argb: 'FFFFFFFF' },
+        };
+      }
     }
   }
 
@@ -1451,7 +1475,9 @@ async function downloadHorizontalScheduleXlsx(params: {
     toLabelCell.border = mediumBorder;
 
     if (toValEnd >= toValStart) {
-      sheet.mergeCells(3, toValStart, 3, toValEnd);
+      if (toValEnd > toValStart) {
+        sheet.mergeCells(3, toValStart, 3, toValEnd);
+      }
       const toValCell = sheet.getCell(3, toValStart);
       toValCell.value = formatLongDate(toIso);
       toValCell.font = { bold: true, size: 10, color: { argb: 'FF000000' } };
@@ -1483,12 +1509,9 @@ async function downloadHorizontalScheduleXlsx(params: {
   sheet.mergeCells(5, 2, 6, 2);
   sheet.mergeCells(5, 3, 6, 3);
 
-  const nameHeader = sheet.getCell(5, 1);
-  nameHeader.value = t.name.toUpperCase();
-  const roleHeader = sheet.getCell(5, 2);
-  roleHeader.value = t.role;
-  const idHeader = sheet.getCell(5, 3);
-  idHeader.value = t.staffId;
+  sheet.getCell(5, 1).value = t.name.toUpperCase();
+  sheet.getCell(5, 2).value = t.role;
+  sheet.getCell(5, 3).value = t.staffId;
 
   [1, 2, 3].forEach((cIdx) => {
     [5, 6].forEach((rIdx) => {
@@ -1555,11 +1578,13 @@ async function downloadHorizontalScheduleXlsx(params: {
     leftBanner.font = { bold: true, size: 10, color: { argb: 'FF000000' } };
     leftBanner.alignment = { horizontal: 'center', vertical: 'middle' };
 
-    sheet.mergeCells(currentRow, 4, currentRow, totalCols);
-    const rightBanner = sheet.getCell(currentRow, 4);
-    rightBanner.value = roleBannerLabel;
-    rightBanner.font = { bold: true, size: 10, color: { argb: 'FF000000' } };
-    rightBanner.alignment = { horizontal: 'center', vertical: 'middle' };
+    if (totalCols >= 4) {
+      sheet.mergeCells(currentRow, 4, currentRow, totalCols);
+      const rightBanner = sheet.getCell(currentRow, 4);
+      rightBanner.value = roleBannerLabel;
+      rightBanner.font = { bold: true, size: 10, color: { argb: 'FF000000' } };
+      rightBanner.alignment = { horizontal: 'center', vertical: 'middle' };
+    }
 
     for (let c = 1; c <= totalCols; c++) {
       const cell = sheet.getCell(currentRow, c);
@@ -1591,10 +1616,7 @@ async function downloadHorizontalScheduleXlsx(params: {
           pattern: 'solid',
           fgColor: { argb: 'FFFFFFFF' },
         };
-        c.alignment = {
-          horizontal: 'center',
-          vertical: 'middle',
-        };
+        c.alignment = { horizontal: 'center', vertical: 'middle' };
         c.border = thinBorder;
       });
 
@@ -1611,15 +1633,13 @@ async function downloadHorizontalScheduleXlsx(params: {
           return lk && lk.noteType === firstLock?.noteType;
         });
 
-      if (isWholeRangeSameLeave && firstLock) {
-        const startCol = 4;
-        const endCol = totalCols;
-        sheet.mergeCells(currentRow, startCol, currentRow, endCol);
-        const lvCell = sheet.getCell(currentRow, startCol);
+      if (isWholeRangeSameLeave && firstLock && totalCols >= 4) {
+        sheet.mergeCells(currentRow, 4, currentRow, totalCols);
+        const lvCell = sheet.getCell(currentRow, 4);
         lvCell.value = getDayOffCode(firstLock.noteType);
         lvCell.font = { bold: true, size: 10, color: { argb: 'FF000000' } };
         lvCell.alignment = { horizontal: 'center', vertical: 'middle' };
-        for (let c = startCol; c <= endCol; c++) {
+        for (let c = 4; c <= totalCols; c++) {
           const cell = sheet.getCell(currentRow, c);
           cell.fill = {
             type: 'pattern',
@@ -1711,7 +1731,9 @@ async function downloadHorizontalScheduleXlsx(params: {
   if (relevantLeaves.length > 0) {
     currentRow += 2;
     const noticeEndCol = Math.min(totalCols, 8);
-    sheet.mergeCells(currentRow, 1, currentRow, noticeEndCol);
+    if (noticeEndCol > 1) {
+      sheet.mergeCells(currentRow, 1, currentRow, noticeEndCol);
+    }
     const nTitle = sheet.getCell(currentRow, 1);
     nTitle.value = t.excelNoticesTitle;
     nTitle.font = { bold: true, size: 11, color: { argb: 'FF9F1239' } };
@@ -1726,7 +1748,9 @@ async function downloadHorizontalScheduleXlsx(params: {
         ? ` — ${t.excelReasonPrefix}: ${lv.reason.trim()}`
         : '';
 
-      sheet.mergeCells(currentRow, 1, currentRow, noticeEndCol);
+      if (noticeEndCol > 1) {
+        sheet.mergeCells(currentRow, 1, currentRow, noticeEndCol);
+      }
       const c = r.getCell(1);
       c.value = `${member?.full_name || lv.staff_id}: ${typeLabel} (${lv.date_from} → ${lv.date_to})${reasonPart}`;
       c.font = { size: 9.5, color: { argb: 'FF881337' } };
@@ -1756,14 +1780,7 @@ async function downloadHorizontalScheduleXlsx(params: {
   const blob = new Blob([buffer], {
     type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(url);
+  triggerBlobDownload(blob, filename);
 }
 
 function downloadExcelXml(
@@ -1845,14 +1862,7 @@ function downloadExcelXml(
   const blob = new Blob([workbook], {
     type: 'application/vnd.ms-excel;charset=utf-8;',
   });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(url);
+  triggerBlobDownload(blob, filename);
 }
 
 function openPrintablePdfReport(options: {
@@ -1873,12 +1883,13 @@ function openPrintablePdfReport(options: {
     '',
     '_blank',
     orientation === 'portrait'
-      ? 'width=940,height=1120'
-      : 'width=1240,height=860'
+      ? 'width=940,height=1120,noopener,noreferrer'
+      : 'width=1240,height=860,noopener,noreferrer'
   );
   if (!win) return false;
 
   const contentHtml = options.bodyHtml ?? options.tableHtml ?? '';
+  const safeLogo = isSafeImageUrl(options.logoUrl) ? options.logoUrl : null;
 
   const html = `<!doctype html>
 <html dir="${options.dir}" translate="yes">
@@ -1978,8 +1989,8 @@ function openPrintablePdfReport(options: {
   <div class="report-header">
     <div class="brand">
       ${
-        options.logoUrl
-          ? `<img src="${escapeHtml(options.logoUrl)}" alt="Logo" />`
+        safeLogo
+          ? `<img src="${escapeHtml(safeLogo)}" alt="Logo" />`
           : `<div class="brand-placeholder notranslate">${escapeHtml(
               (options.restaurantName || 'R').slice(0, 1).toUpperCase()
             )}</div>`
@@ -2029,7 +2040,9 @@ function parseTimeToMinutes(hhmm: string | null): number | null {
   if (!m) return null;
   const h = Number(m[1]);
   const min = Number(m[2]);
-  if (Number.isNaN(h) || Number.isNaN(min)) return null;
+  if (Number.isNaN(h) || Number.isNaN(min) || h < 0 || h > 23 || min < 0 || min > 59) {
+    return null;
+  }
   return h * 60 + min;
 }
 
@@ -2108,8 +2121,19 @@ function buildDraftsForMonth(params: {
   locks: Map<string, ApprovedLeaveLock>;
   workingHours?: Partial<Record<WeekDayKey, WorkingDayConfig>> | null;
   dutyHours?: number;
+  preserveDrafts?: Record<string, Record<string, CellDraft>>;
+  preserveDirty?: boolean;
 }): Record<string, Record<string, CellDraft>> {
-  const { staffList, days, rows, locks, workingHours, dutyHours } = params;
+  const {
+    staffList,
+    days,
+    rows,
+    locks,
+    workingHours,
+    dutyHours,
+    preserveDrafts,
+    preserveDirty,
+  } = params;
   const effectiveDutyHours = normalizeDutyHours(dutyHours);
   const staffIdSet = new Set(staffList.map((m) => m.id));
   const byStaffDate = new Map<string, MonthlyScheduleRow>();
@@ -2131,6 +2155,11 @@ function buildDraftsForMonth(params: {
           day_note_type: lockedLeave.noteType,
           owner_note: lockedLeave.reason,
         };
+        continue;
+      }
+
+      if (preserveDirty && preserveDrafts?.[member.id]?.[day.isoDate]) {
+        memberMap[day.isoDate] = preserveDrafts[member.id][day.isoDate];
         continue;
       }
 
@@ -2194,6 +2223,7 @@ export default function StaffManagementPage() {
   const router = useRouter();
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
   const loadRequestRef = useRef<number>(0);
+  const feedbackTimerRef = useRef<number | null>(null);
 
   const t = UI_COPY;
 
@@ -2235,7 +2265,7 @@ export default function StaffManagementPage() {
   });
 
   const [graceModalOpen, setGraceModalOpen] = useState<boolean>(false);
-  const [graceShownOnceRefState, setGraceShownOnce] = useState<boolean>(false);
+  const [graceShownOnce, setGraceShownOnce] = useState<boolean>(false);
   const [loggingOut, setLoggingOut] = useState<boolean>(false);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
@@ -2350,12 +2380,8 @@ export default function StaffManagementPage() {
   const [leaveType, setLeaveType] = useState<LeaveType>('vacation');
   const [leaveInitialStatus, setLeaveInitialStatus] =
     useState<ApprovalStatus>('pending');
-  const [dateFrom, setDateFrom] = useState<string>(() =>
-    new Date().toISOString().slice(0, 10)
-  );
-  const [dateTo, setDateTo] = useState<string>(() =>
-    new Date().toISOString().slice(0, 10)
-  );
+  const [dateFrom, setDateFrom] = useState<string>('');
+  const [dateTo, setDateTo] = useState<string>('');
   const [leaveReason, setLeaveReason] = useState<string>('');
   const [savingLeave, setSavingLeave] = useState<boolean>(false);
   const [updatingLeaveId, setUpdatingLeaveId] = useState<string | null>(null);
@@ -2375,7 +2401,7 @@ export default function StaffManagementPage() {
           grace_period_started_at: restaurantMeta.grace_period_started_at,
           payment_proof_url: restaurantMeta.payment_proof_url,
         },
-        { now: nowMs, lockOnSuspended: false }
+        { now: nowMs, lockOnSuspended: true }
       ),
     [restaurantMeta, nowMs]
   );
@@ -2395,13 +2421,25 @@ export default function StaffManagementPage() {
 
   const notify = useCallback(
     (type: 'success' | 'error' | 'warning', text: string) => {
+      if (feedbackTimerRef.current !== null) {
+        window.clearTimeout(feedbackTimerRef.current);
+      }
       setFeedback({ type, text });
-      window.setTimeout(() => {
+      feedbackTimerRef.current = window.setTimeout(() => {
         setFeedback((cur) => (cur?.text === text ? null : cur));
+        feedbackTimerRef.current = null;
       }, type === 'warning' ? 9000 : 5000);
     },
     []
   );
+
+  useEffect(() => {
+    return () => {
+      if (feedbackTimerRef.current !== null) {
+        window.clearTimeout(feedbackTimerRef.current);
+      }
+    };
+  }, []);
 
   const triggerSaveScheduleReminder = useCallback(
     (tab: ScheduleTabKey) => {
@@ -2439,11 +2477,11 @@ export default function StaffManagementPage() {
   }, []);
 
   useEffect(() => {
-    if (subscriptionEval.isInGrace && !graceShownOnceRefState) {
+    if (subscriptionEval.isInGrace && !graceShownOnce) {
       setGraceShownOnce(true);
       setGraceModalOpen(true);
     }
-  }, [subscriptionEval.isInGrace, graceShownOnceRefState]);
+  }, [subscriptionEval.isInGrace, graceShownOnce]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -2494,6 +2532,11 @@ export default function StaffManagementPage() {
     () => getZonedDateParts(restaurantMeta.timezone),
     [restaurantMeta.timezone]
   );
+
+  useEffect(() => {
+    setDateFrom((prev) => prev || zonedNow.isoDate);
+    setDateTo((prev) => prev || zonedNow.isoDate);
+  }, [zonedNow.isoDate]);
 
   const isDaysOneToSevenWindow = zonedNow.day >= 1 && zonedNow.day <= 7;
 
@@ -2673,9 +2716,7 @@ export default function StaffManagementPage() {
 
       if (restRes.data) {
         const dbLang = normalizeDbLanguage(restRes.data.preferred_language);
-        resolvedTimezone = String(
-          restRes.data.timezone || 'Africa/Casablanca'
-        );
+        resolvedTimezone = getSafeTimezone(restRes.data.timezone);
         subStatus = normalizeSubscriptionStatus(
           restRes.data.subscription_status
         );
@@ -2717,7 +2758,7 @@ export default function StaffManagementPage() {
           grace_period_started_at: graceStartedAt,
           payment_proof_url: proofUrl,
         },
-        { now: Date.now(), lockOnSuspended: false }
+        { now: Date.now(), lockOnSuspended: true }
       );
 
       if (subEval.isLocked) {
@@ -2869,7 +2910,7 @@ export default function StaffManagementPage() {
               row.logo_url !== undefined ? row.logo_url : prev.logo_url,
             timezone:
               typeof row.timezone === 'string'
-                ? row.timezone
+                ? getSafeTimezone(row.timezone)
                 : prev.timezone,
             preferred_language: nextLang ?? prev.preferred_language,
             working_hours:
@@ -2901,7 +2942,7 @@ export default function StaffManagementPage() {
       .subscribe();
 
     return () => {
-      supabase.removeChannel(channel);
+      void supabase.removeChannel(channel);
     };
   }, [restaurantId]);
 
@@ -2939,7 +2980,7 @@ export default function StaffManagementPage() {
   }, [leavesList, t.holiday, t.vacation]);
 
   useEffect(() => {
-    setCurrentMonthDrafts(
+    setCurrentMonthDrafts((prev) =>
       buildDraftsForMonth({
         staffList,
         days: monthDays,
@@ -2947,6 +2988,8 @@ export default function StaffManagementPage() {
         locks: approvedLeaveLocksByStaffDate,
         workingHours: restaurantMeta.working_hours,
         dutyHours: restaurantMeta.duty_hours,
+        preserveDrafts: prev,
+        preserveDirty: hasCurrentMonthUnsavedChanges,
       })
     );
   }, [
@@ -2956,10 +2999,11 @@ export default function StaffManagementPage() {
     approvedLeaveLocksByStaffDate,
     restaurantMeta.working_hours,
     restaurantMeta.duty_hours,
+    hasCurrentMonthUnsavedChanges,
   ]);
 
   useEffect(() => {
-    setNextMonthDrafts(
+    setNextMonthDrafts((prev) =>
       buildDraftsForMonth({
         staffList,
         days: nextMonthDays,
@@ -2967,6 +3011,8 @@ export default function StaffManagementPage() {
         locks: approvedLeaveLocksByStaffDate,
         workingHours: restaurantMeta.working_hours,
         dutyHours: restaurantMeta.duty_hours,
+        preserveDrafts: prev,
+        preserveDirty: hasNextMonthUnsavedChanges,
       })
     );
   }, [
@@ -2976,6 +3022,7 @@ export default function StaffManagementPage() {
     approvedLeaveLocksByStaffDate,
     restaurantMeta.working_hours,
     restaurantMeta.duty_hours,
+    hasNextMonthUnsavedChanges,
   ]);
 
   const scheduleByStaffDate = useMemo(() => {
@@ -3056,7 +3103,7 @@ export default function StaffManagementPage() {
             wh?.close && normalizeHhMm(wh.close) ? normalizeHhMm(wh.close)! : null;
           const start = draft?.start_time || defaultStart;
           const end =
-            draft?.end_time && draft.end_time > start
+            draft?.end_time && isEndAfterStart(start, draft.end_time)
               ? draft.end_time
               : computeEndTimeFromDutyHours(
                   start,
@@ -3218,6 +3265,11 @@ export default function StaffManagementPage() {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file || !restaurantId) return;
+
+    if (file.size > MAX_EXCEL_BYTES) {
+      notify('error', t.excelFileSizeError);
+      return;
+    }
 
     const supabase = getSupabaseClient();
     if (!supabase) {
@@ -3416,7 +3468,11 @@ export default function StaffManagementPage() {
 
           const startNorm = normalizeHhMm(startRaw);
           const finishNorm = normalizeHhMm(finishRaw);
-          if (startNorm && finishNorm && finishNorm > startNorm) {
+          if (
+            startNorm &&
+            finishNorm &&
+            isEndAfterStart(startNorm, finishNorm)
+          ) {
             upsertPayload.push({
               restaurant_id: restaurantId,
               staff_id: member.id,
@@ -3672,7 +3728,10 @@ export default function StaffManagementPage() {
       monthTab === 'next_month' ? nextMonthDrafts : currentMonthDrafts;
     const current = sourceDrafts[staffId]?.[day.isoDate] ?? {
       start_time: '09:00',
-      end_time: computeEndTimeFromDutyHours('09:00', normalizeDutyHours(restaurantMeta.duty_hours)),
+      end_time: computeEndTimeFromDutyHours(
+        '09:00',
+        normalizeDutyHours(restaurantMeta.duty_hours)
+      ),
       is_day_off_or_leave: false,
       day_note_type: 'none' as DayNoteType,
       owner_note: '',
@@ -3698,7 +3757,7 @@ export default function StaffManagementPage() {
         notify('error', t.endAfterStartError);
         return;
       }
-      if (editDraft.end_time <= editDraft.start_time) {
+      if (!isEndAfterStart(editDraft.start_time, editDraft.end_time)) {
         notify('error', t.endAfterStartError);
         return;
       }
@@ -3751,7 +3810,10 @@ export default function StaffManagementPage() {
           const cell = memberDrafts[day.isoDate];
           if (!cell) continue;
 
-          if (!cell.is_day_off_or_leave && cell.end_time <= cell.start_time) {
+          if (
+            !cell.is_day_off_or_leave &&
+            !isEndAfterStart(cell.start_time, cell.end_time)
+          ) {
             notify(
               'error',
               `${member.full_name} (${day.isoDate}): ${t.endAfterStartError}`
@@ -3916,7 +3978,7 @@ export default function StaffManagementPage() {
     const supabase = getSupabaseClient();
     if (!supabase) return;
 
-    if (dateTo < dateFrom) {
+    if (!dateFrom || !dateTo || dateTo < dateFrom) {
       notify('error', t.invalidDateRangeError);
       return;
     }
@@ -4507,7 +4569,7 @@ export default function StaffManagementPage() {
 
       const resetCheckOut =
         candidate.scheduledEnd !== '--:--'
-          ? candidate.scheduledEnd
+          ? toTimeWithSeconds(candidate.scheduledEnd)
           : candidate.record.check_out;
 
       const nextStatus: AttendanceStatus =
@@ -4594,8 +4656,16 @@ export default function StaffManagementPage() {
           staff_id: editingAttendance.staffId,
           work_date: editingAttendance.workDate,
           status: editingAttendance.status,
-          check_in: isWorking ? editingAttendance.checkIn.trim() || null : null,
-          check_out: isWorking ? editingAttendance.checkOut.trim() || null : null,
+          check_in: isWorking
+            ? editingAttendance.checkIn.trim()
+              ? toTimeWithSeconds(editingAttendance.checkIn.trim())
+              : null
+            : null,
+          check_out: isWorking
+            ? editingAttendance.checkOut.trim()
+              ? toTimeWithSeconds(editingAttendance.checkOut.trim())
+              : null
+            : null,
           notes: serializedNotes || null,
         },
         { onConflict: 'restaurant_id,staff_id,work_date' }
@@ -4963,19 +5033,19 @@ export default function StaffManagementPage() {
           <header className="sticky top-0 z-30 border-b border-[rgb(var(--line)/0.08)] bg-[rgb(var(--bg)/0.95)] backdrop-blur-xl">
             <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-2.5 flex flex-wrap items-center justify-between gap-2 min-w-0">
               <div className="flex items-center gap-2.5 min-w-0">
-                <a
+                <Link
                   href={adminHref}
                   aria-label={t.back}
                   className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] hover:border-indigo-500/40 text-xs font-bold shrink-0 transition"
                 >
                   <BackIcon className="w-4 h-4" aria-hidden />
                   <span className="hidden sm:inline">{t.back}</span>
-                </a>
+                </Link>
 
                 <div className="w-9 h-9 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] overflow-hidden flex items-center justify-center shrink-0">
-                  {restaurantMeta.logo_url ? (
+                  {isSafeImageUrl(restaurantMeta.logo_url) ? (
                     <img
-                      src={restaurantMeta.logo_url}
+                      src={restaurantMeta.logo_url!}
                       alt={restaurantMeta.name || t.pageTitle}
                       className="w-full h-full object-cover"
                     />
@@ -5015,7 +5085,7 @@ export default function StaffManagementPage() {
                 <a
                   href={teamPortalUrl}
                   target="_blank"
-                  rel="noreferrer"
+                  rel="noopener noreferrer"
                   className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] hover:border-indigo-500/40 text-xs font-bold transition"
                 >
                   <ExternalLink
@@ -5176,7 +5246,9 @@ export default function StaffManagementPage() {
               <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-3.5 sm:p-5 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2.5">
                   <div className="flex flex-wrap items-center gap-3 flex-1 min-w-[220px]">
-                    <h2 className="text-sm font-black shrink-0">{t.teamMembers}</h2>
+                    <h2 className="text-sm font-black shrink-0">
+                      {t.teamMembers}
+                    </h2>
                     <div className="relative flex-1 max-w-sm min-w-[190px]">
                       <Search
                         className="w-3.5 h-3.5 text-[rgb(var(--muted))] absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none"
@@ -6129,7 +6201,6 @@ export default function StaffManagementPage() {
             dir={dir}
           />
 
-          {/* نافذة تنبيه النسخ الاحتياطي الشهري (Backup) */}
           {backupModalOpen && (
             <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
               <div className="w-full max-w-md rounded-3xl bg-[rgb(var(--panel))] border border-amber-400/40 p-6 space-y-4 shadow-2xl">
@@ -6227,7 +6298,6 @@ export default function StaffManagementPage() {
             </div>
           )}
 
-          {/* نافذة اختيار نطاق تحميل قالب إكسل */}
           {templateModalOpen && (
             <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
               <div className="w-full max-w-md rounded-3xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] p-6 space-y-4">
@@ -6318,7 +6388,6 @@ export default function StaffManagementPage() {
             </div>
           )}
 
-          {/* تقرير استيراد الجدول من إكسل */}
           {uploadModalState && (
             <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
               <div className="w-full max-w-2xl rounded-3xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] p-6 space-y-4 max-h-[88vh] overflow-y-auto">
@@ -6385,7 +6454,7 @@ export default function StaffManagementPage() {
                       <span className="text-xs font-black text-rose-300">
                         {t.uploadFailedCardTitle}
                       </span>
-                      <span className="px-2 py-0.5 rounded-full text-[11px] font-black bg-rose-500/25 text-rose-200">
+                      <span className="px-2 py-0.5 rounded-full text-[11px] font-black bg-rose-500/20 text-rose-200">
                         {uploadModalState.skippedDetails.length}
                       </span>
                     </div>
@@ -6398,17 +6467,17 @@ export default function StaffManagementPage() {
                         {uploadModalState.skippedDetails.map((item, idx) => (
                           <li
                             key={`${item.staffId}-${item.isoDate}-skip-${idx}`}
-                            className="rounded-xl bg-[rgb(var(--panel)/0.8)] border border-rose-500/30 px-2.5 py-1.5 text-[11px] space-y-0.5"
+                            className="rounded-xl bg-[rgb(var(--panel)/0.75)] border border-rose-500/30 px-2.5 py-1.5 text-[11px] space-y-0.5"
                           >
                             <div className="flex items-center justify-between gap-2">
                               <span className="font-bold truncate notranslate">
                                 {item.staffName}
                               </span>
-                              <span className="font-mono text-[10px] text-rose-200 shrink-0 notranslate">
+                              <span className="font-mono text-[10px] text-rose-300 shrink-0 notranslate">
                                 {item.isoDate}
                               </span>
                             </div>
-                            <p className="text-[10px] text-amber-200 font-bold">
+                            <p className="text-[10px] text-amber-200 font-semibold">
                               {getSkippedReasonLabel(item.reasonKind)}
                               {item.attemptedValue
                                 ? ` (${item.attemptedValue})`
@@ -6421,29 +6490,38 @@ export default function StaffManagementPage() {
                   </div>
                 </div>
 
-                {uploadModalState.lockedDetails.length > 0 && (
-                  <div className="rounded-2xl bg-rose-500/10 border border-rose-500/30 p-3.5 space-y-2">
-                    <h4 className="text-xs font-black text-rose-300">
-                      {t.uploadLockedListTitle} (
-                      {uploadModalState.lockedDetails.length})
-                    </h4>
-                    <ul className="space-y-1 max-h-40 overflow-y-auto pe-1">
-                      {uploadModalState.lockedDetails.map((item, idx) => (
+                <div className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] p-3.5 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-black text-amber-300">
+                      {t.uploadLockedListTitle}
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full text-[11px] font-black bg-amber-500/20 text-amber-200">
+                      {uploadModalState.lockedDetails.length}
+                    </span>
+                  </div>
+                  {uploadModalState.lockedDetails.length === 0 ? (
+                    <p className="text-[11px] text-[rgb(var(--muted))]">
+                      {t.uploadNoLocked}
+                    </p>
+                  ) : (
+                    <ul className="space-y-1.5 max-h-40 overflow-y-auto pe-1">
+                      {uploadModalState.lockedDetails.map((lk, idx) => (
                         <li
-                          key={`${item.staffId}-${item.isoDate}-lock-${idx}`}
-                          className="text-[11px] flex flex-wrap items-center justify-between gap-2 bg-[rgb(var(--panel)/0.7)] rounded-xl px-2.5 py-1.5"
+                          key={`${lk.staffId}-${lk.isoDate}-lock-${idx}`}
+                          className="rounded-xl bg-[rgb(var(--panel)/0.7)] border border-amber-500/25 px-2.5 py-1.5 text-[11px] flex flex-wrap items-center justify-between gap-2"
                         >
                           <span className="font-bold notranslate">
-                            {item.staffName} • {item.isoDate}
+                            {lk.staffName} •{' '}
+                            {getDayOffLabel(lk.noteType, t)}
                           </span>
-                          <span className="text-rose-300 font-bold">
-                            {getDayOffLabel(item.noteType, t)} — {item.reason}
+                          <span className="font-mono text-[10px] text-amber-200 notranslate">
+                            {lk.isoDate} — {lk.reason}
                           </span>
                         </li>
                       ))}
                     </ul>
-                  </div>
-                )}
+                  )}
+                </div>
 
                 <div className="flex justify-end pt-1">
                   <button
@@ -6458,10 +6536,9 @@ export default function StaffManagementPage() {
             </div>
           )}
 
-          {/* نافذة تحميل جدول PDF */}
           {downloadModalOpen && (
             <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-              <div className="w-full max-w-lg rounded-3xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] p-6 space-y-4">
+              <div className="w-full max-w-md rounded-3xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] p-6 space-y-4">
                 <div className="flex items-center justify-between">
                   <h3 className="text-sm font-black">{t.exportTitle}</h3>
                   <button
@@ -6474,105 +6551,99 @@ export default function StaffManagementPage() {
                   </button>
                 </div>
 
-                <div className="space-y-3 text-xs">
-                  <p className="font-black text-[rgb(var(--muted))]">
+                <div className="space-y-2 text-xs">
+                  <p className="font-bold text-[rgb(var(--muted))]">
                     {t.exportRange}
                   </p>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setExportRangeMode('month')}
-                      className={`px-3 py-2.5 rounded-xl font-bold border transition cursor-pointer ${
-                        exportRangeMode === 'month'
-                          ? 'bg-indigo-600 text-white border-indigo-500'
-                          : 'bg-[rgb(var(--panel-2))] border-[rgb(var(--line)/0.12)]'
-                      }`}
-                    >
-                      {t.exportFullMonth}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setExportRangeMode('next_week')}
-                      className={`px-3 py-2.5 rounded-xl font-bold border transition cursor-pointer ${
-                        exportRangeMode === 'next_week'
-                          ? 'bg-indigo-600 text-white border-indigo-500'
-                          : 'bg-[rgb(var(--panel-2))] border-[rgb(var(--line)/0.12)]'
-                      }`}
-                    >
-                      {t.exportNextWeek}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setExportRangeMode('custom')}
-                      className={`px-3 py-2.5 rounded-xl font-bold border transition cursor-pointer ${
-                        exportRangeMode === 'custom'
-                          ? 'bg-indigo-600 text-white border-indigo-500'
-                          : 'bg-[rgb(var(--panel-2))] border-[rgb(var(--line)/0.12)]'
-                      }`}
-                    >
-                      {t.exportCustom}
-                    </button>
-                  </div>
+                  <label className="flex items-center gap-2.5 p-2.5 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] cursor-pointer">
+                    <input
+                      type="radio"
+                      name="exportRange"
+                      checked={exportRangeMode === 'month'}
+                      onChange={() => setExportRangeMode('month')}
+                    />
+                    <span className="font-bold">
+                      {t.exportFullMonth} ({activeMonthTitle})
+                    </span>
+                  </label>
+                  <label className="flex items-center gap-2.5 p-2.5 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] cursor-pointer">
+                    <input
+                      type="radio"
+                      name="exportRange"
+                      checked={exportRangeMode === 'next_week'}
+                      onChange={() => setExportRangeMode('next_week')}
+                    />
+                    <span className="font-bold">{t.exportNextWeek}</span>
+                  </label>
+                  <label className="flex items-center gap-2.5 p-2.5 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] cursor-pointer">
+                    <input
+                      type="radio"
+                      name="exportRange"
+                      checked={exportRangeMode === 'custom'}
+                      onChange={() => setExportRangeMode('custom')}
+                    />
+                    <span className="font-bold">{t.exportCustom}</span>
+                  </label>
 
                   {exportRangeMode === 'custom' && (
-                    <div className="grid grid-cols-2 gap-2.5">
-                      <label className="space-y-1">
-                        <span className="font-bold text-[rgb(var(--muted))]">
+                    <div className="grid grid-cols-2 gap-2 pt-1">
+                      <div>
+                        <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
                           {t.exportFrom}
-                        </span>
+                        </label>
                         <input
                           type="date"
                           value={exportFrom}
                           onChange={(e) => setExportFrom(e.target.value)}
                           className={inputCls}
                         />
-                      </label>
-                      <label className="space-y-1">
-                        <span className="font-bold text-[rgb(var(--muted))]">
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
                           {t.exportTo}
-                        </span>
+                        </label>
                         <input
                           type="date"
                           value={exportTo}
                           onChange={(e) => setExportTo(e.target.value)}
                           className={inputCls}
                         />
-                      </label>
+                      </div>
                     </div>
                   )}
+                </div>
 
-                  <div className="space-y-2 pt-1">
-                    <div className="flex items-center justify-between">
-                      <p className="font-black text-[rgb(var(--muted))]">
-                        {t.exportRoles}
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => setExportRoles([...ROLE_ORDER])}
-                        className="text-[11px] font-bold text-indigo-400 hover:underline cursor-pointer"
-                      >
-                        {t.exportAllRoles}
-                      </button>
-                    </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {ROLE_ORDER.map((r) => {
-                        const selected = exportRoles.includes(r);
-                        return (
-                          <button
-                            key={r}
-                            type="button"
-                            onClick={() => toggleExportRole(r)}
-                            className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
-                              selected
-                                ? 'bg-indigo-600 text-white border-indigo-500'
-                                : 'bg-[rgb(var(--panel-2))] border-[rgb(var(--line)/0.12)] text-[rgb(var(--muted))]'
-                            }`}
-                          >
-                            {getRoleLabel(r, t)}
-                          </button>
-                        );
-                      })}
-                    </div>
+                <div className="space-y-2 text-xs">
+                  <div className="flex items-center justify-between">
+                    <p className="font-bold text-[rgb(var(--muted))]">
+                      {t.exportRoles}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setExportRoles([...ROLE_ORDER])}
+                      className="text-[11px] font-bold text-indigo-400 hover:underline cursor-pointer"
+                    >
+                      {t.exportAllRoles}
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {ROLE_ORDER.map((rKey) => {
+                      const active = exportRoles.includes(rKey);
+                      return (
+                        <button
+                          key={rKey}
+                          type="button"
+                          onClick={() => toggleExportRole(rKey)}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                            active
+                              ? 'bg-indigo-600 text-white border-indigo-500'
+                              : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] border-[rgb(var(--line)/0.14)]'
+                          }`}
+                        >
+                          {getRoleLabel(rKey, t)}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
 
@@ -6597,19 +6668,462 @@ export default function StaffManagementPage() {
             </div>
           )}
 
-          {/* نافذة تعديل خلية في الجدول */}
+          {addTeamModalOpen && (
+            <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+              <div className="w-full max-w-lg rounded-3xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] p-6 space-y-4">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-black">{t.addTeam}</h3>
+                  <button
+                    type="button"
+                    onClick={() => setAddTeamModalOpen(false)}
+                    aria-label={t.close}
+                    className="p-1.5 rounded-xl bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] cursor-pointer"
+                  >
+                    <X className="w-4 h-4" aria-hidden />
+                  </button>
+                </div>
+
+                <form onSubmit={handleCreateMember} className="space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                        {t.fullName}
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={fullName}
+                        onChange={(e) => setFullName(e.target.value)}
+                        className={inputCls}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                        {t.role}
+                      </label>
+                      <select
+                        value={role}
+                        onChange={(e) =>
+                          setRole(normalizeStaffRole(e.target.value))
+                        }
+                        className={inputCls}
+                      >
+                        {ROLE_ORDER.map((rKey) => (
+                          <option key={rKey} value={rKey}>
+                            {getRoleLabel(rKey, t)}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                        {t.phoneNumber}
+                      </label>
+                      <input
+                        type="tel"
+                        value={phone}
+                        onChange={(e) => setPhone(e.target.value)}
+                        className={inputCls}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                        {t.username}
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={username}
+                        onChange={(e) => setUsername(e.target.value)}
+                        className={inputCls}
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                        {t.password}
+                      </label>
+                      <div className="relative">
+                        <input
+                          type={showAddPassword ? 'text' : 'password'}
+                          required
+                          value={passwordPlain}
+                          onChange={(e) => setPasswordPlain(e.target.value)}
+                          className={`${inputCls} pe-10`}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowAddPassword((p) => !p)}
+                          aria-label={
+                            showAddPassword ? t.hidePassword : t.showPassword
+                          }
+                          className="absolute end-2.5 top-1/2 -translate-y-1/2 p-1 text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] cursor-pointer"
+                        >
+                          {showAddPassword ? (
+                            <EyeOff className="w-4 h-4" aria-hidden />
+                          ) : (
+                            <Eye className="w-4 h-4" aria-hidden />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-end gap-2 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setAddTeamModalOpen(false)}
+                      className="px-4 py-2 rounded-xl bg-[rgb(var(--panel-2))] text-xs font-bold cursor-pointer"
+                    >
+                      {t.cancel}
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={savingMember}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black transition cursor-pointer disabled:opacity-50"
+                    >
+                      {savingMember ? (
+                        <Loader2
+                          className="w-4 h-4 animate-spin"
+                          aria-hidden
+                        />
+                      ) : (
+                        <UserPlus className="w-4 h-4" aria-hidden />
+                      )}
+                      <span>{t.saveMember}</span>
+                    </button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          )}
+
+          {editingMember && (
+            <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+              <div className="w-full max-w-lg rounded-3xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] p-6 space-y-4">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-black">{t.editMember}</h3>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingMember(null);
+                      setShowEditPassword(false);
+                    }}
+                    aria-label={t.close}
+                    className="p-1.5 rounded-xl bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] cursor-pointer"
+                  >
+                    <X className="w-4 h-4" aria-hidden />
+                  </button>
+                </div>
+
+                <form onSubmit={handleUpdateMember} className="space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                        {t.fullName}
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={editingMember.full_name}
+                        onChange={(e) =>
+                          setEditingMember({
+                            ...editingMember,
+                            full_name: e.target.value,
+                          })
+                        }
+                        className={inputCls}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                        {t.role}
+                      </label>
+                      <select
+                        value={normalizeStaffRole(editingMember.role)}
+                        onChange={(e) =>
+                          setEditingMember({
+                            ...editingMember,
+                            role: normalizeStaffRole(e.target.value),
+                          })
+                        }
+                        className={inputCls}
+                      >
+                        {ROLE_ORDER.map((rKey) => (
+                          <option key={rKey} value={rKey}>
+                            {getRoleLabel(rKey, t)}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                        {t.phoneNumber}
+                      </label>
+                      <input
+                        type="tel"
+                        value={editingMember.phone || ''}
+                        onChange={(e) =>
+                          setEditingMember({
+                            ...editingMember,
+                            phone: e.target.value,
+                          })
+                        }
+                        className={inputCls}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                        {t.username}
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={editingMember.username}
+                        onChange={(e) =>
+                          setEditingMember({
+                            ...editingMember,
+                            username: e.target.value,
+                          })
+                        }
+                        className={inputCls}
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                        {t.password}
+                      </label>
+                      <div className="relative">
+                        <input
+                          type={showEditPassword ? 'text' : 'password'}
+                          required
+                          value={editingMember.password_plain}
+                          onChange={(e) =>
+                            setEditingMember({
+                              ...editingMember,
+                              password_plain: e.target.value,
+                            })
+                          }
+                          className={`${inputCls} pe-10`}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowEditPassword((p) => !p)}
+                          aria-label={
+                            showEditPassword ? t.hidePassword : t.showPassword
+                          }
+                          className="absolute end-2.5 top-1/2 -translate-y-1/2 p-1 text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] cursor-pointer"
+                        >
+                          {showEditPassword ? (
+                            <EyeOff className="w-4 h-4" aria-hidden />
+                          ) : (
+                            <Eye className="w-4 h-4" aria-hidden />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <label className="flex items-center gap-2 text-xs font-bold cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={editingMember.is_active}
+                      onChange={(e) =>
+                        setEditingMember({
+                          ...editingMember,
+                          is_active: e.target.checked,
+                        })
+                      }
+                    />
+                    <span>{t.activeAccount}</span>
+                  </label>
+
+                  <div className="flex items-center justify-end gap-2 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingMember(null);
+                        setShowEditPassword(false);
+                      }}
+                      className="px-4 py-2 rounded-xl bg-[rgb(var(--panel-2))] text-xs font-bold cursor-pointer"
+                    >
+                      {t.cancel}
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={updatingMember}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black cursor-pointer disabled:opacity-50"
+                    >
+                      {updatingMember ? (
+                        <Loader2
+                          className="w-4 h-4 animate-spin"
+                          aria-hidden
+                        />
+                      ) : (
+                        <Save className="w-4 h-4" aria-hidden />
+                      )}
+                      <span>{t.updateMember}</span>
+                    </button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          )}
+
+          {editingAttendance && (
+            <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+              <div className="w-full max-w-md rounded-3xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] p-6 space-y-4">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-black">
+                    {staffNameById.get(editingAttendance.staffId)} —{' '}
+                    {editingAttendance.workDate}
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => setEditingAttendance(null)}
+                    aria-label={t.close}
+                    className="p-1.5 rounded-xl bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] cursor-pointer"
+                  >
+                    <X className="w-4 h-4" aria-hidden />
+                  </button>
+                </div>
+
+                <form onSubmit={handleSaveAttendanceRecord} className="space-y-3">
+                  <div>
+                    <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                      {t.status}
+                    </label>
+                    <select
+                      value={editingAttendance.status}
+                      onChange={(e) =>
+                        setEditingAttendance({
+                          ...editingAttendance,
+                          status: e.target.value as AttendanceStatus,
+                        })
+                      }
+                      className={inputCls}
+                    >
+                      <option value="present">{t.statusPresent}</option>
+                      <option value="late">{t.statusLate}</option>
+                      <option value="overtime">{t.statusOvertime}</option>
+                      <option value="absent">{t.statusAbsent}</option>
+                      <option value="off">{t.statusOff}</option>
+                    </select>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                        <Clock className="w-3 h-3 inline me-1" aria-hidden />
+                        {t.checkIn}
+                      </label>
+                      <input
+                        type="time"
+                        value={editingAttendance.checkIn}
+                        onChange={(e) =>
+                          setEditingAttendance({
+                            ...editingAttendance,
+                            checkIn: e.target.value,
+                          })
+                        }
+                        className={inputCls}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                        <Clock className="w-3 h-3 inline me-1" aria-hidden />
+                        {t.checkOut}
+                      </label>
+                      <input
+                        type="time"
+                        value={editingAttendance.checkOut}
+                        onChange={(e) =>
+                          setEditingAttendance({
+                            ...editingAttendance,
+                            checkOut: e.target.value,
+                          })
+                        }
+                        className={inputCls}
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                      <Coffee className="w-3 h-3 inline me-1" aria-hidden />
+                      {t.breakMin}
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={360}
+                      value={editingAttendance.breakMinutes}
+                      onChange={(e) =>
+                        setEditingAttendance({
+                          ...editingAttendance,
+                          breakMinutes: Math.max(
+                            0,
+                            Number(e.target.value) || 0
+                          ),
+                        })
+                      }
+                      className={inputCls}
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                      {t.note}
+                    </label>
+                    <input
+                      type="text"
+                      value={editingAttendance.note}
+                      onChange={(e) =>
+                        setEditingAttendance({
+                          ...editingAttendance,
+                          note: e.target.value,
+                        })
+                      }
+                      className={inputCls}
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-end gap-2 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setEditingAttendance(null)}
+                      className="px-4 py-2 rounded-xl bg-[rgb(var(--panel-2))] text-xs font-bold cursor-pointer"
+                    >
+                      {t.cancel}
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={savingAttendance}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black cursor-pointer disabled:opacity-50"
+                    >
+                      {savingAttendance ? (
+                        <Loader2
+                          className="w-4 h-4 animate-spin"
+                          aria-hidden
+                        />
+                      ) : (
+                        <Save className="w-4 h-4" aria-hidden />
+                      )}
+                      <span>{t.saveAttendance}</span>
+                    </button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          )}
+
           {editingCell && (
             <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
               <div className="w-full max-w-md rounded-3xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] p-6 space-y-4">
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <h3 className="text-sm font-black notranslate">
-                      {staffNameById.get(editingCell.staffId) || ''}
-                    </h3>
-                    <p className="text-[11px] font-mono text-[rgb(var(--muted))] notranslate">
-                      {editingCell.isoDate}
-                    </p>
-                  </div>
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-black">
+                    {staffNameById.get(editingCell.staffId)} —{' '}
+                    {editingCell.isoDate}
+                  </h3>
                   <button
                     type="button"
                     onClick={() => setEditingCell(null)}
@@ -6620,112 +7134,101 @@ export default function StaffManagementPage() {
                   </button>
                 </div>
 
-                <div className="space-y-3 text-xs">
-                  <label className="flex items-center gap-2.5 p-3 rounded-xl bg-rose-500/10 border border-rose-500/25 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={editDraft.is_day_off_or_leave}
-                      onChange={(e) =>
-                        setEditDraft((prev) => ({
-                          ...prev,
-                          is_day_off_or_leave: e.target.checked,
-                          day_note_type: e.target.checked
-                            ? prev.day_note_type === 'none'
-                              ? 'day_off'
-                              : prev.day_note_type
-                            : 'none',
-                        }))
-                      }
-                    />
-                    <span className="font-black text-rose-300">
-                      {t.dayOffRed}
-                    </span>
-                  </label>
-
-                  {editDraft.is_day_off_or_leave ? (
-                    <label className="block space-y-1">
-                      <span className="font-bold text-[rgb(var(--muted))]">
-                        {t.leaveType}
-                      </span>
-                      <select
-                        value={
-                          editDraft.day_note_type === 'none'
+                <label className="flex items-center gap-2.5 text-xs font-bold cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={editDraft.is_day_off_or_leave}
+                    onChange={(e) =>
+                      setEditDraft((prev) => ({
+                        ...prev,
+                        is_day_off_or_leave: e.target.checked,
+                        day_note_type: e.target.checked
+                          ? prev.day_note_type === 'none'
                             ? 'day_off'
-                            : editDraft.day_note_type
-                        }
-                        onChange={(e) =>
-                          setEditDraft((prev) => ({
-                            ...prev,
-                            day_note_type: e.target.value as DayNoteType,
-                          }))
-                        }
-                        className={inputCls}
-                      >
-                        <option value="day_off">{t.dayOffOption}</option>
-                        <option value="vacation">{t.vacationOption}</option>
-                        <option value="holiday">{t.holidayOption}</option>
-                      </select>
-                    </label>
-                  ) : (
-                    <div className="grid grid-cols-2 gap-2.5">
-                      <label className="space-y-1">
-                        <span className="font-bold text-[rgb(var(--muted))]">
-                          {t.start}
-                        </span>
-                        <input
-                          type="time"
-                          value={editDraft.start_time}
-                          onChange={(e) => {
-                            const nextStart = e.target.value;
-                            setEditDraft((prev) => ({
-                              ...prev,
-                              start_time: nextStart,
-                              end_time: nextStart
-                                ? computeEndTimeFromDutyHours(
-                                    nextStart,
-                                    normalizeDutyHours(restaurantMeta.duty_hours)
-                                  )
-                                : prev.end_time,
-                            }));
-                          }}
-                          className={inputCls}
-                        />
-                      </label>
-                      <label className="space-y-1">
-                        <span className="font-bold text-[rgb(var(--muted))]">
-                          {t.finish}
-                        </span>
-                        <input
-                          type="time"
-                          value={editDraft.end_time}
-                          onChange={(e) =>
-                            setEditDraft((prev) => ({
-                              ...prev,
-                              end_time: e.target.value,
-                            }))
-                          }
-                          className={inputCls}
-                        />
-                      </label>
-                    </div>
-                  )}
+                            : prev.day_note_type
+                          : 'none',
+                      }))
+                    }
+                  />
+                  <span>{t.dayOffRed}</span>
+                </label>
 
-                  <label className="block space-y-1">
-                    <span className="font-bold text-[rgb(var(--muted))]">
-                      {t.note}
-                    </span>
-                    <input
-                      type="text"
-                      value={editDraft.owner_note}
+                {editDraft.is_day_off_or_leave ? (
+                  <div>
+                    <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                      {t.leaveType}
+                    </label>
+                    <select
+                      value={
+                        editDraft.day_note_type === 'none'
+                          ? 'day_off'
+                          : editDraft.day_note_type
+                      }
                       onChange={(e) =>
                         setEditDraft((prev) => ({
                           ...prev,
-                          owner_note: e.target.value,
+                          day_note_type: e.target.value as DayNoteType,
                         }))
                       }
                       className={inputCls}
-                    />
+                    >
+                      <option value="day_off">{t.dayOffOption}</option>
+                      <option value="vacation">{t.vacationOption}</option>
+                      <option value="holiday">{t.holidayOption}</option>
+                    </select>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                        {t.start}
+                      </label>
+                      <input
+                        type="time"
+                        value={editDraft.start_time}
+                        onChange={(e) =>
+                          setEditDraft((prev) => ({
+                            ...prev,
+                            start_time: e.target.value,
+                          }))
+                        }
+                        className={inputCls}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                        {t.finish}
+                      </label>
+                      <input
+                        type="time"
+                        value={editDraft.end_time}
+                        onChange={(e) =>
+                          setEditDraft((prev) => ({
+                            ...prev,
+                            end_time: e.target.value,
+                          }))
+                        }
+                        className={inputCls}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <div>
+                  <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                    {t.note}
                   </label>
+                  <input
+                    type="text"
+                    value={editDraft.owner_note}
+                    onChange={(e) =>
+                      setEditDraft((prev) => ({
+                        ...prev,
+                        owner_note: e.target.value,
+                      }))
+                    }
+                    className={inputCls}
+                  />
                 </div>
 
                 <div className="flex items-center justify-end gap-2 pt-2">
@@ -6745,478 +7248,6 @@ export default function StaffManagementPage() {
                   </button>
                 </div>
               </div>
-            </div>
-          )}
-
-          {/* نافذة تعديل سجل حضور */}
-          {editingAttendance && (
-            <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-              <form
-                onSubmit={handleSaveAttendanceRecord}
-                className="w-full max-w-md rounded-3xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] p-6 space-y-4"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <h3 className="text-sm font-black notranslate">
-                      {staffNameById.get(editingAttendance.staffId) || ''}
-                    </h3>
-                    <p className="text-[11px] font-mono text-[rgb(var(--muted))] notranslate">
-                      {editingAttendance.workDate}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setEditingAttendance(null)}
-                    aria-label={t.close}
-                    className="p-1.5 rounded-xl bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] cursor-pointer"
-                  >
-                    <X className="w-4 h-4" aria-hidden />
-                  </button>
-                </div>
-
-                <div className="space-y-3 text-xs">
-                  <label className="block space-y-1">
-                    <span className="font-bold text-[rgb(var(--muted))]">
-                      {t.status}
-                    </span>
-                    <select
-                      value={editingAttendance.status}
-                      onChange={(e) =>
-                        setEditingAttendance((prev) =>
-                          prev
-                            ? {
-                                ...prev,
-                                status: e.target.value as AttendanceStatus,
-                              }
-                            : null
-                        )
-                      }
-                      className={inputCls}
-                    >
-                      <option value="present">{t.statusPresent}</option>
-                      <option value="late">{t.statusLate}</option>
-                      <option value="overtime">{t.statusOvertime}</option>
-                      <option value="absent">{t.statusAbsent}</option>
-                      <option value="off">{t.statusOff}</option>
-                    </select>
-                  </label>
-
-                  {(editingAttendance.status === 'present' ||
-                    editingAttendance.status === 'late' ||
-                    editingAttendance.status === 'overtime') && (
-                    <div className="grid grid-cols-2 gap-2.5">
-                      <label className="space-y-1">
-                        <span className="inline-flex items-center gap-1 font-bold text-[rgb(var(--muted))]">
-                          <Clock className="w-3.5 h-3.5" aria-hidden />
-                          {t.checkIn}
-                        </span>
-                        <input
-                          type="time"
-                          value={editingAttendance.checkIn}
-                          onChange={(e) =>
-                            setEditingAttendance((prev) =>
-                              prev ? { ...prev, checkIn: e.target.value } : null
-                            )
-                          }
-                          className={inputCls}
-                        />
-                      </label>
-
-                      <label className="space-y-1">
-                        <span className="inline-flex items-center gap-1 font-bold text-[rgb(var(--muted))]">
-                          <Clock className="w-3.5 h-3.5" aria-hidden />
-                          {t.checkOut}
-                        </span>
-                        <input
-                          type="time"
-                          value={editingAttendance.checkOut}
-                          onChange={(e) =>
-                            setEditingAttendance((prev) =>
-                              prev ? { ...prev, checkOut: e.target.value } : null
-                            )
-                          }
-                          className={inputCls}
-                        />
-                      </label>
-                    </div>
-                  )}
-
-                  <label className="block space-y-1">
-                    <span className="inline-flex items-center gap-1 font-bold text-[rgb(var(--muted))]">
-                      <Coffee className="w-3.5 h-3.5" aria-hidden />
-                      {t.breakMin}
-                    </span>
-                    <input
-                      type="number"
-                      min={0}
-                      max={600}
-                      value={editingAttendance.breakMinutes}
-                      onChange={(e) =>
-                        setEditingAttendance((prev) =>
-                          prev
-                            ? {
-                                ...prev,
-                                breakMinutes: Number(e.target.value) || 0,
-                              }
-                            : null
-                        )
-                      }
-                      className={inputCls}
-                    />
-                  </label>
-
-                  <label className="block space-y-1">
-                    <span className="font-bold text-[rgb(var(--muted))]">
-                      {t.note}
-                    </span>
-                    <input
-                      type="text"
-                      value={editingAttendance.note}
-                      onChange={(e) =>
-                        setEditingAttendance((prev) =>
-                          prev ? { ...prev, note: e.target.value } : null
-                        )
-                      }
-                      className={inputCls}
-                    />
-                  </label>
-                </div>
-
-                <div className="flex items-center justify-end gap-2 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => setEditingAttendance(null)}
-                    className="px-4 py-2 rounded-xl bg-[rgb(var(--panel-2))] text-xs font-bold cursor-pointer"
-                  >
-                    {t.cancel}
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={savingAttendance}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black cursor-pointer disabled:opacity-50"
-                  >
-                    {savingAttendance ? (
-                      <Loader2
-                        className="w-4 h-4 animate-spin"
-                        aria-hidden
-                      />
-                    ) : (
-                      <Save className="w-4 h-4" aria-hidden />
-                    )}
-                    <span>{t.saveAttendance}</span>
-                  </button>
-                </div>
-              </form>
-            </div>
-          )}
-
-          {/* نافذة إضافة عضو جديد */}
-          {addTeamModalOpen && (
-            <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-              <form
-                onSubmit={handleCreateMember}
-                className="w-full max-w-md rounded-3xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] p-6 space-y-4"
-              >
-                <div className="flex items-center justify-between">
-                  <h3 className="text-sm font-black">{t.addTeam}</h3>
-                  <button
-                    type="button"
-                    onClick={() => setAddTeamModalOpen(false)}
-                    aria-label={t.close}
-                    className="p-1.5 rounded-xl bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] cursor-pointer"
-                  >
-                    <X className="w-4 h-4" aria-hidden />
-                  </button>
-                </div>
-
-                <div className="space-y-3 text-xs">
-                  <label className="block space-y-1">
-                    <span className="font-bold text-[rgb(var(--muted))]">
-                      {t.fullName}
-                    </span>
-                    <input
-                      type="text"
-                      value={fullName}
-                      onChange={(e) => setFullName(e.target.value)}
-                      required
-                      className={inputCls}
-                    />
-                  </label>
-
-                  <label className="block space-y-1">
-                    <span className="font-bold text-[rgb(var(--muted))]">
-                      {t.role}
-                    </span>
-                    <select
-                      value={role}
-                      onChange={(e) =>
-                        setRole(normalizeStaffRole(e.target.value))
-                      }
-                      className={inputCls}
-                    >
-                      {ROLE_ORDER.map((r) => (
-                        <option key={r} value={r}>
-                          {getRoleLabel(r, t)}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-
-                  <label className="block space-y-1">
-                    <span className="font-bold text-[rgb(var(--muted))]">
-                      {t.phoneNumber}
-                    </span>
-                    <input
-                      type="tel"
-                      value={phone}
-                      onChange={(e) => setPhone(e.target.value)}
-                      className={inputCls}
-                    />
-                  </label>
-
-                  <label className="block space-y-1">
-                    <span className="font-bold text-[rgb(var(--muted))]">
-                      {t.username}
-                    </span>
-                    <input
-                      type="text"
-                      value={username}
-                      onChange={(e) => setUsername(e.target.value)}
-                      required
-                      className={inputCls}
-                    />
-                  </label>
-
-                  <label className="block space-y-1">
-                    <span className="font-bold text-[rgb(var(--muted))]">
-                      {t.password}
-                    </span>
-                    <div className="relative">
-                      <input
-                        type={showAddPassword ? 'text' : 'password'}
-                        value={passwordPlain}
-                        onChange={(e) => setPasswordPlain(e.target.value)}
-                        required
-                        className={`${inputCls} pe-10`}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowAddPassword((prev) => !prev)}
-                        aria-label={
-                          showAddPassword ? t.hidePassword : t.showPassword
-                        }
-                        className="p-1.5 rounded-lg text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] absolute end-2 top-1/2 -translate-y-1/2 cursor-pointer"
-                      >
-                        {showAddPassword ? (
-                          <EyeOff className="w-4 h-4" aria-hidden />
-                        ) : (
-                          <Eye className="w-4 h-4" aria-hidden />
-                        )}
-                      </button>
-                    </div>
-                  </label>
-                </div>
-
-                <div className="flex items-center justify-end gap-2 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => setAddTeamModalOpen(false)}
-                    className="px-4 py-2 rounded-xl bg-[rgb(var(--panel-2))] text-xs font-bold cursor-pointer"
-                  >
-                    {t.cancel}
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={savingMember}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black cursor-pointer disabled:opacity-50"
-                  >
-                    {savingMember ? (
-                      <Loader2
-                        className="w-4 h-4 animate-spin"
-                        aria-hidden
-                      />
-                    ) : (
-                      <Save className="w-4 h-4" aria-hidden />
-                    )}
-                    <span>{t.saveMember}</span>
-                  </button>
-                </div>
-              </form>
-            </div>
-          )}
-
-          {/* نافذة تعديل عضو */}
-          {editingMember && (
-            <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-              <form
-                onSubmit={handleUpdateMember}
-                className="w-full max-w-md rounded-3xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] p-6 space-y-4"
-              >
-                <div className="flex items-center justify-between">
-                  <h3 className="text-sm font-black">{t.editMember}</h3>
-                  <button
-                    type="button"
-                    onClick={() => setEditingMember(null)}
-                    aria-label={t.close}
-                    className="p-1.5 rounded-xl bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] cursor-pointer"
-                  >
-                    <X className="w-4 h-4" aria-hidden />
-                  </button>
-                </div>
-
-                <div className="space-y-3 text-xs">
-                  <label className="block space-y-1">
-                    <span className="font-bold text-[rgb(var(--muted))]">
-                      {t.fullName}
-                    </span>
-                    <input
-                      type="text"
-                      value={editingMember.full_name}
-                      onChange={(e) =>
-                        setEditingMember((prev) =>
-                          prev ? { ...prev, full_name: e.target.value } : null
-                        )
-                      }
-                      required
-                      className={inputCls}
-                    />
-                  </label>
-
-                  <label className="block space-y-1">
-                    <span className="font-bold text-[rgb(var(--muted))]">
-                      {t.role}
-                    </span>
-                    <select
-                      value={editingMember.role}
-                      onChange={(e) =>
-                        setEditingMember((prev) =>
-                          prev
-                            ? {
-                                ...prev,
-                                role: normalizeStaffRole(e.target.value),
-                              }
-                            : null
-                        )
-                      }
-                      className={inputCls}
-                    >
-                      {ROLE_ORDER.map((r) => (
-                        <option key={r} value={r}>
-                          {getRoleLabel(r, t)}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-
-                  <label className="block space-y-1">
-                    <span className="font-bold text-[rgb(var(--muted))]">
-                      {t.phoneNumber}
-                    </span>
-                    <input
-                      type="tel"
-                      value={editingMember.phone || ''}
-                      onChange={(e) =>
-                        setEditingMember((prev) =>
-                          prev ? { ...prev, phone: e.target.value } : null
-                        )
-                      }
-                      className={inputCls}
-                    />
-                  </label>
-
-                  <label className="block space-y-1">
-                    <span className="font-bold text-[rgb(var(--muted))]">
-                      {t.username}
-                    </span>
-                    <input
-                      type="text"
-                      value={editingMember.username}
-                      onChange={(e) =>
-                        setEditingMember((prev) =>
-                          prev ? { ...prev, username: e.target.value } : null
-                        )
-                      }
-                      required
-                      className={inputCls}
-                    />
-                  </label>
-
-                  <label className="block space-y-1">
-                    <span className="font-bold text-[rgb(var(--muted))]">
-                      {t.password}
-                    </span>
-                    <div className="relative">
-                      <input
-                        type={showEditPassword ? 'text' : 'password'}
-                        value={editingMember.password_plain}
-                        onChange={(e) =>
-                          setEditingMember((prev) =>
-                            prev
-                              ? { ...prev, password_plain: e.target.value }
-                              : null
-                          )
-                        }
-                        required
-                        className={`${inputCls} pe-10`}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowEditPassword((prev) => !prev)}
-                        aria-label={
-                          showEditPassword ? t.hidePassword : t.showPassword
-                        }
-                        className="p-1.5 rounded-lg text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] absolute end-2 top-1/2 -translate-y-1/2 cursor-pointer"
-                      >
-                        {showEditPassword ? (
-                          <EyeOff className="w-4 h-4" aria-hidden />
-                        ) : (
-                          <Eye className="w-4 h-4" aria-hidden />
-                        )}
-                      </button>
-                    </div>
-                  </label>
-
-                  <label className="flex items-center gap-2.5 p-3 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={editingMember.is_active}
-                      onChange={(e) =>
-                        setEditingMember((prev) =>
-                          prev
-                            ? { ...prev, is_active: e.target.checked }
-                            : null
-                        )
-                      }
-                    />
-                    <span className="font-bold">{t.activeAccount}</span>
-                  </label>
-                </div>
-
-                <div className="flex items-center justify-end gap-2 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => setEditingMember(null)}
-                    className="px-4 py-2 rounded-xl bg-[rgb(var(--panel-2))] text-xs font-bold cursor-pointer"
-                  >
-                    {t.cancel}
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={updatingMember}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black cursor-pointer disabled:opacity-50"
-                  >
-                    {updatingMember ? (
-                      <Loader2
-                        className="w-4 h-4 animate-spin"
-                        aria-hidden
-                      />
-                    ) : (
-                      <Save className="w-4 h-4" aria-hidden />
-                    )}
-                    <span>{t.updateMember}</span>
-                  </button>
-                </div>
-              </form>
             </div>
           )}
         </>

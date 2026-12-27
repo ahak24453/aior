@@ -127,7 +127,7 @@ function normalizeWhatsappDigits(raw: string): string {
 }
 
 /* ============================================================
-   LOCALIZED LANDING COPY (INSTANT LANGUAGE SWITCHING)
+   LOCALIZED LANDING COPY
    ============================================================ */
 interface LandingCopy {
   nav: {
@@ -226,34 +226,15 @@ const PAGE_COPY: Record<AppLanguage, LandingCopy> = {
     ],
     featuresTitle: 'Everything Your Restaurant Needs',
     features: [
-      {
-        title: 'Smart POS & Ordering',
-        desc: 'Process dine-in, takeout, and QR table orders with instant kitchen routing.',
-      },
-      {
-        title: 'Real-Time Inventory',
-        desc: 'Track ingredients, automated low-stock alerts, and recipe-level deductions.',
-      },
-      {
-        title: 'Financial Intelligence',
-        desc: 'Monitor daily revenue, food cost ratios, margins, and multi-branch cash flow.',
-      },
-      {
-        title: 'Staff & Shifts',
-        desc: 'Manage role permissions, attendance, tip splits, and shift schedules.',
-      },
-      {
-        title: 'Suppliers & Invoices',
-        desc: 'Centralize purchase orders, vendor bills, and delivery reconciliations.',
-      },
-      {
-        title: 'Digital Menus & Loyalty',
-        desc: 'Publish instant menu updates, promotions, and repeat-guest rewards.',
-      },
+      { title: 'Smart POS & Ordering', desc: 'Process dine-in, takeout, and QR table orders with instant kitchen routing.' },
+      { title: 'Real-Time Inventory', desc: 'Track ingredients, automated low-stock alerts, and recipe-level deductions.' },
+      { title: 'Financial Intelligence', desc: 'Monitor daily revenue, food cost ratios, margins, and multi-branch cash flow.' },
+      { title: 'Staff & Shifts', desc: 'Manage role permissions, attendance, tip splits, and shift schedules.' },
+      { title: 'Suppliers & Invoices', desc: 'Centralize purchase orders, vendor bills, and delivery reconciliations.' },
+      { title: 'Digital Menus & Loyalty', desc: 'Publish instant menu updates, promotions, and repeat-guest rewards.' },
     ],
     platformTitle: 'Three Workspaces, One System',
-    platformSubtitle:
-      'Tailored experiences for owners, floor and kitchen staff, and guests.',
+    platformSubtitle: 'Tailored experiences for owners, floor and kitchen staff, and guests.',
     workspaces: [
       {
         title: 'Restaurant Admin',
@@ -283,18 +264,9 @@ const PAGE_COPY: Record<AppLanguage, LandingCopy> = {
     howTitle: 'How It Works',
     howSubtitle: 'Go from registration to live service in three simple steps.',
     steps: [
-      {
-        title: 'Create Your Workspace',
-        desc: 'Set your restaurant name, country, currency, and timezone.',
-      },
-      {
-        title: 'Configure Menu & Staff',
-        desc: 'Add dishes, stock items, and invite your team.',
-      },
-      {
-        title: 'Scale Operations',
-        desc: 'Track live revenue, margins, and guest retention.',
-      },
+      { title: 'Create Your Workspace', desc: 'Set your restaurant name, country, currency, and timezone.' },
+      { title: 'Configure Menu & Staff', desc: 'Add dishes, stock items, and invite your team.' },
+      { title: 'Scale Operations', desc: 'Track live revenue, margins, and guest retention.' },
     ],
     compareTitle: 'Why AIOR vs Fragmented Tools',
     compareCap: 'Capability',
@@ -308,15 +280,13 @@ const PAGE_COPY: Record<AppLanguage, LandingCopy> = {
       'Multi-currency and timezone support',
     ],
     pricingTitle: 'Simple, Transparent Pricing',
-    pricingSubtitle:
-      'Start with a 14-day free trial and scale with one unified restaurant operating system.',
+    pricingSubtitle: 'Start with a 14-day free trial and scale with one unified restaurant operating system.',
     popularBadge: 'Most Popular',
     planName: 'All-in-One Restaurant Plan',
     planPrice: '$99',
     planPeriod: 'per month',
     planTrial: 'Includes a 14-day free trial',
-    planDesc:
-      'Full access to admin dashboard, staff terminals, inventory, suppliers, and guest ordering.',
+    planDesc: 'Full access to admin dashboard, staff terminals, inventory, suppliers, and guest ordering.',
     planFeatures: [
       '14-day free trial before billing starts',
       'Unlimited POS orders & QR menus',
@@ -326,8 +296,7 @@ const PAGE_COPY: Record<AppLanguage, LandingCopy> = {
     ],
     selectPlan: 'Start 14-Day Free Trial',
     customTitle: 'Need a custom setup or multi-branch onboarding?',
-    customDesc:
-      'Message our team directly on WhatsApp to activate custom services.',
+    customDesc: 'Message our team directly on WhatsApp to activate custom services.',
     whatsappCta: 'Chat on WhatsApp',
     faqTitle: 'Frequently Asked Questions',
     faqs: [
@@ -356,8 +325,7 @@ const PAGE_COPY: Record<AppLanguage, LandingCopy> = {
         a: 'Platform-level billing and custom activations are verified directly with the AIOR team, and owner accounts route to dedicated billing controls.',
       },
     ],
-    footerDesc:
-      'Cloud-native restaurant management built for speed, accuracy, and growth.',
+    footerDesc: 'Cloud-native restaurant management built for speed, accuracy, and growth.',
     rights: '© 2026 AIOR Operation System. All rights reserved.',
   },
   ar: {
@@ -396,75 +364,26 @@ const PAGE_COPY: Record<AppLanguage, LandingCopy> = {
     ],
     featuresTitle: 'كل ما يحتاجه مطعمك في مكان واحد',
     features: [
-      {
-        title: 'نقاط بيع وطلبات ذكية',
-        desc: 'إدارة طلبات الصالة والاستلام وQR مع توجيه فوري للمطبخ.',
-      },
-      {
-        title: 'مخزون لحظي',
-        desc: 'تتبع المكونات وتنبيهات النقص التلقائية والخصم حسب الوصفة.',
-      },
-      {
-        title: 'ذكاء مالي',
-        desc: 'مراقبة الإيرادات اليومية ونسب التكلفة والهوامش والتدفق النقدي.',
-      },
-      {
-        title: 'الفريق والمناوبات',
-        desc: 'إدارة الصلاحيات والحضور وتوزيع الإكراميات وجداول المناوبات.',
-      },
-      {
-        title: 'الموردون والفواتير',
-        desc: 'تجميع أوامر الشراء وفواتير الموردين ومطابقة التوريد.',
-      },
-      {
-        title: 'قوائم رقمية وولاء',
-        desc: 'تحديث القوائم والعروض فوراً ومكافآت الضيوف المتكررين.',
-      },
+      { title: 'نقاط بيع وطلبات ذكية', desc: 'إدارة طلبات الصالة والاستلام وQR مع توجيه فوري للمطبخ.' },
+      { title: 'مخزون لحظي', desc: 'تتبع المكونات وتنبيهات النقص التلقائية والخصم حسب الوصفة.' },
+      { title: 'ذكاء مالي', desc: 'مراقبة الإيرادات اليومية ونسب التكلفة والهوامش والتدفق النقدي.' },
+      { title: 'الفريق والمناوبات', desc: 'إدارة الصلاحيات والحضور وتوزيع الإكراميات وجداول المناوبات.' },
+      { title: 'الموردون والفواتير', desc: 'تجميع أوامر الشراء وفواتير الموردين ومطابقة التوريد.' },
+      { title: 'قوائم رقمية وولاء', desc: 'تحديث القوائم والعروض فوراً ومكافآت الضيوف المتكررين.' },
     ],
     platformTitle: 'ثلاث مساحات عمل، نظام واحد',
-    platformSubtitle:
-      'تجارب مخصصة للمالك، وفريق الصالة والمطبخ، والضيوف.',
+    platformSubtitle: 'تجارب مخصصة للمالك، وفريق الصالة والمطبخ، والضيوف.',
     workspaces: [
-      {
-        title: 'إدارة المطعم',
-        items: [
-          'تحليلات متعددة الفروع وتتبع الأرباح',
-          'التحكم بالقائمة والتسعير والمخزون',
-          'فواتير الموردين وإدارة الاشتراك',
-        ],
-      },
-      {
-        title: 'عمليات الفريق',
-        items: [
-          'إدخال سريع للطلبات ومزامنة شاشة المطبخ',
-          'تسجيل المناوبات وضوابط الصلاحيات',
-          'حالة الطاولات وتقسيم الفواتير',
-        ],
-      },
-      {
-        title: 'تجربة الضيف',
-        items: [
-          'قوائم وطلبات فورية عبر QR',
-          'نقاط الولاء وسجل الطلبات',
-          'دفع سلس وإيصالات واضحة',
-        ],
-      },
+      { title: 'إدارة المطعم', items: ['تحليلات متعددة الفروع وتتبع الأرباح', 'التحكم بالقائمة والتسعير والمخزون', 'فواتير الموردين وإدارة الاشتراك'] },
+      { title: 'عمليات الفريق', items: ['إدخال سريع للطلبات ومزامنة شاشة المطبخ', 'تسجيل المناوبات وضوابط الصلاحيات', 'حالة الطاولات وتقسيم الفواتير'] },
+      { title: 'تجربة الضيف', items: ['قوائم وطلبات فورية عبر QR', 'نقاط الولاء وسجل الطلبات', 'دفع سلس وإيصالات واضحة'] },
     ],
     howTitle: 'كيف يعمل النظام',
     howSubtitle: 'من التسجيل إلى التشغيل الفعلي في ثلاث خطوات.',
     steps: [
-      {
-        title: 'أنشئ مساحة عملك',
-        desc: 'حدد اسم المطعم والبلد والعملة والمنطقة الزمنية.',
-      },
-      {
-        title: 'اضبط القائمة والفريق',
-        desc: 'أضف الأطباق وعناصر المخزون وادعُ فريقك.',
-      },
-      {
-        title: 'وسّع عملياتك',
-        desc: 'تابع الإيرادات والهوامش واحتفاظ الضيوف لحظياً.',
-      },
+      { title: 'أنشئ مساحة عملك', desc: 'حدد اسم المطعم والبلد والعملة والمنطقة الزمنية.' },
+      { title: 'اضبط القائمة والفريق', desc: 'أضف الأطباق وعناصر المخزون وادعُ فريقك.' },
+      { title: 'وسّع عملياتك', desc: 'تابع الإيرادات والهوامش واحتفاظ الضيوف لحظياً.' },
     ],
     compareTitle: 'لماذا AIOR بدل الأدوات المتفرقة؟',
     compareCap: 'القدرة',
@@ -478,15 +397,13 @@ const PAGE_COPY: Record<AppLanguage, LandingCopy> = {
       'دعم تعدد العملات والمناطق الزمنية',
     ],
     pricingTitle: 'تسعير واضح وبسيط',
-    pricingSubtitle:
-      'ابدأ بفترة تجريبية مجانية 14 يوماً ثم استمر بنظام تشغيل متكامل.',
+    pricingSubtitle: 'ابدأ بفترة تجريبية مجانية 14 يوماً ثم استمر بنظام تشغيل متكامل.',
     popularBadge: 'الأكثر طلباً',
     planName: 'باقة المطعم المتكاملة',
     planPrice: '$99',
     planPeriod: 'شهرياً',
     planTrial: 'تشمل فترة تجريبية مجانية 14 يوماً',
-    planDesc:
-      'وصول كامل للوحة الإدارة ومحطات الفريق والمخزون والموردين وطلبات الضيوف.',
+    planDesc: 'وصول كامل للوحة الإدارة ومحطات الفريق والمخزون والموردين وطلبات الضيوف.',
     planFeatures: [
       'فترة تجريبية مجانية 14 يوماً قبل بدء الفوترة',
       'طلبات POS وقوائم QR غير محدودة',
@@ -500,49 +417,22 @@ const PAGE_COPY: Record<AppLanguage, LandingCopy> = {
     whatsappCta: 'تواصل عبر واتساب',
     faqTitle: 'الأسئلة الشائعة',
     faqs: [
-      {
-        q: 'كيف تعمل الفترة التجريبية المجانية لمدة 14 يوماً؟',
-        a: 'يبدأ كل مطعم جديد بـ 14 يوماً من الوصول الكامل لتجربة الطلبات والخصم من المخزون والتقارير مع الفريق قبل بدء الفوترة الشهرية بـ 99 دولاراً.',
-      },
-      {
-        q: 'لماذا فُصلت الإدارة والفريق والضيوف إلى ثلاث مساحات عمل؟',
-        a: 'لكل دور واجهة مركزة وحدود واضحة: المالك يتابع الهوامش والاشتراك، والفريق ينفذ الطلبات والمناوبات، والضيف يطلب عبر QR دون كشف التفاصيل الداخلية.',
-      },
-      {
-        q: 'كيف تبقى دقة الخصم من المخزون حسب الوصفات؟',
-        a: 'عند تأكيد الطلب يخصم النظام المكونات وفق وصفات الأطباق ويطابق فواتير التوريد لتبقى كلفة الطعام واضحة لحظياً.',
-      },
-      {
-        q: 'هل يمكن إدارة أكثر من مطعم وعملة ومنطقة زمنية؟',
-        a: 'نعم، يُسجل كل مطعم بلده وعملته ومنطقته الزمنية عند الإعداد مع الحفاظ على إشراف واضح للمالك.',
-      },
-      {
-        q: 'هل يحتاج الموظفون لحسابات منفصلة وهل يطلب الضيف بدون تطبيق؟',
-        a: 'نعم، لكل موظف صلاحيات مرتبطة بعمله، بينما يفتح الضيف القائمة مباشرة في المتصفح عبر QR أو الرابط.',
-      },
-      {
-        q: 'كيف تتم فوترة مالك المنصة والإضافات المخصصة؟',
-        a: 'يتم التحقق من التفعيلات المخصصة مباشرة مع فريق AIOR، وتُوجّه حسابات مالك المنصة إلى إدارة الفوترة.',
-      },
+      { q: 'كيف تعمل الفترة التجريبية المجانية لمدة 14 يوماً؟', a: 'يبدأ كل مطعم جديد بـ 14 يوماً من الوصول الكامل لتجربة الطلبات والخصم من المخزون والتقارير مع الفريق قبل بدء الفوترة الشهرية بـ 99 دولاراً.' },
+      { q: 'لماذا فُصلت الإدارة والفريق والضيوف إلى ثلاث مساحات عمل؟', a: 'لكل دور واجهة مركزة وحدود واضحة: المالك يتابع الهوامش والاشتراك، والفريق ينفذ الطلبات والمناوبات، والضيف يطلب عبر QR دون كشف التفاصيل الداخلية.' },
+      { q: 'كيف تبقى دقة الخصم من المخزون حسب الوصفات؟', a: 'عند تأكيد الطلب يخصم النظام المكونات وفق وصفات الأطباق ويطابق فواتير التوريد لتبقى كلفة الطعام واضحة لحظياً.' },
+      { q: 'هل يمكن إدارة أكثر من مطعم وعملة ومنطقة زمنية؟', a: 'نعم، يُسجل كل مطعم بلده وعملته ومنطقته الزمنية عند الإعداد مع الحفاظ على إشراف واضح للمالك.' },
+      { q: 'هل يحتاج الموظفون لحسابات منفصلة وهل يطلب الضيف بدون تطبيق؟', a: 'نعم، لكل موظف صلاحيات مرتبطة بعمله، بينما يفتح الضيف القائمة مباشرة في المتصفح عبر QR أو الرابط.' },
+      { q: 'كيف تتم فوترة مالك المنصة والإضافات المخصصة؟', a: 'يتم التحقق من التفعيلات المخصصة مباشرة مع فريق AIOR، وتُوجّه حسابات مالك المنصة إلى إدارة الفوترة.' },
     ],
-    footerDesc:
-      'إدارة مطاعم سحابية مبنية للسرعة والدقة والنمو.',
+    footerDesc: 'إدارة مطاعم سحابية مبنية للسرعة والدقة والنمو.',
     rights: '© 2026 AIOR Operation System. جميع الحقوق محفوظة.',
   },
   fr: {
-    nav: {
-      features: 'Fonctionnalités',
-      platform: 'Plateforme',
-      pricing: 'Tarifs',
-      faq: 'FAQ',
-      signIn: 'Connexion',
-      getStarted: 'Commencer',
-    },
+    nav: { features: 'Fonctionnalités', platform: 'Plateforme', pricing: 'Tarifs', faq: 'FAQ', signIn: 'Connexion', getStarted: 'Commencer' },
     hero: {
       titleTop: 'Un Système d’Exploitation',
       titleAccent: 'Pour Restaurants Modernes',
-      subtitle:
-        'Synchronisez flux de commandes, stocks par recette, marges, équipes, factures fournisseurs et fidélité dans un seul cœur opérationnel.',
+      subtitle: 'Synchronisez flux de commandes, stocks par recette, marges, équipes, factures fournisseurs et fidélité dans un seul cœur opérationnel.',
       ctaPrimary: 'Essai gratuit 14 jours',
       ctaSecondary: 'Explorer les fonctionnalités',
       dashboard: 'Tableau de bord',
@@ -557,12 +447,7 @@ const PAGE_COPY: Record<AppLanguage, LandingCopy> = {
       prev: 'Précédent',
       next: 'Suivant',
     },
-    stats: [
-      { label: 'Restaurants actifs' },
-      { label: 'Rotation plus rapide' },
-      { label: 'Disponibilité système' },
-      { label: 'Support continu' },
-    ],
+    stats: [{ label: 'Restaurants actifs' }, { label: 'Rotation plus rapide' }, { label: 'Disponibilité système' }, { label: 'Support continu' }],
     featuresTitle: 'Tout ce dont votre restaurant a besoin',
     features: [
       { title: 'POS & Commandes', desc: 'Salle, emporter et QR avec routage cuisine instantané.' },
@@ -590,13 +475,7 @@ const PAGE_COPY: Record<AppLanguage, LandingCopy> = {
     compareCap: 'Capacité',
     compareAior: 'AIOR',
     compareLegacy: 'Outils classiques',
-    compareRows: [
-      'POS, stock et comptabilité unifiés',
-      'Déduction stock par recette en temps réel',
-      'Espaces rôles équipe et cuisine',
-      'Menus QR et profils fidélité',
-      'Multi-devises et fuseaux horaires',
-    ],
+    compareRows: ['POS, stock et comptabilité unifiés', 'Déduction stock par recette en temps réel', 'Espaces rôles équipe et cuisine', 'Menus QR et profils fidélité', 'Multi-devises et fuseaux horaires'],
     pricingTitle: 'Tarification Simple',
     pricingSubtitle: 'Démarrez avec un essai gratuit de 14 jours.',
     popularBadge: 'Plus populaire',
@@ -605,13 +484,7 @@ const PAGE_COPY: Record<AppLanguage, LandingCopy> = {
     planPeriod: 'par mois',
     planTrial: 'Essai gratuit de 14 jours inclus',
     planDesc: 'Accès complet admin, caisses, stock, fournisseurs et commande client.',
-    planFeatures: [
-      'Essai gratuit de 14 jours avant facturation',
-      'Commandes POS et menus QR illimités',
-      'Stock temps réel et factures fournisseurs',
-      'Comptes équipe et shifts',
-      'Rapports financiers et marges',
-    ],
+    planFeatures: ['Essai gratuit de 14 jours avant facturation', 'Commandes POS et menus QR illimités', 'Stock temps réel et factures fournisseurs', 'Comptes équipe et shifts', 'Rapports financiers et marges'],
     selectPlan: 'Essai gratuit 14 jours',
     customTitle: 'Besoin d’un déploiement sur mesure ou multi-sites ?',
     customDesc: 'Contactez notre équipe sur WhatsApp pour activer vos options.',
@@ -629,19 +502,11 @@ const PAGE_COPY: Record<AppLanguage, LandingCopy> = {
     rights: '© 2026 AIOR Operation System. Tous droits réservés.',
   },
   es: {
-    nav: {
-      features: 'Funciones',
-      platform: 'Plataforma',
-      pricing: 'Precios',
-      faq: 'FAQ',
-      signIn: 'Iniciar sesión',
-      getStarted: 'Empezar',
-    },
+    nav: { features: 'Funciones', platform: 'Plataforma', pricing: 'Precios', faq: 'FAQ', signIn: 'Iniciar sesión', getStarted: 'Empezar' },
     hero: {
       titleTop: 'Un Sistema Operativo',
       titleAccent: 'Para Restaurantes Modernos',
-      subtitle:
-        'Sincroniza pedidos, inventario por receta, márgenes, turnos, facturas de proveedores y fidelización en un solo núcleo operativo.',
+      subtitle: 'Sincroniza pedidos, inventario por receta, márgenes, turnos, facturas de proveedores y fidelización en un solo núcleo operativo.',
       ctaPrimary: 'Prueba gratis de 14 días',
       ctaSecondary: 'Explorar funciones',
       dashboard: 'Panel',
@@ -656,12 +521,7 @@ const PAGE_COPY: Record<AppLanguage, LandingCopy> = {
       prev: 'Anterior',
       next: 'Siguiente',
     },
-    stats: [
-      { label: 'Restaurantes activos' },
-      { label: 'Rotación más rápida' },
-      { label: 'Disponibilidad' },
-      { label: 'Soporte en vivo' },
-    ],
+    stats: [{ label: 'Restaurantes activos' }, { label: 'Rotación más rápida' }, { label: 'Disponibilidad' }, { label: 'Soporte en vivo' }],
     featuresTitle: 'Todo lo que tu restaurante necesita',
     features: [
       { title: 'POS y Pedidos', desc: 'Salón, para llevar y QR con envío instantáneo a cocina.' },
@@ -689,13 +549,7 @@ const PAGE_COPY: Record<AppLanguage, LandingCopy> = {
     compareCap: 'Capacidad',
     compareAior: 'AIOR',
     compareLegacy: 'Sistemas legacy',
-    compareRows: [
-      'POS, stock y finanzas en una sola base',
-      'Descuento por receta en tiempo real',
-      'Espacios por rol para equipo y cocina',
-      'Menús QR y perfiles de clientes',
-      'Multi-moneda y zona horaria',
-    ],
+    compareRows: ['POS, stock y finanzas en una sola base', 'Descuento por receta en tiempo real', 'Espacios por rol para equipo y cocina', 'Menús QR y perfiles de clientes', 'Multi-moneda y zona horaria'],
     pricingTitle: 'Precios Transparentes',
     pricingSubtitle: 'Comienza con una prueba gratuita de 14 días.',
     popularBadge: 'Más popular',
@@ -704,13 +558,7 @@ const PAGE_COPY: Record<AppLanguage, LandingCopy> = {
     planPeriod: 'al mes',
     planTrial: 'Incluye prueba gratuita de 14 días',
     planDesc: 'Acceso completo a panel admin, cajas, inventario, proveedores y pedidos.',
-    planFeatures: [
-      'Prueba gratuita de 14 días antes de cobrar',
-      'Pedidos POS y menús QR ilimitados',
-      'Inventario en tiempo real y facturas',
-      'Cuentas de equipo y turnos',
-      'Reportes financieros y márgenes',
-    ],
+    planFeatures: ['Prueba gratuita de 14 días antes de cobrar', 'Pedidos POS y menús QR ilimitados', 'Inventario en tiempo real y facturas', 'Cuentas de equipo y turnos', 'Reportes financieros y márgenes'],
     selectPlan: 'Prueba gratis de 14 días',
     customTitle: '¿Necesitas configuración a medida o multi-sucursal?',
     customDesc: 'Escríbenos por WhatsApp para activar servicios personalizados.',
@@ -728,19 +576,11 @@ const PAGE_COPY: Record<AppLanguage, LandingCopy> = {
     rights: '© 2026 AIOR Operation System. Todos los derechos reservados.',
   },
   ru: {
-    nav: {
-      features: 'Возможности',
-      platform: 'Платформа',
-      pricing: 'Тарифы',
-      faq: 'FAQ',
-      signIn: 'Войти',
-      getStarted: 'Начать',
-    },
+    nav: { features: 'Возможности', platform: 'Платформа', pricing: 'Тарифы', faq: 'FAQ', signIn: 'Войти', getStarted: 'Начать' },
     hero: {
       titleTop: 'Единая Операционная Система',
       titleAccent: 'Для Современных Ресторанов',
-      subtitle:
-        'Объедините заказы, списание по рецептам, маржу, смены, счета поставщиков и лояльность в едином ядре.',
+      subtitle: 'Объедините заказы, списание по рецептам, маржу, смены, счета поставщиков и лояльность в едином ядре.',
       ctaPrimary: '14 дней бесплатно',
       ctaSecondary: 'Возможности',
       dashboard: 'Панель',
@@ -755,12 +595,7 @@ const PAGE_COPY: Record<AppLanguage, LandingCopy> = {
       prev: 'Назад',
       next: 'Далее',
     },
-    stats: [
-      { label: 'Ресторанов' },
-      { label: 'Скорость столов' },
-      { label: 'Аптайм' },
-      { label: 'Поддержка 24/7' },
-    ],
+    stats: [{ label: 'Ресторанов' }, { label: 'Скорость столов' }, { label: 'Аптайм' }, { label: 'Поддержка 24/7' }],
     featuresTitle: 'Всё для вашего ресторана',
     features: [
       { title: 'POS и заказы', desc: 'Зал, навынос и QR с отправкой на кухню.' },
@@ -788,13 +623,7 @@ const PAGE_COPY: Record<AppLanguage, LandingCopy> = {
     compareCap: 'Функция',
     compareAior: 'AIOR',
     compareLegacy: 'Устаревшие решения',
-    compareRows: [
-      'POS, склад и учёт в одной базе',
-      'Списание по рецептам онлайн',
-      'Раздельные роли команды и кухни',
-      'QR-меню и профили гостей',
-      'Мультивалютность и часовые пояса',
-    ],
+    compareRows: ['POS, склад и учёт в одной базе', 'Списание по рецептам онлайн', 'Раздельные роли команды и кухни', 'QR-меню и профили гостей', 'Мультивалютность и часовые пояса'],
     pricingTitle: 'Прозрачный тариф',
     pricingSubtitle: 'Начните с бесплатного периода 14 дней.',
     popularBadge: 'Популярный',
@@ -803,13 +632,7 @@ const PAGE_COPY: Record<AppLanguage, LandingCopy> = {
     planPeriod: 'в месяц',
     planTrial: 'Включает 14 дней бесплатно',
     planDesc: 'Полный доступ к админке, кассам, складу, поставщикам и заказам.',
-    planFeatures: [
-      '14 дней бесплатно до списания',
-      'Безлимитные заказы и QR-меню',
-      'Склад и счета поставщиков',
-      'Аккаунты и смены персонала',
-      'Отчёты и маржинальность',
-    ],
+    planFeatures: ['14 дней бесплатно до списания', 'Безлимитные заказы и QR-меню', 'Склад и счета поставщиков', 'Аккаунты и смены персонала', 'Отчёты и маржинальность'],
     selectPlan: '14 дней бесплатно',
     customTitle: 'Нужна индивидуальная настройка или сеть?',
     customDesc: 'Напишите нам в WhatsApp для активации.',
@@ -829,7 +652,7 @@ const PAGE_COPY: Record<AppLanguage, LandingCopy> = {
 };
 
 /* ============================================================
-   TYPES FOR PUBLIC.RESTAURANTS MARQUEE & PUBLIC.PROFILES
+   TYPES & WORLD COUNTRIES
    ============================================================ */
 interface PublicRestaurantTickerItem {
   id: string;
@@ -849,9 +672,6 @@ interface ProfileRow {
   preferred_language: string;
 }
 
-/* ============================================================
-   WORLD COUNTRIES, CURRENCIES & TIMEZONES
-   ============================================================ */
 interface CountryOption {
   code: string;
   label: string;
@@ -860,201 +680,22 @@ interface CountryOption {
 }
 
 const WORLD_COUNTRIES: CountryOption[] = [
-  { code: 'AF', label: 'Afghanistan', currency: 'AFN', timezone: 'Asia/Kabul' },
-  { code: 'AL', label: 'Albania', currency: 'ALL', timezone: 'Europe/Tirane' },
-  { code: 'DZ', label: 'Algeria', currency: 'DZD', timezone: 'Africa/Algiers' },
-  { code: 'AD', label: 'Andorra', currency: 'EUR', timezone: 'Europe/Andorra' },
-  { code: 'AO', label: 'Angola', currency: 'AOA', timezone: 'Africa/Luanda' },
-  { code: 'AG', label: 'Antigua and Barbuda', currency: 'XCD', timezone: 'America/Antigua' },
-  { code: 'AR', label: 'Argentina', currency: 'ARS', timezone: 'America/Argentina/Buenos_Aires' },
-  { code: 'AM', label: 'Armenia', currency: 'AMD', timezone: 'Asia/Yerevan' },
-  { code: 'AU', label: 'Australia', currency: 'AUD', timezone: 'Australia/Sydney' },
-  { code: 'AT', label: 'Austria', currency: 'EUR', timezone: 'Europe/Vienna' },
-  { code: 'AZ', label: 'Azerbaijan', currency: 'AZN', timezone: 'Asia/Baku' },
-  { code: 'BS', label: 'Bahamas', currency: 'BSD', timezone: 'America/Nassau' },
-  { code: 'BH', label: 'Bahrain', currency: 'BHD', timezone: 'Asia/Bahrain' },
-  { code: 'BD', label: 'Bangladesh', currency: 'BDT', timezone: 'Asia/Dhaka' },
-  { code: 'BB', label: 'Barbados', currency: 'BBD', timezone: 'America/Barbados' },
-  { code: 'BY', label: 'Belarus', currency: 'BYN', timezone: 'Europe/Minsk' },
-  { code: 'BE', label: 'Belgium', currency: 'EUR', timezone: 'Europe/Brussels' },
-  { code: 'BZ', label: 'Belize', currency: 'BZD', timezone: 'America/Belize' },
-  { code: 'BJ', label: 'Benin', currency: 'XOF', timezone: 'Africa/Porto-Novo' },
-  { code: 'BT', label: 'Bhutan', currency: 'BTN', timezone: 'Asia/Thimphu' },
-  { code: 'BO', label: 'Bolivia', currency: 'BOB', timezone: 'America/La_Paz' },
-  { code: 'BA', label: 'Bosnia and Herzegovina', currency: 'BAM', timezone: 'Europe/Sarajevo' },
-  { code: 'BW', label: 'Botswana', currency: 'BWP', timezone: 'Africa/Gaborone' },
-  { code: 'BR', label: 'Brazil', currency: 'BRL', timezone: 'America/Sao_Paulo' },
-  { code: 'BN', label: 'Brunei', currency: 'BND', timezone: 'Asia/Brunei' },
-  { code: 'BG', label: 'Bulgaria', currency: 'BGN', timezone: 'Europe/Sofia' },
-  { code: 'BF', label: 'Burkina Faso', currency: 'XOF', timezone: 'Africa/Ouagadougou' },
-  { code: 'BI', label: 'Burundi', currency: 'BIF', timezone: 'Africa/Bujumbura' },
-  { code: 'CV', label: 'Cabo Verde', currency: 'CVE', timezone: 'Atlantic/Cape_Verde' },
-  { code: 'KH', label: 'Cambodia', currency: 'KHR', timezone: 'Asia/Phnom_Penh' },
-  { code: 'CM', label: 'Cameroon', currency: 'XAF', timezone: 'Africa/Douala' },
-  { code: 'CA', label: 'Canada', currency: 'CAD', timezone: 'America/Toronto' },
-  { code: 'CF', label: 'Central African Republic', currency: 'XAF', timezone: 'Africa/Bangui' },
-  { code: 'TD', label: 'Chad', currency: 'XAF', timezone: 'Africa/Ndjamena' },
-  { code: 'CL', label: 'Chile', currency: 'CLP', timezone: 'America/Santiago' },
-  { code: 'CN', label: 'China', currency: 'CNY', timezone: 'Asia/Shanghai' },
-  { code: 'CO', label: 'Colombia', currency: 'COP', timezone: 'America/Bogota' },
-  { code: 'KM', label: 'Comoros', currency: 'KMF', timezone: 'Indian/Comoro' },
-  { code: 'CG', label: 'Congo', currency: 'XAF', timezone: 'Africa/Brazzaville' },
-  { code: 'CD', label: 'Congo (DRC)', currency: 'CDF', timezone: 'Africa/Kinshasa' },
-  { code: 'CR', label: 'Costa Rica', currency: 'CRC', timezone: 'America/Costa_Rica' },
-  { code: 'CI', label: "Côte d'Ivoire", currency: 'XOF', timezone: 'Africa/Abidjan' },
-  { code: 'HR', label: 'Croatia', currency: 'EUR', timezone: 'Europe/Zagreb' },
-  { code: 'CU', label: 'Cuba', currency: 'CUP', timezone: 'America/Havana' },
-  { code: 'CY', label: 'Cyprus', currency: 'EUR', timezone: 'Asia/Nicosia' },
-  { code: 'CZ', label: 'Czechia', currency: 'CZK', timezone: 'Europe/Prague' },
-  { code: 'DK', label: 'Denmark', currency: 'DKK', timezone: 'Europe/Copenhagen' },
-  { code: 'DJ', label: 'Djibouti', currency: 'DJF', timezone: 'Africa/Djibouti' },
-  { code: 'DM', label: 'Dominica', currency: 'XCD', timezone: 'America/Dominica' },
-  { code: 'DO', label: 'Dominican Republic', currency: 'DOP', timezone: 'America/Santo_Domingo' },
-  { code: 'EC', label: 'Ecuador', currency: 'USD', timezone: 'America/Guayaquil' },
-  { code: 'EG', label: 'Egypt', currency: 'EGP', timezone: 'Africa/Cairo' },
-  { code: 'SV', label: 'El Salvador', currency: 'USD', timezone: 'America/El_Salvador' },
-  { code: 'GQ', label: 'Equatorial Guinea', currency: 'XAF', timezone: 'Africa/Malabo' },
-  { code: 'ER', label: 'Eritrea', currency: 'ERN', timezone: 'Africa/Asmara' },
-  { code: 'EE', label: 'Estonia', currency: 'EUR', timezone: 'Europe/Tallinn' },
-  { code: 'SZ', label: 'Eswatini', currency: 'SZL', timezone: 'Africa/Mbabane' },
-  { code: 'ET', label: 'Ethiopia', currency: 'ETB', timezone: 'Africa/Addis_Ababa' },
-  { code: 'FJ', label: 'Fiji', currency: 'FJD', timezone: 'Pacific/Fiji' },
-  { code: 'FI', label: 'Finland', currency: 'EUR', timezone: 'Europe/Helsinki' },
-  { code: 'FR', label: 'France', currency: 'EUR', timezone: 'Europe/Paris' },
-  { code: 'GA', label: 'Gabon', currency: 'XAF', timezone: 'Africa/Libreville' },
-  { code: 'GM', label: 'Gambia', currency: 'GMD', timezone: 'Africa/Banjul' },
-  { code: 'GE', label: 'Georgia', currency: 'GEL', timezone: 'Asia/Tbilisi' },
-  { code: 'DE', label: 'Germany', currency: 'EUR', timezone: 'Europe/Berlin' },
-  { code: 'GH', label: 'Ghana', currency: 'GHS', timezone: 'Africa/Accra' },
-  { code: 'GR', label: 'Greece', currency: 'EUR', timezone: 'Europe/Athens' },
-  { code: 'GD', label: 'Grenada', currency: 'XCD', timezone: 'America/Grenada' },
-  { code: 'GT', label: 'Guatemala', currency: 'GTQ', timezone: 'America/Guatemala' },
-  { code: 'GN', label: 'Guinea', currency: 'GNF', timezone: 'Africa/Conakry' },
-  { code: 'GW', label: 'Guinea-Bissau', currency: 'XOF', timezone: 'Africa/Bissau' },
-  { code: 'GY', label: 'Guyana', currency: 'GYD', timezone: 'America/Guyana' },
-  { code: 'HT', label: 'Haiti', currency: 'HTG', timezone: 'America/Port-au-Prince' },
-  { code: 'HN', label: 'Honduras', currency: 'HNL', timezone: 'America/Tegucigalpa' },
-  { code: 'HU', label: 'Hungary', currency: 'HUF', timezone: 'Europe/Budapest' },
-  { code: 'IS', label: 'Iceland', currency: 'ISK', timezone: 'Atlantic/Reykjavik' },
-  { code: 'IN', label: 'India', currency: 'INR', timezone: 'Asia/Kolkata' },
-  { code: 'ID', label: 'Indonesia', currency: 'IDR', timezone: 'Asia/Jakarta' },
-  { code: 'IR', label: 'Iran', currency: 'IRR', timezone: 'Asia/Tehran' },
-  { code: 'IQ', label: 'Iraq', currency: 'IQD', timezone: 'Asia/Baghdad' },
-  { code: 'IE', label: 'Ireland', currency: 'EUR', timezone: 'Europe/Dublin' },
-  { code: 'IL', label: 'Israel', currency: 'ILS', timezone: 'Asia/Jerusalem' },
-  { code: 'IT', label: 'Italy', currency: 'EUR', timezone: 'Europe/Rome' },
-  { code: 'JM', label: 'Jamaica', currency: 'JMD', timezone: 'America/Jamaica' },
-  { code: 'JP', label: 'Japan', currency: 'JPY', timezone: 'Asia/Tokyo' },
-  { code: 'JO', label: 'Jordan', currency: 'JOD', timezone: 'Asia/Amman' },
-  { code: 'KZ', label: 'Kazakhstan', currency: 'KZT', timezone: 'Asia/Almaty' },
-  { code: 'KE', label: 'Kenya', currency: 'KES', timezone: 'Africa/Nairobi' },
-  { code: 'KI', label: 'Kiribati', currency: 'AUD', timezone: 'Pacific/Tarawa' },
-  { code: 'KP', label: 'North Korea', currency: 'KPW', timezone: 'Asia/Pyongyang' },
-  { code: 'KR', label: 'South Korea', currency: 'KRW', timezone: 'Asia/Seoul' },
-  { code: 'KW', label: 'Kuwait', currency: 'KWD', timezone: 'Asia/Kuwait' },
-  { code: 'KG', label: 'Kyrgyzstan', currency: 'KGS', timezone: 'Asia/Bishkek' },
-  { code: 'LA', label: 'Laos', currency: 'LAK', timezone: 'Asia/Vientiane' },
-  { code: 'LV', label: 'Latvia', currency: 'EUR', timezone: 'Europe/Riga' },
-  { code: 'LB', label: 'Lebanon', currency: 'LBP', timezone: 'Asia/Beirut' },
-  { code: 'LS', label: 'Lesotho', currency: 'LSL', timezone: 'Africa/Maseru' },
-  { code: 'LR', label: 'Liberia', currency: 'LRD', timezone: 'Africa/Monrovia' },
-  { code: 'LY', label: 'Libya', currency: 'LYD', timezone: 'Africa/Tripoli' },
-  { code: 'LI', label: 'Liechtenstein', currency: 'CHF', timezone: 'Europe/Vaduz' },
-  { code: 'LT', label: 'Lithuania', currency: 'EUR', timezone: 'Europe/Vilnius' },
-  { code: 'LU', label: 'Luxembourg', currency: 'EUR', timezone: 'Europe/Luxembourg' },
-  { code: 'MG', label: 'Madagascar', currency: 'MGA', timezone: 'Indian/Antananarivo' },
-  { code: 'MW', label: 'Malawi', currency: 'MWK', timezone: 'Africa/Blantyre' },
-  { code: 'MY', label: 'Malaysia', currency: 'MYR', timezone: 'Asia/Kuala_Lumpur' },
-  { code: 'MV', label: 'Maldives', currency: 'MVR', timezone: 'Indian/Maldives' },
-  { code: 'ML', label: 'Mali', currency: 'XOF', timezone: 'Africa/Bamako' },
-  { code: 'MT', label: 'Malta', currency: 'EUR', timezone: 'Europe/Malta' },
-  { code: 'MH', label: 'Marshall Islands', currency: 'USD', timezone: 'Pacific/Majuro' },
-  { code: 'MR', label: 'Mauritania', currency: 'MRU', timezone: 'Africa/Nouakchott' },
-  { code: 'MU', label: 'Mauritius', currency: 'MUR', timezone: 'Indian/Mauritius' },
-  { code: 'MX', label: 'Mexico', currency: 'MXN', timezone: 'America/Mexico_City' },
-  { code: 'FM', label: 'Micronesia', currency: 'USD', timezone: 'Pacific/Pohnpei' },
-  { code: 'MD', label: 'Moldova', currency: 'MDL', timezone: 'Europe/Chisinau' },
-  { code: 'MC', label: 'Monaco', currency: 'EUR', timezone: 'Europe/Monaco' },
-  { code: 'MN', label: 'Mongolia', currency: 'MNT', timezone: 'Asia/Ulaanbaatar' },
-  { code: 'ME', label: 'Montenegro', currency: 'EUR', timezone: 'Europe/Podgorica' },
   { code: 'MA', label: 'Morocco', currency: 'MAD', timezone: 'Africa/Casablanca' },
-  { code: 'MZ', label: 'Mozambique', currency: 'MZN', timezone: 'Africa/Maputo' },
-  { code: 'MM', label: 'Myanmar', currency: 'MMK', timezone: 'Asia/Yangon' },
-  { code: 'NA', label: 'Namibia', currency: 'NAD', timezone: 'Africa/Windhoek' },
-  { code: 'NR', label: 'Nauru', currency: 'AUD', timezone: 'Pacific/Nauru' },
-  { code: 'NP', label: 'Nepal', currency: 'NPR', timezone: 'Asia/Kathmandu' },
-  { code: 'NL', label: 'Netherlands', currency: 'EUR', timezone: 'Europe/Amsterdam' },
-  { code: 'NZ', label: 'New Zealand', currency: 'NZD', timezone: 'Pacific/Auckland' },
-  { code: 'NI', label: 'Nicaragua', currency: 'NIO', timezone: 'America/Managua' },
-  { code: 'NE', label: 'Niger', currency: 'XOF', timezone: 'Africa/Niamey' },
-  { code: 'NG', label: 'Nigeria', currency: 'NGN', timezone: 'Africa/Lagos' },
-  { code: 'MK', label: 'North Macedonia', currency: 'MKD', timezone: 'Europe/Skopje' },
-  { code: 'NO', label: 'Norway', currency: 'NOK', timezone: 'Europe/Oslo' },
-  { code: 'OM', label: 'Oman', currency: 'OMR', timezone: 'Asia/Muscat' },
-  { code: 'PK', label: 'Pakistan', currency: 'PKR', timezone: 'Asia/Karachi' },
-  { code: 'PW', label: 'Palau', currency: 'USD', timezone: 'Pacific/Palau' },
-  { code: 'PS', label: 'Palestine', currency: 'ILS', timezone: 'Asia/Hebron' },
-  { code: 'PA', label: 'Panama', currency: 'PAB', timezone: 'America/Panama' },
-  { code: 'PG', label: 'Papua New Guinea', currency: 'PGK', timezone: 'Pacific/Port_Moresby' },
-  { code: 'PY', label: 'Paraguay', currency: 'PYG', timezone: 'America/Asuncion' },
-  { code: 'PE', label: 'Peru', currency: 'PEN', timezone: 'America/Lima' },
-  { code: 'PH', label: 'Philippines', currency: 'PHP', timezone: 'Asia/Manila' },
-  { code: 'PL', label: 'Poland', currency: 'PLN', timezone: 'Europe/Warsaw' },
-  { code: 'PT', label: 'Portugal', currency: 'EUR', timezone: 'Europe/Lisbon' },
-  { code: 'QA', label: 'Qatar', currency: 'QAR', timezone: 'Asia/Qatar' },
-  { code: 'RO', label: 'Romania', currency: 'RON', timezone: 'Europe/Bucharest' },
-  { code: 'RU', label: 'Russia', currency: 'RUB', timezone: 'Europe/Moscow' },
-  { code: 'RW', label: 'Rwanda', currency: 'RWF', timezone: 'Africa/Kigali' },
-  { code: 'KN', label: 'Saint Kitts and Nevis', currency: 'XCD', timezone: 'America/St_Kitts' },
-  { code: 'LC', label: 'Saint Lucia', currency: 'XCD', timezone: 'America/St_Lucia' },
-  { code: 'VC', label: 'Saint Vincent and the Grenadines', currency: 'XCD', timezone: 'America/St_Vincent' },
-  { code: 'WS', label: 'Samoa', currency: 'WST', timezone: 'Pacific/Apia' },
-  { code: 'SM', label: 'San Marino', currency: 'EUR', timezone: 'Europe/San_Marino' },
-  { code: 'ST', label: 'São Tomé and Príncipe', currency: 'STN', timezone: 'Africa/Sao_Tome' },
-  { code: 'SA', label: 'Saudi Arabia', currency: 'SAR', timezone: 'Asia/Riyadh' },
-  { code: 'SN', label: 'Senegal', currency: 'XOF', timezone: 'Africa/Dakar' },
-  { code: 'RS', label: 'Serbia', currency: 'RSD', timezone: 'Europe/Belgrade' },
-  { code: 'SC', label: 'Seychelles', currency: 'SCR', timezone: 'Indian/Mahe' },
-  { code: 'SL', label: 'Sierra Leone', currency: 'SLE', timezone: 'Africa/Freetown' },
-  { code: 'SG', label: 'Singapore', currency: 'SGD', timezone: 'Asia/Singapore' },
-  { code: 'SK', label: 'Slovakia', currency: 'EUR', timezone: 'Europe/Bratislava' },
-  { code: 'SI', label: 'Slovenia', currency: 'EUR', timezone: 'Europe/Ljubljana' },
-  { code: 'SB', label: 'Solomon Islands', currency: 'SBD', timezone: 'Pacific/Guadalcanal' },
-  { code: 'SO', label: 'Somalia', currency: 'SOS', timezone: 'Africa/Mogadishu' },
-  { code: 'ZA', label: 'South Africa', currency: 'ZAR', timezone: 'Africa/Johannesburg' },
-  { code: 'SS', label: 'South Sudan', currency: 'SSP', timezone: 'Africa/Juba' },
-  { code: 'ES', label: 'Spain', currency: 'EUR', timezone: 'Europe/Madrid' },
-  { code: 'LK', label: 'Sri Lanka', currency: 'LKR', timezone: 'Asia/Colombo' },
-  { code: 'SD', label: 'Sudan', currency: 'SDG', timezone: 'Africa/Khartoum' },
-  { code: 'SR', label: 'Suriname', currency: 'SRD', timezone: 'America/Paramaribo' },
-  { code: 'SE', label: 'Sweden', currency: 'SEK', timezone: 'Europe/Stockholm' },
-  { code: 'CH', label: 'Switzerland', currency: 'CHF', timezone: 'Europe/Zurich' },
-  { code: 'SY', label: 'Syria', currency: 'SYP', timezone: 'Asia/Damascus' },
-  { code: 'TJ', label: 'Tajikistan', currency: 'TJS', timezone: 'Asia/Dushanbe' },
-  { code: 'TZ', label: 'Tanzania', currency: 'TZS', timezone: 'Africa/Dar_es_Salaam' },
-  { code: 'TH', label: 'Thailand', currency: 'THB', timezone: 'Asia/Bangkok' },
-  { code: 'TL', label: 'Timor-Leste', currency: 'USD', timezone: 'Asia/Dili' },
-  { code: 'TG', label: 'Togo', currency: 'XOF', timezone: 'Africa/Lome' },
-  { code: 'TO', label: 'Tonga', currency: 'TOP', timezone: 'Pacific/Tongatapu' },
-  { code: 'TT', label: 'Trinidad and Tobago', currency: 'TTD', timezone: 'America/Port_of_Spain' },
-  { code: 'TN', label: 'Tunisia', currency: 'TND', timezone: 'Africa/Tunis' },
-  { code: 'TR', label: 'Turkey', currency: 'TRY', timezone: 'Europe/Istanbul' },
-  { code: 'TM', label: 'Turkmenistan', currency: 'TMT', timezone: 'Asia/Ashgabat' },
-  { code: 'TV', label: 'Tuvalu', currency: 'AUD', timezone: 'Pacific/Funafuti' },
-  { code: 'UG', label: 'Uganda', currency: 'UGX', timezone: 'Africa/Kampala' },
-  { code: 'UA', label: 'Ukraine', currency: 'UAH', timezone: 'Europe/Kyiv' },
-  { code: 'AE', label: 'United Arab Emirates', currency: 'AED', timezone: 'Asia/Dubai' },
-  { code: 'GB', label: 'United Kingdom', currency: 'GBP', timezone: 'Europe/London' },
   { code: 'US', label: 'United States', currency: 'USD', timezone: 'America/New_York' },
-  { code: 'UY', label: 'Uruguay', currency: 'UYU', timezone: 'America/Montevideo' },
-  { code: 'UZ', label: 'Uzbekistan', currency: 'UZS', timezone: 'Asia/Tashkent' },
-  { code: 'VU', label: 'Vanuatu', currency: 'VUV', timezone: 'Pacific/Efate' },
-  { code: 'VA', label: 'Vatican City', currency: 'EUR', timezone: 'Europe/Vatican' },
-  { code: 'VE', label: 'Venezuela', currency: 'VES', timezone: 'America/Caracas' },
-  { code: 'VN', label: 'Vietnam', currency: 'VND', timezone: 'Asia/Ho_Chi_Minh' },
-  { code: 'YE', label: 'Yemen', currency: 'YER', timezone: 'Asia/Aden' },
-  { code: 'ZM', label: 'Zambia', currency: 'ZMW', timezone: 'Africa/Lusaka' },
-  { code: 'ZW', label: 'Zimbabwe', currency: 'ZWL', timezone: 'Africa/Harare' },
+  { code: 'FR', label: 'France', currency: 'EUR', timezone: 'Europe/Paris' },
+  { code: 'ES', label: 'Spain', currency: 'EUR', timezone: 'Europe/Madrid' },
+  { code: 'RU', label: 'Russia', currency: 'RUB', timezone: 'Europe/Moscow' },
+  { code: 'AE', label: 'United Arab Emirates', currency: 'AED', timezone: 'Asia/Dubai' },
+  { code: 'SA', label: 'Saudi Arabia', currency: 'SAR', timezone: 'Asia/Riyadh' },
+  { code: 'EG', label: 'Egypt', currency: 'EGP', timezone: 'Africa/Cairo' },
+  { code: 'DZ', label: 'Algeria', currency: 'DZD', timezone: 'Africa/Algiers' },
+  { code: 'TN', label: 'Tunisia', currency: 'TND', timezone: 'Africa/Tunis' },
+  { code: 'GB', label: 'United Kingdom', currency: 'GBP', timezone: 'Europe/London' },
+  { code: 'CA', label: 'Canada', currency: 'CAD', timezone: 'America/Toronto' },
+  { code: 'DE', label: 'Germany', currency: 'EUR', timezone: 'Europe/Berlin' },
+  { code: 'IT', label: 'Italy', currency: 'EUR', timezone: 'Europe/Rome' },
+  { code: 'TR', label: 'Turkey', currency: 'TRY', timezone: 'Europe/Istanbul' },
+  { code: 'PE', label: 'Peru', currency: 'PEN', timezone: 'America/Lima' },
 ];
 
 const COUNTRY_BY_CODE = new Map(
@@ -1075,7 +716,7 @@ function getCountryDisplayLabel(code: string): string {
 }
 
 /* ============================================================
-   PENDING SIGNUP DRAFT (FOR EMAIL-CONFIRMATION FLOW)
+   PENDING SIGNUP DRAFT & AUTH HELPERS
    ============================================================ */
 type Mode = 'none' | 'login' | 'signup' | 'forgot';
 type AccountType = 'restaurant' | 'client' | 'AIOR_Owner';
@@ -1133,9 +774,6 @@ function isSupportedLang(value: unknown): value is AppLanguage {
   );
 }
 
-/* ============================================================
-   PROFILE & OWNER IDENTITY CHECK (public.profiles)
-   ============================================================ */
 const OWNER_EMAILS = new Set(
   (process.env.NEXT_PUBLIC_AIOR_OWNER_EMAIL ?? '')
     .split(',')
@@ -1191,7 +829,7 @@ async function getProfileRecord(
 }
 
 /* ============================================================
-   CUSTOM HOOKS (HYDRATION SAFE)
+   CUSTOM HOOKS
    ============================================================ */
 function useMounted() {
   const [mounted, setMounted] = useState(false);
@@ -1381,7 +1019,7 @@ function passwordStrength(pw: string): 1 | 2 | 3 | 4 {
 }
 
 /* ============================================================
-   RESTAURANTS SLIDER (STATIC + SLIDING + PREV/NEXT)
+   RESTAURANTS SLIDER
    ============================================================ */
 function RestaurantsSlider({
   restaurants,
@@ -1458,10 +1096,7 @@ function RestaurantsSlider({
                     />
                   ) : (
                     <div className="w-7 h-7 rounded-lg bg-indigo-500/15 border border-indigo-500/25 flex items-center justify-center shrink-0">
-                      <UtensilsCrossed
-                        className="w-3.5 h-3.5 text-indigo-400"
-                        aria-hidden
-                      />
+                      <UtensilsCrossed className="w-3.5 h-3.5 text-indigo-400" aria-hidden />
                     </div>
                   )}
 
@@ -1605,10 +1240,7 @@ function FAQItem({ q, a }: { q: string; a: string }) {
         className="w-full flex items-center justify-between gap-3 p-4 sm:p-5 text-start cursor-pointer"
       >
         <span className="flex items-start gap-3 text-xs sm:text-sm font-bold text-[rgb(var(--fg))] leading-[1.5] break-words min-w-0">
-          <HelpCircle
-            className="w-4 h-4 text-indigo-500 shrink-0 mt-0.5"
-            aria-hidden
-          />
+          <HelpCircle className="w-4 h-4 text-indigo-500 shrink-0 mt-0.5" aria-hidden />
           <span>{q}</span>
         </span>
         {open ? (
@@ -1707,7 +1339,7 @@ function Field({
 }
 
 /* ============================================================
-   AUTH MODAL (CONNECTED TO SUPABASE)
+   AUTH MODAL
    ============================================================ */
 const mapAuthErrorMessage = (msg: string): string => {
   if (/invalid login/i.test(msg)) return 'Invalid email or password.';
@@ -1767,11 +1399,13 @@ function AuthModal({
   const [countryCode, setCountryCode] = useState('MA');
   const [currencyCode, setCurrencyCode] = useState('MAD');
   const [timezone, setTimezone] = useState('Africa/Casablanca');
-  const [subscriptionExpiresAt, setSubscriptionExpiresAt] = useState(() =>
+  const [registrationDateIso, setRegistrationDateIso] = useState(() =>
     getRegistrationDateIso()
   );
 
-  const preserveEmailForNextModeRef = useRef<string | null>(null);
+  const preserveEmailRef = useRef<string | null>(null);
+  const latestEmailRef = useRef('');
+  latestEmailRef.current = email;
 
   useEffect(() => {
     setErrorMsg(null);
@@ -1780,8 +1414,8 @@ function AuthModal({
     setLoginCountdown(null);
     setShowPass(false);
 
-    const carriedEmail = preserveEmailForNextModeRef.current;
-    preserveEmailForNextModeRef.current = null;
+    const carriedEmail = preserveEmailRef.current;
+    preserveEmailRef.current = null;
 
     if (mode === 'signup') {
       setEmail('');
@@ -1793,7 +1427,7 @@ function AuthModal({
       setCountryCode('MA');
       setCurrencyCode('MAD');
       setTimezone('Africa/Casablanca');
-      setSubscriptionExpiresAt(getRegistrationDateIso());
+      setRegistrationDateIso(getRegistrationDateIso());
       setAccountType('restaurant');
       setAgree(true);
     } else if (mode === 'login') {
@@ -1808,28 +1442,20 @@ function AuthModal({
   }, [mode]);
 
   useEffect(() => {
-    if (!open || mode !== 'signup') return;
-    const tick = () => setSubscriptionExpiresAt(getRegistrationDateIso());
-    tick();
-    const id = window.setInterval(tick, 1000);
-    return () => window.clearInterval(id);
-  }, [open, mode]);
-
-  useEffect(() => {
     if (!open || mode !== 'signup' || !isCheckEmail) return;
     setLoginCountdown(3);
     const interval = window.setInterval(() => {
       setLoginCountdown((prev) => (prev === null || prev <= 1 ? 0 : prev - 1));
     }, 1000);
     const timeout = window.setTimeout(() => {
-      preserveEmailForNextModeRef.current = email.trim();
+      preserveEmailRef.current = latestEmailRef.current.trim();
       setMode('login');
     }, 3000);
     return () => {
       window.clearInterval(interval);
       window.clearTimeout(timeout);
     };
-  }, [open, mode, isCheckEmail, email, setMode]);
+  }, [open, mode, isCheckEmail, setMode]);
 
   useEffect(() => {
     if (!open) return;
@@ -1852,7 +1478,8 @@ function AuthModal({
   const syncUserRecord = async (
     supabase: SupabaseClient,
     user: { id: string; email?: string | null },
-    payload: PendingSignupDraft
+    payload: PendingSignupDraft,
+    options: { includeSubscriptionExpiry: boolean }
   ) => {
     const profileCheck = await getProfileRecord(supabase, user.id);
     if (isPlatformOwnerIdentity(profileCheck, user.email)) {
@@ -1866,10 +1493,26 @@ function AuthModal({
       ? payload.preferredLang
       : DEFAULT_LANGUAGE;
     const cleanPhone = payload.mobile.trim() || null;
+    const cleanFullName = payload.fullName.trim();
+
+    if (!profileCheck) {
+      await supabase
+        .from('profiles')
+        .upsert(
+          {
+            id: user.id,
+            email: user.email ?? payload.email,
+            full_name: cleanFullName,
+            mobile_number: cleanPhone,
+            account_type: payload.accountType,
+            preferred_language: validLang,
+          },
+          { onConflict: 'id' }
+        );
+    }
 
     if (payload.accountType === 'restaurant') {
       const cleanName = payload.restaurantName.trim() || 'My Restaurant';
-      const nowIso = getRegistrationDateIso();
 
       const { data: existingResto, error: fetchErr } = await supabase
         .from('restaurants')
@@ -1882,17 +1525,22 @@ function AuthModal({
       if (fetchErr) throw fetchErr;
 
       if (existingResto?.id) {
+        const updatePayload: Record<string, unknown> = {
+          name: cleanName,
+          country_code: payload.countryCode,
+          currency_code: payload.currencyCode,
+          timezone: payload.timezone,
+          whatsapp_phone: cleanPhone,
+          preferred_language: validLang,
+        };
+        if (options.includeSubscriptionExpiry) {
+          updatePayload.subscription_expires_at =
+            payload.subscriptionExpiresAt || getRegistrationDateIso();
+        }
+
         const { error: updErr } = await supabase
           .from('restaurants')
-          .update({
-            name: cleanName,
-            country_code: payload.countryCode,
-            currency_code: payload.currencyCode,
-            timezone: payload.timezone,
-            whatsapp_phone: cleanPhone,
-            preferred_language: validLang,
-            subscription_expires_at: nowIso,
-          })
+          .update(updatePayload)
           .eq('id', existingResto.id)
           .eq('owner_id', user.id);
 
@@ -1903,20 +1551,25 @@ function AuthModal({
         return;
       }
 
+      const insertPayload: Record<string, unknown> = {
+        owner_id: user.id,
+        slug: buildSlug(cleanName),
+        name: cleanName,
+        country_code: payload.countryCode,
+        currency_code: payload.currencyCode,
+        timezone: payload.timezone,
+        whatsapp_phone: cleanPhone,
+        preferred_language: validLang,
+        subscription_status: 'paid',
+      };
+      if (options.includeSubscriptionExpiry) {
+        insertPayload.subscription_expires_at =
+          payload.subscriptionExpiresAt || getRegistrationDateIso();
+      }
+
       const { data: createdResto, error: insErr } = await supabase
         .from('restaurants')
-        .insert({
-          owner_id: user.id,
-          slug: buildSlug(cleanName),
-          name: cleanName,
-          country_code: payload.countryCode,
-          currency_code: payload.currencyCode,
-          timezone: payload.timezone,
-          whatsapp_phone: cleanPhone,
-          preferred_language: validLang,
-          subscription_status: 'paid',
-          subscription_expires_at: nowIso,
-        })
+        .insert(insertPayload)
         .select('id')
         .single();
 
@@ -1932,7 +1585,7 @@ function AuthModal({
       .upsert(
         {
           user_id: user.id,
-          full_name: payload.fullName.trim() || null,
+          full_name: cleanFullName || null,
           mobile_number: cleanPhone,
           preferred_language: validLang,
         },
@@ -1985,24 +1638,20 @@ function AuthModal({
       if (mode === 'signup') {
         const matchedCountry =
           COUNTRY_BY_CODE.get(countryCode.toUpperCase()) ?? WORLD_COUNTRIES[0];
-        const finalCountry = matchedCountry.code;
-        const finalCurrency = matchedCountry.currency;
-        const finalTimezone = matchedCountry.timezone;
-        const cleanRestoName = restaurantName.trim() || 'My Restaurant';
-        const nowIso = getRegistrationDateIso();
-        setSubscriptionExpiresAt(nowIso);
+        const signupIso = getRegistrationDateIso();
+        setRegistrationDateIso(signupIso);
 
         const draft: PendingSignupDraft = {
           email: trimmedEmail,
           accountType,
           fullName: fullName.trim(),
           mobile: mobile.trim(),
-          restaurantName: cleanRestoName,
-          countryCode: finalCountry,
-          currencyCode: finalCurrency,
-          timezone: finalTimezone,
+          restaurantName: restaurantName.trim() || 'My Restaurant',
+          countryCode: matchedCountry.code,
+          currencyCode: matchedCountry.currency,
+          timezone: matchedCountry.timezone,
           preferredLang: lang,
-          subscriptionExpiresAt: nowIso,
+          subscriptionExpiresAt: signupIso,
         };
 
         const { data, error } = await supabase.auth.signUp({
@@ -2022,7 +1671,7 @@ function AuthModal({
               subscription_status:
                 draft.accountType === 'restaurant' ? 'paid' : undefined,
               subscription_expires_at:
-                draft.accountType === 'restaurant' ? nowIso : undefined,
+                draft.accountType === 'restaurant' ? signupIso : undefined,
             },
           },
         });
@@ -2034,7 +1683,10 @@ function AuthModal({
           setSuccessMsg('Check your email to confirm your account.');
         } else if (data.user) {
           setSuccessMsg('Account created successfully.');
-          await syncUserRecord(supabase, data.user, draft);
+          await syncUserRecord(supabase, data.user, draft, {
+            includeSubscriptionExpiry: true,
+          });
+          clearPendingDraft();
         }
       } else if (mode === 'login') {
         const { data, error } = await supabase.auth.signInWithPassword({
@@ -2045,9 +1697,7 @@ function AuthModal({
 
         if (data.user) {
           const profile = await getProfileRecord(supabase, data.user.id);
-          const ownerDetected = isPlatformOwnerIdentity(profile, data.user.email);
-
-          if (ownerDetected) {
+          if (isPlatformOwnerIdentity(profile, data.user.email)) {
             clearPendingDraft();
             setSuccessMsg('Signed in successfully.');
             setMode('none');
@@ -2066,8 +1716,6 @@ function AuthModal({
               ? profileType
               : savedDraft?.accountType ??
                 (normalizedMetaType === 'client' ? 'client' : 'restaurant');
-
-          const nowIso = getRegistrationDateIso();
 
           const draftToSync: PendingSignupDraft = savedDraft ?? {
             email: profile?.email ?? data.user.email ?? trimmedEmail,
@@ -2100,11 +1748,17 @@ function AuthModal({
               : isSupportedLang(meta.preferred_language)
               ? meta.preferred_language
               : lang,
-            subscriptionExpiresAt: nowIso,
+            subscriptionExpiresAt: '',
           };
 
+          const shouldSetInitialExpiry =
+            resolvedType === 'restaurant' &&
+            Boolean(savedDraft?.subscriptionExpiresAt);
+
           setSuccessMsg('Signed in successfully.');
-          await syncUserRecord(supabase, data.user, draftToSync);
+          await syncUserRecord(supabase, data.user, draftToSync, {
+            includeSubscriptionExpiry: shouldSetInitialExpiry,
+          });
           clearPendingDraft();
         }
       } else {
@@ -2126,14 +1780,8 @@ function AuthModal({
 
   const strength = passwordStrength(password);
   const sLabels = ['Weak', 'Fair', 'Good', 'Strong'];
-  const sColors = [
-    'bg-rose-500',
-    'bg-amber-500',
-    'bg-yellow-400',
-    'bg-emerald-500',
-  ];
-  const ModalHeaderIcon =
-    mode === 'login' ? LogIn : mode === 'signup' ? UserPlus : KeyRound;
+  const sColors = ['bg-rose-500', 'bg-amber-500', 'bg-yellow-400', 'bg-emerald-500'];
+  const ModalHeaderIcon = mode === 'login' ? LogIn : mode === 'signup' ? UserPlus : KeyRound;
 
   return (
     <div
@@ -2144,13 +1792,7 @@ function AuthModal({
         ref={trapRef}
         role="dialog"
         aria-modal="true"
-        aria-label={
-          mode === 'login'
-            ? 'Sign In'
-            : mode === 'signup'
-            ? 'Create Account'
-            : 'Reset Password'
-        }
+        aria-label={mode === 'login' ? 'Sign In' : mode === 'signup' ? 'Create Account' : 'Reset Password'}
         onClick={(e) => e.stopPropagation()}
         className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-3xl max-w-md w-full p-5 sm:p-7 relative shadow-2xl max-h-[90dvh] overflow-y-auto"
       >
@@ -2175,18 +1817,11 @@ function AuthModal({
         )}
 
         <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-2xl bg-gradient-to-tr from-indigo-600 to-violet-500 flex items-center justify-center mb-4 shadow-lg shadow-indigo-600/30">
-          <ModalHeaderIcon
-            className="w-5 h-5 sm:w-6 sm:h-6 text-white"
-            aria-hidden
-          />
+          <ModalHeaderIcon className="w-5 h-5 sm:w-6 sm:h-6 text-white" aria-hidden />
         </div>
 
         <h3 className="text-lg sm:text-xl font-black text-[rgb(var(--fg))] mb-1 leading-[1.3]">
-          {mode === 'login'
-            ? 'Welcome back'
-            : mode === 'signup'
-            ? 'Create your account'
-            : 'Reset your password'}
+          {mode === 'login' ? 'Welcome back' : mode === 'signup' ? 'Create your account' : 'Reset your password'}
         </h3>
         <p className="text-xs text-[rgb(var(--muted))] mb-5 leading-[1.55]">
           {mode === 'login'
@@ -2200,10 +1835,7 @@ function AuthModal({
           {mode === 'signup' && (
             <>
               <div>
-                <label
-                  htmlFor="lang"
-                  className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1.5 leading-[1.4]"
-                >
+                <label htmlFor="lang" className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1.5 leading-[1.4]">
                   Preferred language
                 </label>
                 <div className="relative">
@@ -2223,10 +1855,7 @@ function AuthModal({
                       </option>
                     ))}
                   </select>
-                  <ChevronDown
-                    className="absolute end-3.5 top-1/2 -translate-y-1/2 w-4 h-4 opacity-55 pointer-events-none"
-                    aria-hidden
-                  />
+                  <ChevronDown className="absolute end-3.5 top-1/2 -translate-y-1/2 w-4 h-4 opacity-55 pointer-events-none" aria-hidden />
                 </div>
               </div>
 
@@ -2249,13 +1878,8 @@ function AuthModal({
                             : 'bg-[rgb(var(--panel-2))] border-[rgb(var(--line)/0.12)] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))]'
                         }`}
                       >
-                        <TypeIcon
-                          className="w-3.5 h-3.5 shrink-0"
-                          aria-hidden
-                        />
-                        <span className="truncate">
-                          {type === 'restaurant' ? 'Restaurant' : 'Client'}
-                        </span>
+                        <TypeIcon className="w-3.5 h-3.5 shrink-0" aria-hidden />
+                        <span className="truncate">{type === 'restaurant' ? 'Restaurant' : 'Client'}</span>
                       </button>
                     );
                   })}
@@ -2264,11 +1888,7 @@ function AuthModal({
 
               {accountType === 'restaurant' && (
                 <>
-                  <Field
-                    id="resto"
-                    label="Restaurant name"
-                    icon={<Building2 className={iconCls} aria-hidden />}
-                  >
+                  <Field id="resto" label="Restaurant name" icon={<Building2 className={iconCls} aria-hidden />}>
                     <input
                       id="resto"
                       required
@@ -2280,11 +1900,7 @@ function AuthModal({
                     />
                   </Field>
 
-                  <Field
-                    id="country"
-                    label="Country"
-                    icon={<Globe className={iconCls} aria-hidden />}
-                  >
+                  <Field id="country" label="Country" icon={<Globe className={iconCls} aria-hidden />}>
                     <select
                       id="country"
                       value={countryCode}
@@ -2297,52 +1913,23 @@ function AuthModal({
                         </option>
                       ))}
                     </select>
-                    <ChevronDown
-                      className="absolute end-3.5 top-1/2 -translate-y-1/2 w-4 h-4 opacity-55 pointer-events-none"
-                      aria-hidden
-                    />
+                    <ChevronDown className="absolute end-3.5 top-1/2 -translate-y-1/2 w-4 h-4 opacity-55 pointer-events-none" aria-hidden />
                   </Field>
 
-                  <Field
-                    id="currency"
-                    label="Currency"
-                    icon={<Coins className={iconCls} aria-hidden />}
-                  >
-                    <input
-                      id="currency"
-                      type="text"
-                      readOnly
-                      value={currencyCode}
-                      className={`${inputBase} notranslate`}
-                      translate="no"
-                    />
+                  <Field id="currency" label="Currency" icon={<Coins className={iconCls} aria-hidden />}>
+                    <input id="currency" type="text" readOnly value={currencyCode} className={`${inputBase} notranslate`} translate="no" />
                   </Field>
 
-                  <Field
-                    id="timezone"
-                    label="Timezone"
-                    icon={<Timer className={iconCls} aria-hidden />}
-                  >
-                    <input
-                      id="timezone"
-                      type="text"
-                      readOnly
-                      value={timezone}
-                      className={`${inputBase} notranslate`}
-                      translate="no"
-                    />
+                  <Field id="timezone" label="Timezone" icon={<Timer className={iconCls} aria-hidden />}>
+                    <input id="timezone" type="text" readOnly value={timezone} className={`${inputBase} notranslate`} translate="no" />
                   </Field>
 
-                  <Field
-                    id="subscription-expires-at"
-                    label="Date/Time Now"
-                    icon={<CalendarClock className={iconCls} aria-hidden />}
-                  >
+                  <Field id="registration-date" label="Registration date" icon={<CalendarClock className={iconCls} aria-hidden />}>
                     <input
-                      id="subscription-expires-at"
+                      id="registration-date"
                       type="text"
                       readOnly
-                      value={formatCurrentDateTimeDisplay(subscriptionExpiresAt)}
+                      value={formatCurrentDateTimeDisplay(registrationDateIso)}
                       className={`${inputBase} notranslate`}
                       translate="no"
                     />
@@ -2350,11 +1937,7 @@ function AuthModal({
                 </>
               )}
 
-              <Field
-                id="fullname"
-                label="Full name"
-                icon={<User className={iconCls} aria-hidden />}
-              >
+              <Field id="fullname" label="Full name" icon={<User className={iconCls} aria-hidden />}>
                 <input
                   id="fullname"
                   required={accountType === 'client'}
@@ -2368,11 +1951,7 @@ function AuthModal({
             </>
           )}
 
-          <Field
-            id="email"
-            label="Email address"
-            icon={<Mail className={iconCls} aria-hidden />}
-          >
+          <Field id="email" label="Email address" icon={<Mail className={iconCls} aria-hidden />}>
             <input
               id="email"
               type="email"
@@ -2386,11 +1965,7 @@ function AuthModal({
           </Field>
 
           {mode === 'signup' && (
-            <Field
-              id="mobile"
-              label="Mobile number"
-              icon={<Phone className={iconCls} aria-hidden />}
-            >
+            <Field id="mobile" label="Mobile number" icon={<Phone className={iconCls} aria-hidden />}>
               <input
                 id="mobile"
                 type="tel"
@@ -2407,10 +1982,7 @@ function AuthModal({
 
           {mode !== 'forgot' && (
             <div>
-              <label
-                htmlFor="pw"
-                className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1.5 leading-[1.4]"
-              >
+              <label htmlFor="pw" className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1.5 leading-[1.4]">
                 Password
               </label>
               <div className="relative">
@@ -2423,9 +1995,7 @@ function AuthModal({
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="••••••••"
                   className={`${inputBase} pe-11`}
-                  autoComplete={
-                    mode === 'login' ? 'current-password' : 'new-password'
-                  }
+                  autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
                 />
                 <button
                   type="button"
@@ -2433,37 +2003,22 @@ function AuthModal({
                   aria-label="Toggle password"
                   className="absolute end-3.5 top-1/2 -translate-y-1/2 opacity-60 hover:opacity-100 cursor-pointer"
                 >
-                  {showPass ? (
-                    <EyeOff className="w-4 h-4" aria-hidden />
-                  ) : (
-                    <Eye className="w-4 h-4" aria-hidden />
-                  )}
+                  {showPass ? <EyeOff className="w-4 h-4" aria-hidden /> : <Eye className="w-4 h-4" aria-hidden />}
                 </button>
               </div>
               {mode === 'signup' && password && (
                 <div className="mt-2 flex items-center gap-2">
                   <div className="flex-1 h-1 rounded-full bg-[rgb(var(--line)/0.15)] overflow-hidden">
-                    <div
-                      className={`h-full transition-all ${
-                        sColors[strength - 1]
-                      }`}
-                      style={{ width: `${(strength / 4) * 100}%` }}
-                    />
+                    <div className={`h-full transition-all ${sColors[strength - 1]}`} style={{ width: `${(strength / 4) * 100}%` }} />
                   </div>
-                  <span className="text-[10px] font-bold text-[rgb(var(--muted))] shrink-0">
-                    {sLabels[strength - 1]}
-                  </span>
+                  <span className="text-[10px] font-bold text-[rgb(var(--muted))] shrink-0">{sLabels[strength - 1]}</span>
                 </div>
               )}
             </div>
           )}
 
           {mode === 'signup' && (
-            <Field
-              id="pw2"
-              label="Confirm password"
-              icon={<KeyRound className={iconCls} aria-hidden />}
-            >
+            <Field id="pw2" label="Confirm password" icon={<KeyRound className={iconCls} aria-hidden />}>
               <input
                 id="pw2"
                 type="password"
@@ -2499,41 +2054,23 @@ function AuthModal({
               />
               <span className="break-words">
                 I agree to the{' '}
-                <a href="/terms" className="text-indigo-500 hover:underline">
-                  Terms of Service
-                </a>{' '}
+                <a href="/terms" className="text-indigo-500 hover:underline">Terms of Service</a>{' '}
                 and{' '}
-                <a href="/privacy" className="text-indigo-500 hover:underline">
-                  Privacy Policy
-                </a>
+                <a href="/privacy" className="text-indigo-500 hover:underline">Privacy Policy</a>
               </span>
             </label>
           )}
 
           {errorMsg && (
-            <div
-              role="alert"
-              className="flex items-start gap-2 bg-rose-500/10 border border-rose-500/25 rounded-xl px-3.5 py-2.5"
-            >
-              <AlertCircle
-                className="w-4 h-4 text-rose-500 shrink-0 mt-0.5"
-                aria-hidden
-              />
-              <span className="text-[11px] text-rose-500 font-semibold leading-[1.5] break-words">
-                {errorMsg}
-              </span>
+            <div role="alert" className="flex items-start gap-2 bg-rose-500/10 border border-rose-500/25 rounded-xl px-3.5 py-2.5">
+              <AlertCircle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" aria-hidden />
+              <span className="text-[11px] text-rose-500 font-semibold leading-[1.5] break-words">{errorMsg}</span>
             </div>
           )}
 
           {successMsg && (
-            <div
-              role="status"
-              className="flex items-start gap-2 bg-emerald-500/10 border border-emerald-500/25 rounded-xl px-3.5 py-2.5"
-            >
-              <CheckCircle2
-                className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5"
-                aria-hidden
-              />
+            <div role="status" className="flex items-start gap-2 bg-emerald-500/10 border border-emerald-500/25 rounded-xl px-3.5 py-2.5">
+              <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" aria-hidden />
               <span className="text-[11px] text-emerald-500 font-semibold leading-[1.5] break-words">
                 {successMsg}
                 {isCheckEmail && loginCountdown !== null && (
@@ -2551,13 +2088,7 @@ function AuthModal({
             className="w-full bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 active:scale-95 text-white py-3.5 rounded-xl font-black text-sm transition shadow-lg shadow-indigo-600/30 cursor-pointer flex items-center justify-center gap-2 disabled:opacity-60 leading-[1.3]"
           >
             {loading && <Loader2 className="w-4 h-4 animate-spin" aria-hidden />}
-            <span>
-              {mode === 'login'
-                ? 'Sign In'
-                : mode === 'signup'
-                ? 'Create Account'
-                : 'Send Reset Link'}
-            </span>
+            <span>{mode === 'login' ? 'Sign In' : mode === 'signup' ? 'Create Account' : 'Send Reset Link'}</span>
           </button>
         </form>
 
@@ -2566,22 +2097,14 @@ function AuthModal({
             {mode === 'login' ? (
               <>
                 Don&apos;t have an account?{' '}
-                <button
-                  type="button"
-                  onClick={() => setMode('signup')}
-                  className="text-indigo-500 font-bold hover:underline cursor-pointer"
-                >
+                <button type="button" onClick={() => setMode('signup')} className="text-indigo-500 font-bold hover:underline cursor-pointer">
                   Create one
                 </button>
               </>
             ) : (
               <>
                 Already have an account?{' '}
-                <button
-                  type="button"
-                  onClick={() => setMode('login')}
-                  className="text-indigo-500 font-bold hover:underline cursor-pointer"
-                >
+                <button type="button" onClick={() => setMode('login')} className="text-indigo-500 font-bold hover:underline cursor-pointer">
                   Sign in
                 </button>
               </>
@@ -2616,13 +2139,9 @@ export default function AllInOneRestaurantPlatform() {
 
   const copy = PAGE_COPY[language] ?? PAGE_COPY.en;
 
-  const [restaurantsTicker, setRestaurantsTicker] = useState<
-    PublicRestaurantTickerItem[]
-  >([]);
+  const [restaurantsTicker, setRestaurantsTicker] = useState<PublicRestaurantTickerItem[]>([]);
   const [loadingRestaurants, setLoadingRestaurants] = useState<boolean>(true);
-  const [ownerWhatsapp, setOwnerWhatsapp] = useState<string>(
-    FALLBACK_OWNER_WHATSAPP
-  );
+  const [ownerWhatsapp, setOwnerWhatsapp] = useState<string>(FALLBACK_OWNER_WHATSAPP);
 
   const progress = useScrollProgress();
   const showBackTop = useScrolled(600);
@@ -2667,7 +2186,7 @@ export default function AllInOneRestaurantPlatform() {
   }, []);
 
   useEffect(() => {
-    fetchRestaurantsTicker();
+    void fetchRestaurantsTicker();
   }, [fetchRestaurantsTicker]);
 
   const ownerWhatsappDigits = normalizeWhatsappDigits(ownerWhatsapp);
@@ -2712,11 +2231,8 @@ export default function AllInOneRestaurantPlatform() {
     <div
       dir={dir}
       translate="yes"
-      className={`${
-        theme === 'dark' ? 'dark' : ''
-      } bg-[rgb(var(--bg))] text-[rgb(var(--fg))] min-h-dvh w-full max-w-full overflow-x-clip selection:bg-indigo-600 selection:text-white`}
+      className="bg-[rgb(var(--bg))] text-[rgb(var(--fg))] min-h-dvh w-full max-w-full overflow-x-clip selection:bg-indigo-600 selection:text-white"
     >
-      {/* Top Scroll Progress */}
       <div className="fixed top-0 inset-x-0 h-0.5 z-[60]" aria-hidden>
         <div
           className="h-full bg-gradient-to-r from-indigo-500 to-violet-500"
@@ -2740,36 +2256,25 @@ export default function AllInOneRestaurantPlatform() {
               alt="AIOR Operation System"
               className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl object-contain bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] p-0.5 shrink-0"
             />
-            <span
-              className="text-xs sm:text-base font-black tracking-tight truncate notranslate"
-              translate="no"
-            >
+            <span className="text-xs sm:text-base font-black tracking-tight truncate notranslate" translate="no">
               AIOR Operation System
             </span>
           </a>
 
           <nav className="hidden lg:flex items-center gap-8 text-[13px] font-bold text-[rgb(var(--muted))] shrink-0">
-            <a href="#features" className="hover:text-[rgb(var(--fg))] transition-colors whitespace-nowrap">
-              {copy.nav.features}
-            </a>
-            <a href="#platform" className="hover:text-[rgb(var(--fg))] transition-colors whitespace-nowrap">
-              {copy.nav.platform}
-            </a>
-            <a href="#pricing" className="hover:text-[rgb(var(--fg))] transition-colors whitespace-nowrap">
-              {copy.nav.pricing}
-            </a>
-            <a href="#faq" className="hover:text-[rgb(var(--fg))] transition-colors whitespace-nowrap">
-              {copy.nav.faq}
-            </a>
+            <a href="#features" className="hover:text-[rgb(var(--fg))] transition-colors whitespace-nowrap">{copy.nav.features}</a>
+            <a href="#platform" className="hover:text-[rgb(var(--fg))] transition-colors whitespace-nowrap">{copy.nav.platform}</a>
+            <a href="#pricing" className="hover:text-[rgb(var(--fg))] transition-colors whitespace-nowrap">{copy.nav.pricing}</a>
+            <a href="#faq" className="hover:text-[rgb(var(--fg))] transition-colors whitespace-nowrap">{copy.nav.faq}</a>
           </nav>
 
-          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+          <div className="flex items-center gap-1 sm:gap-2.5 shrink-0">
             <ThemeToggle theme={theme} toggle={toggleTheme} />
             <LanguageSwitcher value={language} onChange={changeLanguage} />
             <button
               type="button"
               onClick={() => setMode('login')}
-              className="text-[11px] sm:text-xs font-bold text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] px-2 py-2 cursor-pointer whitespace-nowrap"
+              className="text-[11px] sm:text-xs font-bold text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] px-1.5 sm:px-2 py-2 cursor-pointer whitespace-nowrap"
             >
               {copy.nav.signIn}
             </button>
@@ -2787,11 +2292,7 @@ export default function AllInOneRestaurantPlatform() {
               aria-expanded={mobileOpen}
               className="lg:hidden bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] p-2 rounded-xl cursor-pointer shrink-0"
             >
-              {mobileOpen ? (
-                <X className="w-4 h-4" aria-hidden />
-              ) : (
-                <Menu className="w-4 h-4" aria-hidden />
-              )}
+              {mobileOpen ? <X className="w-4 h-4" aria-hidden /> : <Menu className="w-4 h-4" aria-hidden />}
             </button>
           </div>
         </div>
@@ -2818,10 +2319,7 @@ export default function AllInOneRestaurantPlatform() {
       </header>
 
       {/* HERO */}
-      <section
-        id="main"
-        className="relative pt-10 sm:pt-20 pb-16 sm:pb-24 px-4 overflow-hidden"
-      >
+      <section id="main" className="relative pt-10 sm:pt-20 pb-16 sm:pb-24 px-4 overflow-hidden">
         <div className="absolute top-0 start-1/2 -translate-x-1/2 rtl:translate-x-1/2 w-[520px] max-w-full h-[380px] bg-indigo-600/15 blur-[130px] rounded-full pointer-events-none" />
         <div className="absolute inset-0 bg-[linear-gradient(to_right,rgb(var(--line)/0.04)_1px,transparent_1px),linear-gradient(to_bottom,rgb(var(--line)/0.04)_1px,transparent_1px)] [background-size:56px_56px] [mask-image:radial-gradient(ellipse_at_center,black,transparent_75%)] pointer-events-none" />
 
@@ -2849,10 +2347,7 @@ export default function AllInOneRestaurantPlatform() {
                 className="w-full sm:w-auto bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 active:scale-95 text-white px-6 sm:px-8 py-3.5 sm:py-4 rounded-2xl font-black text-sm shadow-xl shadow-indigo-600/30 transition flex items-center justify-center gap-2 cursor-pointer leading-[1.3]"
               >
                 <span>{copy.hero.ctaPrimary}</span>
-                <ArrowRight
-                  className="w-4 h-4 rtl:rotate-180 shrink-0"
-                  aria-hidden
-                />
+                <ArrowRight className="w-4 h-4 rtl:rotate-180 shrink-0" aria-hidden />
               </button>
               <a
                 href="#features"
@@ -2873,13 +2368,8 @@ export default function AllInOneRestaurantPlatform() {
                   <span className="w-2.5 h-2.5 rounded-full bg-amber-400/70 shrink-0" />
                   <span className="w-2.5 h-2.5 rounded-full bg-emerald-500/70 shrink-0" />
                   <div className="mx-auto flex items-center gap-1.5 text-[10px] text-[rgb(var(--muted))] border border-[rgb(var(--line)/0.08)] rounded-md px-2.5 py-1 truncate max-w-[65%]">
-                    <ShieldCheck
-                      className="w-3 h-3 text-emerald-500 shrink-0"
-                      aria-hidden
-                    />
-                    <span className="truncate notranslate" translate="no">
-                      www.aior.vercel.app
-                    </span>
+                    <ShieldCheck className="w-3 h-3 text-emerald-500 shrink-0" aria-hidden />
+                    <span className="truncate notranslate" translate="no">www.aior.vercel.app</span>
                   </div>
                 </div>
 
@@ -2887,14 +2377,9 @@ export default function AllInOneRestaurantPlatform() {
                   <aside className="hidden sm:flex col-span-3 lg:col-span-2 flex-col gap-1 border-e border-[rgb(var(--line)/0.08)] p-3">
                     <div className="flex items-center gap-2 mb-3 px-1">
                       <div className="w-6 h-6 rounded-lg bg-gradient-to-tr from-indigo-600 to-violet-500 flex items-center justify-center shrink-0">
-                        <LayoutDashboard
-                          className="w-3.5 h-3.5 text-white"
-                          aria-hidden
-                        />
+                        <LayoutDashboard className="w-3.5 h-3.5 text-white" aria-hidden />
                       </div>
-                      <span className="text-[10px] font-black truncate">
-                        {copy.hero.dashboard}
-                      </span>
+                      <span className="text-[10px] font-black truncate">{copy.hero.dashboard}</span>
                     </div>
                     {[
                       { label: copy.features[0].title.split(' ')[0], Icon: ShoppingBag },
@@ -2907,9 +2392,7 @@ export default function AllInOneRestaurantPlatform() {
                       <div
                         key={i}
                         className={`flex items-center gap-2 px-2 py-1.5 rounded-lg text-[10px] font-semibold truncate ${
-                          i === 0
-                            ? 'bg-indigo-500/15 text-indigo-500'
-                            : 'text-[rgb(var(--muted))]'
+                          i === 0 ? 'bg-indigo-500/15 text-indigo-500' : 'text-[rgb(var(--muted))]'
                         }`}
                       >
                         <Icon className="w-3 h-3 shrink-0" aria-hidden />
@@ -2921,12 +2404,8 @@ export default function AllInOneRestaurantPlatform() {
                   <main className="col-span-12 sm:col-span-9 lg:col-span-10 p-3 sm:p-4 space-y-3 min-w-0">
                     <div className="flex items-center justify-between gap-2">
                       <div className="text-start min-w-0">
-                        <div className="text-[11px] font-black truncate">
-                          {copy.hero.dashboard}
-                        </div>
-                        <div className="text-[9px] text-[rgb(var(--muted))] truncate">
-                          {copy.hero.synced}
-                        </div>
+                        <div className="text-[11px] font-black truncate">{copy.hero.dashboard}</div>
+                        <div className="text-[9px] text-[rgb(var(--muted))] truncate">{copy.hero.synced}</div>
                       </div>
                       <div className="flex items-center gap-1.5 text-[9px] font-bold text-emerald-500 bg-emerald-500/10 border border-emerald-500/20 rounded-full px-2.5 py-1 shrink-0">
                         <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
@@ -2940,43 +2419,23 @@ export default function AllInOneRestaurantPlatform() {
                         { l: copy.hero.orders, v: '312', d: '+8%' },
                         { l: copy.hero.foodCost, v: '28%', d: '-4%' },
                       ].map((s) => (
-                        <div
-                          key={s.l}
-                          className="rounded-xl border border-[rgb(var(--line)/0.08)] p-2 sm:p-2.5 text-start min-w-0"
-                        >
-                          <div className="text-[8px] sm:text-[9px] text-[rgb(var(--muted))] font-bold uppercase truncate">
-                            {s.l}
-                          </div>
-                          <div className="text-xs sm:text-sm font-black mt-0.5 tabular-nums truncate">
-                            {s.v}
-                          </div>
-                          <div className="text-[8px] sm:text-[9px] font-bold text-emerald-500 tabular-nums">
-                            {s.d}
-                          </div>
+                        <div key={s.l} className="rounded-xl border border-[rgb(var(--line)/0.08)] p-2 sm:p-2.5 text-start min-w-0">
+                          <div className="text-[8px] sm:text-[9px] text-[rgb(var(--muted))] font-bold uppercase truncate">{s.l}</div>
+                          <div className="text-xs sm:text-sm font-black mt-0.5 tabular-nums truncate">{s.v}</div>
+                          <div className="text-[8px] sm:text-[9px] font-bold text-emerald-500 tabular-nums">{s.d}</div>
                         </div>
                       ))}
                     </div>
 
                     <div className="rounded-xl border border-[rgb(var(--line)/0.08)] p-3">
                       <div className="flex items-center justify-between mb-2">
-                        <span className="text-[9px] font-bold text-[rgb(var(--muted))] uppercase tracking-wider">
-                          {copy.hero.revenueChart}
-                        </span>
-                        <BarChart3
-                          className="w-3.5 h-3.5 text-indigo-500"
-                          aria-hidden
-                        />
+                        <span className="text-[9px] font-bold text-[rgb(var(--muted))] uppercase tracking-wider">{copy.hero.revenueChart}</span>
+                        <BarChart3 className="w-3.5 h-3.5 text-indigo-500" aria-hidden />
                       </div>
                       <div className="flex items-end gap-1 sm:gap-1.5 h-16">
-                        {[40, 65, 50, 80, 60, 95, 72, 88, 55, 70, 92, 78].map(
-                          (h, i) => (
-                            <div
-                              key={i}
-                              className="flex-1 rounded-t bg-gradient-to-t from-indigo-600/40 to-violet-500/80"
-                              style={{ height: `${h}%` }}
-                            />
-                          )
-                        )}
+                        {[40, 65, 50, 80, 60, 95, 72, 88, 55, 70, 92, 78].map((h, i) => (
+                          <div key={i} className="flex-1 rounded-t bg-gradient-to-t from-indigo-600/40 to-violet-500/80" style={{ height: `${h}%` }} />
+                        ))}
                       </div>
                     </div>
                   </main>
@@ -3001,12 +2460,7 @@ export default function AllInOneRestaurantPlatform() {
         <div className="max-w-6xl mx-auto px-4 py-8 sm:py-10 grid grid-cols-2 md:grid-cols-4 gap-5 sm:gap-8">
           {stats.map((s, i) => (
             <Reveal key={s.label} delay={i * 70}>
-              <Counter
-                to={s.to}
-                suffix={s.suffix}
-                decimals={s.decimals}
-                label={s.label}
-              />
+              <Counter to={s.to} suffix={s.suffix} decimals={s.decimals} label={s.label} />
             </Reveal>
           ))}
         </div>
@@ -3028,23 +2482,12 @@ export default function AllInOneRestaurantPlatform() {
               return (
                 <Reveal key={f.title} delay={i * 60}>
                   <div className="group relative h-full bg-[rgb(var(--panel))] p-5 sm:p-6 rounded-2xl sm:rounded-3xl border border-[rgb(var(--line)/0.1)] hover:border-indigo-500/40 transition-all duration-300 hover:-translate-y-1">
-                    <div
-                      className={`w-11 h-11 sm:w-12 sm:h-12 rounded-2xl flex items-center justify-center mb-4 sm:mb-5 ring-1 ${
-                        colorMap[meta.c]
-                      } group-hover:scale-110 transition-transform`}
-                    >
+                    <div className={`w-11 h-11 sm:w-12 sm:h-12 rounded-2xl flex items-center justify-center mb-4 sm:mb-5 ring-1 ${colorMap[meta.c]} group-hover:scale-110 transition-transform`}>
                       <Icon className="w-5 h-5 sm:w-6 sm:h-6" aria-hidden />
                     </div>
-                    <h3 className="text-base sm:text-lg font-bold mb-2 pe-5 leading-[1.4] break-words">
-                      {f.title}
-                    </h3>
-                    <p className="text-[rgb(var(--muted))] text-xs sm:text-[13px] leading-[1.65] break-words">
-                      {f.desc}
-                    </p>
-                    <ChevronRight
-                      className="hidden sm:block absolute top-6 end-6 w-4 h-4 opacity-0 group-hover:opacity-100 rtl:rotate-180 transition-opacity"
-                      aria-hidden
-                    />
+                    <h3 className="text-base sm:text-lg font-bold mb-2 pe-5 leading-[1.4] break-words">{f.title}</h3>
+                    <p className="text-[rgb(var(--muted))] text-xs sm:text-[13px] leading-[1.65] break-words">{f.desc}</p>
+                    <ChevronRight className="hidden sm:block absolute top-6 end-6 w-4 h-4 opacity-0 group-hover:opacity-100 rtl:rotate-180 transition-opacity" aria-hidden />
                   </div>
                 </Reveal>
               );
@@ -3053,51 +2496,29 @@ export default function AllInOneRestaurantPlatform() {
         </div>
       </section>
 
-      {/* PLATFORM (3 APPS IN ONE SYSTEM) */}
-      <section
-        id="platform"
-        className="py-16 sm:py-24 px-4 bg-[rgb(var(--panel)/0.4)] border-y border-[rgb(var(--line)/0.08)]"
-      >
+      {/* PLATFORM */}
+      <section id="platform" className="py-16 sm:py-24 px-4 bg-[rgb(var(--panel)/0.4)] border-y border-[rgb(var(--line)/0.08)]">
         <div className="max-w-7xl mx-auto">
           <Reveal className="text-center max-w-2xl mx-auto mb-12 sm:mb-14">
-            <h2 className="text-2xl sm:text-4xl lg:text-5xl font-black tracking-tight leading-[1.25] break-words">
-              {copy.platformTitle}
-            </h2>
-            <p className="text-[rgb(var(--muted))] text-xs sm:text-base mt-3 sm:mt-4 leading-[1.7] break-words">
-              {copy.platformSubtitle}
-            </p>
+            <h2 className="text-2xl sm:text-4xl lg:text-5xl font-black tracking-tight leading-[1.25] break-words">{copy.platformTitle}</h2>
+            <p className="text-[rgb(var(--muted))] text-xs sm:text-base mt-3 sm:mt-4 leading-[1.7] break-words">{copy.platformSubtitle}</p>
           </Reveal>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-6">
             {copy.workspaces.map((card, i) => {
               const Icon = i === 0 ? Store : i === 1 ? Users : CalendarCheck;
-              const grad =
-                i === 0
-                  ? 'from-violet-600 to-indigo-500'
-                  : i === 1
-                  ? 'from-indigo-600 to-sky-500'
-                  : 'from-amber-500 to-pink-500';
+              const grad = i === 0 ? 'from-violet-600 to-indigo-500' : i === 1 ? 'from-indigo-600 to-sky-500' : 'from-amber-500 to-pink-500';
               return (
                 <Reveal key={card.title} delay={i * 90}>
                   <div className="h-full bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] hover:border-indigo-500/35 rounded-2xl sm:rounded-3xl p-5 sm:p-7 transition-colors">
-                    <div
-                      className={`w-11 h-11 sm:w-12 sm:h-12 rounded-2xl bg-gradient-to-tr ${grad} flex items-center justify-center mb-4 sm:mb-5 shadow-lg shadow-indigo-600/15`}
-                    >
+                    <div className={`w-11 h-11 sm:w-12 sm:h-12 rounded-2xl bg-gradient-to-tr ${grad} flex items-center justify-center mb-4 sm:mb-5 shadow-lg shadow-indigo-600/15`}>
                       <Icon className="w-5 h-5 sm:w-6 sm:h-6 text-white" aria-hidden />
                     </div>
-                    <h3 className="text-lg sm:text-xl font-black mb-4 sm:mb-5 leading-[1.35] break-words">
-                      {card.title}
-                    </h3>
+                    <h3 className="text-lg sm:text-xl font-black mb-4 sm:mb-5 leading-[1.35] break-words">{card.title}</h3>
                     <ul className="space-y-3">
                       {card.items.map((it) => (
-                        <li
-                          key={it}
-                          className="flex items-start gap-2.5 text-xs sm:text-sm text-[rgb(var(--muted))] leading-[1.55]"
-                        >
-                          <CheckCircle2
-                            className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5"
-                            aria-hidden
-                          />
+                        <li key={it} className="flex items-start gap-2.5 text-xs sm:text-sm text-[rgb(var(--muted))] leading-[1.55]">
+                          <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" aria-hidden />
                           <span className="break-words">{it}</span>
                         </li>
                       ))}
@@ -3114,12 +2535,8 @@ export default function AllInOneRestaurantPlatform() {
       <section className="py-16 sm:py-24 px-4">
         <div className="max-w-6xl mx-auto">
           <Reveal className="text-center max-w-2xl mx-auto mb-12 sm:mb-16">
-            <h2 className="text-2xl sm:text-4xl lg:text-5xl font-black tracking-tight leading-[1.25] break-words">
-              {copy.howTitle}
-            </h2>
-            <p className="text-[rgb(var(--muted))] text-xs sm:text-base mt-3 sm:mt-4 leading-[1.7] break-words">
-              {copy.howSubtitle}
-            </p>
+            <h2 className="text-2xl sm:text-4xl lg:text-5xl font-black tracking-tight leading-[1.25] break-words">{copy.howTitle}</h2>
+            <p className="text-[rgb(var(--muted))] text-xs sm:text-base mt-3 sm:mt-4 leading-[1.7] break-words">{copy.howSubtitle}</p>
           </Reveal>
 
           <div className="relative grid grid-cols-1 md:grid-cols-3 gap-8">
@@ -3127,26 +2544,15 @@ export default function AllInOneRestaurantPlatform() {
             {copy.steps.map((s, idx) => {
               const Icon = idx === 0 ? UserPlus : idx === 1 ? ChefHat : TrendingUp;
               return (
-                <Reveal
-                  key={s.title}
-                  delay={idx * 120}
-                  className="relative text-center"
-                >
+                <Reveal key={s.title} delay={idx * 120} className="relative text-center">
                   <div className="relative z-10 w-14 h-14 sm:w-16 sm:h-16 mx-auto rounded-2xl bg-[rgb(var(--panel))] border border-indigo-500/30 flex items-center justify-center mb-4 sm:mb-5">
-                    <Icon
-                      className="w-5 h-5 sm:w-6 sm:h-6 text-indigo-500"
-                      aria-hidden
-                    />
+                    <Icon className="w-5 h-5 sm:w-6 sm:h-6 text-indigo-500" aria-hidden />
                     <span className="absolute -top-2 -end-2 w-6 h-6 rounded-full bg-indigo-600 text-white text-[11px] font-black flex items-center justify-center border-2 border-[rgb(var(--bg))]">
                       {idx + 1}
                     </span>
                   </div>
-                  <h3 className="text-sm sm:text-base font-bold mb-1.5 sm:mb-2 leading-[1.4] break-words">
-                    {s.title}
-                  </h3>
-                  <p className="text-[rgb(var(--muted))] text-xs sm:text-[13px] leading-[1.65] max-w-xs mx-auto break-words">
-                    {s.desc}
-                  </p>
+                  <h3 className="text-sm sm:text-base font-bold mb-1.5 sm:mb-2 leading-[1.4] break-words">{s.title}</h3>
+                  <p className="text-[rgb(var(--muted))] text-xs sm:text-[13px] leading-[1.65] max-w-xs mx-auto break-words">{s.desc}</p>
                 </Reveal>
               );
             })}
@@ -3158,44 +2564,25 @@ export default function AllInOneRestaurantPlatform() {
       <section className="py-16 sm:py-24 px-4 bg-[rgb(var(--panel)/0.3)] border-y border-[rgb(var(--line)/0.08)]">
         <div className="max-w-5xl mx-auto">
           <Reveal className="min-w-0">
-            <h2 className="text-xl sm:text-3xl font-black tracking-tight mb-5 sm:mb-6 leading-[1.3] break-words text-center">
-              {copy.compareTitle}
-            </h2>
+            <h2 className="text-xl sm:text-3xl font-black tracking-tight mb-5 sm:mb-6 leading-[1.3] break-words text-center">{copy.compareTitle}</h2>
             <div className="overflow-x-auto rounded-2xl border border-[rgb(var(--line)/0.1)] bg-[rgb(var(--panel))]">
               <table className="w-full min-w-[300px] border-collapse">
                 <thead>
                   <tr className="text-[10px] sm:text-[11px] font-black uppercase tracking-wide bg-[rgb(var(--panel-2))]">
-                    <th className="p-3.5 sm:p-4 text-start text-[rgb(var(--muted))] leading-[1.35]">
-                      {copy.compareCap}
-                    </th>
-                    <th className="p-3.5 sm:p-4 text-center text-indigo-500 leading-[1.35] w-24 sm:w-36">
-                      {copy.compareAior}
-                    </th>
-                    <th className="p-3.5 sm:p-4 text-center text-[rgb(var(--muted))] leading-[1.35] w-24 sm:w-36">
-                      {copy.compareLegacy}
-                    </th>
+                    <th className="p-3.5 sm:p-4 text-start text-[rgb(var(--muted))] leading-[1.35]">{copy.compareCap}</th>
+                    <th className="p-3.5 sm:p-4 text-center text-indigo-500 leading-[1.35] w-24 sm:w-36">{copy.compareAior}</th>
+                    <th className="p-3.5 sm:p-4 text-center text-[rgb(var(--muted))] leading-[1.35] w-24 sm:w-36">{copy.compareLegacy}</th>
                   </tr>
                 </thead>
                 <tbody>
                   {copy.compareRows.map((label) => (
-                    <tr
-                      key={label}
-                      className="text-xs sm:text-sm border-t border-[rgb(var(--line)/0.08)]"
-                    >
-                      <td className="p-3.5 sm:p-4 text-[rgb(var(--muted))] font-medium leading-[1.45] break-words">
-                        {label}
+                    <tr key={label} className="text-xs sm:text-sm border-t border-[rgb(var(--line)/0.08)]">
+                      <td className="p-3.5 sm:p-4 text-[rgb(var(--muted))] font-medium leading-[1.45] break-words">{label}</td>
+                      <td className="p-3.5 sm:p-4 text-center">
+                        <CheckCircle2 className="w-4 h-4 sm:w-5 sm:h-5 text-emerald-500 inline-block shrink-0" aria-hidden />
                       </td>
                       <td className="p-3.5 sm:p-4 text-center">
-                        <CheckCircle2
-                          className="w-4 h-4 sm:w-5 sm:h-5 text-emerald-500 inline-block shrink-0"
-                          aria-hidden
-                        />
-                      </td>
-                      <td className="p-3.5 sm:p-4 text-center">
-                        <X
-                          className="w-4 h-4 sm:w-5 sm:h-5 text-rose-500/70 inline-block shrink-0"
-                          aria-hidden
-                        />
+                        <X className="w-4 h-4 sm:w-5 sm:h-5 text-rose-500/70 inline-block shrink-0" aria-hidden />
                       </td>
                     </tr>
                   ))}
@@ -3207,17 +2594,10 @@ export default function AllInOneRestaurantPlatform() {
       </section>
 
       {/* PRICING */}
-      <section
-        id="pricing"
-        className="py-16 sm:py-24 px-4 border-y border-[rgb(var(--line)/0.08)] bg-[rgb(var(--panel)/0.4)]"
-      >
+      <section id="pricing" className="py-16 sm:py-24 px-4 border-y border-[rgb(var(--line)/0.08)] bg-[rgb(var(--panel)/0.4)]">
         <Reveal className="max-w-7xl mx-auto text-center mb-12 sm:mb-14">
-          <h2 className="text-2xl sm:text-4xl lg:text-5xl font-black tracking-tight leading-[1.25] break-words">
-            {copy.pricingTitle}
-          </h2>
-          <p className="text-[rgb(var(--muted))] text-xs sm:text-sm mt-3 sm:mt-4 max-w-xl mx-auto leading-[1.7] break-words">
-            {copy.pricingSubtitle}
-          </p>
+          <h2 className="text-2xl sm:text-4xl lg:text-5xl font-black tracking-tight leading-[1.25] break-words">{copy.pricingTitle}</h2>
+          <p className="text-[rgb(var(--muted))] text-xs sm:text-sm mt-3 sm:mt-4 max-w-xl mx-auto leading-[1.7] break-words">{copy.pricingSubtitle}</p>
         </Reveal>
 
         <Reveal delay={100} className="max-w-md mx-auto space-y-5">
@@ -3227,36 +2607,22 @@ export default function AllInOneRestaurantPlatform() {
               <span>{copy.popularBadge}</span>
             </div>
 
-            <h3 className="text-lg sm:text-xl font-black relative leading-[1.35] break-words pe-24">
-              {copy.planName}
-            </h3>
+            <h3 className="text-lg sm:text-xl font-black relative leading-[1.35] break-words pe-24">{copy.planName}</h3>
 
             <div className="my-5 sm:my-6 relative">
-              <span className="text-3xl sm:text-5xl font-black text-indigo-500 leading-[1.2] tabular-nums">
-                {copy.planPrice}
-              </span>
-              <span className="text-[rgb(var(--muted))] text-xs font-bold block mt-1.5 leading-[1.5]">
-                {copy.planPeriod}
-              </span>
+              <span className="text-3xl sm:text-5xl font-black text-indigo-500 leading-[1.2] tabular-nums">{copy.planPrice}</span>
+              <span className="text-[rgb(var(--muted))] text-xs font-bold block mt-1.5 leading-[1.5]">{copy.planPeriod}</span>
               <span className="inline-flex items-center gap-1.5 mt-2.5 text-[11px] font-extrabold text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 rounded-full px-3 py-1">
                 {copy.planTrial}
               </span>
             </div>
 
-            <p className="text-xs sm:text-[13px] text-[rgb(var(--muted))] mb-6 leading-[1.65] relative break-words">
-              {copy.planDesc}
-            </p>
+            <p className="text-xs sm:text-[13px] text-[rgb(var(--muted))] mb-6 leading-[1.65] relative break-words">{copy.planDesc}</p>
 
             <ul className="space-y-3 text-xs sm:text-[13px] mb-7 border-t border-[rgb(var(--line)/0.1)] pt-5 relative">
               {copy.planFeatures.map((item) => (
-                <li
-                  key={item}
-                  className="flex items-start gap-2.5 leading-[1.5]"
-                >
-                  <CheckCircle2
-                    className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5"
-                    aria-hidden
-                  />
+                <li key={item} className="flex items-start gap-2.5 leading-[1.5]">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" aria-hidden />
                   <span className="break-words">{item}</span>
                 </li>
               ))}
@@ -3273,12 +2639,8 @@ export default function AllInOneRestaurantPlatform() {
 
           <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-2xl p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
             <div className="min-w-0 space-y-1">
-              <h4 className="text-sm font-black text-[rgb(var(--fg))]">
-                {copy.customTitle}
-              </h4>
-              <p className="text-xs text-[rgb(var(--muted))] leading-[1.6]">
-                {copy.customDesc}
-              </p>
+              <h4 className="text-sm font-black text-[rgb(var(--fg))]">{copy.customTitle}</h4>
+              <p className="text-xs text-[rgb(var(--muted))] leading-[1.6]">{copy.customDesc}</p>
             </div>
 
             <a
@@ -3298,9 +2660,7 @@ export default function AllInOneRestaurantPlatform() {
       <section id="faq" className="py-16 sm:py-24 px-4">
         <div className="max-w-3xl mx-auto">
           <Reveal className="text-center mb-10 sm:mb-12">
-            <h2 className="text-2xl sm:text-4xl font-black tracking-tight leading-[1.25] break-words">
-              {copy.faqTitle}
-            </h2>
+            <h2 className="text-2xl sm:text-4xl font-black tracking-tight leading-[1.25] break-words">{copy.faqTitle}</h2>
           </Reveal>
 
           <div className="space-y-3">
@@ -3324,16 +2684,11 @@ export default function AllInOneRestaurantPlatform() {
                   alt="AIOR Operation System"
                   className="w-10 h-10 rounded-2xl object-contain bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] p-0.5 shrink-0"
                 />
-                <span
-                  className="font-black text-sm sm:text-base leading-[1.25] notranslate"
-                  translate="no"
-                >
+                <span className="font-black text-sm sm:text-base leading-[1.25] notranslate" translate="no">
                   AIOR Operation System
                 </span>
               </div>
-              <p className="text-xs text-[rgb(var(--muted))] leading-[1.65] max-w-xs break-words">
-                {copy.footerDesc}
-              </p>
+              <p className="text-xs text-[rgb(var(--muted))] leading-[1.65] max-w-xs break-words">{copy.footerDesc}</p>
             </div>
 
             {[
@@ -3342,16 +2697,11 @@ export default function AllInOneRestaurantPlatform() {
               ['Legal', ['Privacy', 'Terms', 'Security', 'SLA']],
             ].map(([title, items]) => (
               <div key={title as string}>
-                <h4 className="text-xs font-black uppercase tracking-wider mb-3.5 sm:mb-4 leading-[1.4]">
-                  {title as string}
-                </h4>
+                <h4 className="text-xs font-black uppercase tracking-wider mb-3.5 sm:mb-4 leading-[1.4]">{title as string}</h4>
                 <ul className="space-y-2.5">
                   {(items as string[]).map((it) => (
                     <li key={it}>
-                      <a
-                        href="#"
-                        className="text-xs text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] transition-colors"
-                      >
+                      <a href="#" className="text-xs text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] transition-colors">
                         {it}
                       </a>
                     </li>
@@ -3362,9 +2712,7 @@ export default function AllInOneRestaurantPlatform() {
           </div>
 
           <div className="pt-7 border-t border-[rgb(var(--line)/0.08)] text-center sm:text-start">
-            <p className="text-[11px] text-[rgb(var(--muted))] leading-[1.5]">
-              {copy.rights}
-            </p>
+            <p className="text-[11px] text-[rgb(var(--muted))] leading-[1.5]">{copy.rights}</p>
           </div>
         </div>
       </footer>

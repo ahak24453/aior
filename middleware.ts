@@ -20,37 +20,31 @@ function clearAuthAndContextCookies(res: NextResponse) {
 export function middleware(req: NextRequest) {
   const { pathname, searchParams } = req.nextUrl;
 
-  const isAdminRoute = pathname.startsWith('/admin');
-  const isLoginRoute = pathname.startsWith('/login') || pathname.startsWith('/auth');
-
-  if (!isAdminRoute) {
+  if (!pathname.startsWith('/admin')) {
     return NextResponse.next();
   }
 
-  // استخراج restaurantId من المسار /admin/[restaurantId]/... أو query
   const segments = pathname.split('/').filter(Boolean);
   const pathRestaurantId = segments[1] ?? '';
   const queryRestaurantId =
     searchParams.get('restaurantId') ?? searchParams.get('id') ?? '';
   const targetRestaurantId = pathRestaurantId || queryRestaurantId;
 
-  // التحقق من انتهاء مهلة 10 دقائق من عدم النشاط
   const lastActivityRaw = req.cookies.get('aior_last_activity')?.value;
   const lastActivity = lastActivityRaw ? Number(lastActivityRaw) : NaN;
   const now = Date.now();
 
   if (Number.isFinite(lastActivity) && now - lastActivity > IDLE_TIMEOUT_MS) {
-    const loginUrl = new URL('/login', req.url);
-    loginUrl.searchParams.set('reason', 'idle_timeout');
+    const homeUrl = new URL('/', req.url);
+    homeUrl.searchParams.set('reason', 'idle_timeout');
     if (targetRestaurantId && UUID_REGEX.test(targetRestaurantId)) {
-      loginUrl.searchParams.set('restaurantId', targetRestaurantId);
+      homeUrl.searchParams.set('restaurantId', targetRestaurantId);
     }
-    const res = NextResponse.redirect(loginUrl);
+    const res = NextResponse.redirect(homeUrl);
     clearAuthAndContextCookies(res);
     return res;
   }
 
-  // منع الدخول لـ /admin بدون معرف مطعم صالح (باش ما يطيحش فـ limit(1) ويلخبط المطاعم)
   if (!targetRestaurantId || !UUID_REGEX.test(targetRestaurantId)) {
     const savedRestaurantId = req.cookies.get('aior_active_restaurant_id')?.value ?? '';
     if (savedRestaurantId && UUID_REGEX.test(savedRestaurantId)) {
@@ -67,21 +61,18 @@ export function middleware(req: NextRequest) {
       return res;
     }
 
-    if (!isLoginRoute) {
-      return NextResponse.redirect(new URL('/login?reason=missing_restaurant', req.url));
-    }
+    const homeUrl = new URL('/', req.url);
+    homeUrl.searchParams.set('reason', 'missing_restaurant');
+    return NextResponse.redirect(homeUrl);
   }
 
   const response = NextResponse.next();
 
-  // ربط الكوكي بالمطعم المطلوب فعلياً في الرابط (وليس مطعم عشوائي)
-  if (targetRestaurantId && UUID_REGEX.test(targetRestaurantId)) {
-    response.cookies.set('aior_active_restaurant_id', targetRestaurantId, {
-      path: '/',
-      sameSite: 'lax',
-      maxAge: 60 * 60 * 24,
-    });
-  }
+  response.cookies.set('aior_active_restaurant_id', targetRestaurantId, {
+    path: '/',
+    sameSite: 'lax',
+    maxAge: 60 * 60 * 24,
+  });
 
   response.cookies.set('aior_last_activity', String(now), {
     path: '/',
@@ -89,8 +80,10 @@ export function middleware(req: NextRequest) {
     maxAge: 60 * 60 * 24,
   });
 
-  // منع الكاش ديال الصفحة باش refresh ما يرجعش بيانات مطعم قديم
-  response.headers.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  response.headers.set(
+    'Cache-Control',
+    'no-store, no-cache, must-revalidate, private'
+  );
 
   return response;
 }
