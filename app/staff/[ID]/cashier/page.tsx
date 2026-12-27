@@ -44,6 +44,18 @@ import {
   History,
   ChefHat,
 } from 'lucide-react';
+import {
+  buildOrderPrintJobs,
+  dispatchInvoicePrint,
+  dispatchOrderTickets,
+  dispatchReportPrint,
+  resolveCashierPrinter,
+  type EndOfDayReportPayload,
+  type InvoicePayload,
+  type MenuItemPrinterLinkRow,
+  type OrderItemForPrint,
+  type PrinterConfigPayload,
+} from '@/lib/print-client';
 
 type OrderType = 'dine_in' | 'takeaway' | 'delivery';
 type OrdersSortMode = 'updated_at' | 'table_number';
@@ -88,6 +100,8 @@ interface RestaurantRow {
   payment_types?: PaymentMethod[] | null;
   tips_collection_enabled?: boolean | null;
   edit_void_password?: string | null;
+  tax_rate_percent?: number | null;
+  trn_number?: string | null;
 }
 
 interface ShiftRow {
@@ -139,6 +153,7 @@ interface MenuItemRow {
   is_available: boolean;
   sort_order: number;
   preparation_time_minutes: number;
+  printer_targets?: string[] | null;
 }
 
 interface PromotionRow {
@@ -228,6 +243,7 @@ interface QueuedOrder {
   customer_phone: string | null;
   subtotal: number;
   discount_amount: number;
+  tax_amount: number;
   total_amount: number;
   items: {
     menu_item_id: string;
@@ -236,6 +252,7 @@ interface QueuedOrder {
     quantity: number;
     line_total: number;
     notes: string | null;
+    printer_targets?: string[] | null;
   }[];
   createdAt: string;
 }
@@ -363,6 +380,8 @@ export default function CashierPosPage() {
   const [newOrderModalOpen, setNewOrderModalOpen] = useState(false);
 
   const [restaurant, setRestaurant] = useState<RestaurantRow | null>(null);
+  const [printers, setPrinters] = useState<PrinterConfigPayload[]>([]);
+  const [printerLinks, setPrinterLinks] = useState<MenuItemPrinterLinkRow[]>([]);
   const [cashierList, setCashierList] = useState<StaffOption[]>([]);
   const [selectedStaffId, setSelectedStaffId] = useState<string>('');
   const [unauthorizedRole, setUnauthorizedRole] = useState<boolean>(false);
@@ -378,6 +397,7 @@ export default function CashierPosPage() {
 
   // Kitchen sent popup
   const [orderSentModalOpen, setOrderSentModalOpen] = useState(false);
+  const [lastKotWarnings, setLastKotWarnings] = useState<string[]>([]);
 
   // Overpayment / Tips warning popup
   const [overpayTipModalOpen, setOverpayTipModalOpen] = useState(false);
@@ -391,7 +411,7 @@ export default function CashierPosPage() {
   const [editPasswordInput, setEditPasswordInput] = useState('');
   const [editPasswordError, setEditPasswordError] = useState('');
 
-  // Edit Order (non-destructive: removed items are recorded in edit_items & zeroed)
+  // Edit Order
   const [editOrderModal, setEditOrderModal] = useState<{
     order: OrderRow;
     items: OrderItemRow[];
@@ -461,7 +481,7 @@ export default function CashierPosPage() {
     setFeedback({ type, text });
     window.setTimeout(() => {
       setFeedback((cur) => (cur?.text === text ? null : cur));
-    }, 4000);
+    }, 4500);
   }, []);
 
   useEffect(() => {
@@ -523,11 +543,20 @@ export default function CashierPosPage() {
 
     setLoading(true);
     try {
-      const [restRes, catRes, itemRes, staffRes, promoRes, ordersRes, shiftRes] = await Promise.all([
+      const [
+        restRes,
+        catRes,
+        itemRes,
+        staffRes,
+        promoRes,
+        ordersRes,
+        shiftRes,
+        printersRes,
+      ] = await Promise.all([
         supabase
           .from('restaurants')
           .select(
-            'id, name, logo_url, currency_code, preferred_language, timezone, whatsapp_phone, has_company_delivery, delivery_platform_name, accepts_whatsapp_orders, payment_types, tips_collection_enabled, edit_void_password'
+            'id, name, logo_url, currency_code, preferred_language, timezone, whatsapp_phone, has_company_delivery, delivery_platform_name, accepts_whatsapp_orders, payment_types, tips_collection_enabled, edit_void_password, tax_rate_percent, trn_number'
           )
           .eq('id', restaurantId)
           .maybeSingle(),
@@ -567,6 +596,10 @@ export default function CashierPosPage() {
           .order('opened_at', { ascending: false })
           .limit(1)
           .maybeSingle(),
+        supabase
+          .from('restaurant_printers')
+          .select('*')
+          .eq('restaurant_id', restaurantId),
       ]);
 
       const restData = (restRes.data as RestaurantRow | null) || null;
@@ -580,8 +613,25 @@ export default function CashierPosPage() {
         setPaymentMethod(methods[0]);
       }
 
+      const printerRows = (printersRes.data ?? []) as PrinterConfigPayload[];
+      setPrinters(printerRows);
+
+      const loadedItems = ((itemRes.data ?? []) as MenuItemRow[]).filter(
+        (it) => it.is_available === true
+      );
       setCategories((catRes.data ?? []) as MenuCategoryRow[]);
-      setItems(((itemRes.data ?? []) as MenuItemRow[]).filter((it) => it.is_available === true));
+      setItems(loadedItems);
+
+      if (loadedItems.length > 0) {
+        const itemIds = loadedItems.map((i) => i.id);
+        const { data: linkRows } = await supabase
+          .from('menu_item_printers')
+          .select('menu_item_id, printer_id, copies')
+          .in('menu_item_id', itemIds);
+        setPrinterLinks((linkRows ?? []) as MenuItemPrinterLinkRow[]);
+      } else {
+        setPrinterLinks([]);
+      }
 
       const allStaff = (staffRes.data ?? []) as StaffOption[];
       const cashiersOnly = allStaff.filter((s) => s.role === 'cashier');
@@ -648,6 +698,13 @@ export default function CashierPosPage() {
     () => restaurant?.delivery_platform_name?.trim() || '',
     [restaurant]
   );
+
+  const taxRatePercent = useMemo(
+    () => Math.min(100, Math.max(0, Number(restaurant?.tax_rate_percent || 0))),
+    [restaurant]
+  );
+
+  const trnNumber = useMemo(() => restaurant?.trn_number?.trim() || '', [restaurant]);
 
   const availablePaymentTypes = useMemo<PaymentMethod[]>(() => {
     const raw = restaurant?.payment_types;
@@ -889,7 +946,9 @@ export default function CashierPosPage() {
       );
       const discountAmount = Math.max(0, Number(editOrderModal.discountAmount) || 0);
       const tipAmount = Math.max(0, Number(editOrderModal.tipAmount) || 0);
-      const totalAmount = Math.max(0, Number((subtotal - discountAmount).toFixed(2)));
+      const taxableAmount = Math.max(0, subtotal - discountAmount);
+      const taxAmount = Number(((taxableAmount * taxRatePercent) / 100).toFixed(2));
+      const totalAmount = Math.max(0, Number((taxableAmount + taxAmount).toFixed(2)));
       const cashReceived =
         editOrderModal.cashReceived.trim() === ''
           ? null
@@ -929,6 +988,7 @@ export default function CashierPosPage() {
         .update({
           subtotal,
           discount_amount: discountAmount,
+          tax_amount: taxAmount,
           tip_amount: tipAmount,
           total_amount: totalAmount,
           payment_status: editOrderModal.paymentStatus,
@@ -964,11 +1024,19 @@ export default function CashierPosPage() {
   const openPayModal = async (ord: OrderRow) => {
     const orderItems = await fetchOrderItems(ord.id);
     const defaultMethod = availablePaymentTypes[0] || 'cash';
-    const initialTotal = Number(ord.total_amount || 0);
+    const subtotal = Number(
+      orderItems.reduce((s, i) => s + Number(i.line_total || 0), 0) ||
+        ord.subtotal ||
+        ord.total_amount ||
+        0
+    );
+    const taxAmt = Number(((subtotal * taxRatePercent) / 100).toFixed(2));
+    const initialTotal = Number((subtotal + taxAmt).toFixed(2));
+
     setPayOrderModal({ order: ord, items: orderItems });
     setPaymentMethod(defaultMethod);
     setSplitMode(false);
-    setSplitPayments([{ id: 'sp-1', method: 'cash', amount: Number(initialTotal.toFixed(2)) }]);
+    setSplitPayments([{ id: 'sp-1', method: 'cash', amount: initialTotal }]);
     setHasTip(false);
     setTipInput('0');
     setCashReceivedInput(initialTotal.toFixed(2));
@@ -991,6 +1059,8 @@ export default function CashierPosPage() {
         subtotal: 0,
         discountPercent: 0,
         manualDiscount: 0,
+        taxableAmount: 0,
+        taxAmount: 0,
         finalBill: 0,
         tip: 0,
         grandTotal: 0,
@@ -1022,7 +1092,9 @@ export default function CashierPosPage() {
       manualDiscount = Number(((selectedSum * pct) / 100).toFixed(2));
     }
 
-    const finalBill = Math.max(0, Number((subtotal - manualDiscount).toFixed(2)));
+    const taxableAmount = Math.max(0, Number((subtotal - manualDiscount).toFixed(2)));
+    const taxAmount = Number(((taxableAmount * taxRatePercent) / 100).toFixed(2));
+    const finalBill = Number((taxableAmount + taxAmount).toFixed(2));
     const tip = tipsEnabled && hasTip ? Math.max(0, Number(tipInput) || 0) : 0;
     const grandTotal = Number((finalBill + tip).toFixed(2));
 
@@ -1060,6 +1132,8 @@ export default function CashierPosPage() {
       subtotal: Number(subtotal.toFixed(2)),
       discountPercent: pct,
       manualDiscount,
+      taxableAmount,
+      taxAmount,
       finalBill,
       tip,
       grandTotal,
@@ -1075,6 +1149,7 @@ export default function CashierPosPage() {
     discountMode,
     discountPercentInput,
     selectedDiscountItemIds,
+    taxRatePercent,
     tipsEnabled,
     hasTip,
     tipInput,
@@ -1099,35 +1174,15 @@ export default function CashierPosPage() {
     ]);
   };
 
-  // Auto-print receipt with Restaurant Name, Logo, and Date
-  const printReceipt = (args: {
-    order: OrderRow;
-    items: OrderItemRow[];
-    subtotal: number;
-    discount: number;
-    tip: number;
-    finalBill: number;
-    totalPaid: number;
-    changeDue: number;
-    paymentMethodLabel: string;
-  }) => {
-    const rName = restaurant?.name || 'Restaurant';
-    const currencyCode = restaurant?.currency_code || 'USD';
-    const nowStr = new Date().toLocaleString('en-US', {
-      year: 'numeric',
-      month: 'short',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-    });
-
-    const rows = args.items
+  const printInvoiceFallbackHtml = (payload: InvoicePayload) => {
+    const rows = payload.items
       .filter((i) => i.quantity > 0)
       .map(
         (i) => `
         <tr>
-          <td>${i.item_name}${i.notes ? `<div class="note">${i.notes}</div>` : ''}</td>
+          <td>${i.name}${i.notes ? `<div class="note">${i.notes}</div>` : ''}</td>
           <td class="num">${i.quantity}</td>
+          <td class="num">${Number(i.unit_price).toFixed(2)}</td>
           <td class="num">${Number(i.line_total).toFixed(2)}</td>
         </tr>`
       )
@@ -1137,63 +1192,66 @@ export default function CashierPosPage() {
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<title>Receipt #${args.order.order_number} - ${rName}</title>
+<title>Invoice #${payload.orderNumber} - ${payload.restaurantName}</title>
 <style>
   * { box-sizing: border-box; }
-  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; margin: 0; padding: 16px; color: #0f172a; background: #fff; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; margin: 0; padding: 14px; color: #0f172a; background: #fff; }
   .receipt { max-width: 340px; margin: 0 auto; border: 1px solid #e2e8f0; border-radius: 12px; padding: 18px; }
   .header { text-align: center; border-bottom: 1px dashed #cbd5e1; padding-bottom: 12px; margin-bottom: 12px; }
-  .header img { width: 56px; height: 56px; border-radius: 12px; object-fit: cover; margin-bottom: 8px; }
-  .header h1 { margin: 0; font-size: 18px; }
-  .header p { margin: 4px 0 0; font-size: 11px; color: #64748b; }
+  .header img { width: 64px; height: 64px; border-radius: 12px; object-fit: cover; margin-bottom: 8px; }
+  .header h1 { margin: 0; font-size: 19px; font-weight: 800; }
+  .header .trn { margin-top: 4px; font-size: 11px; font-weight: 700; color: #334155; }
+  .header .dt { margin-top: 2px; font-size: 11px; color: #64748b; }
   .meta { font-size: 12px; margin-bottom: 12px; display: grid; gap: 3px; }
   table { width: 100%; border-collapse: collapse; font-size: 12px; margin-bottom: 12px; }
-  th { text-align: left; border-bottom: 1px solid #cbd5e1; padding: 5px 0; font-size: 11px; text-transform: uppercase; color: #475569; }
+  th { text-align: left; border-bottom: 1px solid #cbd5e1; padding: 5px 0; font-size: 10px; text-transform: uppercase; color: #475569; }
   td { padding: 6px 0; border-bottom: 1px dashed #e2e8f0; vertical-align: top; }
   .note { font-size: 10px; color: #64748b; }
   .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .totals { border-top: 1px dashed #cbd5e1; padding-top: 10px; font-size: 12px; display: grid; gap: 4px; }
   .row { display: flex; justify-content: space-between; }
-  .grand { font-size: 15px; font-weight: 800; border-top: 1px solid #0f172a; padding-top: 6px; margin-top: 4px; }
-  .footer { text-align: center; margin-top: 14px; font-size: 11px; color: #64748b; }
+  .grand { font-size: 15px; font-weight: 800; border-top: 1.5px solid #0f172a; padding-top: 6px; margin-top: 4px; }
+  .footer { text-align: center; margin-top: 14px; font-size: 11px; color: #64748b; border-top: 1px dashed #cbd5e1; padding-top: 10px; }
   @media print { body { padding: 0; } .receipt { border: none; max-width: 100%; } }
 </style>
 </head>
 <body>
   <div class="receipt">
     <div class="header">
-      ${restaurant?.logo_url ? `<img src="${restaurant.logo_url}" alt="${rName}" />` : ''}
-      <h1>${rName}</h1>
-      <p>${nowStr}</p>
+      ${payload.logoUrl ? `<img src="${payload.logoUrl}" alt="${payload.restaurantName}" />` : ''}
+      <h1>${payload.restaurantName}</h1>
+      ${payload.trnNumber ? `<div class="trn">TRN / VAT ID: ${payload.trnNumber}</div>` : ''}
+      <div class="dt">${payload.createdAt}</div>
     </div>
     <div class="meta">
-      <div><strong>Order:</strong> #${args.order.order_number}</div>
-      <div><strong>Type:</strong> ${args.order.order_type}${args.order.table_number ? ` · Table ${args.order.table_number}` : ''}</div>
-      <div><strong>Payment:</strong> ${args.paymentMethodLabel}</div>
+      <div><strong>Invoice / Order:</strong> #${payload.orderNumber}</div>
+      <div><strong>Service:</strong> ${payload.orderType || 'dine_in'}${payload.tableLabel ? ` · ${payload.tableLabel}` : ''}</div>
+      ${payload.paymentMethod ? `<div><strong>Payment:</strong> ${payload.paymentMethod}</div>` : ''}
     </div>
     <table>
       <thead>
         <tr>
           <th>Item</th>
           <th class="num">Qty</th>
+          <th class="num">Price</th>
           <th class="num">Total</th>
         </tr>
       </thead>
       <tbody>${rows}</tbody>
     </table>
     <div class="totals">
-      <div class="row"><span>Subtotal</span><span class="num">${args.subtotal.toFixed(2)} ${currencyCode}</span></div>
-      ${args.discount > 0 ? `<div class="row"><span>Discount</span><span class="num">-${args.discount.toFixed(2)} ${currencyCode}</span></div>` : ''}
-      ${args.tip > 0 ? `<div class="row"><span>Tips</span><span class="num">+${args.tip.toFixed(2)} ${currencyCode}</span></div>` : ''}
-      <div class="row grand"><span>Total</span><span class="num">${(args.finalBill + args.tip).toFixed(2)} ${currencyCode}</span></div>
-      <div class="row"><span>Paid</span><span class="num">${args.totalPaid.toFixed(2)} ${currencyCode}</span></div>
-      ${args.changeDue > 0 ? `<div class="row"><span>Change Due</span><span class="num">${args.changeDue.toFixed(2)} ${currencyCode}</span></div>` : ''}
+      <div class="row"><span>Subtotal</span><span class="num">${payload.subtotal.toFixed(2)} ${payload.currencyCode}</span></div>
+      ${(payload.discount || 0) > 0 ? `<div class="row"><span>Discount</span><span class="num">-${(payload.discount || 0).toFixed(2)} ${payload.currencyCode}</span></div>` : ''}
+      <div class="row"><span>Tax (${(payload.taxRatePercent || 0).toFixed(2)}%)</span><span class="num">+${(payload.tax || 0).toFixed(2)} ${payload.currencyCode}</span></div>
+      ${(payload.tip || 0) > 0 ? `<div class="row"><span>Tips</span><span class="num">+${(payload.tip || 0).toFixed(2)} ${payload.currencyCode}</span></div>` : ''}
+      <div class="row grand"><span>Total</span><span class="num">${payload.total.toFixed(2)} ${payload.currencyCode}</span></div>
+      ${typeof payload.paidAmount === 'number' ? `<div class="row"><span>Paid</span><span class="num">${payload.paidAmount.toFixed(2)} ${payload.currencyCode}</span></div>` : ''}
+      ${(payload.changeDue || 0) > 0 ? `<div class="row"><span>Change Due</span><span class="num">${(payload.changeDue || 0).toFixed(2)} ${payload.currencyCode}</span></div>` : ''}
     </div>
-    <div class="footer">Thank you for visiting!</div>
+    <div class="footer">${payload.footerNote || 'Thank you for visiting!'}</div>
   </div>
 </body>
 </html>`;
-
     printHtmlDocument(html);
   };
 
@@ -1213,6 +1271,7 @@ export default function CashierPosPage() {
         ? Number((payCalculation.tip + payCalculation.extraAmount).toFixed(2))
         : payCalculation.tip;
       const finalChangeDue = recordExtraAsTip ? 0 : payCalculation.changeDue;
+      const grandTotal = Number((payCalculation.finalBill + finalTip).toFixed(2));
 
       const methodSummary = splitMode
         ? `split:${splitPayments
@@ -1229,30 +1288,71 @@ export default function CashierPosPage() {
           payment_method: methodSummary,
           subtotal: payCalculation.subtotal,
           discount_amount: totalDiscount,
+          tax_amount: payCalculation.taxAmount,
           tip_amount: finalTip,
           cash_received: payCalculation.cashReceived > 0 ? payCalculation.cashReceived : null,
           change_due: finalChangeDue > 0 ? finalChangeDue : null,
-          total_amount: payCalculation.finalBill,
+          total_amount: grandTotal,
           closed_at: new Date().toISOString(),
         })
         .eq('id', ord.id);
 
       if (error) throw error;
 
-      // Auto-print receipt
-      printReceipt({
-        order: ord,
-        items: payOrderModal.items,
+      const invoicePayload: InvoicePayload = {
+        restaurantName: restaurant?.name || 'Restaurant',
+        logoUrl: restaurant?.logo_url || null,
+        trnNumber: trnNumber || null,
+        currencyCode: restaurant?.currency_code || 'USD',
+        orderNumber: String(ord.order_number),
+        orderType: ord.order_type,
+        tableLabel: ord.table_number ? `Table ${ord.table_number}` : ord.customer_name || null,
+        createdAt: new Date().toLocaleString('en-US', {
+          year: 'numeric',
+          month: 'short',
+          day: '2-digit',
+          hour: '2-digit',
+          minute: '2-digit',
+        }),
+        items: payOrderModal.items
+          .filter((i) => i.quantity > 0)
+          .map((i) => ({
+            name: i.item_name,
+            quantity: i.quantity,
+            unit_price: Number(i.unit_price),
+            line_total: Number(i.line_total),
+            notes: i.notes,
+          })),
         subtotal: payCalculation.subtotal,
         discount: totalDiscount,
+        taxRatePercent,
+        tax: payCalculation.taxAmount,
         tip: finalTip,
-        finalBill: payCalculation.finalBill,
-        totalPaid: payCalculation.totalPaid,
+        total: grandTotal,
+        paidAmount: payCalculation.totalPaid,
         changeDue: finalChangeDue,
-        paymentMethodLabel: methodSummary,
-      });
+        paymentMethod: methodSummary,
+        footerNote: 'Thank you for visiting!',
+      };
 
-      notify('success', 'Bill closed');
+      const cashierPrinter = resolveCashierPrinter(printers);
+      if (cashierPrinter) {
+        const res = await dispatchInvoicePrint({
+          printer: cashierPrinter,
+          invoice: invoicePayload,
+          copies: 1,
+        });
+        if (!res.ok) {
+          printInvoiceFallbackHtml(invoicePayload);
+          notify('error', `Bill closed · Printer fallback: ${res.error || 'Agent error'}`);
+        } else {
+          notify('success', 'Bill closed & invoice printed');
+        }
+      } else {
+        printInvoiceFallbackHtml(invoicePayload);
+        notify('success', 'Bill closed');
+      }
+
       setPayOrderModal(null);
       await loadData();
     } catch (err) {
@@ -1321,6 +1421,8 @@ export default function CashierPosPage() {
     let otherRevenue = 0;
     let totalDiscounts = 0;
     let totalTips = 0;
+    let totalTax = 0;
+    let subtotalSum = 0;
 
     for (const o of paidOrders) {
       const amt = Number(o.total_amount || 0);
@@ -1343,6 +1445,8 @@ export default function CashierPosPage() {
       }
       totalDiscounts += Number(o.discount_amount || 0);
       totalTips += Number(o.tip_amount || 0);
+      totalTax += Number(o.tax_amount || 0);
+      subtotalSum += Number(o.subtotal || 0);
     }
 
     const editLogs: OrderEditLogEntry[] = [];
@@ -1368,6 +1472,8 @@ export default function CashierPosPage() {
     return {
       paidOrders,
       editLogs,
+      subtotalSum: Number(subtotalSum.toFixed(2)),
+      totalTax: Number(totalTax.toFixed(2)),
       cashRevenue: Number(cashRevenue.toFixed(2)),
       cardRevenue: Number(cardRevenue.toFixed(2)),
       otherRevenue: Number(otherRevenue.toFixed(2)),
@@ -1391,13 +1497,52 @@ export default function CashierPosPage() {
     setCloseRestaurantModalOpen(true);
   };
 
-  // Print Executive End-of-Day Report
-  const printExecutiveReport = () => {
+  // Print Executive End-of-Day Report (Thermal Agent first, fallback to HTML)
+  const printExecutiveReport = async () => {
     const closingCash = Number(closingCashInput || shiftSummary.expectedCash);
     const variance = Number((closingCash - shiftSummary.expectedCash).toFixed(2));
-    const bizDate = getBusinessDateInTimezone(restaurant?.timezone || 'Africa/Casablanca');
+    const tz = restaurant?.timezone || 'Africa/Casablanca';
+    const bizDate = getBusinessDateInTimezone(tz);
     const currencyCode = restaurant?.currency_code || 'USD';
     const rName = restaurant?.name || 'Restaurant';
+
+    const reportPayload: EndOfDayReportPayload = {
+      restaurantName: rName,
+      logoUrl: restaurant?.logo_url || null,
+      trnNumber: trnNumber || null,
+      currencyCode,
+      timezone: tz,
+      businessDate: bizDate,
+      printedAt: new Date().toISOString(),
+      ordersCount: shiftSummary.paidOrders.length,
+      subtotal: shiftSummary.subtotalSum,
+      totalDiscounts: shiftSummary.totalDiscounts,
+      totalTax: shiftSummary.totalTax,
+      totalTips: shiftSummary.totalTips,
+      totalRevenue: shiftSummary.totalRevenue,
+      cashRevenue: shiftSummary.cashRevenue,
+      cardRevenue: shiftSummary.cardRevenue,
+      otherRevenue: shiftSummary.otherRevenue,
+      openingCash: shiftSummary.openingCash,
+      expectedCash: shiftSummary.expectedCash,
+      closingCash,
+      variance,
+      editLogsCount: shiftSummary.editLogs.length,
+    };
+
+    const cashierPrinter = resolveCashierPrinter(printers);
+    if (cashierPrinter) {
+      const res = await dispatchReportPrint({
+        printer: cashierPrinter,
+        report: reportPayload,
+        copies: 1,
+      });
+      if (res.ok) {
+        notify('success', `EOD report sent to ${cashierPrinter.name}`);
+        return;
+      }
+      notify('error', `Thermal print fallback: ${res.error || 'Agent unreachable'}`);
+    }
 
     const ordersRows = shiftSummary.paidOrders
       .map(
@@ -1408,6 +1553,7 @@ export default function CashierPosPage() {
             <td>${o.table_number || o.customer_name || o.delivery_platform || '-'}</td>
             <td>${o.payment_method || '-'}</td>
             <td class="num">${Number(o.discount_amount || 0).toFixed(2)}</td>
+            <td class="num">${Number(o.tax_amount || 0).toFixed(2)}</td>
             <td class="num">${Number(o.tip_amount || 0).toFixed(2)}</td>
             <td class="num bold">${Number(o.total_amount || 0).toFixed(2)} ${currencyCode}</td>
           </tr>`
@@ -1468,19 +1614,19 @@ export default function CashierPosPage() {
         ${restaurant?.logo_url ? `<img src="${restaurant.logo_url}" alt="${rName}" />` : ''}
         <div>
           <h1>${rName}</h1>
-          <p>Executive End-of-Day Financial & Audit Report</p>
+          <p>Executive End-of-Day Financial & Audit Report${trnNumber ? ` · TRN: ${trnNumber}` : ''}</p>
         </div>
       </div>
       <div class="meta">
         <div class="bold">${bizDate}</div>
-        <div>Timezone: ${restaurant?.timezone || 'Africa/Casablanca'}</div>
+        <div>Timezone: ${tz}</div>
         <div>Currency: ${currencyCode}</div>
       </div>
     </div>
     <div class="body">
       <div class="kpis">
         <div class="kpi"><div class="lbl">Gross Revenue</div><div class="val">${shiftSummary.totalRevenue.toFixed(2)} ${currencyCode}</div></div>
-        <div class="kpi"><div class="lbl">Paid Orders</div><div class="val">${shiftSummary.paidOrders.length}</div></div>
+        <div class="kpi"><div class="lbl">Tax Collected</div><div class="val">${shiftSummary.totalTax.toFixed(2)} ${currencyCode}</div></div>
         <div class="kpi"><div class="lbl">Discounts</div><div class="val">${shiftSummary.totalDiscounts.toFixed(2)} ${currencyCode}</div></div>
         <div class="kpi"><div class="lbl">Tips</div><div class="val">${shiftSummary.totalTips.toFixed(2)} ${currencyCode}</div></div>
       </div>
@@ -1499,10 +1645,10 @@ export default function CashierPosPage() {
           <div class="row"><span>Variance</span><span class="bold num">${variance >= 0 ? '+' : ''}${variance.toFixed(2)} ${currencyCode}</span></div>
         </div>
       </div>
-      <h2>Settled Orders</h2>
+      <h2>Settled Orders (${shiftSummary.paidOrders.length})</h2>
       <table>
-        <thead><tr><th>#</th><th>Type</th><th>Reference</th><th>Method</th><th class="num">Discount</th><th class="num">Tip</th><th class="num">Total</th></tr></thead>
-        <tbody>${ordersRows || '<tr><td colspan="7">No settled orders</td></tr>'}</tbody>
+        <thead><tr><th>#</th><th>Type</th><th>Reference</th><th>Method</th><th class="num">Discount</th><th class="num">Tax</th><th class="num">Tip</th><th class="num">Total</th></tr></thead>
+        <tbody>${ordersRows || '<tr><td colspan="8">No settled orders</td></tr>'}</tbody>
       </table>
       <h2>Edit & Void Audit Trail (${shiftSummary.editLogs.length})</h2>
       <table>
@@ -1632,7 +1778,10 @@ export default function CashierPosPage() {
 
   const totalCount = useMemo(() => cart.reduce((s, c) => s + c.quantity, 0), [cart]);
 
-  const sendQueuedOrder = async (supabase: SupabaseClient, qOrder: QueuedOrder) => {
+  const sendQueuedOrder = async (
+    supabase: SupabaseClient,
+    qOrder: QueuedOrder
+  ): Promise<number | null> => {
     const { data: created, error: ordErr } = await supabase
       .from('orders')
       .insert({
@@ -1648,12 +1797,12 @@ export default function CashierPosPage() {
         payment_status: 'unpaid',
         subtotal: qOrder.subtotal,
         discount_amount: qOrder.discount_amount,
-        tax_amount: 0,
+        tax_amount: qOrder.tax_amount,
         total_amount: qOrder.total_amount,
         edit_items: [],
         source: 'pos',
       })
-      .select('id')
+      .select('id, order_number')
       .single();
 
     if (ordErr || !created) throw ordErr || new Error('Failed creating order');
@@ -1673,6 +1822,8 @@ export default function CashierPosPage() {
       );
       if (itemsErr) throw itemsErr;
     }
+
+    return (created as { order_number?: number }).order_number ?? null;
   };
 
   const syncOfflineQueue = useCallback(async () => {
@@ -1709,6 +1860,8 @@ export default function CashierPosPage() {
     const rawSubtotal = cart.reduce((s, c) => s + Number(c.menuItem.price || 0) * c.quantity, 0);
     const discountedSubtotal = cart.reduce((s, c) => s + c.effectiveUnitPrice * c.quantity, 0);
     const promoDiscount = Math.max(0, Number((rawSubtotal - discountedSubtotal).toFixed(2)));
+    const taxAmount = Number(((discountedSubtotal * taxRatePercent) / 100).toFixed(2));
+    const totalAmount = Number((discountedSubtotal + taxAmount).toFixed(2));
 
     const qOrder: QueuedOrder = {
       clientId: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -1723,7 +1876,8 @@ export default function CashierPosPage() {
       customer_phone: orderType === 'takeaway' ? customerPhone.trim() || null : null,
       subtotal: Number(rawSubtotal.toFixed(2)),
       discount_amount: promoDiscount,
-      total_amount: Number(discountedSubtotal.toFixed(2)),
+      tax_amount: taxAmount,
+      total_amount: totalAmount,
       items: cart.map((c) => ({
         menu_item_id: c.menuItem.id,
         item_name: c.name,
@@ -1731,22 +1885,61 @@ export default function CashierPosPage() {
         quantity: c.quantity,
         line_total: Number((c.effectiveUnitPrice * c.quantity).toFixed(2)),
         notes: c.notes.trim() || null,
+        printer_targets: c.menuItem.printer_targets ?? ['kitchen'],
       })),
       createdAt: new Date().toISOString(),
     };
 
+    const printItems: OrderItemForPrint[] = qOrder.items.map((it) => ({
+      menu_item_id: it.menu_item_id,
+      name: it.item_name,
+      quantity: it.quantity,
+      unit_price: it.unit_price,
+      notes: it.notes,
+      printer_targets: it.printer_targets ?? ['kitchen'],
+    }));
+
+    const kotJobs = buildOrderPrintJobs({
+      printers,
+      links: printerLinks,
+      orderItems: printItems,
+    });
+
     setSubmitting(true);
+    setLastKotWarnings([]);
     const supabase = getSupabaseClient();
 
     try {
+      let orderNumberLabel = 'NEW';
       if (!navigator.onLine || !supabase) {
         persistQueue([...offlineQueue, qOrder]);
         notify('success', 'Saved offline for sync');
       } else {
-        await sendQueuedOrder(supabase, qOrder);
+        const createdOrderNum = await sendQueuedOrder(supabase, qOrder);
+        if (createdOrderNum != null) orderNumberLabel = String(createdOrderNum);
         await loadData();
-        setOrderSentModalOpen(true);
       }
+
+      if (kotJobs.length > 0) {
+        const tableLabel =
+          qOrder.order_type === 'dine_in'
+            ? `Table ${qOrder.table_number || '-'}`
+            : qOrder.order_type === 'delivery'
+              ? qOrder.delivery_platform || 'Delivery'
+              : qOrder.customer_name || 'Takeaway';
+
+        const kotRes = await dispatchOrderTickets({
+          restaurantName: restaurant?.name || 'Restaurant',
+          orderNumber: orderNumberLabel,
+          tableLabel,
+          jobs: kotJobs,
+        });
+        if (!kotRes.ok) {
+          setLastKotWarnings(kotRes.errors);
+        }
+      }
+
+      setOrderSentModalOpen(true);
       setCart([]);
       setCurrentOrderModalOpen(false);
       setViewMode('active_orders');
@@ -2211,7 +2404,7 @@ export default function CashierPosPage() {
         )}
       </main>
 
-      {/* Fixed Bottom Floating "Confirm Order" Button (Visible only when totalCount > 0, with pulsing animation) */}
+      {/* Fixed Bottom Floating "Confirm Order" Button */}
       {totalCount > 0 && (
         <div className="fixed bottom-4 left-0 right-0 z-40 flex justify-center px-4 pointer-events-none">
           <button
@@ -2238,10 +2431,17 @@ export default function CashierPosPage() {
             <div className="w-12 h-12 rounded-2xl bg-emerald-500/15 text-emerald-500 flex items-center justify-center mx-auto">
               <ChefHat className="w-6 h-6" />
             </div>
-            <h3 className="text-base font-black">Order Sent to Kitchen</h3>
+            <h3 className="text-base font-black">Order Sent & KOT Dispatched</h3>
             <p className="text-xs text-[rgb(var(--muted))]">
-              The order has been successfully sent to the kitchen for preparation.
+              The order has been sent and KOT tickets were routed to their target printers.
             </p>
+            {lastKotWarnings.length > 0 && (
+              <div className="rounded-xl bg-amber-500/10 border border-amber-500/30 p-2.5 text-left text-[11px] text-amber-400 space-y-1">
+                {lastKotWarnings.map((w, i) => (
+                  <div key={i}>• {w}</div>
+                ))}
+              </div>
+            )}
             <button
               type="button"
               onClick={() => setOrderSentModalOpen(false)}
@@ -2281,7 +2481,7 @@ export default function CashierPosPage() {
               <span className="font-black text-[rgb(var(--fg))] tabular-nums">
                 {payCalculation.extraAmount.toFixed(2)} {currency}
               </span>
-              . Please make sure this was not a mistake. Do you want to record the extra amount as{' '}
+              . Do you want to record the extra amount as{' '}
               <span className="font-black text-emerald-400">Tips</span>?
             </p>
             <div className="grid grid-cols-2 gap-2 pt-1">
@@ -2379,9 +2579,14 @@ export default function CashierPosPage() {
             onClick={(e) => e.stopPropagation()}
           >
             <div className="px-4 py-3 border-b border-[rgb(var(--line)/0.12)] flex items-center justify-between">
-              <h3 className="text-sm font-black">
-                Close Bill #{payOrderModal.order.order_number}
-              </h3>
+              <div>
+                <h3 className="text-sm font-black">
+                  Close Bill #{payOrderModal.order.order_number}
+                </h3>
+                {trnNumber && (
+                  <p className="text-[10px] text-[rgb(var(--muted))]">TRN: {trnNumber}</p>
+                )}
+              </div>
               <button
                 type="button"
                 onClick={() => setPayOrderModal(null)}
@@ -2556,9 +2761,6 @@ export default function CashierPosPage() {
                     Items (%)
                   </button>
                 </div>
-                <p className="text-[10px] text-[rgb(var(--muted))]">
-                  Bill and item discounts are mutually exclusive
-                </p>
                 {discountMode !== 'none' && (
                   <input
                     type="number"
@@ -2659,6 +2861,12 @@ export default function CashierPosPage() {
                   <span>Discounts ({payCalculation.discountPercent}%)</span>
                   <span className="tabular-nums">
                     -{payCalculation.manualDiscount.toFixed(2)} {currency}
+                  </span>
+                </div>
+                <div className="flex justify-between text-indigo-400">
+                  <span>Tax ({taxRatePercent.toFixed(2)}%)</span>
+                  <span className="tabular-nums">
+                    +{payCalculation.taxAmount.toFixed(2)} {currency}
                   </span>
                 </div>
                 <div className="flex justify-between text-sky-400">
@@ -3009,6 +3217,12 @@ export default function CashierPosPage() {
                   </div>
                 </div>
                 <div className="rounded-xl bg-[rgb(var(--panel-2))] p-2.5">
+                  <div className="text-[10px] text-[rgb(var(--muted))]">Tax</div>
+                  <div className="text-sm text-indigo-400 tabular-nums">
+                    {shiftSummary.totalTax.toFixed(2)} {currency}
+                  </div>
+                </div>
+                <div className="rounded-xl bg-[rgb(var(--panel-2))] p-2.5">
                   <div className="text-[10px] text-[rgb(var(--muted))]">Discounts</div>
                   <div className="text-sm text-amber-500 tabular-nums">
                     {shiftSummary.totalDiscounts.toFixed(2)} {currency}
@@ -3024,12 +3238,6 @@ export default function CashierPosPage() {
                   <div className="text-[10px] text-[rgb(var(--muted))]">Cash</div>
                   <div className="text-sm text-emerald-500 tabular-nums">
                     {shiftSummary.cashRevenue.toFixed(2)} {currency}
-                  </div>
-                </div>
-                <div className="rounded-xl bg-[rgb(var(--panel-2))] p-2.5">
-                  <div className="text-[10px] text-[rgb(var(--muted))]">Card</div>
-                  <div className="text-sm text-indigo-400 tabular-nums">
-                    {shiftSummary.cardRevenue.toFixed(2)} {currency}
                   </div>
                 </div>
                 <div className="rounded-xl bg-[rgb(var(--panel-2))] p-2.5">
@@ -3076,7 +3284,6 @@ export default function CashierPosPage() {
                 )}
               </div>
 
-              {/* Compact Closing Count Input */}
               <div className="flex items-center justify-between gap-3 rounded-xl bg-[rgb(var(--panel-2))] px-3 py-2">
                 <label className="text-[11px] text-[rgb(var(--muted))]">Closing count</label>
                 <input
@@ -3090,7 +3297,7 @@ export default function CashierPosPage() {
 
               <button
                 type="button"
-                onClick={printExecutiveReport}
+                onClick={() => void printExecutiveReport()}
                 className="w-full py-2 rounded-xl bg-[rgb(var(--panel-2))] hover:bg-[rgb(var(--panel-2)/0.8)] border border-[rgb(var(--line)/0.14)] inline-flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 <Printer className="w-3.5 h-3.5 text-indigo-400" />
@@ -3466,7 +3673,7 @@ export default function CashierPosPage() {
               <button
                 type="button"
                 disabled={cart.length === 0 || submitting}
-                onClick={handleSendToProcessOrder}
+                onClick={() => void handleSendToProcessOrder()}
                 className="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
               >
                 {submitting && <Loader2 className="w-4 h-4 animate-spin" />}

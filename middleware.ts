@@ -46,7 +46,8 @@ export function middleware(req: NextRequest) {
   }
 
   if (!targetRestaurantId || !UUID_REGEX.test(targetRestaurantId)) {
-    const savedRestaurantId = req.cookies.get('aior_active_restaurant_id')?.value ?? '';
+    const savedRestaurantId =
+      req.cookies.get('aior_active_restaurant_id')?.value ?? '';
     if (savedRestaurantId && UUID_REGEX.test(savedRestaurantId)) {
       const fixedUrl = new URL(req.url);
       if (!pathRestaurantId) {

@@ -10,7 +10,6 @@ import {
 } from 'react';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { useParams, usePathname, useRouter } from 'next/navigation';
-import Link from 'next/link';
 import QRCode from 'qrcode';
 import {
   ArrowLeft,
@@ -34,6 +33,7 @@ import {
   ExternalLink,
   Clock,
   ShoppingBag,
+  Printer,
 } from 'lucide-react';
 import MenuImageUploader from '@/components/MenuImageUploader';
 import {
@@ -55,6 +55,7 @@ import {
 } from '@/hooks/useIdleSessionGuard';
 
 type LangCode = AppLanguage;
+type PrinterSection = 'kitchen' | 'bar' | 'cashier' | 'grill' | 'bakery';
 
 interface ItemTranslation {
   name: string;
@@ -74,6 +75,26 @@ interface MenuCategory {
   is_active: boolean;
 }
 
+interface RestaurantPrinterOption {
+  id: string;
+  restaurant_id: string;
+  name: string;
+  section: PrinterSection;
+  paper_width_mm: 58 | 80;
+  connection_type: 'tcp' | 'usb' | 'network_share';
+  host: string | null;
+  port: number;
+  system_printer_name: string | null;
+  is_active: boolean;
+  is_default_for_section: boolean;
+}
+
+interface MenuItemPrinterLink {
+  menu_item_id: string;
+  printer_id: string;
+  copies: number;
+}
+
 interface MenuItem {
   id: string;
   restaurant_id: string;
@@ -83,6 +104,7 @@ interface MenuItem {
   price_label: string | null;
   image_url: string | null;
   preparation_time_minutes: number;
+  printer_targets: PrinterSection[];
   translations: TranslationsMap;
   is_available: boolean;
   sort_order: number;
@@ -111,6 +133,14 @@ const LANG_META: { code: LangCode; label: string; short: string }[] = [
 ];
 
 const SUPPORTED_LANGS: LangCode[] = ['ar', 'en', 'es', 'fr', 'ru'];
+
+const PRINTER_SECTIONS: { value: PrinterSection; label: string }[] = [
+  { value: 'kitchen', label: 'Kitchen' },
+  { value: 'bar', label: 'Bar' },
+  { value: 'cashier', label: 'Cashier' },
+  { value: 'grill', label: 'Grill' },
+  { value: 'bakery', label: 'Bakery' },
+];
 
 const UI_TEXT = {
   close: 'Close',
@@ -151,6 +181,11 @@ const UI_TEXT = {
   price: 'Price',
   priceLabel: 'Price label',
   prepTime: 'Preparation Time (minutes)',
+  printerTargets: 'Printer Sections (Targets)',
+  specificPrinters: 'Assigned Printers & Copies',
+  noPrintersConfigured:
+    'No active printers found in Settings. Section targets will still be saved.',
+  copiesLabel: 'Copies',
   itemPhoto: 'Item photo',
   deletePhoto: 'Delete Product Image',
   name: 'Name',
@@ -205,6 +240,31 @@ function normalizePrepMinutes(raw: unknown): number {
   const n = Number(raw);
   if (!Number.isFinite(n)) return DEFAULT_PREP_MINUTES;
   return Math.min(1440, Math.max(0, Math.round(n)));
+}
+
+function normalizeCopies(raw: unknown): number {
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return 1;
+  return Math.min(10, Math.max(1, Math.round(n)));
+}
+
+function normalizePrinterTargets(raw: unknown): PrinterSection[] {
+  const valid = new Set<PrinterSection>([
+    'kitchen',
+    'bar',
+    'cashier',
+    'grill',
+    'bakery',
+  ]);
+  if (!Array.isArray(raw)) return ['kitchen'];
+  const list = Array.from(
+    new Set(
+      raw
+        .map((v) => String(v).trim().toLowerCase() as PrinterSection)
+        .filter((v) => valid.has(v))
+    )
+  );
+  return list.length > 0 ? list : ['kitchen'];
 }
 
 function normalizeTitles(raw: unknown): TitleI18nMap {
@@ -410,6 +470,11 @@ export default function MenuBuilderPage() {
 
   const [categories, setCategories] = useState<MenuCategory[]>([]);
   const [items, setItems] = useState<MenuItem[]>([]);
+  const [printers, setPrinters] = useState<RestaurantPrinterOption[]>([]);
+  const [itemPrinterLinks, setItemPrinterLinks] = useState<
+    Record<string, Record<string, number>>
+  >({});
+
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>('');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [loading, setLoading] = useState<boolean>(true);
@@ -436,6 +501,12 @@ export default function MenuBuilderPage() {
   const [itemPrepMinutes, setItemPrepMinutes] = useState<string>(
     String(DEFAULT_PREP_MINUTES)
   );
+  const [itemPrinterTargets, setItemPrinterTargets] = useState<
+    PrinterSection[]
+  >(['kitchen']);
+  const [selectedPrinterCopies, setSelectedPrinterCopies] = useState<
+    Record<string, number>
+  >({});
   const [itemImageUrl, setItemImageUrl] = useState<string | null>(null);
   const [itemAvailable, setItemAvailable] = useState<boolean>(true);
   const [itemTranslations, setItemTranslations] =
@@ -654,7 +725,7 @@ export default function MenuBuilderPage() {
         return;
       }
 
-      const [restoRes, catsRes, itemsRes] = await Promise.all([
+      const [restoRes, catsRes, itemsRes, printersRes] = await Promise.all([
         supabase
           .from('restaurants')
           .select(
@@ -675,6 +746,15 @@ export default function MenuBuilderPage() {
           .eq('restaurant_id', resolvedRestaurantId)
           .order('sort_order', { ascending: true })
           .order('created_at', { ascending: true }),
+        supabase
+          .from('restaurant_printers')
+          .select(
+            'id, restaurant_id, name, section, paper_width_mm, connection_type, host, port, system_printer_name, is_active, is_default_for_section'
+          )
+          .eq('restaurant_id', resolvedRestaurantId)
+          .eq('is_active', true)
+          .order('section', { ascending: true })
+          .order('name', { ascending: true }),
       ]);
 
       if (restoRes.error) throw restoRes.error;
@@ -705,6 +785,10 @@ export default function MenuBuilderPage() {
       if (catsRes.error) throw catsRes.error;
       if (itemsRes.error) throw itemsRes.error;
 
+      if (!printersRes.error) {
+        setPrinters((printersRes.data as RestaurantPrinterOption[]) ?? []);
+      }
+
       const parsedCats: MenuCategory[] = (catsRes.data ?? []).map((c) => ({
         id: c.id,
         restaurant_id: c.restaurant_id,
@@ -725,6 +809,7 @@ export default function MenuBuilderPage() {
         preparation_time_minutes: normalizePrepMinutes(
           m.preparation_time_minutes
         ),
+        printer_targets: normalizePrinterTargets(m.printer_targets),
         translations: normalizeTranslations(m.translations),
         is_available: Boolean(m.is_available),
         sort_order: Number(m.sort_order ?? 0),
@@ -732,6 +817,26 @@ export default function MenuBuilderPage() {
 
       setCategories(parsedCats);
       setItems(parsedItems);
+
+      if (parsedItems.length > 0) {
+        const itemIds = parsedItems.map((i) => i.id);
+        const { data: linksData, error: linksError } = await supabase
+          .from('menu_item_printers')
+          .select('menu_item_id, printer_id, copies')
+          .in('menu_item_id', itemIds);
+
+        if (!linksError && Array.isArray(linksData)) {
+          const map: Record<string, Record<string, number>> = {};
+          (linksData as MenuItemPrinterLink[]).forEach((lnk) => {
+            if (!map[lnk.menu_item_id]) map[lnk.menu_item_id] = {};
+            map[lnk.menu_item_id][lnk.printer_id] = normalizeCopies(lnk.copies);
+          });
+          setItemPrinterLinks(map);
+        }
+      } else {
+        setItemPrinterLinks({});
+      }
+
       setSelectedCategoryId((prev) =>
         prev && parsedCats.some((c) => c.id === prev)
           ? prev
@@ -748,7 +853,7 @@ export default function MenuBuilderPage() {
   }, [resolvedRestaurantId, supabase, router, notify]);
 
   useEffect(() => {
-    loadMenuData();
+    void loadMenuData();
   }, [loadMenuData]);
 
   const getCategoryTitle = useCallback((cat: MenuCategory) => {
@@ -967,6 +1072,15 @@ export default function MenuBuilderPage() {
     setItemPrice('0');
     setItemPriceLabel('');
     setItemPrepMinutes(String(DEFAULT_PREP_MINUTES));
+    setItemPrinterTargets(['kitchen']);
+
+    const defaultKitchenPrinter = printers.find(
+      (p) => p.section === 'kitchen' && p.is_default_for_section
+    );
+    setSelectedPrinterCopies(
+      defaultKitchenPrinter ? { [defaultKitchenPrinter.id]: 1 } : {}
+    );
+
     setItemImageUrl(null);
     setItemAvailable(true);
     setItemTranslations(emptyTranslations());
@@ -986,10 +1100,91 @@ export default function MenuBuilderPage() {
     setItemPrepMinutes(
       String(normalizePrepMinutes(item.preparation_time_minutes))
     );
+    setItemPrinterTargets(normalizePrinterTargets(item.printer_targets));
+    setSelectedPrinterCopies({ ...(itemPrinterLinks[item.id] ?? {}) });
     setItemImageUrl(item.image_url ?? null);
     setItemAvailable(item.is_available);
     setItemTranslations(normalizeTranslations(item.translations));
     setItemModalOpen(true);
+  };
+
+  const togglePrinterTargetSection = (section: PrinterSection) => {
+    setItemPrinterTargets((prev) => {
+      if (prev.includes(section)) {
+        if (prev.length === 1) return prev; // Keep at least one target
+        return prev.filter((s) => s !== section);
+      }
+      return [...prev, section];
+    });
+  };
+
+  const toggleAssignedPrinter = (printerId: string) => {
+    setSelectedPrinterCopies((prev) => {
+      const next = { ...prev };
+      if (printerId in next) {
+        delete next[printerId];
+      } else {
+        next[printerId] = 1;
+      }
+      return next;
+    });
+  };
+
+  const setPrinterCopiesValue = (printerId: string, copies: number) => {
+    setSelectedPrinterCopies((prev) => ({
+      ...prev,
+      [printerId]: normalizeCopies(copies),
+    }));
+  };
+
+  const syncItemPrinterLinks = async (
+    menuItemId: string,
+    copiesMap: Record<string, number>
+  ) => {
+    if (!supabase) return;
+    const desiredIds = Object.keys(copiesMap);
+
+    const { data: existingRows } = await supabase
+      .from('menu_item_printers')
+      .select('printer_id')
+      .eq('menu_item_id', menuItemId);
+
+    const existingIds = (existingRows ?? []).map(
+      (r) => (r as { printer_id: string }).printer_id
+    );
+    const toRemove = existingIds.filter((id) => !desiredIds.includes(id));
+
+    if (toRemove.length > 0) {
+      const { error: delErr } = await supabase
+        .from('menu_item_printers')
+        .delete()
+        .eq('menu_item_id', menuItemId)
+        .in('printer_id', toRemove);
+      if (delErr) throw delErr;
+    }
+
+    if (desiredIds.length > 0) {
+      const rowsToUpsert = desiredIds.map((printerId) => ({
+        menu_item_id: menuItemId,
+        printer_id: printerId,
+        copies: normalizeCopies(copiesMap[printerId]),
+      }));
+
+      const { error: upsErr } = await supabase
+        .from('menu_item_printers')
+        .upsert(rowsToUpsert, { onConflict: 'menu_item_id,printer_id' });
+      if (upsErr) throw upsErr;
+    }
+
+    setItemPrinterLinks((prev) => {
+      const next = { ...prev };
+      if (desiredIds.length === 0) {
+        delete next[menuItemId];
+      } else {
+        next[menuItemId] = { ...copiesMap };
+      }
+      return next;
+    });
   };
 
   const saveItem = async (e: FormEvent) => {
@@ -1025,6 +1220,7 @@ export default function MenuBuilderPage() {
       ? Math.max(0, Number(parsedNum.toFixed(2)))
       : 0;
     const prepMinutes = normalizePrepMinutes(itemPrepMinutes);
+    const targets = normalizePrinterTargets(itemPrinterTargets);
     const nextImageUrl = itemImageUrl?.trim() || null;
 
     setSaving(true);
@@ -1037,6 +1233,7 @@ export default function MenuBuilderPage() {
           price_label: itemPriceLabel.trim() || null,
           image_url: nextImageUrl,
           preparation_time_minutes: prepMinutes,
+          printer_targets: targets,
           translations: normalizedTr,
           is_available: itemAvailable,
           updated_at: new Date().toISOString(),
@@ -1051,6 +1248,8 @@ export default function MenuBuilderPage() {
 
         if (error) throw error;
         if (!updatedRow) throw new Error(UI_TEXT.rlsItemError);
+
+        await syncItemPrinterLinks(editingItem.id, selectedPrinterCopies);
 
         if (initialItemImageUrl && initialItemImageUrl !== nextImageUrl) {
           await deleteStorageImageIfExists(initialItemImageUrl);
@@ -1082,6 +1281,7 @@ export default function MenuBuilderPage() {
             price_label: itemPriceLabel.trim() || null,
             image_url: nextImageUrl,
             preparation_time_minutes: prepMinutes,
+            printer_targets: targets,
             translations: normalizedTr,
             is_available: itemAvailable,
             sort_order: nextOrder,
@@ -1091,6 +1291,8 @@ export default function MenuBuilderPage() {
 
         if (error) throw error;
         if (inserted) {
+          await syncItemPrinterLinks(inserted.id, selectedPrinterCopies);
+
           setItems((prev) => [
             ...prev,
             {
@@ -1104,6 +1306,7 @@ export default function MenuBuilderPage() {
               preparation_time_minutes: normalizePrepMinutes(
                 inserted.preparation_time_minutes
               ),
+              printer_targets: normalizePrinterTargets(inserted.printer_targets),
               translations: normalizeTranslations(inserted.translations),
               is_available: Boolean(inserted.is_available),
               sort_order: Number(inserted.sort_order ?? 0),
@@ -1155,6 +1358,11 @@ export default function MenuBuilderPage() {
 
       await deleteStorageImageIfExists(item.image_url);
       setItems((prev) => prev.filter((m) => m.id !== item.id));
+      setItemPrinterLinks((prev) => {
+        const next = { ...prev };
+        delete next[item.id];
+        return next;
+      });
       notify('success', UI_TEXT.itemDeleted);
     } catch (err) {
       notify(
@@ -1216,7 +1424,10 @@ export default function MenuBuilderPage() {
               )}
 
               <div className="min-w-0 leading-[1.25]">
-                <h1 className="text-xs sm:text-base font-black truncate max-w-[105px] sm:max-w-[260px] notranslate" translate="no">
+                <h1
+                  className="text-xs sm:text-base font-black truncate max-w-[105px] sm:max-w-[260px] notranslate"
+                  translate="no"
+                >
                   {displayRestaurantName}
                 </h1>
                 <p className="text-[10px] text-[rgb(var(--muted))] font-semibold truncate">
@@ -1260,9 +1471,7 @@ export default function MenuBuilderPage() {
                         className="w-4 h-4 text-indigo-500 shrink-0"
                         aria-hidden
                       />
-                      <span className="truncate">
-                        {UI_TEXT.ordersPlatforms}
-                      </span>
+                      <span className="truncate">{UI_TEXT.ordersPlatforms}</span>
                     </button>
 
                     <button
@@ -1278,9 +1487,7 @@ export default function MenuBuilderPage() {
                         className="w-4 h-4 text-emerald-500 shrink-0"
                         aria-hidden
                       />
-                      <span className="truncate">
-                        {UI_TEXT.customerQrMenu}
-                      </span>
+                      <span className="truncate">{UI_TEXT.customerQrMenu}</span>
                     </button>
                   </div>
                 )}
@@ -1428,9 +1635,7 @@ export default function MenuBuilderPage() {
                                   : 'bg-[rgb(var(--panel))] text-[rgb(var(--muted))]'
                               }`}
                             >
-                              {cat.is_active
-                                ? UI_TEXT.active
-                                : UI_TEXT.hidden}
+                              {cat.is_active ? UI_TEXT.active : UI_TEXT.hidden}
                             </button>
                           </div>
 
@@ -1451,10 +1656,7 @@ export default function MenuBuilderPage() {
                               aria-label="Move category down"
                               className="p-1 rounded-lg hover:bg-[rgb(var(--panel))] disabled:opacity-30 cursor-pointer"
                             >
-                              <ArrowDown
-                                className="w-3.5 h-3.5"
-                                aria-hidden
-                              />
+                              <ArrowDown className="w-3.5 h-3.5" aria-hidden />
                             </button>
                             <button
                               type="button"
@@ -1528,6 +1730,8 @@ export default function MenuBuilderPage() {
                       const prepMins = normalizePrepMinutes(
                         item.preparation_time_minutes
                       );
+                      const linkedMap = itemPrinterLinks[item.id] ?? {};
+                      const linkedCount = Object.keys(linkedMap).length;
 
                       return (
                         <article
@@ -1561,6 +1765,24 @@ export default function MenuBuilderPage() {
                                   {prepMins} {UI_TEXT.minutesShort}
                                 </span>
                               </div>
+
+                              <div className="flex items-center gap-1 flex-wrap mt-1">
+                                {item.printer_targets.map((sec) => (
+                                  <span
+                                    key={sec}
+                                    className="px-1.5 py-0.5 rounded-md text-[9px] font-black uppercase bg-indigo-500/15 text-indigo-400"
+                                  >
+                                    {sec}
+                                  </span>
+                                ))}
+                                {linkedCount > 0 && (
+                                  <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md text-[9px] font-black bg-emerald-500/15 text-emerald-400">
+                                    <Printer className="w-2.5 h-2.5" aria-hidden />
+                                    {linkedCount}
+                                  </span>
+                                )}
+                              </div>
+
                               {tr.description && (
                                 <p className="text-[11px] text-[rgb(var(--muted))] mt-1 line-clamp-2 leading-[1.45]">
                                   {tr.description}
@@ -1649,9 +1871,7 @@ export default function MenuBuilderPage() {
               </button>
 
               <div className="space-y-1 pe-8">
-                <h3 className="text-base font-black">
-                  {UI_TEXT.ordersPlatforms}
-                </h3>
+                <h3 className="text-base font-black">{UI_TEXT.ordersPlatforms}</h3>
                 <p
                   className="text-[11px] text-[rgb(var(--muted))] font-mono break-all notranslate"
                   translate="no"
@@ -1824,10 +2044,7 @@ export default function MenuBuilderPage() {
                   </label>
 
                   {LANG_META.map((l) => (
-                    <div
-                      key={l.code}
-                      className="flex items-center gap-2 min-w-0"
-                    >
+                    <div key={l.code} className="flex items-center gap-2 min-w-0">
                       <span
                         className="w-9 text-center text-[11px] font-black bg-[rgb(var(--panel-2))] py-2 rounded-lg shrink-0 notranslate"
                         translate="no"
@@ -1998,6 +2215,98 @@ export default function MenuBuilderPage() {
                       </span>
                     </div>
                   </div>
+                </div>
+
+                {/* Printer Targets (menu_items.printer_targets) */}
+                <div className="space-y-2 p-3 rounded-2xl bg-[rgb(var(--panel-2)/0.6)] border border-[rgb(var(--line)/0.08)]">
+                  <label className="flex items-center gap-1.5 text-[11px] font-bold text-[rgb(var(--muted))]">
+                    <Printer
+                      className="w-3.5 h-3.5 text-indigo-500 shrink-0"
+                      aria-hidden
+                    />
+                    <span>{UI_TEXT.printerTargets}</span>
+                  </label>
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {PRINTER_SECTIONS.map((sec) => {
+                      const active = itemPrinterTargets.includes(sec.value);
+                      return (
+                        <button
+                          key={sec.value}
+                          type="button"
+                          onClick={() => togglePrinterTargetSection(sec.value)}
+                          className={`px-2.5 py-1.5 rounded-xl text-xs font-black transition cursor-pointer ${
+                            active
+                              ? 'bg-indigo-600 text-white'
+                              : 'bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] text-[rgb(var(--muted))]'
+                          }`}
+                        >
+                          {sec.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Specific Printers & Copies (menu_item_printers) */}
+                <div className="space-y-2 p-3 rounded-2xl bg-[rgb(var(--panel-2)/0.6)] border border-[rgb(var(--line)/0.08)]">
+                  <label className="block text-[11px] font-bold text-[rgb(var(--muted))]">
+                    {UI_TEXT.specificPrinters}
+                  </label>
+
+                  {printers.length === 0 ? (
+                    <p className="text-[11px] text-[rgb(var(--muted))]">
+                      {UI_TEXT.noPrintersConfigured}
+                    </p>
+                  ) : (
+                    <div className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
+                      {printers.map((pr) => {
+                        const checked = pr.id in selectedPrinterCopies;
+                        const copies = selectedPrinterCopies[pr.id] ?? 1;
+                        return (
+                          <div
+                            key={pr.id}
+                            className="flex items-center justify-between gap-2 p-2 rounded-xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.08)]"
+                          >
+                            <label className="flex items-center gap-2 min-w-0 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => toggleAssignedPrinter(pr.id)}
+                                className="accent-indigo-600 shrink-0"
+                              />
+                              <span className="text-xs font-bold truncate notranslate">
+                                {pr.name}
+                              </span>
+                              <span className="px-1.5 py-0.5 rounded text-[9px] font-black uppercase bg-indigo-500/15 text-indigo-400 shrink-0">
+                                {pr.section}
+                              </span>
+                            </label>
+
+                            {checked && (
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <span className="text-[10px] font-bold text-[rgb(var(--muted))]">
+                                  {UI_TEXT.copiesLabel}
+                                </span>
+                                <input
+                                  type="number"
+                                  min={1}
+                                  max={10}
+                                  value={copies}
+                                  onChange={(e) =>
+                                    setPrinterCopiesValue(
+                                      pr.id,
+                                      Number(e.target.value)
+                                    )
+                                  }
+                                  className="w-14 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] rounded-lg px-2 py-1 text-xs font-mono text-center tabular-nums"
+                                />
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
 
                 <div>

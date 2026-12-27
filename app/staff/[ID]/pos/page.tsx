@@ -31,6 +31,7 @@ import {
   ArrowUpDown,
   BellRing,
   LayoutGrid,
+  Printer,
 } from 'lucide-react';
 
 import {
@@ -43,6 +44,17 @@ import {
   type LanguageTarget,
   type SupabaseLikeClient,
 } from '@/components/language';
+
+import {
+  buildOrderPrintJobs,
+  dispatchInvoicePrint,
+  dispatchOrderTickets,
+  resolveCashierPrinter,
+  type InvoicePayload,
+  type MenuItemPrinterLinkRow,
+  type OrderItemForPrint,
+  type PrinterConfigPayload,
+} from '@/lib/print-client';
 
 type OrderType = 'dine_in' | 'takeaway' | 'delivery';
 type OrdersSortMode = 'updated_at' | 'table_number';
@@ -60,6 +72,8 @@ interface RestaurantRow {
   accepts_whatsapp_orders: boolean;
   is_active: boolean;
   grace_period_started_at?: string | null;
+  tax_rate_percent?: number | null;
+  trn_number?: string | null;
 }
 
 interface MenuCategoryRow {
@@ -147,6 +161,7 @@ interface OrderRow {
   subtotal: number;
   discount_amount: number;
   tax_amount: number;
+  tip_amount?: number | null;
   total_amount: number;
   notes: string | null;
   created_at: string;
@@ -188,6 +203,7 @@ interface QueuedOrder {
   customer_phone: string | null;
   subtotal: number;
   discount_amount: number;
+  tax_amount: number;
   total_amount: number;
   items: {
     menu_item_id: string;
@@ -196,6 +212,7 @@ interface QueuedOrder {
     quantity: number;
     line_total: number;
     notes: string | null;
+    printer_targets?: string[] | null;
   }[];
   createdAt: string;
 }
@@ -229,6 +246,9 @@ const POS_LABELS = {
     emptyCart: 'لا توجد منتجات جديدة في الطلب الحالي',
     sendToProcess: 'Send to process the order',
     addMoreItems: 'Add items',
+    printBill: 'Print Bill',
+    billPrinted: 'تم إرسال الفاتورة للطباعة',
+    billPrintFallback: 'تم فتح الفاتورة للطباعة المباشرة',
     sentItemsLocked: 'منتجات مرسلة للمطبخ',
     unpaidAddAllowed: 'الطلب غير مدفوع — يمكنك إضافة منتجات جديدة',
     table: 'طاولة',
@@ -281,6 +301,9 @@ const POS_LABELS = {
     emptyCart: 'No new items in current order',
     sendToProcess: 'Send to process the order',
     addMoreItems: 'Add items',
+    printBill: 'Print Bill',
+    billPrinted: 'Bill sent to printer',
+    billPrintFallback: 'Opened bill for browser print',
     sentItemsLocked: 'Sent to kitchen',
     unpaidAddAllowed: 'Order is unpaid — You can add new items',
     table: 'Table',
@@ -333,6 +356,9 @@ const POS_LABELS = {
     emptyCart: 'Aucun nouvel article',
     sendToProcess: 'Send to process the order',
     addMoreItems: 'Add items',
+    printBill: 'Print Bill',
+    billPrinted: 'Facture envoyée à l’imprimante',
+    billPrintFallback: 'Impression navigateur ouverte',
     sentItemsLocked: 'Envoyés en cuisine',
     unpaidAddAllowed: 'Commande non payée — Ajout autorisé',
     table: 'Table',
@@ -385,6 +411,9 @@ const POS_LABELS = {
     emptyCart: 'Sin artículos nuevos',
     sendToProcess: 'Send to process the order',
     addMoreItems: 'Add items',
+    printBill: 'Print Bill',
+    billPrinted: 'Factura enviada a impresora',
+    billPrintFallback: 'Impresión del navegador abierta',
     sentItemsLocked: 'Enviados a cocina',
     unpaidAddAllowed: 'Pedido sin pagar — Puedes añadir artículos',
     table: 'Mesa',
@@ -437,6 +466,9 @@ const POS_LABELS = {
     emptyCart: 'Нет новых блюд',
     sendToProcess: 'Send to process the order',
     addMoreItems: 'Add items',
+    printBill: 'Print Bill',
+    billPrinted: 'Чек отправлен на печать',
+    billPrintFallback: 'Открыта печать в браузере',
     sentItemsLocked: 'Отправлено на кухню',
     unpaidAddAllowed: 'Не оплачен — можно добавлять блюда',
     table: 'Стол',
@@ -573,12 +605,7 @@ function resolveItemName(item: MenuItemRow, lang: AppLanguage): string {
 
 function resolveCategoryTitle(cat: MenuCategoryRow, lang: AppLanguage): string {
   const tMap = cat.title_i18n || {};
-  return (
-    tMap[lang]?.trim() ||
-    tMap.en?.trim() ||
-    tMap.ar?.trim() ||
-    cat.category_key
-  );
+  return tMap[lang]?.trim() || tMap.en?.trim() || tMap.ar?.trim() || cat.category_key;
 }
 
 function isPromotionActiveNow(promo: PromotionRow, now: Date, timeZone: string): boolean {
@@ -612,6 +639,19 @@ function compareTableNumbers(a: string | null, b: string | null): number {
   return sa.localeCompare(sb, undefined, { numeric: true, sensitivity: 'base' });
 }
 
+function printHtmlDocument(html: string) {
+  if (typeof window === 'undefined') return;
+  const printWin = window.open('', '_blank', 'width=900,height=700');
+  if (!printWin) return;
+  printWin.document.open();
+  printWin.document.write(html);
+  printWin.document.close();
+  printWin.focus();
+  window.setTimeout(() => {
+    printWin.print();
+  }, 300);
+}
+
 export default function StaffPosPage() {
   const params = useParams<{ ID?: string; id?: string }>();
   const pathname = usePathname();
@@ -626,6 +666,10 @@ export default function StaffPosPage() {
 
   const [restaurant, setRestaurant] = useState<RestaurantRow | null>(null);
   const restaurantId = restaurant?.id || (isUuid(routeParam) ? routeParam : '');
+
+  const [printers, setPrinters] = useState<PrinterConfigPayload[]>([]);
+  const [printerLinks, setPrinterLinks] = useState<MenuItemPrinterLinkRow[]>([]);
+  const [printingBill, setPrintingBill] = useState<boolean>(false);
 
   const [staffList, setStaffList] = useState<StaffOption[]>([]);
   const [selectedStaffId, setSelectedStaffId] = useState<string>('');
@@ -663,17 +707,15 @@ export default function StaffPosPage() {
     return null;
   }, [activeStaff?.preferred_language, restaurant?.preferred_language]);
 
-  const { language: managedLang, changeLanguage: changeManagedLanguage } =
-    useManagedLanguage({
-      supabase: supabaseClient,
-      target: staffLanguageTarget,
-      initialDbLanguage: initialManagedDbLanguage,
-      askAdminOnOpen: false,
-      syncDocument: true,
-      syncGoogleTranslateCookie: false,
-    });
+  const { language: managedLang, changeLanguage: changeManagedLanguage } = useManagedLanguage({
+    supabase: supabaseClient,
+    target: staffLanguageTarget,
+    initialDbLanguage: initialManagedDbLanguage,
+    askAdminOnOpen: false,
+    syncDocument: true,
+    syncGoogleTranslateCookie: false,
+  });
 
-  // لغة الموظف المختار هي الأولوية القصوى للعرض في الصفحة
   const lang: AppLanguage = useMemo(() => {
     if (activeStaff?.preferred_language) {
       return normalizeAppLanguage(activeStaff.preferred_language);
@@ -776,6 +818,13 @@ export default function StaffPosPage() {
     () => safeTimeZone(restaurant?.timezone),
     [restaurant?.timezone]
   );
+
+  const taxRatePercent = useMemo(
+    () => Math.min(100, Math.max(0, Number(restaurant?.tax_rate_percent || 0))),
+    [restaurant]
+  );
+
+  const trnNumber = useMemo(() => restaurant?.trn_number?.trim() || '', [restaurant]);
 
   const computeAvailability = useCallback((rest: RestaurantRow | null): boolean => {
     if (!rest) return true;
@@ -918,7 +967,7 @@ export default function StaffPosPage() {
       const restQuery = supabase
         .from('restaurants')
         .select(
-          'id, slug, name, logo_url, currency_code, preferred_language, timezone, has_company_delivery, delivery_platform_name, accepts_whatsapp_orders, is_active, grace_period_started_at'
+          'id, slug, name, logo_url, currency_code, preferred_language, timezone, has_company_delivery, delivery_platform_name, accepts_whatsapp_orders, is_active, grace_period_started_at, tax_rate_percent, trn_number'
         );
 
       const restRes = isUuid(routeParam)
@@ -945,7 +994,7 @@ export default function StaffPosPage() {
         return;
       }
 
-      const [catRes, itemRes, staffRes, promoRes, ordersRes] = await Promise.all([
+      const [catRes, itemRes, staffRes, promoRes, ordersRes, printersRes] = await Promise.all([
         supabase
           .from('menu_categories')
           .select('*')
@@ -975,10 +1024,29 @@ export default function StaffPosPage() {
           .eq('restaurant_id', resolvedId)
           .neq('payment_status', 'paid')
           .order('updated_at', { ascending: false }),
+        supabase.from('restaurant_printers').select('*').eq('restaurant_id', resolvedId),
       ]);
 
+      setPrinters((printersRes.data ?? []) as PrinterConfigPayload[]);
+
+      const loadedItems = ((itemRes.data ?? []) as MenuItemRow[]).filter(
+        (it) => it.is_available === true
+      );
       setCategories((catRes.data ?? []) as MenuCategoryRow[]);
-      setItems(((itemRes.data ?? []) as MenuItemRow[]).filter((it) => it.is_available === true));
+      setItems(loadedItems);
+
+      if (loadedItems.length > 0) {
+        const { data: linkRows } = await supabase
+          .from('menu_item_printers')
+          .select('menu_item_id, printer_id, copies')
+          .in(
+            'menu_item_id',
+            loadedItems.map((i) => i.id)
+          );
+        setPrinterLinks((linkRows ?? []) as MenuItemPrinterLinkRow[]);
+      } else {
+        setPrinterLinks([]);
+      }
 
       const allStaff = (staffRes.data ?? []) as StaffOption[];
       const waiterRows = allStaff.filter((s) => s.role === 'waiter');
@@ -1171,6 +1239,153 @@ export default function StaffPosPage() {
     setDetailOrder({ order: ord, items: orderItems });
   };
 
+  const printCustomerBillFallbackHtml = (payload: InvoicePayload) => {
+    const rows = payload.items
+      .filter((i) => i.quantity > 0)
+      .map(
+        (i) => `
+        <tr>
+          <td>${i.name}${i.notes ? `<div class="note">${i.notes}</div>` : ''}</td>
+          <td class="num">${i.quantity}</td>
+          <td class="num">${Number(i.unit_price).toFixed(2)}</td>
+          <td class="num">${Number(i.line_total).toFixed(2)}</td>
+        </tr>`
+      )
+      .join('');
+
+    const html = `<!doctype html>
+<html lang="${lang}" dir="${dir}">
+<head>
+<meta charset="utf-8" />
+<title>Bill #${payload.orderNumber} - ${payload.restaurantName}</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; margin: 0; padding: 14px; color: #0f172a; background: #fff; }
+  .receipt { max-width: 340px; margin: 0 auto; border: 1px solid #e2e8f0; border-radius: 12px; padding: 18px; }
+  .header { text-align: center; border-bottom: 1px dashed #cbd5e1; padding-bottom: 12px; margin-bottom: 12px; }
+  .header img { width: 64px; height: 64px; border-radius: 12px; object-fit: cover; margin-bottom: 8px; }
+  .header h1 { margin: 0; font-size: 19px; font-weight: 800; }
+  .header .trn { margin-top: 4px; font-size: 11px; font-weight: 700; color: #334155; }
+  .header .dt { margin-top: 2px; font-size: 11px; color: #64748b; }
+  .meta { font-size: 12px; margin-bottom: 12px; display: grid; gap: 3px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; margin-bottom: 12px; }
+  th { text-align: left; border-bottom: 1px solid #cbd5e1; padding: 5px 0; font-size: 10px; text-transform: uppercase; color: #475569; }
+  td { padding: 6px 0; border-bottom: 1px dashed #e2e8f0; vertical-align: top; }
+  .note { font-size: 10px; color: #64748b; }
+  .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .totals { border-top: 1px dashed #cbd5e1; padding-top: 10px; font-size: 12px; display: grid; gap: 4px; }
+  .row { display: flex; justify-content: space-between; }
+  .grand { font-size: 15px; font-weight: 800; border-top: 1.5px solid #0f172a; padding-top: 6px; margin-top: 4px; }
+  .footer { text-align: center; margin-top: 14px; font-size: 11px; color: #64748b; border-top: 1px dashed #cbd5e1; padding-top: 10px; }
+  @media print { body { padding: 0; } .receipt { border: none; max-width: 100%; } }
+</style>
+</head>
+<body>
+  <div class="receipt">
+    <div class="header">
+      ${payload.logoUrl ? `<img src="${payload.logoUrl}" alt="${payload.restaurantName}" />` : ''}
+      <h1>${payload.restaurantName}</h1>
+      ${payload.trnNumber ? `<div class="trn">TRN / VAT ID: ${payload.trnNumber}</div>` : ''}
+      <div class="dt">${payload.createdAt}</div>
+    </div>
+    <div class="meta">
+      <div><strong>Order:</strong> #${payload.orderNumber}</div>
+      <div><strong>Service:</strong> ${payload.orderType || 'dine_in'}${payload.tableLabel ? ` · ${payload.tableLabel}` : ''}</div>
+    </div>
+    <table>
+      <thead>
+        <tr>
+          <th>Item</th>
+          <th class="num">Qty</th>
+          <th class="num">Price</th>
+          <th class="num">Total</th>
+        </tr>
+      </thead>
+      <tbody>${rows}</tbody>
+    </table>
+    <div class="totals">
+      <div class="row"><span>Subtotal</span><span class="num">${payload.subtotal.toFixed(2)} ${payload.currencyCode}</span></div>
+      ${(payload.discount || 0) > 0 ? `<div class="row"><span>Discount</span><span class="num">-${(payload.discount || 0).toFixed(2)} ${payload.currencyCode}</span></div>` : ''}
+      <div class="row"><span>Tax (${(payload.taxRatePercent || 0).toFixed(2)}%)</span><span class="num">+${(payload.tax || 0).toFixed(2)} ${payload.currencyCode}</span></div>
+      <div class="row grand"><span>Total</span><span class="num">${payload.total.toFixed(2)} ${payload.currencyCode}</span></div>
+    </div>
+    <div class="footer">${payload.footerNote || 'Thank you for visiting!'}</div>
+  </div>
+</body>
+</html>`;
+    printHtmlDocument(html);
+  };
+
+  const handlePrintCustomerBill = async (ord: OrderRow, orderItems: OrderItemRow[]) => {
+    setPrintingBill(true);
+    try {
+      const subtotal = Number(
+        orderItems.reduce((s, i) => s + Number(i.line_total || 0), 0) ||
+          ord.subtotal ||
+          ord.total_amount ||
+          0
+      );
+      const discount = Math.max(0, Number(ord.discount_amount || 0));
+      const taxable = Math.max(0, subtotal - discount);
+      const tax =
+        Number(ord.tax_amount || 0) > 0
+          ? Number(ord.tax_amount || 0)
+          : Number(((taxable * taxRatePercent) / 100).toFixed(2));
+      const total = Number((taxable + tax).toFixed(2));
+
+      const invoicePayload: InvoicePayload = {
+        restaurantName: restaurant?.name || 'Restaurant',
+        logoUrl: restaurant?.logo_url || null,
+        trnNumber: trnNumber || null,
+        currencyCode: restaurant?.currency_code || 'USD',
+        orderNumber: String(ord.order_number),
+        orderType: ord.order_type,
+        tableLabel: ord.table_number ? `${t.table} ${ord.table_number}` : ord.customer_name || null,
+        createdAt: new Date().toLocaleString(lang, {
+          year: 'numeric',
+          month: 'short',
+          day: '2-digit',
+          hour: '2-digit',
+          minute: '2-digit',
+        }),
+        items: orderItems
+          .filter((i) => i.quantity > 0)
+          .map((i) => ({
+            name: i.item_name,
+            quantity: i.quantity,
+            unit_price: Number(i.unit_price),
+            line_total: Number(i.line_total),
+            notes: i.notes,
+          })),
+        subtotal: Number(subtotal.toFixed(2)),
+        discount,
+        taxRatePercent,
+        tax,
+        tip: Number(ord.tip_amount || 0),
+        total,
+        footerNote: 'Thank you for visiting!',
+      };
+
+      const cashierPrinter = resolveCashierPrinter(printers);
+      if (cashierPrinter) {
+        const res = await dispatchInvoicePrint({
+          printer: cashierPrinter,
+          invoice: invoicePayload,
+          copies: 1,
+        });
+        if (res.ok) {
+          notify('success', t.billPrinted);
+          return;
+        }
+      }
+
+      printCustomerBillFallbackHtml(invoicePayload);
+      notify('success', t.billPrintFallback);
+    } finally {
+      setPrintingBill(false);
+    }
+  };
+
   const startAddingItemsToOrder = async (ord: OrderRow) => {
     if (ord.payment_status === 'paid') return;
     const orderItems = await fetchOrderItems(ord.id);
@@ -1218,9 +1433,7 @@ export default function StaffPosPage() {
     const name = resolveItemName(item, lang);
     const discountPercent = getItemDiscountPercent(item.id);
     const basePrice = Number(item.price || 0);
-    const effectiveUnitPrice = Number(
-      (basePrice * (1 - discountPercent / 100)).toFixed(2)
-    );
+    const effectiveUnitPrice = Number((basePrice * (1 - discountPercent / 100)).toFixed(2));
 
     setCart((prev) => {
       const idx = prev.findIndex(
@@ -1270,8 +1483,12 @@ export default function StaffPosPage() {
 
   const totalCount = useMemo(() => cart.reduce((s, c) => s + c.quantity, 0), [cart]);
 
-  const sendQueuedOrder = async (supabase: SupabaseClient, qOrder: QueuedOrder) => {
+  const sendQueuedOrder = async (
+    supabase: SupabaseClient,
+    qOrder: QueuedOrder
+  ): Promise<number | null> => {
     let targetOrderId = qOrder.existingOrderId || null;
+    let orderNumber: number | null = editingOrder?.order_number ?? null;
 
     if (targetOrderId) {
       const existingSub = existingOrderItems.reduce(
@@ -1282,13 +1499,16 @@ export default function StaffPosPage() {
       const newDiscount = Number(
         ((editingOrder?.discount_amount || 0) + qOrder.discount_amount).toFixed(2)
       );
-      const newTotal = Math.max(0, Number((newSubtotal - newDiscount).toFixed(2)));
+      const taxable = Math.max(0, Number((newSubtotal - newDiscount).toFixed(2)));
+      const newTax = Number(((taxable * taxRatePercent) / 100).toFixed(2));
+      const newTotal = Number((taxable + newTax).toFixed(2));
 
       const { error: updErr } = await supabase
         .from('orders')
         .update({
           subtotal: newSubtotal,
           discount_amount: newDiscount,
+          tax_amount: newTax,
           total_amount: newTotal,
         })
         .eq('id', targetOrderId);
@@ -1309,15 +1529,16 @@ export default function StaffPosPage() {
           payment_status: 'unpaid',
           subtotal: qOrder.subtotal,
           discount_amount: qOrder.discount_amount,
-          tax_amount: 0,
+          tax_amount: qOrder.tax_amount,
           total_amount: qOrder.total_amount,
           source: 'pos',
         })
-        .select('id')
+        .select('id, order_number')
         .single();
 
       if (ordErr || !created) throw ordErr || new Error('Failed creating order');
       targetOrderId = created.id as string;
+      orderNumber = (created as { order_number?: number }).order_number ?? null;
     }
 
     if (qOrder.items.length > 0) {
@@ -1335,6 +1556,8 @@ export default function StaffPosPage() {
       );
       if (itemsErr) throw itemsErr;
     }
+
+    return orderNumber;
   };
 
   const syncOfflineQueue = useCallback(async () => {
@@ -1381,6 +1604,8 @@ export default function StaffPosPage() {
       0,
       Number((rawSubtotal - discountedSubtotal).toFixed(2))
     );
+    const taxAmount = Number(((discountedSubtotal * taxRatePercent) / 100).toFixed(2));
+    const totalAmount = Number((discountedSubtotal + taxAmount).toFixed(2));
 
     const qOrder: QueuedOrder = {
       clientId: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -1398,7 +1623,8 @@ export default function StaffPosPage() {
       customer_phone: orderType === 'takeaway' ? customerPhone.trim() || null : null,
       subtotal: Number(rawSubtotal.toFixed(2)),
       discount_amount: promoDiscount,
-      total_amount: Number(discountedSubtotal.toFixed(2)),
+      tax_amount: taxAmount,
+      total_amount: totalAmount,
       items: cart.map((c) => ({
         menu_item_id: c.menuItem.id,
         item_name: c.name,
@@ -1406,21 +1632,55 @@ export default function StaffPosPage() {
         quantity: c.quantity,
         line_total: Number((c.effectiveUnitPrice * c.quantity).toFixed(2)),
         notes: c.notes.trim() || null,
+        printer_targets: c.menuItem.printer_targets ?? ['kitchen'],
       })),
       createdAt: new Date().toISOString(),
     };
+
+    const printItems: OrderItemForPrint[] = qOrder.items.map((it) => ({
+      menu_item_id: it.menu_item_id,
+      name: it.item_name,
+      quantity: it.quantity,
+      unit_price: it.unit_price,
+      notes: it.notes,
+      printer_targets: it.printer_targets ?? ['kitchen'],
+    }));
+
+    const kotJobs = buildOrderPrintJobs({
+      printers,
+      links: printerLinks,
+      orderItems: printItems,
+    });
 
     setSubmitting(true);
     const supabase = getSupabaseClient();
 
     try {
+      let orderNumberLabel = editingOrder ? String(editingOrder.order_number) : 'NEW';
       if (!navigator.onLine || !supabase) {
         persistQueue([...offlineQueue, qOrder]);
         notify('success', t.queuedOffline);
       } else {
-        await sendQueuedOrder(supabase, qOrder);
+        const createdNum = await sendQueuedOrder(supabase, qOrder);
+        if (createdNum != null) orderNumberLabel = String(createdNum);
         notify('success', t.orderSent);
         await loadData();
+      }
+
+      if (kotJobs.length > 0) {
+        const tableLabel =
+          qOrder.order_type === 'dine_in'
+            ? `${t.table} ${qOrder.table_number || '-'}`
+            : qOrder.order_type === 'delivery'
+              ? qOrder.delivery_platform || t.delivery
+              : qOrder.customer_name || t.takeaway;
+
+        await dispatchOrderTickets({
+          restaurantName: restaurant?.name || 'Restaurant',
+          orderNumber: orderNumberLabel,
+          tableLabel,
+          jobs: kotJobs,
+        });
       }
 
       setCart([]);
@@ -1738,7 +1998,7 @@ export default function StaffPosPage() {
 
                             <button
                               type="button"
-                              onClick={() => openOrderDetailsModal(ord)}
+                              onClick={() => void openOrderDetailsModal(ord)}
                               aria-label={t.orderDetails}
                               title={t.orderDetails}
                               className="w-6 h-6 rounded-md bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500 flex items-center justify-center cursor-pointer shrink-0"
@@ -2418,7 +2678,7 @@ export default function StaffPosPage() {
                   submitting ||
                   editingOrder?.payment_status === 'paid'
                 }
-                onClick={handleSendToProcessOrder}
+                onClick={() => void handleSendToProcessOrder()}
                 className="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs sm:text-sm font-black flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
               >
                 {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
@@ -2508,20 +2768,39 @@ export default function StaffPosPage() {
               })}
             </div>
 
-            <div className="pt-2.5 border-t border-[rgb(var(--line)/0.12)] flex items-center justify-between gap-2">
+            <div className="pt-2.5 border-t border-[rgb(var(--line)/0.12)] flex items-center justify-between gap-2 flex-wrap">
               <div className="text-xs sm:text-sm font-black tabular-nums">
                 Total: {Number(detailOrder.order.total_amount).toFixed(2)} {currency}
               </div>
-              {detailOrder.order.payment_status !== 'paid' && (
+
+              <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => void startAddingItemsToOrder(detailOrder.order)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black cursor-pointer"
+                  disabled={printingBill}
+                  onClick={() =>
+                    void handlePrintCustomerBill(detailOrder.order, detailOrder.items)
+                  }
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[rgb(var(--panel-2))] hover:bg-[rgb(var(--panel-2)/0.8)] border border-[rgb(var(--line)/0.14)] text-xs font-black cursor-pointer disabled:opacity-50"
                 >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>{t.addMoreItems}</span>
+                  {printingBill ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Printer className="w-3.5 h-3.5 text-indigo-400" />
+                  )}
+                  <span>{t.printBill}</span>
                 </button>
-              )}
+
+                {detailOrder.order.payment_status !== 'paid' && (
+                  <button
+                    type="button"
+                    onClick={() => void startAddingItemsToOrder(detailOrder.order)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>{t.addMoreItems}</span>
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         </div>
