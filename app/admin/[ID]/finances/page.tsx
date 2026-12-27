@@ -846,7 +846,6 @@ export default function FinancePayrollPage() {
         preferred_language: normalizeAppLanguage(rawRest.preferred_language),
         working_hours: workingHours,
         duty_hours: dutyHours,
-        is_active: typeof rawRest.is_active === 'boolean' ? rawRest.is_active : true,
         subscription_status:
           (rawRest.subscription_status as RestaurantSubscriptionInput['subscription_status']) ??
           null,
@@ -1244,7 +1243,6 @@ export default function FinancePayrollPage() {
             {!isBlocked && (
               <SubscriptionBadge
                 evaluation={subEval}
-                lang={restaurantLang}
                 onClick={() => setGraceModalOpen(true)}
               />
             )}
@@ -1323,7 +1321,6 @@ export default function FinancePayrollPage() {
             graceModalOpen={graceModalOpen}
             onGraceModalChange={setGraceModalOpen}
             dir={dir}
-            lang={restaurantLang}
           >
             <div className="space-y-3">
               {/* MONTH, SEARCH, OVERTIME SETTING & TOTAL (HIDDEN IN P&L) */}
