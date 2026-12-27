@@ -1502,9 +1502,10 @@ export default function KitchenOrdersPage() {
     items: OrderItemEntry[]
   ) => {
     const printItems: OrderItemForPrint[] = items.map((it) => ({
-      menu_item_id: it.menuItemId,
+      menu_item_id: it.menuItemId ?? '',
       name: it.name,
       quantity: it.quantity,
+      unit_price: 0,
       notes: it.notes,
       printer_targets: it.menuItemId
         ? catalogMap[it.menuItemId]?.printer_targets ?? ['kitchen']
@@ -1520,16 +1521,18 @@ export default function KitchenOrdersPage() {
     if (jobs.length > 0) {
       const tableLabel = order.table_number
         ? `${t.table} ${order.table_number}`
-        : order.delivery_platform || order.customer_name || getOrderTypeLabel(order.order_type);
+        : order.delivery_platform ||
+          order.customer_name ||
+          getOrderTypeLabel(order.order_type);
 
-      const results = await dispatchOrderTickets({
+      const result = await dispatchOrderTickets({
         restaurantName: restaurantInfo?.name || restaurantId,
         orderNumber: String(order.order_number),
         tableLabel,
         jobs,
       });
 
-      if (results.some((r) => r.ok)) return;
+      if (result.ok) return;
     }
 
     printTicketFallbackHtml(order, items);
