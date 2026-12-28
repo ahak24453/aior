@@ -38,11 +38,28 @@ import {
   Loader2,
 } from 'lucide-react';
 import { getSupabaseClient } from '@/lib/supabase/client';
+import {
+  useManagedLanguage,
+  LanguageSwitcher,
+  AdminLanguagePromptModal,
+  type SupabaseLikeClient,
+} from '@/lib/language-manager';
+import {
+  SubscriptionGate,
+  SubscriptionBadge,
+  type RestaurantSubscriptionInput,
+} from '@/components/subscription';
+import {
+  performFullSessionCleanupAndLogout,
+  buildHomeRedirectUrl,
+} from '@/lib/session-idle-guard';
 
-interface RestaurantInfo {
+interface RestaurantInfo extends RestaurantSubscriptionInput {
   id: string;
+  owner_id: string;
   name: string;
   logo_url?: string | null;
+  preferred_language?: string | null;
 }
 
 const SIDEBAR_ITEMS = [
@@ -83,12 +100,14 @@ export default function AdminShell({
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [loggingOut, setLoggingOut] = useState(false);
+  const [graceModalOpen, setGraceModalOpen] = useState(false);
   const [restaurant, setRestaurant] = useState<RestaurantInfo | null>(null);
   const [userEmail, setUserEmail] = useState<string>('');
 
+  const supabase = useMemo(() => getSupabaseClient(), []);
+
   useEffect(() => {
     let active = true;
-    const supabase = getSupabaseClient();
 
     const loadVenue = async () => {
       if (!supabase) {
@@ -108,10 +127,11 @@ export default function AdminShell({
 
         if (active) setUserEmail(user.email ?? '');
 
-        // Strictly fetch only this restaurant ID owned by the signed-in user
         const { data: resto } = await supabase
           .from('restaurants')
-          .select('id, name, logo_url')
+          .select(
+            'id, owner_id, name, logo_url, preferred_language, timezone, subscription_status, subscription_expires_at, grace_period_started_at, payment_proof_url'
+          )
           .eq('id', restaurantId)
           .eq('owner_id', user.id)
           .maybeSingle();
@@ -122,7 +142,7 @@ export default function AdminShell({
         }
 
         if (active) {
-          setRestaurant(resto);
+          setRestaurant(resto as RestaurantInfo);
           setLoading(false);
         }
       } catch {
@@ -134,11 +154,37 @@ export default function AdminShell({
     return () => {
       active = false;
     };
-  }, [restaurantId, router]);
+  }, [restaurantId, router, supabase]);
 
   useEffect(() => {
     setMobileOpen(false);
   }, [pathname]);
+
+  const langTarget = useMemo(
+    () => ({
+      scope: 'restaurant' as const,
+      recordId: restaurant?.id ?? restaurantId,
+      ownerId: restaurant?.owner_id ?? null,
+    }),
+    [restaurant?.id, restaurant?.owner_id, restaurantId]
+  );
+
+  const {
+    language,
+    dir,
+    deviceLanguage,
+    saving: savingLang,
+    promptOpen,
+    setPromptOpen,
+    changeLanguage,
+  } = useManagedLanguage({
+    supabase: supabase as unknown as SupabaseLikeClient | null,
+    target: langTarget,
+    initialDbLanguage: restaurant?.preferred_language ?? null,
+    askAdminOnOpen: Boolean(restaurant?.id),
+    syncDocument: true,
+    syncGoogleTranslateCookie: true,
+  });
 
   const filteredItems = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -151,13 +197,14 @@ export default function AdminShell({
   }, [search]);
 
   const handleLogout = async () => {
+    if (loggingOut) return;
     setLoggingOut(true);
     try {
-      const supabase = getSupabaseClient();
-      if (supabase) {
-        await supabase.auth.signOut();
-      }
-      router.replace('/');
+      await performFullSessionCleanupAndLogout(
+        supabase,
+        buildHomeRedirectUrl('logout', restaurantId),
+        { skipStaffRoutes: false }
+      );
     } finally {
       setLoggingOut(false);
     }
@@ -175,6 +222,7 @@ export default function AdminShell({
   }
 
   const basePath = `/admin/${restaurantId}`;
+  const paymentHref = `${basePath}/settings?tab=billing`;
 
   const SidebarContent = (
     <div className="flex flex-col h-full bg-[#0b0d14] border-e border-white/10 text-gray-200">
@@ -222,8 +270,8 @@ export default function AdminShell({
   );
 
   return (
-    <div className="min-h-screen bg-[#05060a] text-gray-100 flex flex-col">
-      {/* MOBILE HEADER FOR SIDEBAR TOGGLE */}
+    <div dir={dir} className="min-h-screen bg-[#05060a] text-gray-100 flex flex-col">
+      {/* MOBILE HEADER */}
       <header className="lg:hidden sticky top-0 z-40 h-14 bg-[#0b0d14]/95 backdrop-blur-xl border-b border-white/10 px-3 flex items-center justify-between gap-2">
         <button
           type="button"
@@ -238,15 +286,17 @@ export default function AdminShell({
           {restaurant?.name ?? 'Admin'}
         </span>
 
-        <span className="w-9 shrink-0" aria-hidden="true" />
+        <LanguageSwitcher
+          value={language}
+          disabled={savingLang}
+          onChange={(nextLang) => void changeLanguage(nextLang)}
+        />
       </header>
 
-      {/* BODY: SIDEBAR + MAIN CONTENT */}
+      {/* BODY: SIDEBAR + SUBSCRIPTION GATE + MAIN CONTENT */}
       <div className="flex-1 flex min-h-0 pb-16">
-        {/* Desktop Sidebar */}
         <aside className="hidden lg:block w-64 shrink-0">{SidebarContent}</aside>
 
-        {/* Mobile Drawer Sidebar */}
         {mobileOpen && (
           <div className="lg:hidden fixed inset-0 z-50 flex pb-16">
             <div
@@ -259,13 +309,23 @@ export default function AdminShell({
           </div>
         )}
 
-        {/* Main Content Area */}
-        <main className="flex-1 min-w-0 p-4 sm:p-6 lg:p-8">{children}</main>
+        <div className="flex-1 min-w-0">
+          <SubscriptionGate
+            restaurant={restaurant}
+            paymentHref={paymentHref}
+            onLogout={() => void handleLogout()}
+            loggingOut={loggingOut}
+            graceModalOpen={graceModalOpen}
+            onGraceModalChange={setGraceModalOpen}
+            dir={dir}
+          >
+            <main className="p-4 sm:p-6 lg:p-8">{children}</main>
+          </SubscriptionGate>
+        </div>
       </div>
 
-      {/* BOTTOM BAR: LOGO + RESTAURANT NAME | EMPTY CENTER | PROFILE + LOGOUT */}
+      {/* BOTTOM BAR */}
       <footer className="fixed bottom-0 inset-x-0 z-40 h-16 bg-[#0b0d14]/95 backdrop-blur-xl border-t border-white/10 px-3 sm:px-6 flex items-center justify-between gap-3">
-        {/* Start: Restaurant Logo + Name */}
         <Link href={basePath} className="flex items-center gap-2.5 min-w-0">
           {restaurant?.logo_url ? (
             <img
@@ -283,11 +343,15 @@ export default function AdminShell({
           </span>
         </Link>
 
-        {/* Center: Intentionally empty for future additions */}
-        <div className="flex-1" aria-hidden="true" />
-
-        {/* End: Profile + Logout */}
         <div className="flex items-center gap-2 shrink-0">
+          <div className="hidden lg:block">
+            <LanguageSwitcher
+              value={language}
+              disabled={savingLang}
+              onChange={(nextLang) => void changeLanguage(nextLang)}
+            />
+          </div>
+
           <Link
             href={`${basePath}/settings`}
             title={userEmail || 'Profile'}
@@ -299,7 +363,7 @@ export default function AdminShell({
 
           <button
             type="button"
-            onClick={handleLogout}
+            onClick={() => void handleLogout()}
             disabled={loggingOut}
             className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-xs font-bold text-rose-400 transition shrink-0 cursor-pointer disabled:opacity-60"
           >
@@ -312,6 +376,15 @@ export default function AdminShell({
           </button>
         </div>
       </footer>
+
+      <AdminLanguagePromptModal
+        open={promptOpen}
+        currentLanguage={language}
+        deviceLanguage={deviceLanguage}
+        saving={savingLang}
+        onSelectAndSave={changeLanguage}
+        onClose={() => setPromptOpen(false)}
+      />
     </div>
   );
 }

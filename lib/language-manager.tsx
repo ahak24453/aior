@@ -4,7 +4,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Check, Globe, Loader2, Languages, X } from 'lucide-react';
 
 export type AppLanguage = 'en' | 'fr' | 'es' | 'ru' | 'ar';
-
 export type LanguageScope = 'restaurant' | 'staff' | 'client';
 
 export interface LanguageOption {
@@ -24,7 +23,6 @@ export const SUPPORTED_LANGUAGES: readonly LanguageOption[] = [
 
 export const DEFAULT_LANGUAGE: AppLanguage = 'en';
 export const GOOGTRANS_COOKIE = 'googtrans';
-const RELOAD_GUARD_KEY = 'aior_googtrans_reload_guard';
 
 export interface SupabaseLikeClient {
   from: (table: string) => {
@@ -50,6 +48,11 @@ export interface LanguageTarget {
   userId?: string | null;
 }
 
+export interface GoogleTranslateCookieOptions {
+  forceReload?: boolean;
+  explicitUserChange?: boolean;
+}
+
 export function normalizeAppLanguage(val: unknown): AppLanguage {
   if (typeof val !== 'string') return DEFAULT_LANGUAGE;
   const cleaned = val.trim().toLowerCase().replace('_', '-').split('-')[0];
@@ -71,14 +74,9 @@ export function getLanguageDirection(lang: AppLanguage): 'ltr' | 'rtl' {
 
 export function detectDeviceLanguage(): AppLanguage {
   if (typeof window === 'undefined') return DEFAULT_LANGUAGE;
-
   const candidates: string[] = [];
-  if (Array.isArray(navigator.languages)) {
-    candidates.push(...navigator.languages);
-  }
-  if (navigator.language) {
-    candidates.push(navigator.language);
-  }
+  if (Array.isArray(navigator.languages)) candidates.push(...navigator.languages);
+  if (navigator.language) candidates.push(navigator.language);
 
   for (const entry of candidates) {
     const code = entry.trim().toLowerCase().replace('_', '-').split('-')[0];
@@ -92,29 +90,30 @@ export function detectDeviceLanguage(): AppLanguage {
       return code;
     }
   }
-
   return DEFAULT_LANGUAGE;
 }
 
-export function readGoogleTranslateCookie(): AppLanguage | null {
-  if (typeof document === 'undefined') return null;
+export function readGoogleTranslateCookie(): AppLanguage {
+  if (typeof document === 'undefined') return DEFAULT_LANGUAGE;
   const match = document.cookie.match(/(?:^|;\s*)googtrans=([^;]+)/);
-  if (!match) return null;
+  if (!match) return DEFAULT_LANGUAGE;
   try {
     const rawVal = decodeURIComponent(match[1]).trim();
     if (!rawVal) return DEFAULT_LANGUAGE;
     const parts = rawVal.split('/').filter(Boolean);
-    const target = parts[parts.length - 1];
-    if (!target) return null;
-    return normalizeAppLanguage(target);
+    return normalizeAppLanguage(parts[parts.length - 1] || DEFAULT_LANGUAGE);
   } catch {
-    return null;
+    return DEFAULT_LANGUAGE;
   }
 }
 
 export function getStorageKey(scope: LanguageScope, target?: LanguageTarget): string {
   const idPart =
-    target?.recordId || target?.ownerId || target?.userId || target?.username || 'default';
+    target?.recordId ||
+    target?.ownerId ||
+    target?.userId ||
+    target?.username ||
+    'default';
   return `app_lang_${scope}_${idPart}`;
 }
 
@@ -123,93 +122,59 @@ function getPromptSessionKey(target?: LanguageTarget): string {
   return `admin_lang_prompt_shown_${idPart}`;
 }
 
-function setCookieAllScopes(name: string, value: string, maxAgeSeconds?: number) {
-  if (typeof document === 'undefined' || typeof window === 'undefined') return;
-  const host = window.location.hostname;
-  const isDomainHost = Boolean(
-    host && host !== 'localhost' && !/^\d+\.\d+\.\d+\.\d+$/.test(host)
-  );
-  const agePart =
-    typeof maxAgeSeconds === 'number'
-      ? `max-age=${maxAgeSeconds}`
-      : 'expires=Thu, 01 Jan 1970 00:00:00 GMT';
-
-  document.cookie = `${name}=${value}; ${agePart}; path=/; SameSite=Lax`;
-  if (isDomainHost) {
-    document.cookie = `${name}=${value}; ${agePart}; path=/; domain=${host}; SameSite=Lax`;
-    document.cookie = `${name}=${value}; ${agePart}; path=/; domain=.${host}; SameSite=Lax`;
+function setGoogTransCookie(lang: AppLanguage) {
+  if (typeof document === 'undefined') return;
+  if (lang === DEFAULT_LANGUAGE) {
+    document.cookie = `${GOOGTRANS_COOKIE}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/; SameSite=Lax`;
+    return;
   }
+  document.cookie = `${GOOGTRANS_COOKIE}=/${DEFAULT_LANGUAGE}/${lang}; max-age=${60 * 60 * 24 * 365}; path=/; SameSite=Lax`;
 }
 
-function canTriggerReload(targetLang: AppLanguage): boolean {
-  if (typeof window === 'undefined') return false;
-  try {
-    const raw = window.sessionStorage.getItem(RELOAD_GUARD_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as { lang?: string; ts?: number };
-      if (
-        parsed.lang === targetLang &&
-        typeof parsed.ts === 'number' &&
-        Date.now() - parsed.ts < 2500
-      ) {
-        return false;
-      }
-    }
-    window.sessionStorage.setItem(
-      RELOAD_GUARD_KEY,
-      JSON.stringify({ lang: targetLang, ts: Date.now() })
-    );
-  } catch {
-    // ignore storage errors
+function triggerGoogleTranslateCombo(lang: AppLanguage): boolean {
+  if (typeof document === 'undefined') return false;
+  const combo = document.querySelector<HTMLSelectElement>('.goog-te-combo');
+  if (!combo) return false;
+  const desired = lang === DEFAULT_LANGUAGE ? '' : lang;
+  if (combo.value !== desired) {
+    combo.value = desired;
+    combo.dispatchEvent(new Event('change'));
   }
   return true;
 }
 
 export function writeGoogleTranslateCookie(
   lang: AppLanguage,
-  options?: { forceReload?: boolean; explicitUserChange?: boolean }
+  options?: GoogleTranslateCookieOptions
 ): void {
-  if (typeof document === 'undefined' || typeof window === 'undefined') return;
-  try {
-    const normalized = normalizeAppLanguage(lang);
-    const prevLang = readGoogleTranslateCookie() ?? DEFAULT_LANGUAGE;
+  if (typeof document === 'undefined') return;
+  const normalized = normalizeAppLanguage(lang);
+  const previous = readGoogleTranslateCookie();
+  setGoogTransCookie(normalized);
+  const comboTriggered = triggerGoogleTranslateCombo(normalized);
 
-    if (normalized === DEFAULT_LANGUAGE) {
-      setCookieAllScopes(GOOGTRANS_COOKIE, '');
-    } else {
-      const cookieVal = `/${DEFAULT_LANGUAGE}/${normalized}`;
-      setCookieAllScopes(GOOGTRANS_COOKIE, cookieVal, 60 * 60 * 24 * 365);
-    }
-
-    const selectEl = document.querySelector<HTMLSelectElement>('.goog-te-combo');
-    if (selectEl && selectEl.value !== normalized) {
-      selectEl.value = normalized;
-      selectEl.dispatchEvent(new Event('change'));
-    }
-
-    const shouldReload =
-      Boolean(options?.forceReload) &&
-      Boolean(options?.explicitUserChange) &&
-      prevLang !== normalized &&
-      canTriggerReload(normalized);
-
-    if (shouldReload) {
-      window.setTimeout(() => {
+  if (
+    options?.forceReload &&
+    typeof window !== 'undefined' &&
+    (options.explicitUserChange || previous !== normalized || !comboTriggered)
+  ) {
+    const reloadGuardKey = `googtrans_reload_${normalized}`;
+    try {
+      if (!window.sessionStorage.getItem(reloadGuardKey)) {
+        window.sessionStorage.setItem(reloadGuardKey, '1');
         window.location.reload();
-      }, 150);
+        return;
+      }
+      window.sessionStorage.removeItem(reloadGuardKey);
+    } catch {
+      window.location.reload();
     }
-  } catch {
-    // ignore cookie / DOM errors
   }
 }
 
 export function applyDocumentLanguage(
   lang: AppLanguage,
-  options?: {
-    syncGoogleTranslateCookie?: boolean;
-    forceReload?: boolean;
-    explicitUserChange?: boolean;
-  }
+  options?: { syncGoogleTranslateCookie?: boolean } & GoogleTranslateCookieOptions
 ): void {
   if (typeof document === 'undefined') return;
   const normalized = normalizeAppLanguage(lang);
@@ -232,8 +197,8 @@ export function readCachedLanguage(
   try {
     const scoped = window.localStorage.getItem(getStorageKey(scope, target));
     if (scoped) return normalizeAppLanguage(scoped);
-    const globalFallback = window.localStorage.getItem(`app_lang_${scope}`);
-    if (globalFallback) return normalizeAppLanguage(globalFallback);
+    const fallback = window.localStorage.getItem(`app_lang_${scope}`);
+    if (fallback) return normalizeAppLanguage(fallback);
   } catch {
     // ignore storage errors
   }
@@ -260,74 +225,46 @@ export async function fetchLanguageFromDatabase(
   target: LanguageTarget
 ): Promise<AppLanguage | null> {
   if (target.scope === 'restaurant') {
-    if (target.recordId) {
-      const { data, error } = await supabase
-        .from('restaurants')
-        .select('preferred_language')
-        .eq('id', target.recordId)
-        .maybeSingle();
-      if (!error && data && typeof data.preferred_language === 'string') {
-        return normalizeAppLanguage(data.preferred_language);
-      }
-    }
-    if (target.ownerId) {
-      const { data, error } = await supabase
-        .from('restaurants')
-        .select('preferred_language')
-        .eq('owner_id', target.ownerId)
-        .maybeSingle();
-      if (!error && data && typeof data.preferred_language === 'string') {
-        return normalizeAppLanguage(data.preferred_language);
-      }
+    const col = target.recordId ? 'id' : 'owner_id';
+    const val = target.recordId || target.ownerId;
+    if (!val) return null;
+    const { data, error } = await supabase
+      .from('restaurants')
+      .select('preferred_language')
+      .eq(col, val)
+      .maybeSingle();
+    if (!error && data && typeof data.preferred_language === 'string') {
+      return normalizeAppLanguage(data.preferred_language);
     }
     return null;
   }
 
   if (target.scope === 'staff') {
-    if (target.recordId) {
-      const { data, error } = await supabase
-        .from('restaurant_staff')
-        .select('preferred_language')
-        .eq('id', target.recordId)
-        .maybeSingle();
-      if (!error && data && typeof data.preferred_language === 'string') {
-        return normalizeAppLanguage(data.preferred_language);
-      }
-    }
-    if (target.username) {
-      const { data, error } = await supabase
-        .from('restaurant_staff')
-        .select('preferred_language')
-        .eq('username', target.username)
-        .maybeSingle();
-      if (!error && data && typeof data.preferred_language === 'string') {
-        return normalizeAppLanguage(data.preferred_language);
-      }
+    const col = target.recordId ? 'id' : 'username';
+    const val = target.recordId || target.username;
+    if (!val) return null;
+    const { data, error } = await supabase
+      .from('restaurant_staff')
+      .select('preferred_language')
+      .eq(col, val)
+      .maybeSingle();
+    if (!error && data && typeof data.preferred_language === 'string') {
+      return normalizeAppLanguage(data.preferred_language);
     }
     return null;
   }
 
-  if (target.userId) {
-    const { data, error } = await supabase
-      .from('clients')
-      .select('preferred_language')
-      .eq('user_id', target.userId)
-      .maybeSingle();
-    if (!error && data && typeof data.preferred_language === 'string') {
-      return normalizeAppLanguage(data.preferred_language);
-    }
+  const col = target.userId ? 'user_id' : 'id';
+  const val = target.userId || target.recordId;
+  if (!val) return null;
+  const { data, error } = await supabase
+    .from('clients')
+    .select('preferred_language')
+    .eq(col, val)
+    .maybeSingle();
+  if (!error && data && typeof data.preferred_language === 'string') {
+    return normalizeAppLanguage(data.preferred_language);
   }
-  if (target.recordId) {
-    const { data, error } = await supabase
-      .from('clients')
-      .select('preferred_language')
-      .eq('id', target.recordId)
-      .maybeSingle();
-    if (!error && data && typeof data.preferred_language === 'string') {
-      return normalizeAppLanguage(data.preferred_language);
-    }
-  }
-
   return null;
 }
 
@@ -387,7 +324,7 @@ export const PROMPT_COPY: Record<
     deviceDetected: 'Detected device language',
     saveAndApply: 'Save & Apply',
     saving: 'Saving...',
-    cancel: 'Keep current',
+    cancel: 'Keep English',
   },
   fr: {
     title: 'Choisir la langue d’affichage',
@@ -395,7 +332,7 @@ export const PROMPT_COPY: Record<
     deviceDetected: 'Langue détectée sur l’appareil',
     saveAndApply: 'Enregistrer et appliquer',
     saving: 'Enregistrement...',
-    cancel: 'Garder l’actuelle',
+    cancel: 'Garder l’anglais',
   },
   es: {
     title: 'Elegir idioma de visualización',
@@ -403,7 +340,7 @@ export const PROMPT_COPY: Record<
     deviceDetected: 'Idioma detectado del dispositivo',
     saveAndApply: 'Guardar y aplicar',
     saving: 'Guardando...',
-    cancel: 'Mantener actual',
+    cancel: 'Mantener inglés',
   },
   ru: {
     title: 'Выберите язык интерфейса',
@@ -411,7 +348,7 @@ export const PROMPT_COPY: Record<
     deviceDetected: 'Определён язык устройства',
     saveAndApply: 'Сохранить и применить',
     saving: 'Сохранение...',
-    cancel: 'Оставить текущий',
+    cancel: 'Оставить английский',
   },
   ar: {
     title: 'اختر لغة العرض',
@@ -419,7 +356,7 @@ export const PROMPT_COPY: Record<
     deviceDetected: 'لغة الجهاز المكتشفة',
     saveAndApply: 'حفظ وتطبيق',
     saving: 'جاري الحفظ...',
-    cancel: 'الإبقاء على الحالية',
+    cancel: 'الإبقاء على الإنجليزية',
   },
 };
 
@@ -455,13 +392,11 @@ export function useManagedLanguage({
   const [language, setLanguage] = useState<AppLanguage>(() => {
     if (initialDbLanguage) return normalizeAppLanguage(initialDbLanguage);
     const cached = readCachedLanguage(memoTarget.scope, memoTarget);
-    if (cached) return cached;
-    const cookieLang = readGoogleTranslateCookie();
-    return cookieLang ?? DEFAULT_LANGUAGE;
+    return cached ?? DEFAULT_LANGUAGE;
   });
 
   const [saving, setSaving] = useState(false);
-  const [promptOpen, setPromptOpen] = useState<boolean>(false);
+  const [promptOpen, setPromptOpen] = useState(false);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -478,33 +413,23 @@ export function useManagedLanguage({
 
   useEffect(() => {
     if (syncDocument) {
-      applyDocumentLanguage(language, {
-        syncGoogleTranslateCookie,
-        forceReload: false,
-        explicitUserChange: false,
-      });
+      applyDocumentLanguage(language, { syncGoogleTranslateCookie });
     }
   }, [language, syncDocument, syncGoogleTranslateCookie]);
 
   useEffect(() => {
     let active = true;
-
     if (initialDbLanguage) {
       const norm = normalizeAppLanguage(initialDbLanguage);
-      if (!userChoseRef.current) {
-        setLanguage(norm);
-      }
+      if (!userChoseRef.current) setLanguage(norm);
       writeCachedLanguage(norm, memoTarget.scope, memoTarget);
       return;
     }
-
     if (!supabase) return;
 
     fetchLanguageFromDatabase(supabase, memoTarget).then((dbLang) => {
       if (!active || !dbLang) return;
-      if (!userChoseRef.current) {
-        setLanguage(dbLang);
-      }
+      if (!userChoseRef.current) setLanguage(dbLang);
       writeCachedLanguage(dbLang, memoTarget.scope, memoTarget);
     });
 
@@ -514,7 +439,7 @@ export function useManagedLanguage({
   }, [supabase, memoTarget, initialDbLanguage]);
 
   const changeLanguage = useCallback(
-    async (nextLang: AppLanguage) => {
+    async (nextLang: AppLanguage, options?: GoogleTranslateCookieOptions) => {
       const normalized = normalizeAppLanguage(nextLang);
       userChoseRef.current = true;
       setLanguage(normalized);
@@ -523,14 +448,11 @@ export function useManagedLanguage({
       if (syncDocument) {
         applyDocumentLanguage(normalized, {
           syncGoogleTranslateCookie,
-          forceReload: syncGoogleTranslateCookie,
-          explicitUserChange: true,
+          forceReload: options?.forceReload,
+          explicitUserChange: options?.explicitUserChange,
         });
       } else if (syncGoogleTranslateCookie) {
-        writeGoogleTranslateCookie(normalized, {
-          forceReload: true,
-          explicitUserChange: true,
-        });
+        writeGoogleTranslateCookie(normalized, options);
       }
 
       if (!supabase) return { ok: true };
@@ -575,10 +497,7 @@ export function LanguageSwitcher({
         aria-label="Language"
         value={value}
         disabled={disabled}
-        onChange={(e) => {
-          const next = normalizeAppLanguage(e.target.value);
-          onChange(next);
-        }}
+        onChange={(e) => onChange(normalizeAppLanguage(e.target.value))}
         className="bg-transparent text-xs font-bold text-[#f4f6fa] focus:outline-none cursor-pointer disabled:opacity-60 notranslate"
       >
         {SUPPORTED_LANGUAGES.map((opt) => (
@@ -619,19 +538,18 @@ export function AdminLanguagePromptModal({
   if (!open) return null;
 
   const copy = PROMPT_COPY[selected] ?? PROMPT_COPY.en;
-  const isRtl = selected === 'ar';
 
   return (
     <div
       role="dialog"
       aria-modal="true"
-      dir={isRtl ? 'rtl' : 'ltr'}
+      dir={selected === 'ar' ? 'rtl' : 'ltr'}
       onClick={onClose}
       className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md rounded-3xl border border-indigo-400/30 bg-[#0d1019] p-5 sm:p-6 shadow-2xl space-y-4 text-[#f4f6fa]"
+        className="w-full max-w-md rounded-3xl border border-indigo-400/30 bg-[#0d1019] p-5 sm:p-6 shadow-2xl space-y-4 text-[#f4f6fa] max-h-[90dvh] overflow-y-auto"
       >
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
@@ -655,10 +573,7 @@ export function AdminLanguagePromptModal({
 
         <div className="rounded-xl bg-white/5 border border-white/10 px-3 py-2 text-[11px] text-[#98a1b2] flex items-center justify-between">
           <span>{copy.deviceDetected}</span>
-          <span
-            className="font-black uppercase text-indigo-300 notranslate"
-            translate="no"
-          >
+          <span className="font-black uppercase text-indigo-300 notranslate" translate="no">
             {deviceLanguage}
           </span>
         </div>
@@ -679,9 +594,7 @@ export function AdminLanguagePromptModal({
               >
                 <span className="notranslate" translate="no">
                   {opt.nativeLabel}{' '}
-                  <span className="text-xs opacity-70">
-                    ({opt.code.toUpperCase()})
-                  </span>
+                  <span className="text-xs opacity-70">({opt.code.toUpperCase()})</span>
                 </span>
                 {active && <Check className="w-4 h-4 text-indigo-300" aria-hidden />}
               </button>

@@ -8,7 +8,6 @@ import {
   useRef,
   type FormEvent,
 } from 'react';
-import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { useParams, usePathname, useRouter } from 'next/navigation';
 import {
   ChefHat,
@@ -49,6 +48,7 @@ import {
   Utensils,
   Check,
 } from 'lucide-react';
+import { getSupabaseClient } from '@/lib/supabase/client';
 import {
   extractCoordsFromMapsUrl,
   resolveGoogleMapsCoords,
@@ -65,7 +65,11 @@ import {
   type AppLanguage,
   type LanguageTarget,
   type SupabaseLikeClient,
-} from '@/components/language';
+} from '@/lib/language-manager';
+import {
+  performFullSessionCleanupAndLogout,
+  buildHomeRedirectUrl,
+} from '@/lib/session-idle-guard';
 
 /* ============================================================
    TYPES & CONSTANTS
@@ -211,21 +215,14 @@ const FACE_MATCH_THRESHOLD = 0.35;
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-const WEEK_DAYS_MON_TO_SUN: {
-  key: WeekDayKey;
-  ar: string;
-  en: string;
-  es: string;
-  fr: string;
-  ru: string;
-}[] = [
-  { key: 'monday', ar: 'الإثنين', en: 'Mon', es: 'Lun', fr: 'Lun', ru: 'Пн' },
-  { key: 'tuesday', ar: 'الثلاثاء', en: 'Tue', es: 'Mar', fr: 'Mar', ru: 'Вт' },
-  { key: 'wednesday', ar: 'الأربعاء', en: 'Wed', es: 'Mié', fr: 'Mer', ru: 'Ср' },
-  { key: 'thursday', ar: 'الخميس', en: 'Thu', es: 'Jue', fr: 'Jeu', ru: 'Чт' },
-  { key: 'friday', ar: 'الجمعة', en: 'Fri', es: 'Vie', fr: 'Ven', ru: 'Пт' },
-  { key: 'saturday', ar: 'السبت', en: 'Sat', es: 'Sáb', fr: 'Sam', ru: 'Сб' },
-  { key: 'sunday', ar: 'الأحد', en: 'Sun', es: 'Dom', fr: 'Dim', ru: 'Вс' },
+const WEEK_DAYS_MON_TO_SUN: { key: WeekDayKey; label: string }[] = [
+  { key: 'monday', label: 'Mon' },
+  { key: 'tuesday', label: 'Tue' },
+  { key: 'wednesday', label: 'Wed' },
+  { key: 'thursday', label: 'Thu' },
+  { key: 'friday', label: 'Fri' },
+  { key: 'saturday', label: 'Sat' },
+  { key: 'sunday', label: 'Sun' },
 ];
 
 /* ============================================================
@@ -244,10 +241,7 @@ function normalizeTimezone(tz: string | null | undefined): string {
 function getRestaurantDateAndTime(
   timeZone: string,
   refDate: Date = new Date()
-): {
-  dateIso: string;
-  timeHhMm: string;
-} {
+): { dateIso: string; timeHhMm: string } {
   const tz = normalizeTimezone(timeZone);
   const parts = new Intl.DateTimeFormat('en-CA', {
     timeZone: tz,
@@ -296,7 +290,7 @@ function isDateOnOrAfterGraceStart(
 function extractTableFromNotes(notes: string | null | undefined): string | null {
   if (!notes) return null;
   const match = notes.match(
-    /(?:table|طاولة|mesa|table\s*#?|t-)\s*[:#-]?\s*([a-z0-9_-]+)/i
+    /(?:table|mesa|table\s*#?|t-)\s*[:#-]?\s*([a-z0-9_-]+)/i
   );
   return match?.[1] ? match[1].trim() : null;
 }
@@ -321,9 +315,7 @@ function formatTimeHhMm(t: string | null | undefined): string {
 
 function parseHhMmToMinutes(t: string | null | undefined): number | null {
   if (!t) return null;
-  const match = String(t)
-    .trim()
-    .match(/^(\d{1,2}):(\d{2})/);
+  const match = String(t).trim().match(/^(\d{1,2}):(\d{2})/);
   if (!match) return null;
   const h = Number(match[1]);
   const m = Number(match[2]);
@@ -392,7 +384,8 @@ function parseRangeList(raw: string | undefined): TimeRange[] {
 function serializeRangeList(ranges: TimeRange[]): string {
   return ranges
     .map(
-      (r) => `${formatTimeHhMm(r.start)}-${r.end ? formatTimeHhMm(r.end) : 'OPEN'}`
+      (r) =>
+        `${formatTimeHhMm(r.start)}-${r.end ? formatTimeHhMm(r.end) : 'OPEN'}`
     )
     .join(',');
 }
@@ -441,29 +434,11 @@ function computeTotalRangeMinutes(
   return total;
 }
 
-function formatDurationHoursMinutes(
-  totalMinutes: number | null,
-  lang: LangCode
-): string {
+function formatDurationHoursMinutes(totalMinutes: number | null): string {
   if (totalMinutes === null) return '—';
   const safe = Math.max(0, Math.round(totalMinutes));
   const hours = Math.floor(safe / 60);
   const mins = safe % 60;
-  if (lang === 'ar') {
-    if (hours > 0 && mins > 0) return `${hours} س ${mins} د`;
-    if (hours > 0) return `${hours} س`;
-    return `${mins} د`;
-  }
-  if (lang === 'es') {
-    if (hours > 0 && mins > 0) return `${hours}h ${mins}m`;
-    if (hours > 0) return `${hours}h`;
-    return `${mins}m`;
-  }
-  if (lang === 'ru') {
-    if (hours > 0 && mins > 0) return `${hours} ч ${mins} м`;
-    if (hours > 0) return `${hours} ч`;
-    return `${mins} м`;
-  }
   if (hours > 0 && mins > 0) return `${hours}h ${mins}m`;
   if (hours > 0) return `${hours}h`;
   return `${mins}m`;
@@ -834,30 +809,6 @@ function readFileAsPortraitDataUrl(file: File): Promise<string> {
   });
 }
 
-type GlobalWithSupabase = typeof globalThis & {
-  __allinone_supabase__?: SupabaseClient;
-};
-
-function getSupabaseClient(): SupabaseClient | null {
-  if (typeof window === 'undefined') return null;
-  const g = globalThis as GlobalWithSupabase;
-  if (g.__allinone_supabase__) return g.__allinone_supabase__;
-
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
-  const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim();
-  if (!url || !key) return null;
-
-  const client = createClient(url, key, {
-    auth: {
-      persistSession: true,
-      autoRefreshToken: true,
-      detectSessionInUrl: true,
-    },
-  });
-  g.__allinone_supabase__ = client;
-  return client;
-}
-
 const inputCls =
   'w-full min-w-0 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] rounded-xl px-3.5 py-2.5 text-sm text-[rgb(var(--fg))] placeholder:text-[rgb(var(--muted))]/65 focus:outline-none focus:border-indigo-500/60 focus:ring-2 focus:ring-indigo-500/20 transition';
 
@@ -1190,11 +1141,6 @@ export default function RestaurantStaffPortalPage() {
     return map[role] || role;
   }, []);
 
-  const formatDayMetaLabel = useCallback(
-    (meta: (typeof WEEK_DAYS_MON_TO_SUN)[number]) => meta.en,
-    []
-  );
-
   const faceStorageKey = useCallback(
     (memberId: string) =>
       `${FACE_REF_STORAGE_PREFIX}${storageScopeKey}_${memberId}`,
@@ -1250,9 +1196,6 @@ export default function RestaurantStaffPortalPage() {
     []
   );
 
-  /* ============================================================
-     RESTAURANT AVAILABILITY (grace_period_started_at - neutral msg)
-     ============================================================ */
   const loadRestaurantInfo = useCallback(async () => {
     if (!routeParamId) {
       setCheckingAvailability(false);
@@ -1728,22 +1671,23 @@ export default function RestaurantStaffPortalPage() {
     setAllReservations([]);
     setStoredPasswordPlain('');
     setPasswordInput('');
-    const fallbackLang = restaurantDbLanguage ?? DEFAULT_LANGUAGE;
-    applyDocumentLanguage(fallbackLang, { syncGoogleTranslateCookie: true });
     try {
       sessionStorage.removeItem(sessionKey);
     } catch {
       // ignore
     }
-  }, [sessionKey, restaurantDbLanguage]);
+    const supabase = getSupabaseClient();
+    void performFullSessionCleanupAndLogout(
+      supabase,
+      buildHomeRedirectUrl('logout', resolvedRestaurantId || routeParamId),
+      { skipStaffRoutes: false }
+    );
+  }, [sessionKey, resolvedRestaurantId, routeParamId]);
 
   /* ============================================================
      STRICT POS / MANAGER / RESERVATIONS ROUTING & VISIBILITY
      ============================================================ */
-  const showManagerPortalButton = useMemo(
-    () => staffMember?.role === 'manager',
-    [staffMember]
-  );
+  const showManagerPortalButton = staffMember?.role === 'manager';
 
   const showPosButton = useMemo(() => {
     if (!staffMember) return false;
@@ -1759,10 +1703,7 @@ export default function RestaurantStaffPortalPage() {
     return isPosRole(staffMember.role);
   }, [staffMember]);
 
-  const showReservationsButton = useMemo(() => {
-    if (!staffMember) return false;
-    return staffMember.role === 'hostess';
-  }, [staffMember]);
+  const showReservationsButton = staffMember?.role === 'hostess';
 
   const canAccessPos = useMemo(() => {
     if (!staffMember || !showPosButton || pageUnavailable) return false;
@@ -2109,13 +2050,11 @@ export default function RestaurantStaffPortalPage() {
     const startMin = parseHhMmToMinutes(todaySchedule?.start_time);
     const isOvernight = startMin !== null && endMin <= startMin;
 
-    let minutesRemaining: number;
-    if (!isOvernight) {
-      minutesRemaining = endMin - nowMin;
-    } else {
-      minutesRemaining =
-        nowMin <= endMin ? endMin - nowMin : endMin + 24 * 60 - nowMin;
-    }
+    const minutesRemaining = !isOvernight
+      ? endMin - nowMin
+      : nowMin <= endMin
+      ? endMin - nowMin
+      : endMin + 24 * 60 - nowMin;
 
     const isInReminderWindow = minutesRemaining <= SHIFT_END_LEAD_MINUTES;
     const isDismissed =
@@ -2732,8 +2671,7 @@ export default function RestaurantStaffPortalPage() {
         ? null
         : parseHhMmToMinutes(schedRow?.start_time);
 
-      let nextCheckIn =
-        currentAtt?.check_in || shifts[0]?.start || nowTime;
+      let nextCheckIn = currentAtt?.check_in || shifts[0]?.start || nowTime;
       let nextCheckOut: string | null = currentAtt?.check_out || null;
       let workedDurationStr: string | null = null;
       let overtimeMinutes = computeOvertimeMinutesFromSchedule({
@@ -2771,7 +2709,7 @@ export default function RestaurantStaffPortalPage() {
           isDayOffOrLeave: schedRow?.is_day_off_or_leave,
           breakMinutes: brk,
         });
-        workedDurationStr = formatDurationHoursMinutes(effWorked, lang);
+        workedDurationStr = formatDurationHoursMinutes(effWorked);
 
         overtimeMinutes = computeOvertimeMinutesFromSchedule({
           schedule: schedRow,
@@ -2981,7 +2919,7 @@ export default function RestaurantStaffPortalPage() {
     });
 
     return {
-      label: `${cards[0]?.iso} → ${cards[6]?.iso}`,
+      label: `${cards[0]?.iso} -> ${cards[6]?.iso}`,
       cards,
     };
   }, [todayStr, weekOffset, scheduleByDate]);
@@ -3050,13 +2988,10 @@ export default function RestaurantStaffPortalPage() {
         punctLabel = 'Day Off';
         punctCls = 'bg-slate-500/15 text-[rgb(var(--muted))]';
       } else if (overtimeDiff > 0) {
-        punctLabel = `Overtime +${formatDurationHoursMinutes(
-          overtimeDiff,
-          lang
-        )}`;
+        punctLabel = `Overtime +${formatDurationHoursMinutes(overtimeDiff)}`;
         punctCls = 'bg-emerald-500/15 text-emerald-400';
       } else if (lateDiff > 0 || att?.status === 'late') {
-        punctLabel = `Late +${formatDurationHoursMinutes(lateDiff, lang)}`;
+        punctLabel = `Late +${formatDurationHoursMinutes(lateDiff)}`;
         punctCls = 'bg-amber-500/15 text-amber-400';
       } else if (
         att?.check_in ||
@@ -3088,14 +3023,7 @@ export default function RestaurantStaffPortalPage() {
         punctCls,
       };
     });
-  }, [
-    monthDays,
-    todayStr,
-    attendanceByDate,
-    scheduleByDate,
-    restaurantNowHhMm,
-    lang,
-  ]);
+  }, [monthDays, todayStr, attendanceByDate, scheduleByDate, restaurantNowHhMm]);
 
   const displayStoreName =
     restaurantName ||
@@ -3146,7 +3074,7 @@ export default function RestaurantStaffPortalPage() {
             </div>
           </div>
 
-          <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+          <div className="flex items-center gap-1 sm:gap-2 shrink-0 overflow-x-auto max-w-[62vw] sm:max-w-none">
             <button
               type="button"
               onClick={toggleTheme}
@@ -3168,14 +3096,14 @@ export default function RestaurantStaffPortalPage() {
                     type="button"
                     onClick={() => void handleOpenManagerPortal()}
                     disabled={routingManager}
-                    className="inline-flex items-center gap-1.5 bg-gradient-to-r from-violet-600/15 to-fuchsia-600/15 border border-violet-500/35 hover:border-violet-400 text-violet-300 hover:text-violet-200 px-2 sm:px-3 py-2 rounded-xl text-xs font-black transition cursor-pointer shrink-0 disabled:opacity-40 disabled:cursor-not-allowed"
+                    className="inline-flex items-center gap-1.5 bg-gradient-to-r from-violet-600/15 to-fuchsia-600/15 border border-violet-500/35 hover:border-violet-400 text-violet-300 hover:text-violet-200 px-2 sm:px-3 py-2 rounded-xl text-xs font-black transition cursor-pointer shrink-0 disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
                   >
                     {routingManager ? (
                       <Loader2 className="w-4 h-4 animate-spin" aria-hidden />
                     ) : (
                       <LayoutDashboard className="w-4 h-4" aria-hidden />
                     )}
-                    <span className="hidden md:inline">Restaurant Portal</span>
+                    <span className="hidden md:inline">Manager Portal</span>
                   </button>
                 )}
 
@@ -3184,7 +3112,7 @@ export default function RestaurantStaffPortalPage() {
                     type="button"
                     onClick={handleOpenPosPortal}
                     disabled={!canAccessPos || routingPos}
-                    className="inline-flex items-center gap-1.5 bg-gradient-to-r from-indigo-600/15 to-violet-600/15 border border-indigo-500/35 hover:border-indigo-400 text-indigo-400 hover:text-indigo-300 px-2 sm:px-3 py-2 rounded-xl text-xs font-black transition cursor-pointer shrink-0 disabled:opacity-40 disabled:cursor-not-allowed"
+                    className="inline-flex items-center gap-1.5 bg-gradient-to-r from-indigo-600/15 to-violet-600/15 border border-indigo-500/35 hover:border-indigo-400 text-indigo-400 hover:text-indigo-300 px-2 sm:px-3 py-2 rounded-xl text-xs font-black transition cursor-pointer shrink-0 disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
                   >
                     {routingPos ? (
                       <Loader2 className="w-4 h-4 animate-spin" aria-hidden />
@@ -3201,7 +3129,7 @@ export default function RestaurantStaffPortalPage() {
                   <button
                     type="button"
                     onClick={() => void openReservationsModal()}
-                    className="inline-flex items-center gap-1.5 bg-gradient-to-r from-emerald-600/15 to-teal-600/15 border border-emerald-500/35 hover:border-emerald-400 text-emerald-400 hover:text-emerald-300 px-2 sm:px-3 py-2 rounded-xl text-xs font-black transition cursor-pointer shrink-0"
+                    className="inline-flex items-center gap-1.5 bg-gradient-to-r from-emerald-600/15 to-teal-600/15 border border-emerald-500/35 hover:border-emerald-400 text-emerald-400 hover:text-emerald-300 px-2 sm:px-3 py-2 rounded-xl text-xs font-black transition cursor-pointer shrink-0 whitespace-nowrap"
                   >
                     <CalendarCheck className="w-4 h-4" aria-hidden />
                     <span className="hidden md:inline">Reservations</span>
@@ -3211,7 +3139,7 @@ export default function RestaurantStaffPortalPage() {
                 <button
                   type="button"
                   onClick={openProfileModal}
-                  className="inline-flex items-center gap-1.5 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 px-2 sm:px-3 py-2 rounded-xl text-xs font-bold transition cursor-pointer shrink-0"
+                  className="inline-flex items-center gap-1.5 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 px-2 sm:px-3 py-2 rounded-xl text-xs font-bold transition cursor-pointer shrink-0 whitespace-nowrap"
                 >
                   <UserCog className="w-4 h-4 text-indigo-500" aria-hidden />
                   <span className="hidden md:inline">Profile</span>
@@ -3223,7 +3151,7 @@ export default function RestaurantStaffPortalPage() {
               <button
                 type="button"
                 onClick={handleLogout}
-                className="inline-flex items-center gap-1.5 bg-rose-500/10 text-rose-500 hover:bg-rose-500/20 border border-rose-500/25 px-2 sm:px-3 py-2 rounded-xl text-xs font-bold transition cursor-pointer shrink-0"
+                className="inline-flex items-center gap-1.5 bg-rose-500/10 text-rose-500 hover:bg-rose-500/20 border border-rose-500/25 px-2 sm:px-3 py-2 rounded-xl text-xs font-bold transition cursor-pointer shrink-0 whitespace-nowrap"
               >
                 <LogOut className="w-3.5 h-3.5" aria-hidden />
                 <span className="hidden md:inline">Sign Out</span>
@@ -3270,7 +3198,7 @@ export default function RestaurantStaffPortalPage() {
               >
                 <div className="flex items-start gap-2.5 min-w-0">
                   <BellOff className="w-5 h-5 shrink-0 mt-0.5" aria-hidden />
-                  <div className="text-xs font-bold">
+                  <div className="text-xs font-bold min-w-0">
                     <div className="font-black text-amber-200">
                       Shift ending at{' '}
                       <span className="notranslate" translate="no">
@@ -3285,7 +3213,7 @@ export default function RestaurantStaffPortalPage() {
                 <button
                   type="button"
                   onClick={handleStopShiftNotification}
-                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-black shrink-0 cursor-pointer"
+                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-black shrink-0 cursor-pointer self-start sm:self-auto"
                 >
                   <BellOff className="w-3.5 h-3.5" aria-hidden />
                   <span>Stop Alert</span>
@@ -3307,7 +3235,7 @@ export default function RestaurantStaffPortalPage() {
                 ) : (
                   <AlertCircle className="w-4 h-4 shrink-0" aria-hidden />
                 )}
-                <span className="break-words">{feedback.text}</span>
+                <span className="break-words min-w-0">{feedback.text}</span>
               </div>
             )}
 
@@ -3424,9 +3352,9 @@ export default function RestaurantStaffPortalPage() {
                         <span className="px-2.5 py-0.5 rounded-lg bg-indigo-500/15 text-indigo-500 text-[11px] font-black">
                           {formatRoleLabel(staffMember.role)}
                         </span>
-                        <span className="inline-flex items-center gap-1 text-xs font-bold text-[rgb(var(--muted))]">
-                          <Store className="w-3.5 h-3.5" aria-hidden />
-                          <span>{displayStoreName}</span>
+                        <span className="inline-flex items-center gap-1 text-xs font-bold text-[rgb(var(--muted))] min-w-0">
+                          <Store className="w-3.5 h-3.5 shrink-0" aria-hidden />
+                          <span className="truncate">{displayStoreName}</span>
                         </span>
                       </div>
                       <h2 className="text-lg sm:text-xl font-black truncate">
@@ -3435,13 +3363,13 @@ export default function RestaurantStaffPortalPage() {
                     </div>
 
                     {facePhotoUrl && (
-                      <div className="inline-flex items-center gap-3.5 px-4 py-2.5 rounded-2xl bg-[rgb(var(--panel-2))] border border-emerald-500/30 shrink-0 self-start sm:self-auto">
+                      <div className="inline-flex items-center gap-3 px-3.5 py-2 rounded-2xl bg-[rgb(var(--panel-2))] border border-emerald-500/30 shrink-0 self-start sm:self-auto">
                         <img
                           src={facePhotoUrl}
                           alt={staffMember.full_name}
-                          className="w-14 h-14 sm:w-20 sm:h-20 rounded-2xl object-cover border-2 border-emerald-500/60 shadow-md"
+                          className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl object-cover border-2 border-emerald-500/60 shadow-md shrink-0"
                         />
-                        <span className="text-xs sm:text-sm font-black text-emerald-400">
+                        <span className="text-xs font-black text-emerald-400 whitespace-nowrap">
                           Face ID Saved
                         </span>
                       </div>
@@ -3449,7 +3377,7 @@ export default function RestaurantStaffPortalPage() {
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                    <div className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)] p-3.5">
+                    <div className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)] p-3.5 min-w-0">
                       <div className="text-[11px] font-bold text-[rgb(var(--muted))]">
                         Current Status
                       </div>
@@ -3468,7 +3396,7 @@ export default function RestaurantStaffPortalPage() {
                       </div>
                     </div>
 
-                    <div className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)] p-3.5">
+                    <div className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)] p-3.5 min-w-0">
                       <div className="text-[11px] font-bold text-[rgb(var(--muted))]">
                         Worked Duration
                       </div>
@@ -3476,11 +3404,11 @@ export default function RestaurantStaffPortalPage() {
                         className="text-sm font-mono font-black text-indigo-400 tabular-nums mt-1 notranslate"
                         translate="no"
                       >
-                        {formatDurationHoursMinutes(todayWorkedMinutes, lang)}
+                        {formatDurationHoursMinutes(todayWorkedMinutes)}
                       </div>
                     </div>
 
-                    <div className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)] p-3.5">
+                    <div className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)] p-3.5 min-w-0">
                       <div className="text-[11px] font-bold text-[rgb(var(--muted))]">
                         Break
                       </div>
@@ -3488,7 +3416,7 @@ export default function RestaurantStaffPortalPage() {
                         className="text-sm font-mono font-black text-amber-400 tabular-nums mt-1 notranslate"
                         translate="no"
                       >
-                        {formatDurationHoursMinutes(todayBreakMinutes, lang)}
+                        {formatDurationHoursMinutes(todayBreakMinutes)}
                       </div>
                     </div>
                   </div>
@@ -3499,7 +3427,7 @@ export default function RestaurantStaffPortalPage() {
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                     <div className="space-y-0.5 min-w-0">
                       <h3 className="text-sm font-black flex items-center gap-2">
-                        <MapPin className="w-4 h-4 text-indigo-500" aria-hidden />
+                        <MapPin className="w-4 h-4 text-indigo-500 shrink-0" aria-hidden />
                         <span>Location Verification</span>
                       </h3>
                       <p className="text-xs text-[rgb(var(--muted))] break-words">
@@ -3544,30 +3472,26 @@ export default function RestaurantStaffPortalPage() {
                   </div>
 
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
-                    {/* Start Shift / Check In: ALWAYS VISIBLE */}
                     <button
                       type="button"
                       disabled={!canStartShiftNow}
                       onClick={() => handleAttendancePunch('check_in')}
-                      className="py-3 px-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black flex items-center justify-center gap-2 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                      className="py-3 px-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black flex items-center justify-center gap-2 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed min-w-0"
                     >
                       {activePunchType === 'check_in' ? (
-                        <Loader2 className="w-4 h-4 animate-spin" aria-hidden />
+                        <Loader2 className="w-4 h-4 animate-spin shrink-0" aria-hidden />
                       ) : (
-                        <ScanFace className="w-4 h-4" aria-hidden />
+                        <ScanFace className="w-4 h-4 shrink-0" aria-hidden />
                       )}
                       <span className="truncate">
                         {hasOpenShift
                           ? `Shift Started (${formatDurationHoursMinutes(
-                              todayWorkedMinutes,
-                              lang
+                              todayWorkedMinutes
                             )})`
                           : isShiftEndedForStart
                           ? `Shift Ended (${formatTimeHhMm(
                               todaySchedule?.end_time
                             )})`
-                          : !isWithinShiftWindow
-                          ? 'Start Shift'
                           : 'Start Shift'}
                       </span>
                     </button>
@@ -3580,23 +3504,21 @@ export default function RestaurantStaffPortalPage() {
                         (!hasOpenShift && !hasOpenBreak)
                       }
                       onClick={() => handleAttendancePunch('break_toggle')}
-                      className="py-3 px-3.5 rounded-2xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-black flex items-center justify-center gap-2 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                      className="py-3 px-3.5 rounded-2xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-black flex items-center justify-center gap-2 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed min-w-0"
                     >
                       {activePunchType === 'break_toggle' ? (
-                        <Loader2 className="w-4 h-4 animate-spin" aria-hidden />
+                        <Loader2 className="w-4 h-4 animate-spin shrink-0" aria-hidden />
                       ) : (
-                        <Coffee className="w-4 h-4" aria-hidden />
+                        <Coffee className="w-4 h-4 shrink-0" aria-hidden />
                       )}
                       <span className="truncate">
                         {hasOpenBreak
                           ? `End Break (${formatDurationHoursMinutes(
-                              todayBreakMinutes,
-                              lang
+                              todayBreakMinutes
                             )})`
                           : todayBreakMinutes > 0
                           ? `Start Break (${formatDurationHoursMinutes(
-                              todayBreakMinutes,
-                              lang
+                              todayBreakMinutes
                             )})`
                           : 'Start Break'}
                       </span>
@@ -3606,20 +3528,19 @@ export default function RestaurantStaffPortalPage() {
                       type="button"
                       disabled={!isAtRestaurantSite || isPunchBusy || !hasOpenShift}
                       onClick={() => handleAttendancePunch('check_out')}
-                      className="py-3 px-3.5 rounded-2xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-black flex items-center justify-center gap-2 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                      className="py-3 px-3.5 rounded-2xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-black flex items-center justify-center gap-2 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed min-w-0"
                     >
                       {activePunchType === 'check_out' ? (
-                        <Loader2 className="w-4 h-4 animate-spin" aria-hidden />
+                        <Loader2 className="w-4 h-4 animate-spin shrink-0" aria-hidden />
                       ) : (
-                        <ScanFace className="w-4 h-4" aria-hidden />
+                        <ScanFace className="w-4 h-4 shrink-0" aria-hidden />
                       )}
                       <span className="truncate">
                         {hasOpenShift
                           ? 'Check Out'
                           : hasCompletedShiftToday
                           ? `Checked Out (${formatDurationHoursMinutes(
-                              todayWorkedMinutes,
-                              lang
+                              todayWorkedMinutes
                             )})`
                           : 'Check Out'}
                       </span>
@@ -3632,7 +3553,7 @@ export default function RestaurantStaffPortalPage() {
                   <button
                     type="button"
                     onClick={() => setActiveTab('vacation')}
-                    className="text-start bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] hover:border-indigo-500/40 rounded-2xl p-4 transition cursor-pointer flex flex-col justify-between gap-2"
+                    className="text-start bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] hover:border-indigo-500/40 rounded-2xl p-4 transition cursor-pointer flex flex-col justify-between gap-2 min-w-0"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-bold text-[rgb(var(--muted))]">
@@ -3652,7 +3573,8 @@ export default function RestaurantStaffPortalPage() {
                           translate="no"
                         >
                           {formatLeaveTypeLabel(pendingLeaves[0].leave_type)}:{' '}
-                          {pendingLeaves[0].date_from} → {pendingLeaves[0].date_to}
+                          {pendingLeaves[0].date_from} -&gt;{' '}
+                          {pendingLeaves[0].date_to}
                         </span>
                         <span className="px-2 py-0.5 rounded-lg text-[10px] font-black border bg-amber-500/15 text-amber-400 border-amber-500/25">
                           {formatApprovalStatusLabel(
@@ -3670,26 +3592,26 @@ export default function RestaurantStaffPortalPage() {
                   <button
                     type="button"
                     onClick={() => setActiveTab('attendance')}
-                    className="text-start bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] hover:border-indigo-500/40 rounded-2xl p-4 transition cursor-pointer space-y-2.5"
+                    className="text-start bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] hover:border-indigo-500/40 rounded-2xl p-4 transition cursor-pointer space-y-2.5 min-w-0"
                   >
                     <div className="text-xs font-bold text-[rgb(var(--muted))]">
                       Today Summary
                     </div>
 
                     <div className="grid grid-cols-3 gap-2">
-                      <div className="rounded-xl bg-amber-500/10 border border-amber-500/25 p-2.5 text-center">
+                      <div className="rounded-xl bg-amber-500/10 border border-amber-500/25 p-2.5 text-center min-w-0">
                         <div className="text-[10px] font-bold text-amber-400">
                           Late
                         </div>
                         <div
-                          className="text-xs sm:text-sm font-black text-amber-300 tabular-nums mt-0.5 notranslate"
+                          className="text-xs sm:text-sm font-black text-amber-300 tabular-nums mt-0.5 notranslate truncate"
                           translate="no"
                         >
-                          {formatDurationHoursMinutes(todayMetrics.lateMinutes, lang)}
+                          {formatDurationHoursMinutes(todayMetrics.lateMinutes)}
                         </div>
                       </div>
 
-                      <div className="rounded-xl bg-rose-500/10 border border-rose-500/25 p-2.5 text-center">
+                      <div className="rounded-xl bg-rose-500/10 border border-rose-500/25 p-2.5 text-center min-w-0">
                         <div className="text-[10px] font-bold text-rose-400">
                           Absent
                         </div>
@@ -3701,17 +3623,16 @@ export default function RestaurantStaffPortalPage() {
                         </div>
                       </div>
 
-                      <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/25 p-2.5 text-center">
+                      <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/25 p-2.5 text-center min-w-0">
                         <div className="text-[10px] font-bold text-emerald-400">
                           Overtime
                         </div>
                         <div
-                          className="text-xs sm:text-sm font-black text-emerald-300 tabular-nums mt-0.5 notranslate"
+                          className="text-xs sm:text-sm font-black text-emerald-300 tabular-nums mt-0.5 notranslate truncate"
                           translate="no"
                         >
                           {formatDurationHoursMinutes(
-                            todayMetrics.overtimeMinutes,
-                            lang
+                            todayMetrics.overtimeMinutes
                           )}
                         </div>
                       </div>
@@ -3724,7 +3645,7 @@ export default function RestaurantStaffPortalPage() {
                   <button
                     type="button"
                     onClick={() => setActiveTab('schedule')}
-                    className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-2.5 rounded-xl text-[11px] sm:text-xs font-black transition cursor-pointer ${
+                    className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-2.5 rounded-xl text-[11px] sm:text-xs font-black transition cursor-pointer min-w-0 ${
                       activeTab === 'schedule'
                         ? 'bg-indigo-600 text-white'
                         : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))]'
@@ -3737,7 +3658,7 @@ export default function RestaurantStaffPortalPage() {
                   <button
                     type="button"
                     onClick={() => setActiveTab('attendance')}
-                    className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-2.5 rounded-xl text-[11px] sm:text-xs font-black transition cursor-pointer ${
+                    className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-2.5 rounded-xl text-[11px] sm:text-xs font-black transition cursor-pointer min-w-0 ${
                       activeTab === 'attendance'
                         ? 'bg-indigo-600 text-white'
                         : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))]'
@@ -3750,7 +3671,7 @@ export default function RestaurantStaffPortalPage() {
                   <button
                     type="button"
                     onClick={() => setActiveTab('vacation')}
-                    className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-2.5 rounded-xl text-[11px] sm:text-xs font-black transition cursor-pointer ${
+                    className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-2.5 rounded-xl text-[11px] sm:text-xs font-black transition cursor-pointer min-w-0 ${
                       activeTab === 'vacation'
                         ? 'bg-indigo-600 text-white'
                         : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))]'
@@ -3765,10 +3686,10 @@ export default function RestaurantStaffPortalPage() {
                 {activeTab === 'schedule' && (
                   <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-4">
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                      <div className="space-y-0.5">
+                      <div className="space-y-0.5 min-w-0">
                         <h3 className="text-sm sm:text-base font-black flex items-center gap-2">
                           <CalendarDays
-                            className="w-4 h-4 text-indigo-500"
+                            className="w-4 h-4 text-indigo-500 shrink-0"
                             aria-hidden
                           />
                           <span>Weekly Schedule</span>
@@ -3781,7 +3702,7 @@ export default function RestaurantStaffPortalPage() {
                         </p>
                       </div>
 
-                      <div className="flex items-center gap-2 self-start sm:self-auto">
+                      <div className="flex items-center gap-2 self-start sm:self-auto shrink-0">
                         {weekOffset === 1 ? (
                           <button
                             type="button"
@@ -3842,7 +3763,7 @@ export default function RestaurantStaffPortalPage() {
                           >
                             <div className="space-y-1 border-b border-[rgb(var(--line)/0.08)] pb-2">
                               <div className="text-xs font-black flex items-center justify-between gap-1">
-                                <span>{formatDayMetaLabel(meta)}</span>
+                                <span>{meta.label}</span>
                                 {isToday && (
                                   <span className="text-[10px] px-1.5 py-0.5 rounded bg-indigo-600 text-white font-bold">
                                     Today
@@ -3915,7 +3836,7 @@ export default function RestaurantStaffPortalPage() {
                         className="text-xs font-mono text-[rgb(var(--muted))] tabular-nums notranslate"
                         translate="no"
                       >
-                        {monthStartIso} → {monthEndIso}
+                        {monthStartIso} -&gt; {monthEndIso}
                       </span>
                     </div>
 
@@ -3991,7 +3912,7 @@ export default function RestaurantStaffPortalPage() {
                                   className="px-3 py-2.5 text-center font-mono tabular-nums text-amber-400 notranslate"
                                   translate="no"
                                 >
-                                  {formatDurationHoursMinutes(row.breakMins, lang)}
+                                  {formatDurationHoursMinutes(row.breakMins)}
                                 </td>
                                 <td
                                   className="px-3 py-2.5 text-center font-mono tabular-nums notranslate"
@@ -4010,7 +3931,7 @@ export default function RestaurantStaffPortalPage() {
                                   className="px-3 py-2.5 text-center font-mono tabular-nums text-indigo-400 font-bold notranslate"
                                   translate="no"
                                 >
-                                  {formatDurationHoursMinutes(row.workedMins, lang)}
+                                  {formatDurationHoursMinutes(row.workedMins)}
                                 </td>
                               </tr>
                             ))
@@ -4122,7 +4043,7 @@ export default function RestaurantStaffPortalPage() {
                               key={lv.id}
                               className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)] p-3.5 flex flex-wrap items-center justify-between gap-2 text-xs"
                             >
-                              <div className="space-y-0.5">
+                              <div className="space-y-0.5 min-w-0">
                                 <div className="flex items-center gap-2 flex-wrap">
                                   <span className="font-black">
                                     {formatLeaveTypeLabel(lv.leave_type)}
@@ -4131,17 +4052,17 @@ export default function RestaurantStaffPortalPage() {
                                     className="font-mono text-[rgb(var(--muted))] notranslate"
                                     translate="no"
                                   >
-                                    {lv.date_from} → {lv.date_to}
+                                    {lv.date_from} -&gt; {lv.date_to}
                                   </span>
                                 </div>
                                 {lv.reason && (
-                                  <p className="text-[11px] text-[rgb(var(--muted))]">
+                                  <p className="text-[11px] text-[rgb(var(--muted))] break-words">
                                     {lv.reason}
                                   </p>
                                 )}
                               </div>
 
-                              <span className="px-2.5 py-1 rounded-lg border text-[11px] font-black bg-amber-500/15 text-amber-400 border-amber-500/25">
+                              <span className="px-2.5 py-1 rounded-lg border text-[11px] font-black bg-amber-500/15 text-amber-400 border-amber-500/25 shrink-0">
                                 {formatApprovalStatusLabel(lv.approval_status)}
                               </span>
                             </div>
@@ -4182,7 +4103,7 @@ export default function RestaurantStaffPortalPage() {
                       aria-hidden
                     />
                     <span className="truncate">
-                      {displayStoreName} reservation
+                      {displayStoreName} Reservations
                     </span>
                   </h3>
 
@@ -4203,10 +4124,15 @@ export default function RestaurantStaffPortalPage() {
                   <button
                     type="button"
                     onClick={() => {
-                      const prevIso = addDaysToIsoDate(selectedReservationDate, -1);
+                      const prevIso = addDaysToIsoDate(
+                        selectedReservationDate,
+                        -1
+                      );
                       setSelectedReservationDate(prevIso);
                       const [y, m] = prevIso.split('-').map(Number);
-                      if (y && m) setCalendarMonth({ year: y, monthZeroBased: m - 1 });
+                      if (y && m) {
+                        setCalendarMonth({ year: y, monthZeroBased: m - 1 });
+                      }
                     }}
                     className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 text-xs font-black cursor-pointer"
                   >
@@ -4227,10 +4153,15 @@ export default function RestaurantStaffPortalPage() {
                   <button
                     type="button"
                     onClick={() => {
-                      const nextIso = addDaysToIsoDate(selectedReservationDate, 1);
+                      const nextIso = addDaysToIsoDate(
+                        selectedReservationDate,
+                        1
+                      );
                       setSelectedReservationDate(nextIso);
                       const [y, m] = nextIso.split('-').map(Number);
-                      if (y && m) setCalendarMonth({ year: y, monthZeroBased: m - 1 });
+                      if (y && m) {
+                        setCalendarMonth({ year: y, monthZeroBased: m - 1 });
+                      }
                     }}
                     className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 text-xs font-black cursor-pointer"
                   >
@@ -4304,7 +4235,7 @@ export default function RestaurantStaffPortalPage() {
                     <div className="grid grid-cols-7 gap-1 text-center text-[10px] font-black text-[rgb(var(--muted))]">
                       {WEEK_DAYS_MON_TO_SUN.map((d) => (
                         <div key={d.key} className="py-1">
-                          {d.en}
+                          {d.label}
                         </div>
                       ))}
                     </div>
@@ -4835,7 +4766,7 @@ export default function RestaurantStaffPortalPage() {
                 </div>
               ) : (
                 <>
-                  <div className="relative mx-auto w-60 h-60 sm:w-64 sm:h-64 rounded-full overflow-hidden border-2 border-indigo-400/70 bg-black shadow-[0_0_35px_rgba(99,102,241,0.3)]">
+                  <div className="relative mx-auto w-56 h-56 sm:w-64 sm:h-64 rounded-full overflow-hidden border-2 border-indigo-400/70 bg-black shadow-[0_0_35px_rgba(99,102,241,0.3)]">
                     <video
                       ref={videoRef}
                       autoPlay

@@ -19,6 +19,11 @@
     --line: 248 250 252;
   }
 
+  html,
+  body {
+    overflow-x: clip;
+  }
+
   body {
     background-color: rgb(var(--bg));
     color: rgb(var(--fg));

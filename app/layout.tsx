@@ -66,12 +66,12 @@ export default async function RootLayout({
     <html
       lang={activeLang}
       dir={activeDir}
-      className="dark"
+      className="dark overflow-x-clip"
       suppressHydrationWarning
     >
       <body
         suppressHydrationWarning
-        className={`${inter.className} ${inter.variable} font-sans antialiased min-h-dvh selection:bg-indigo-600 selection:text-white`}
+        className={`${inter.className} ${inter.variable} font-sans antialiased min-h-dvh overflow-x-clip selection:bg-indigo-600 selection:text-white`}
       >
         <div
           id="google_translate_element"

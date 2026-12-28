@@ -129,7 +129,6 @@ function printerMatchesAudience(
   if (audience === 'cashier' || audience === 'waiter') {
     return audience === role;
   }
-  // Fallback legacy behavior when bill_audience is not set
   return role === 'cashier' && p.section === 'cashier';
 }
 

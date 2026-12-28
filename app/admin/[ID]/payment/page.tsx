@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect, useCallback, useMemo } from 'react';
-import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { useParams, useSearchParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import {
@@ -26,12 +26,14 @@ import {
   LogOut,
 } from 'lucide-react';
 import MenuImageUploader from '@/components/MenuImageUploader';
+import { getSupabaseClient } from '@/lib/supabase/client';
 import {
   DEFAULT_LANGUAGE,
   applyDocumentLanguage,
+  getLanguageDirection,
   normalizeAppLanguage,
   type AppLanguage,
-} from '@/components/language';
+} from '@/lib/language-manager';
 import {
   evaluateSubscription,
   SubscriptionBadge,
@@ -40,15 +42,19 @@ import {
 import {
   buildHomeRedirectUrl,
   performFullSessionCleanupAndLogout,
-  useIdleSessionGuard,
-} from '@/hooks/useIdleSessionGuard';
+} from '@/lib/session-idle-guard';
 
 type SubscriptionStatus = 'paid' | 'unpaid' | 'suspended';
-type PreferredLanguage = AppLanguage;
 
 const PLATFORM_OWNER_ID = '2d23d212-3f06-4a6a-828e-dcd7a1f56948';
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+const MEDIA_BUCKET = 'restaurant-media';
+const PROOF_BUCKET = 'payment-proofs';
+const GRACE_PERIOD_DAYS = 14;
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+const STORAGE_THEME_KEY = 'theme';
 
 interface RestaurantPaymentRow extends RestaurantSubscriptionInput {
   id: string;
@@ -59,298 +65,13 @@ interface RestaurantPaymentRow extends RestaurantSubscriptionInput {
   subscription_expires_at: string | null;
   grace_period_started_at: string | null;
   payment_proof_url: string | null;
-  preferred_language: PreferredLanguage;
+  preferred_language: AppLanguage;
   is_active: boolean;
 }
 
 interface OwnerContactInfo {
   email: string | null;
   mobileNumber: string | null;
-}
-
-const MEDIA_BUCKET = 'restaurant-media';
-const PROOF_BUCKET = 'payment-proofs';
-const GRACE_PERIOD_DAYS = 14;
-const MS_PER_DAY = 24 * 60 * 60 * 1000;
-const STORAGE_THEME_KEY = 'theme';
-
-const COPY: Record<
-  PreferredLanguage,
-  {
-    dir: 'ltr' | 'rtl';
-    back: string;
-    logout: string;
-    loggingOut: string;
-    themeLabel: string;
-    loading: string;
-    supabaseMissing: string;
-    missingRestaurantId: string;
-    restaurantNotFound: string;
-    loadError: string;
-    saveProofError: string;
-    noProofSelectedError: string;
-    noData: string;
-    statusPaid: string;
-    statusSuspended: string;
-    statusUnpaid: string;
-    dueDateLabel: string;
-    graceExpired: string;
-    daysRemaining: (days: number) => string;
-    remainingDaysToPayLabel: string;
-    daysValue: (days: number) => string;
-    graceDeadlineSuffix: (dateStr: string) => string;
-    uploadSectionTitle: string;
-    uploadButtonLabel: string;
-    saveButtonLabel: string;
-    savingProof: string;
-    proofSectionTitle: string;
-    zoom: string;
-    noProofUploaded: string;
-    proofAlt: (name: string) => string;
-    close: string;
-    pendingApproval: string;
-    suspendedNotice: string;
-    contactTeam: string;
-    copyEmail: string;
-    copied: string;
-    whatsappLabel: string;
-    whatsappPrefill: (restaurantName: string, restaurantId: string) => string;
-  }
-> = {
-  en: {
-    dir: 'ltr',
-    back: 'Back',
-    logout: 'Logout',
-    loggingOut: 'Logging out...',
-    themeLabel: 'Theme',
-    loading: 'Loading payment details...',
-    supabaseMissing: 'Supabase is not configured.',
-    missingRestaurantId: 'Restaurant ID is missing.',
-    restaurantNotFound: 'Restaurant not found.',
-    loadError: 'Failed to load payment details.',
-    saveProofError: 'Failed to save payment proof to the database.',
-    noProofSelectedError: 'Please upload a payment screenshot first.',
-    noData: 'No data available.',
-    statusPaid: 'Paid',
-    statusSuspended: 'Suspended',
-    statusUnpaid: 'Unpaid',
-    dueDateLabel: 'Payment Due Date',
-    graceExpired: 'Grace period expired',
-    daysRemaining: (days) => `${days} days remaining`,
-    remainingDaysToPayLabel: 'Remaining Days to Pay',
-    daysValue: (days) => `${days} days`,
-    graceDeadlineSuffix: (dateStr) => `Until ${dateStr}`,
-    uploadSectionTitle: 'Submit Payment Screenshot',
-    uploadButtonLabel: 'Upload Payment Proof',
-    saveButtonLabel: 'Save Screenshot',
-    savingProof: 'Saving screenshot to restaurant account...',
-    proofSectionTitle: 'Payment Proof',
-    zoom: 'Zoom',
-    noProofUploaded: 'No payment screenshot uploaded yet.',
-    proofAlt: (name) => `${name} payment proof`,
-    close: 'Close',
-    pendingApproval:
-      'Your request has been submitted and is waiting for the team to approve.',
-    suspendedNotice: 'Your payment is suspended.',
-    contactTeam: 'Please contact the team.',
-    copyEmail: 'Copy email',
-    copied: 'Copied',
-    whatsappLabel: 'WhatsApp',
-    whatsappPrefill: (name, id) =>
-      `Hello team, my restaurant "${name}" (${id}) payment is suspended.`,
-  },
-  fr: {
-    dir: 'ltr',
-    back: 'Back',
-    logout: 'Déconnexion',
-    loggingOut: 'Déconnexion...',
-    themeLabel: 'Thème',
-    loading: 'Chargement des informations de paiement...',
-    supabaseMissing: 'Supabase n’est pas configuré.',
-    missingRestaurantId: 'Identifiant du restaurant manquant.',
-    restaurantNotFound: 'Restaurant introuvable.',
-    loadError: 'Impossible de charger les informations de paiement.',
-    saveProofError: 'Impossible d’enregistrer la preuve de paiement.',
-    noProofSelectedError: 'Veuillez d’abord téléverser une capture de paiement.',
-    noData: 'Aucune donnée disponible.',
-    statusPaid: 'Payé',
-    statusSuspended: 'Suspendu',
-    statusUnpaid: 'Impayé',
-    dueDateLabel: 'Date limite de paiement',
-    graceExpired: 'Période de grâce expirée',
-    daysRemaining: (days) => `${days} jours restants`,
-    remainingDaysToPayLabel: 'Remaining Days to Pay',
-    daysValue: (days) => `${days} jours`,
-    graceDeadlineSuffix: (dateStr) => `Jusqu’au ${dateStr}`,
-    uploadSectionTitle: 'Submit Payment Screenshot',
-    uploadButtonLabel: 'Téléverser la preuve',
-    saveButtonLabel: 'Save Screenshot',
-    savingProof: 'Enregistrement de la capture...',
-    proofSectionTitle: 'Preuve de paiement',
-    zoom: 'Agrandir',
-    noProofUploaded: 'Aucune capture de paiement téléversée.',
-    proofAlt: (name) => `Preuve de paiement ${name}`,
-    close: 'Fermer',
-    pendingApproval:
-      'Your request has been submitted and is waiting for the team to approve.',
-    suspendedNotice: 'Your payment is suspended.',
-    contactTeam: 'Please contact the team.',
-    copyEmail: 'Copier l’e-mail',
-    copied: 'Copié',
-    whatsappLabel: 'WhatsApp',
-    whatsappPrefill: (name, id) =>
-      `Bonjour l’équipe, le paiement de mon restaurant "${name}" (${id}) est suspendu.`,
-  },
-  es: {
-    dir: 'ltr',
-    back: 'Back',
-    logout: 'Cerrar sesión',
-    loggingOut: 'Cerrando sesión...',
-    themeLabel: 'Tema',
-    loading: 'Cargando datos de pago...',
-    supabaseMissing: 'Supabase no está configurado.',
-    missingRestaurantId: 'Falta el ID del restaurante.',
-    restaurantNotFound: 'Restaurante no encontrado.',
-    loadError: 'No se pudieron cargar los datos de pago.',
-    saveProofError: 'No se pudo guardar el comprobante en la base de datos.',
-    noProofSelectedError: 'Sube primero una captura de pago.',
-    noData: 'No hay datos disponibles.',
-    statusPaid: 'Pagado',
-    statusSuspended: 'Suspendido',
-    statusUnpaid: 'Pendiente',
-    dueDateLabel: 'Fecha límite de pago',
-    graceExpired: 'Período de gracia vencido',
-    daysRemaining: (days) => `${days} días restantes`,
-    remainingDaysToPayLabel: 'Remaining Days to Pay',
-    daysValue: (days) => `${days} días`,
-    graceDeadlineSuffix: (dateStr) => `Hasta el ${dateStr}`,
-    uploadSectionTitle: 'Submit Payment Screenshot',
-    uploadButtonLabel: 'Subir comprobante',
-    saveButtonLabel: 'Save Screenshot',
-    savingProof: 'Guardando captura...',
-    proofSectionTitle: 'Comprobante de pago',
-    zoom: 'Ampliar',
-    noProofUploaded: 'Aún no se ha subido ningún comprobante.',
-    proofAlt: (name) => `Comprobante de pago de ${name}`,
-    close: 'Cerrar',
-    pendingApproval:
-      'Your request has been submitted and is waiting for the team to approve.',
-    suspendedNotice: 'Your payment is suspended.',
-    contactTeam: 'Please contact the team.',
-    copyEmail: 'Copiar correo',
-    copied: 'Copiado',
-    whatsappLabel: 'WhatsApp',
-    whatsappPrefill: (name, id) =>
-      `Hola equipo, el pago de mi restaurante "${name}" (${id}) está suspendido.`,
-  },
-  ru: {
-    dir: 'ltr',
-    back: 'Back',
-    logout: 'Выйти',
-    loggingOut: 'Выход...',
-    themeLabel: 'Тема',
-    loading: 'Загрузка данных об оплате...',
-    supabaseMissing: 'Supabase не настроен.',
-    missingRestaurantId: 'Отсутствует ID ресторана.',
-    restaurantNotFound: 'Ресторан не найден.',
-    loadError: 'Не удалось загрузить данные об оплате.',
-    saveProofError: 'Не удалось сохранить подтверждение оплаты в БД.',
-    noProofSelectedError: 'Сначала загрузите скриншот оплаты.',
-    noData: 'Нет данных.',
-    statusPaid: 'Оплачено',
-    statusSuspended: 'Приостановлено',
-    statusUnpaid: 'Не оплачено',
-    dueDateLabel: 'Срок оплаты',
-    graceExpired: 'Льготный период истёк',
-    daysRemaining: (days) => `Осталось дней: ${days}`,
-    remainingDaysToPayLabel: 'Remaining Days to Pay',
-    daysValue: (days) => `${days} дн.`,
-    graceDeadlineSuffix: (dateStr) => `До ${dateStr}`,
-    uploadSectionTitle: 'Submit Payment Screenshot',
-    uploadButtonLabel: 'Загрузить чек',
-    saveButtonLabel: 'Save Screenshot',
-    savingProof: 'Сохранение скриншота...',
-    proofSectionTitle: 'Подтверждение оплаты',
-    zoom: 'Увеличить',
-    noProofUploaded: 'Скриншот оплаты ещё не загружен.',
-    proofAlt: (name) => `Подтверждение оплаты ${name}`,
-    close: 'Закрыть',
-    pendingApproval:
-      'Your request has been submitted and is waiting for the team to approve.',
-    suspendedNotice: 'Your payment is suspended.',
-    contactTeam: 'Please contact the team.',
-    copyEmail: 'Копировать email',
-    copied: 'Скопировано',
-    whatsappLabel: 'WhatsApp',
-    whatsappPrefill: (name, id) =>
-      `Здравствуйте, оплата моего ресторана "${name}" (${id}) приостановлена.`,
-  },
-  ar: {
-    dir: 'rtl',
-    back: 'Back',
-    logout: 'تسجيل الخروج',
-    loggingOut: 'جاري الخروج...',
-    themeLabel: 'المظهر',
-    loading: 'جاري تحميل بيانات الدفع...',
-    supabaseMissing: 'إعدادات Supabase غير متوفرة.',
-    missingRestaurantId: 'معرف المطعم غير موجود.',
-    restaurantNotFound: 'المطعم غير موجود.',
-    loadError: 'تعذر تحميل بيانات الدفع.',
-    saveProofError: 'تعذر حفظ لقطة الدفع في قاعدة البيانات.',
-    noProofSelectedError: 'يرجى رفع لقطة شاشة الدفع أولاً.',
-    noData: 'لا توجد بيانات.',
-    statusPaid: 'مؤدى',
-    statusSuspended: 'موقوف',
-    statusUnpaid: 'غير مؤدى',
-    dueDateLabel: 'آخر يوم للدفع',
-    graceExpired: 'انتهت المهلة',
-    daysRemaining: (days) => `متبقي ${days} يوم`,
-    remainingDaysToPayLabel: 'Remaining Days to Pay',
-    daysValue: (days) => `${days} يوم`,
-    graceDeadlineSuffix: (dateStr) => `حتى ${dateStr}`,
-    uploadSectionTitle: 'Submit Payment Screenshot',
-    uploadButtonLabel: 'رفع لقطة الدفع',
-    saveButtonLabel: 'Save Screenshot',
-    savingProof: 'جاري حفظ الصورة في قاعدة البيانات...',
-    proofSectionTitle: 'صورة الدفع',
-    zoom: 'تكبير',
-    noProofUploaded: 'لا توجد صورة دفع مرفوعة حالياً.',
-    proofAlt: (name) => `إثبات دفع ${name}`,
-    close: 'إغلاق',
-    pendingApproval:
-      'Your request has been submitted and is waiting for the team to approve.',
-    suspendedNotice: 'Your payment is suspended.',
-    contactTeam: 'Please contact the team.',
-    copyEmail: 'نسخ البريد',
-    copied: 'تم النسخ',
-    whatsappLabel: 'واتساب',
-    whatsappPrefill: (name, id) =>
-      `مرحباً بالفريق، دفع المطعم "${name}" (${id}) موقوف.`,
-  },
-};
-
-type GlobalWithSupabase = typeof globalThis & {
-  __allinone_payment_supabase__?: SupabaseClient;
-};
-
-function getSupabaseClient(): SupabaseClient | null {
-  if (typeof window === 'undefined') return null;
-  const g = globalThis as GlobalWithSupabase;
-  if (g.__allinone_payment_supabase__) return g.__allinone_payment_supabase__;
-
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
-  const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim();
-  if (!url || !key) return null;
-
-  const client = createClient(url, key, {
-    auth: {
-      persistSession: true,
-      autoRefreshToken: true,
-      detectSessionInUrl: true,
-    },
-  });
-  g.__allinone_payment_supabase__ = client;
-  return client;
 }
 
 function toWhatsAppDigits(phone: string | null): string | null {
@@ -377,9 +98,7 @@ function extractProofStoragePath(rawUrl: string | null | undefined): string | nu
     return null;
   }
 
-  return trimmed
-    .replace(/^\/+/, '')
-    .replace(new RegExp(`^${PROOF_BUCKET}/`), '');
+  return trimmed.replace(/^\/+/, '').replace(new RegExp(`^${PROOF_BUCKET}/`), '');
 }
 
 async function resolveMediaUrl(
@@ -414,9 +133,7 @@ async function resolveMediaUrl(
     if (!error && data?.signedUrl) return data.signedUrl;
   }
 
-  const { data } = supabase.storage
-    .from(bucketToUse)
-    .getPublicUrl(normalizedPath);
+  const { data } = supabase.storage.from(bucketToUse).getPublicUrl(normalizedPath);
   return data?.publicUrl || null;
 }
 
@@ -426,7 +143,7 @@ function normalizeStatus(raw: unknown): SubscriptionStatus {
   return 'paid';
 }
 
-function formatDateLabel(ms: number, locale: PreferredLanguage): string {
+function formatDateLabel(ms: number, locale: AppLanguage): string {
   try {
     return new Intl.DateTimeFormat(locale, {
       year: 'numeric',
@@ -440,7 +157,7 @@ function formatDateLabel(ms: number, locale: PreferredLanguage): string {
 
 function computePaymentDatesInfo(
   row: RestaurantPaymentRow,
-  locale: PreferredLanguage
+  locale: AppLanguage
 ): {
   dueDateLabel: string;
   daysRemaining: number | null;
@@ -465,8 +182,8 @@ function computePaymentDatesInfo(
     dueMs !== null
       ? dueMs + GRACE_PERIOD_DAYS * MS_PER_DAY
       : !Number.isNaN(graceFromDbMs)
-      ? graceFromDbMs
-      : null;
+        ? graceFromDbMs
+        : null;
 
   const now = Date.now();
 
@@ -510,7 +227,6 @@ export default function AdminRestaurantPaymentPage() {
   }, [params, searchParams]);
 
   const supabase = useMemo(() => getSupabaseClient(), []);
-  useIdleSessionGuard(supabase, restaurantId || undefined);
 
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
   const [restaurant, setRestaurant] = useState<RestaurantPaymentRow | null>(null);
@@ -518,21 +234,21 @@ export default function AdminRestaurantPaymentPage() {
     email: null,
     mobileNumber: null,
   });
-  const [emailCopied, setEmailCopied] = useState<boolean>(false);
+  const [emailCopied, setEmailCopied] = useState(false);
   const [pendingProofValue, setPendingProofValue] = useState<string | null>(null);
   const [proofPreviewUrl, setProofPreviewUrl] = useState<string | null>(null);
-  const [savingProof, setSavingProof] = useState<boolean>(false);
-  const [loggingOut, setLoggingOut] = useState<boolean>(false);
-  const [showPendingBanner, setShowPendingBanner] = useState<boolean>(false);
-  const [loading, setLoading] = useState<boolean>(true);
+  const [savingProof, setSavingProof] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
+  const [showPendingBanner, setShowPendingBanner] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [logoBroken, setLogoBroken] = useState<boolean>(false);
-  const [proofBroken, setProofBroken] = useState<boolean>(false);
-  const [lightboxOpen, setLightboxOpen] = useState<boolean>(false);
+  const [logoBroken, setLogoBroken] = useState(false);
+  const [proofBroken, setProofBroken] = useState(false);
+  const [lightboxOpen, setLightboxOpen] = useState(false);
 
-  const lang: PreferredLanguage = restaurant?.preferred_language ?? DEFAULT_LANGUAGE;
-  const t = COPY[lang];
-  const isRtl = t.dir === 'rtl';
+  const lang: AppLanguage = restaurant?.preferred_language ?? DEFAULT_LANGUAGE;
+  const dir = getLanguageDirection(lang);
+  const isRtl = dir === 'rtl';
 
   useEffect(() => {
     try {
@@ -554,30 +270,41 @@ export default function AdminRestaurantPaymentPage() {
     }
   }, [theme]);
 
+  useEffect(() => {
+    if (!lightboxOpen) return;
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setLightboxOpen(false);
+    };
+    window.addEventListener('keydown', onEsc);
+    return () => window.removeEventListener('keydown', onEsc);
+  }, [lightboxOpen]);
+
   const toggleTheme = useCallback(() => {
     setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
   }, []);
 
   const handleLogout = useCallback(async () => {
+    if (loggingOut) return;
     setLoggingOut(true);
     try {
       await performFullSessionCleanupAndLogout(
         supabase,
-        buildHomeRedirectUrl('logout', restaurantId || undefined)
+        buildHomeRedirectUrl('logout', restaurantId || undefined),
+        { skipStaffRoutes: false }
       );
     } finally {
       setLoggingOut(false);
     }
-  }, [supabase, restaurantId]);
+  }, [supabase, restaurantId, loggingOut]);
 
   const loadRestaurant = useCallback(async () => {
     if (!supabase) {
-      setErrorMsg(COPY.en.supabaseMissing);
+      setErrorMsg('Supabase is not configured.');
       setLoading(false);
       return;
     }
     if (!restaurantId || !UUID_REGEX.test(restaurantId)) {
-      setErrorMsg(COPY.en.missingRestaurantId);
+      setErrorMsg('Restaurant ID is missing.');
       setLoading(false);
       return;
     }
@@ -684,10 +411,7 @@ export default function AdminRestaurantPaymentPage() {
         resolveMediaUrl(rawProof, supabase, PROOF_BUCKET),
       ]);
 
-      applyDocumentLanguage(resolvedLang, {
-        syncGoogleTranslateCookie: false,
-        forceReload: false,
-      });
+      applyDocumentLanguage(resolvedLang, { syncGoogleTranslateCookie: false });
 
       setRestaurant({
         id: String(row.id),
@@ -708,7 +432,8 @@ export default function AdminRestaurantPaymentPage() {
       setShowPendingBanner(status === 'unpaid' && Boolean(rawProof));
     } catch (err) {
       setErrorMsg(
-        (err as { message?: string })?.message || COPY.en.loadError
+        (err as { message?: string })?.message ||
+          'Failed to load payment details.'
       );
     } finally {
       setLoading(false);
@@ -748,15 +473,14 @@ export default function AdminRestaurantPaymentPage() {
 
   const handleSaveProof = useCallback(async () => {
     if (!restaurant) return;
-    const currentCopy = COPY[restaurant.preferred_language];
 
     if (!pendingProofValue?.trim()) {
-      setErrorMsg(currentCopy.noProofSelectedError);
+      setErrorMsg('Please upload a payment screenshot first.');
       return;
     }
 
     if (!supabase) {
-      setErrorMsg(currentCopy.supabaseMissing);
+      setErrorMsg('Supabase is not configured.');
       return;
     }
 
@@ -792,7 +516,8 @@ export default function AdminRestaurantPaymentPage() {
       setShowPendingBanner(restaurant.subscription_status === 'unpaid');
     } catch (err) {
       setErrorMsg(
-        (err as { message?: string })?.message || currentCopy.saveProofError
+        (err as { message?: string })?.message ||
+          'Failed to save payment proof to the database.'
       );
     } finally {
       setSavingProof(false);
@@ -823,7 +548,7 @@ export default function AdminRestaurantPaymentPage() {
     const st = restaurant?.subscription_status ?? 'paid';
     if (st === 'paid') {
       return {
-        label: t.statusPaid,
+        label: 'Paid',
         badgeCls:
           'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30',
         Icon: CheckCircle2,
@@ -831,19 +556,19 @@ export default function AdminRestaurantPaymentPage() {
     }
     if (st === 'suspended') {
       return {
-        label: t.statusSuspended,
+        label: 'Suspended',
         badgeCls:
           'bg-rose-500/15 text-rose-600 dark:text-rose-400 border-rose-500/30',
         Icon: Lock,
       };
     }
     return {
-      label: t.statusUnpaid,
+      label: 'Unpaid',
       badgeCls:
         'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30',
       Icon: AlertTriangle,
     };
-  }, [restaurant?.subscription_status, t]);
+  }, [restaurant?.subscription_status]);
 
   const StatusIcon = statusMeta.Icon;
   const backHref = restaurantId
@@ -860,26 +585,27 @@ export default function AdminRestaurantPaymentPage() {
     const digits = toWhatsAppDigits(ownerContact.mobileNumber);
     if (!digits || !restaurant) return null;
     const text = encodeURIComponent(
-      t.whatsappPrefill(restaurant.name, restaurant.id)
+      `Hello team, my restaurant "${restaurant.name}" (${restaurant.id}) payment is suspended.`
     );
     return `https://wa.me/${digits}?text=${text}`;
-  }, [ownerContact.mobileNumber, restaurant, t]);
+  }, [ownerContact.mobileNumber, restaurant]);
 
   return (
     <div
-      dir={t.dir}
+      dir={dir}
       lang={lang}
       className={`${
         theme === 'dark' ? 'dark' : ''
-      } min-h-dvh w-full max-w-full overflow-x-clip bg-[rgb(var(--bg))] text-[rgb(var(--fg))] px-4 py-6 sm:px-6 sm:py-10 transition-colors`}
+      } min-h-dvh w-full max-w-full overflow-x-clip bg-[rgb(var(--bg))] text-[rgb(var(--fg))] px-3.5 py-5 sm:px-6 sm:py-8 transition-colors`}
     >
       <style>{`
         :root { --bg:241 244 249; --panel:255 255 255; --panel-2:245 247 251; --fg:12 15 24; --muted:95 103 118; --line:0 0 0; }
         .dark { --bg:6 8 13; --panel:13 16 25; --panel-2:19 23 36; --fg:244 246 250; --muted:152 161 178; --line:255 255 255; }
       `}</style>
 
-      <div className="max-w-4xl mx-auto space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="max-w-5xl mx-auto space-y-5 min-w-0">
+        {/* Top Action Bar */}
+        <header className="flex flex-wrap items-center justify-between gap-2.5">
           <Link
             href={backHref}
             className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] text-xs font-bold text-[rgb(var(--fg))] hover:border-indigo-500/50 transition shrink-0 whitespace-nowrap"
@@ -888,19 +614,17 @@ export default function AdminRestaurantPaymentPage() {
               className={`w-4 h-4 ${isRtl ? 'rotate-180' : ''}`}
               aria-hidden
             />
-            <span>{t.back}</span>
+            <span>Back</span>
           </Link>
 
-          <div className="flex items-center gap-2 shrink-0">
-            {restaurant && (
-              <SubscriptionBadge evaluation={subEval} />
-            )}
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            {restaurant && <SubscriptionBadge evaluation={subEval} />}
 
             <button
               type="button"
               onClick={toggleTheme}
-              aria-label={t.themeLabel}
-              title={t.themeLabel}
+              aria-label="Theme"
+              title="Theme"
               className="inline-flex items-center justify-center w-9 h-9 rounded-xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] text-[rgb(var(--fg))] hover:border-indigo-500/50 transition cursor-pointer shrink-0"
             >
               {theme === 'dark' ? (
@@ -921,46 +645,56 @@ export default function AdminRestaurantPaymentPage() {
               ) : (
                 <LogOut className="w-3.5 h-3.5" aria-hidden />
               )}
-              <span>{loggingOut ? t.loggingOut : t.logout}</span>
+              <span>{loggingOut ? 'Logging out...' : 'Logout'}</span>
             </button>
           </div>
-        </div>
+        </header>
 
+        {/* Suspended Banner */}
         {!loading && restaurant && isSuspended && (
           <div
             role="alert"
             className="rounded-2xl bg-rose-500/15 border border-rose-500/40 px-4 py-3.5 space-y-3 text-sm font-bold text-rose-900 dark:text-rose-100"
           >
             <div className="flex items-start gap-3">
-              <Lock className="w-5 h-5 text-rose-600 dark:text-rose-300 shrink-0 mt-0.5" aria-hidden />
-              <span>
-                {t.suspendedNotice} {t.contactTeam}
+              <Lock
+                className="w-5 h-5 text-rose-600 dark:text-rose-300 shrink-0 mt-0.5"
+                aria-hidden
+              />
+              <span className="break-words">
+                Your payment is suspended. Please contact the team.
               </span>
             </div>
 
             <div className="flex flex-wrap items-center gap-2.5">
               {ownerContact.email && (
-                <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-black/10 dark:bg-black/30 border border-rose-500/25 text-xs font-semibold">
-                  <Mail className="w-3.5 h-3.5 text-rose-600 dark:text-rose-300 shrink-0" aria-hidden />
-                  <span dir="ltr" className="select-all">
+                <div className="inline-flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-xl bg-black/10 dark:bg-black/30 border border-rose-500/25 text-xs font-semibold max-w-full">
+                  <Mail
+                    className="w-3.5 h-3.5 text-rose-600 dark:text-rose-300 shrink-0"
+                    aria-hidden
+                  />
+                  <span dir="ltr" className="select-all break-all notranslate">
                     {ownerContact.email}
                   </span>
                   <button
                     type="button"
                     onClick={() => void handleCopyEmail()}
-                    aria-label={t.copyEmail}
-                    title={emailCopied ? t.copied : t.copyEmail}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-rose-600/20 hover:bg-rose-600/35 text-[11px] font-bold transition cursor-pointer"
+                    aria-label="Copy email"
+                    title={emailCopied ? 'Copied' : 'Copy email'}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-rose-600/20 hover:bg-rose-600/35 text-[11px] font-bold transition cursor-pointer shrink-0"
                   >
                     {emailCopied ? (
                       <>
-                        <Check className="w-3 h-3 text-emerald-500 dark:text-emerald-300" aria-hidden />
-                        <span>{t.copied}</span>
+                        <Check
+                          className="w-3 h-3 text-emerald-500 dark:text-emerald-300"
+                          aria-hidden
+                        />
+                        <span>Copied</span>
                       </>
                     ) : (
                       <>
                         <Copy className="w-3 h-3" aria-hidden />
-                        <span>{t.copyEmail}</span>
+                        <span>Copy email</span>
                       </>
                     )}
                   </button>
@@ -973,9 +707,12 @@ export default function AdminRestaurantPaymentPage() {
                   target="_blank"
                   rel="noopener noreferrer"
                   dir="ltr"
-                  className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-emerald-500/20 border border-emerald-500/40 text-xs font-black text-emerald-900 dark:text-emerald-200 hover:bg-emerald-500/30 transition"
+                  className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-emerald-500/20 border border-emerald-500/40 text-xs font-black text-emerald-900 dark:text-emerald-200 hover:bg-emerald-500/30 transition shrink-0 notranslate"
                 >
-                  <MessageCircle className="w-4 h-4 text-emerald-600 dark:text-emerald-300 shrink-0" aria-hidden />
+                  <MessageCircle
+                    className="w-4 h-4 text-emerald-600 dark:text-emerald-300 shrink-0"
+                    aria-hidden
+                  />
                   <span>{ownerContact.mobileNumber}</span>
                 </a>
               )}
@@ -983,33 +720,44 @@ export default function AdminRestaurantPaymentPage() {
           </div>
         )}
 
+        {/* Pending Approval Banner */}
         {!loading && restaurant && isUnpaid && showPendingBanner && (
           <div
             role="status"
             className="rounded-2xl bg-indigo-500/15 border border-indigo-400/40 px-4 py-3.5 flex items-start gap-3 text-sm font-bold text-indigo-950 dark:text-indigo-100"
           >
-            <Clock className="w-5 h-5 text-indigo-600 dark:text-indigo-300 shrink-0 mt-0.5" aria-hidden />
-            <span>{t.pendingApproval}</span>
+            <Clock
+              className="w-5 h-5 text-indigo-600 dark:text-indigo-300 shrink-0 mt-0.5"
+              aria-hidden
+            />
+            <span className="break-words">
+              Your request has been submitted and is waiting for the team to
+              approve.
+            </span>
           </div>
         )}
 
         {loading ? (
           <div className="rounded-3xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] p-14 flex items-center justify-center gap-2.5 text-sm text-[rgb(var(--muted))]">
-            <Loader2 className="w-5 h-5 animate-spin text-indigo-500 dark:text-indigo-400" aria-hidden />
-            <span>{t.loading}</span>
+            <Loader2
+              className="w-5 h-5 animate-spin text-indigo-500 dark:text-indigo-400"
+              aria-hidden
+            />
+            <span>Loading payment details...</span>
           </div>
         ) : errorMsg && !restaurant ? (
-          <div className="rounded-3xl bg-rose-500/10 border border-rose-500/30 p-8 text-center text-sm font-bold text-rose-700 dark:text-rose-300">
+          <div className="rounded-3xl bg-rose-500/10 border border-rose-500/30 p-8 text-center text-sm font-bold text-rose-700 dark:text-rose-300 break-words">
             {errorMsg}
           </div>
         ) : !restaurant ? (
           <div className="rounded-3xl bg-rose-500/10 border border-rose-500/30 p-8 text-center text-sm font-bold text-rose-700 dark:text-rose-300">
-            {t.noData}
+            No data available.
           </div>
         ) : (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-            <section className="lg:col-span-6 rounded-3xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] p-5 sm:p-6 space-y-5 shadow-xl min-w-0">
-              <div className="flex items-center gap-4 min-w-0">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+            {/* Left Column: Summary + Upload */}
+            <section className="lg:col-span-6 rounded-3xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] p-4 sm:p-6 space-y-5 shadow-xl min-w-0">
+              <div className="flex items-center gap-3.5 sm:gap-4 min-w-0">
                 {restaurant.logo_url && !logoBroken ? (
                   <img
                     src={restaurant.logo_url}
@@ -1018,7 +766,7 @@ export default function AdminRestaurantPaymentPage() {
                     className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl object-cover border border-[rgb(var(--line)/0.12)] shrink-0 bg-[rgb(var(--panel-2))]"
                   />
                 ) : (
-                  <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-indigo-500/15 border border-indigo-500/30 flex items-center justify-center text-2xl font-black text-indigo-600 dark:text-indigo-400 shrink-0">
+                  <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-indigo-500/15 border border-indigo-500/30 flex items-center justify-center text-2xl font-black text-indigo-600 dark:text-indigo-400 shrink-0 notranslate">
                     {restaurant.name.trim().charAt(0).toUpperCase() || 'R'}
                   </div>
                 )}
@@ -1036,13 +784,16 @@ export default function AdminRestaurantPaymentPage() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)] p-4 space-y-1 min-w-0">
                   <div className="flex items-center gap-1.5 text-xs text-[rgb(var(--muted))] font-bold">
-                    <Calendar className="w-4 h-4 text-indigo-500 dark:text-indigo-400 shrink-0" aria-hidden />
-                    <span className="truncate">{t.dueDateLabel}</span>
+                    <Calendar
+                      className="w-4 h-4 text-indigo-500 dark:text-indigo-400 shrink-0"
+                      aria-hidden
+                    />
+                    <span className="truncate">Payment Due Date</span>
                   </div>
-                  <div className="text-base font-black tabular-nums">
+                  <div className="text-base font-black tabular-nums truncate">
                     {dueInfo.dueDateLabel}
                   </div>
                   {dueInfo.daysRemaining !== null && (
@@ -1054,35 +805,38 @@ export default function AdminRestaurantPaymentPage() {
                       }`}
                     >
                       {dueInfo.isExpired
-                        ? t.graceExpired
-                        : t.daysRemaining(dueInfo.daysRemaining)}
+                        ? 'Grace period expired'
+                        : `${dueInfo.daysRemaining} days remaining`}
                     </div>
                   )}
                 </div>
 
                 <div className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)] p-4 space-y-1 min-w-0">
                   <div className="flex items-center gap-1.5 text-xs text-[rgb(var(--muted))] font-bold">
-                    <Hourglass className="w-4 h-4 text-amber-500 dark:text-amber-400 shrink-0" aria-hidden />
-                    <span className="truncate">{t.remainingDaysToPayLabel}</span>
+                    <Hourglass
+                      className="w-4 h-4 text-amber-500 dark:text-amber-400 shrink-0"
+                      aria-hidden
+                    />
+                    <span className="truncate">Remaining Days to Pay</span>
                   </div>
-                  <div className="text-base font-black tabular-nums">
+                  <div className="text-base font-black tabular-nums truncate">
                     {dueInfo.remainingDaysToPay !== null
                       ? dueInfo.isGraceExpired
-                        ? t.graceExpired
-                        : t.daysValue(Math.max(0, dueInfo.remainingDaysToPay))
+                        ? 'Grace period expired'
+                        : `${Math.max(0, dueInfo.remainingDaysToPay)} days`
                       : '—'}
                   </div>
                   <div className="text-[11px] text-[rgb(var(--muted))] truncate tabular-nums">
                     {dueInfo.graceDateLabel
-                      ? t.graceDeadlineSuffix(dueInfo.graceDateLabel)
+                      ? `Until ${dueInfo.graceDateLabel}`
                       : `ID: ${restaurant.id}`}
                   </div>
                 </div>
               </div>
 
-              <div className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] p-4 space-y-3">
+              <div className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] p-4 space-y-3 min-w-0">
                 <div className="text-xs font-black text-[rgb(var(--fg))]">
-                  {t.uploadSectionTitle}
+                  Submit Payment Screenshot
                 </div>
                 <MenuImageUploader
                   rtl={isRtl}
@@ -1091,55 +845,63 @@ export default function AdminRestaurantPaymentPage() {
                   returnPath
                   maxSizeMb={5}
                   currentImageUrl={proofPreviewUrl}
-                  label={t.uploadButtonLabel}
+                  label="Upload Payment Proof"
                   onChange={(url) => void handleProofUploaded(url)}
                 />
 
-                <div className="flex items-center justify-between gap-2 pt-1">
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                   <button
                     type="button"
                     onClick={() => void handleSaveProof()}
                     disabled={savingProof || !pendingProofValue}
-                    className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-xs font-black text-white transition cursor-pointer"
+                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-xs font-black text-white transition cursor-pointer shrink-0"
                   >
                     {savingProof ? (
                       <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden />
                     ) : (
                       <Save className="w-3.5 h-3.5" aria-hidden />
                     )}
-                    <span>{savingProof ? t.savingProof : t.saveButtonLabel}</span>
+                    <span>
+                      {savingProof
+                        ? 'Saving screenshot to restaurant account...'
+                        : 'Save Screenshot'}
+                    </span>
                   </button>
 
                   {hasUnsavedProof && !savingProof && (
                     <span className="text-[11px] font-bold text-amber-600 dark:text-amber-300">
-                      *
+                      Unsaved changes
                     </span>
                   )}
                 </div>
 
                 {errorMsg && (
-                  <p className="text-xs font-bold text-rose-600 dark:text-rose-400">
+                  <p className="text-xs font-bold text-rose-600 dark:text-rose-400 break-words">
                     {errorMsg}
                   </p>
                 )}
               </div>
             </section>
 
-            <section className="lg:col-span-6 rounded-3xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] p-5 sm:p-6 space-y-4 shadow-xl flex flex-col min-w-0">
+            {/* Right Column: Payment Proof Preview */}
+            <section className="lg:col-span-6 rounded-3xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] p-4 sm:p-6 space-y-4 shadow-xl flex flex-col min-w-0">
               <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 text-sm font-black">
-                  <ImageIcon className="w-4 h-4 text-indigo-500 dark:text-indigo-400" aria-hidden />
-                  <span>{t.proofSectionTitle}</span>
+                <div className="flex items-center gap-2 text-sm font-black min-w-0">
+                  <ImageIcon
+                    className="w-4 h-4 text-indigo-500 dark:text-indigo-400 shrink-0"
+                    aria-hidden
+                  />
+                  <span className="truncate">Payment Proof</span>
                 </div>
 
                 {proofPreviewUrl && !proofBroken && (
                   <button
                     type="button"
                     onClick={() => setLightboxOpen(true)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-xs font-bold text-indigo-600 dark:text-indigo-300 hover:border-indigo-500/50 transition cursor-pointer shrink-0"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-xs font-bold text-indigo-600 dark:text-indigo-300 hover:border-indigo-500/50 transition cursor-pointer shrink-0 whitespace-nowrap"
                   >
                     <Maximize2 className="w-3.5 h-3.5" aria-hidden />
-                    <span>{t.zoom}</span>
+                    <span>Zoom</span>
                   </button>
                 )}
               </div>
@@ -1148,11 +910,11 @@ export default function AdminRestaurantPaymentPage() {
                 <button
                   type="button"
                   onClick={() => setLightboxOpen(true)}
-                  className="group relative flex-1 min-h-[240px] rounded-2xl overflow-hidden bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] flex items-center justify-center cursor-pointer"
+                  className="group relative flex-1 min-h-[240px] w-full rounded-2xl overflow-hidden bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] flex items-center justify-center cursor-pointer p-2"
                 >
                   <img
                     src={proofPreviewUrl}
-                    alt={t.proofAlt(restaurant.name)}
+                    alt={`${restaurant.name} payment proof`}
                     onError={() => setProofBroken(true)}
                     className="w-full h-full max-h-[380px] object-contain group-hover:scale-[1.02] transition duration-300"
                   />
@@ -1160,7 +922,7 @@ export default function AdminRestaurantPaymentPage() {
               ) : (
                 <div className="flex-1 min-h-[240px] rounded-2xl bg-[rgb(var(--panel-2))] border border-dashed border-[rgb(var(--line)/0.18)] flex flex-col items-center justify-center gap-2 p-6 text-center text-xs text-[rgb(var(--muted))]">
                   <ImageIcon className="w-8 h-8 opacity-60" aria-hidden />
-                  <span>{t.noProofUploaded}</span>
+                  <span>No payment screenshot uploaded yet.</span>
                 </div>
               )}
             </section>
@@ -1168,6 +930,7 @@ export default function AdminRestaurantPaymentPage() {
         )}
       </div>
 
+      {/* Lightbox Modal */}
       {lightboxOpen && proofPreviewUrl && !proofBroken && (
         <div
           className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4"
@@ -1177,19 +940,19 @@ export default function AdminRestaurantPaymentPage() {
             role="dialog"
             aria-modal="true"
             onClick={(e) => e.stopPropagation()}
-            className="relative max-w-3xl w-full bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.15)] rounded-3xl p-3 shadow-2xl"
+            className="relative max-w-3xl w-full bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.15)] rounded-3xl p-3 sm:p-4 shadow-2xl"
           >
             <button
               type="button"
               onClick={() => setLightboxOpen(false)}
-              aria-label={t.close}
-              className="absolute top-4 end-4 z-10 w-9 h-9 rounded-full bg-black/70 text-white flex items-center justify-center hover:bg-black cursor-pointer"
+              aria-label="Close"
+              className="absolute top-4 end-4 z-10 w-9 h-9 rounded-full bg-black/75 text-white flex items-center justify-center hover:bg-black cursor-pointer"
             >
               <X className="w-4 h-4" aria-hidden />
             </button>
             <img
               src={proofPreviewUrl}
-              alt={t.proofAlt(restaurant?.name ?? 'Restaurant')}
+              alt={`${restaurant?.name ?? 'Restaurant'} payment proof`}
               className="w-full max-h-[82dvh] object-contain rounded-2xl"
             />
           </div>

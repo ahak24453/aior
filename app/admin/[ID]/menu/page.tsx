@@ -8,7 +8,6 @@ import {
   useRef,
   type FormEvent,
 } from 'react';
-import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { useParams, usePathname, useRouter } from 'next/navigation';
 import QRCode from 'qrcode';
 import {
@@ -36,12 +35,13 @@ import {
   Printer,
 } from 'lucide-react';
 import MenuImageUploader from '@/components/MenuImageUploader';
+import { getSupabaseClient } from '@/lib/supabase/client';
 import {
   DEFAULT_LANGUAGE,
   useManagedLanguage,
   type AppLanguage,
   type SupabaseLikeClient,
-} from '@/components/language';
+} from '@/lib/language-manager';
 import {
   evaluateSubscription,
   SubscriptionBadge,
@@ -51,8 +51,7 @@ import {
 import {
   buildHomeRedirectUrl,
   performFullSessionCleanupAndLogout,
-  useIdleSessionGuard,
-} from '@/hooks/useIdleSessionGuard';
+} from '@/lib/session-idle-guard';
 
 type LangCode = AppLanguage;
 type PrinterSection = 'kitchen' | 'bar' | 'cashier' | 'grill' | 'bakery';
@@ -173,6 +172,7 @@ const UI_TEXT = {
   available: 'Available',
   unavailable: 'Unavailable',
   restaurantName: 'Restaurant Name',
+  restaurantId: 'Restaurant ID',
   categoryTitles: 'Category Titles',
   categoryActive: 'Category is active',
   saveCategory: 'Save Category',
@@ -356,30 +356,6 @@ function RealQrCodeBox({ value }: { value: string }) {
   );
 }
 
-type GlobalWithSupabase = typeof globalThis & {
-  __allinone_supabase_default__?: SupabaseClient;
-};
-
-function getSupabaseClient(): SupabaseClient | null {
-  if (typeof window === 'undefined') return null;
-  const g = globalThis as GlobalWithSupabase;
-  if (g.__allinone_supabase_default__) return g.__allinone_supabase_default__;
-
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
-  const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim();
-  if (!url || !key) return null;
-
-  const client = createClient(url, key, {
-    auth: {
-      persistSession: true,
-      autoRefreshToken: true,
-      detectSessionInUrl: true,
-    },
-  });
-  g.__allinone_supabase_default__ = client;
-  return client;
-}
-
 const inputCls =
   'w-full min-w-0 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] rounded-xl px-3.5 py-2.5 text-sm text-[rgb(var(--fg))] placeholder:text-[rgb(var(--muted))]/65 focus:outline-none focus:border-indigo-500/60 focus:ring-2 focus:ring-indigo-500/20 transition';
 
@@ -408,33 +384,31 @@ function FeedbackBanner({
       ) : (
         <AlertCircle className="w-4 h-4 shrink-0" aria-hidden />
       )}
-      <span className="break-words">{feedback.text}</span>
+      <span className="break-words min-w-0">{feedback.text}</span>
     </div>
   );
 }
 
 export default function MenuBuilderPage() {
-  const params = useParams<{ id: string }>();
+  const params = useParams<{ id?: string; restaurantId?: string }>();
   const pathname = usePathname();
   const router = useRouter();
 
   const resolvedRestaurantId = useMemo(() => {
-    const raw =
-      typeof params?.id === 'string' && params.id.trim()
-        ? params.id.trim()
-        : pathname?.match(/\/admin\/([^/]+)\/menu/)?.[1]
-        ? decodeURIComponent(pathname.match(/\/admin\/([^/]+)\/menu/)![1])
-        : '';
-    return raw && UUID_REGEX.test(raw) ? raw : raw;
-  }, [params?.id, pathname]);
+    const fromParams = params?.id || params?.restaurantId;
+    if (typeof fromParams === 'string' && fromParams.trim()) {
+      return fromParams.trim();
+    }
+    const match = pathname?.match(/\/admin\/([^/]+)\/menu/);
+    return match?.[1] ? decodeURIComponent(match[1]) : '';
+  }, [params?.id, params?.restaurantId, pathname]);
 
   const supabase = useMemo(() => getSupabaseClient(), []);
-  useIdleSessionGuard(supabase, resolvedRestaurantId || undefined);
 
   const paymentHref = useMemo(
     () =>
       resolvedRestaurantId
-        ? `/admin/${encodeURIComponent(resolvedRestaurantId)}/payment`
+        ? `/admin/${encodeURIComponent(resolvedRestaurantId)}/settings?tab=billing`
         : '/admin',
     [resolvedRestaurantId]
   );
@@ -513,15 +487,13 @@ export default function MenuBuilderPage() {
     useState<TranslationsMap>(emptyTranslations());
 
   const langState = useManagedLanguage({
-    supabase: supabase as SupabaseLikeClient | null,
+    supabase: supabase as unknown as SupabaseLikeClient | null,
     target: { scope: 'restaurant', recordId: resolvedRestaurantId || null },
-    initialDbLanguage: restoSub?.preferred_language ?? DEFAULT_LANGUAGE,
     askAdminOnOpen: false,
     syncDocument: true,
     syncGoogleTranslateCookie: true,
   });
 
-  const effectiveLang = langState.language;
   const dir = langState.dir;
   const rtl = dir === 'rtl';
 
@@ -613,7 +585,8 @@ export default function MenuBuilderPage() {
     try {
       await performFullSessionCleanupAndLogout(
         supabase,
-        buildHomeRedirectUrl('logout', resolvedRestaurantId || undefined)
+        buildHomeRedirectUrl('logout', resolvedRestaurantId || undefined),
+        { skipStaffRoutes: false }
       );
     } finally {
       setLoggingOut(false);
@@ -768,9 +741,6 @@ export default function MenuBuilderPage() {
       const row = (restoRes.data ?? {}) as RestaurantRow;
       setRestoSub(row);
       setModalLangTab(DEFAULT_LANGUAGE);
-
-      const evalNow = evaluateSubscription(row, { lockOnSuspended: true });
-      setGraceModalOpen(evalNow.isInGrace);
 
       if (typeof row.name === 'string') {
         setRestaurantName(row.name);
@@ -1111,7 +1081,7 @@ export default function MenuBuilderPage() {
   const togglePrinterTargetSection = (section: PrinterSection) => {
     setItemPrinterTargets((prev) => {
       if (prev.includes(section)) {
-        if (prev.length === 1) return prev; // Keep at least one target
+        if (prev.length === 1) return prev;
         return prev.filter((s) => s !== section);
       }
       return [...prev, section];
@@ -1527,7 +1497,7 @@ export default function MenuBuilderPage() {
           </div>
         </header>
 
-        <main className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6 space-y-4 sm:space-y-5">
+        <main className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6 space-y-4 sm:space-y-5 min-w-0">
           {!itemModalOpen && !catModalOpen && (
             <FeedbackBanner feedback={feedback} />
           )}
@@ -1582,8 +1552,8 @@ export default function MenuBuilderPage() {
               <span>{UI_TEXT.loadingMenu}</span>
             </div>
           ) : (
-            <div className="space-y-4 sm:space-y-5">
-              <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-3.5 sm:p-4 space-y-3">
+            <div className="space-y-4 sm:space-y-5 min-w-0">
+              <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-3.5 sm:p-4 space-y-3 min-w-0">
                 <h2 className="text-xs sm:text-sm font-black flex items-center gap-2">
                   <Layers
                     className="w-4 h-4 text-indigo-500 shrink-0"
@@ -1784,7 +1754,7 @@ export default function MenuBuilderPage() {
                               </div>
 
                               {tr.description && (
-                                <p className="text-[11px] text-[rgb(var(--muted))] mt-1 line-clamp-2 leading-[1.45]">
+                                <p className="text-[11px] text-[rgb(var(--muted))] mt-1 line-clamp-2 leading-[1.45] break-words">
                                   {tr.description}
                                 </p>
                               )}
@@ -1870,7 +1840,7 @@ export default function MenuBuilderPage() {
                 <X className="w-4 h-4" aria-hidden />
               </button>
 
-              <div className="space-y-1 pe-8">
+              <div className="space-y-1 pe-9">
                 <h3 className="text-base font-black">{UI_TEXT.ordersPlatforms}</h3>
                 <p
                   className="text-[11px] text-[rgb(var(--muted))] font-mono break-all notranslate"
@@ -2006,7 +1976,7 @@ export default function MenuBuilderPage() {
                 <X className="w-4 h-4" aria-hidden />
               </button>
 
-              <h3 className="text-base sm:text-lg font-black mb-4 pe-8">
+              <h3 className="text-base sm:text-lg font-black mb-4 pe-9">
                 {editingCat ? UI_TEXT.editCategory : UI_TEXT.newCategory}
               </h3>
 
@@ -2027,7 +1997,7 @@ export default function MenuBuilderPage() {
                   </div>
                   <div className="min-w-0">
                     <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                      Restaurant ID
+                      {UI_TEXT.restaurantId}
                     </label>
                     <input
                       type="text"
@@ -2111,7 +2081,7 @@ export default function MenuBuilderPage() {
                 <X className="w-4 h-4" aria-hidden />
               </button>
 
-              <h3 className="text-base sm:text-lg font-black mb-4 pe-8">
+              <h3 className="text-base sm:text-lg font-black mb-4 pe-9">
                 {editingItem ? UI_TEXT.editItem : UI_TEXT.newItem}
               </h3>
 
@@ -2132,7 +2102,7 @@ export default function MenuBuilderPage() {
                   </div>
                   <div className="min-w-0">
                     <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                      Restaurant ID
+                      {UI_TEXT.restaurantId}
                     </label>
                     <input
                       type="text"
@@ -2217,7 +2187,6 @@ export default function MenuBuilderPage() {
                   </div>
                 </div>
 
-                {/* Printer Targets (menu_items.printer_targets) */}
                 <div className="space-y-2 p-3 rounded-2xl bg-[rgb(var(--panel-2)/0.6)] border border-[rgb(var(--line)/0.08)]">
                   <label className="flex items-center gap-1.5 text-[11px] font-bold text-[rgb(var(--muted))]">
                     <Printer
@@ -2247,7 +2216,6 @@ export default function MenuBuilderPage() {
                   </div>
                 </div>
 
-                {/* Specific Printers & Copies (menu_item_printers) */}
                 <div className="space-y-2 p-3 rounded-2xl bg-[rgb(var(--panel-2)/0.6)] border border-[rgb(var(--line)/0.08)]">
                   <label className="block text-[11px] font-bold text-[rgb(var(--muted))]">
                     {UI_TEXT.specificPrinters}
@@ -2258,14 +2226,14 @@ export default function MenuBuilderPage() {
                       {UI_TEXT.noPrintersConfigured}
                     </p>
                   ) : (
-                    <div className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
+                    <div className="space-y-1.5 max-h-40 overflow-y-auto pe-1">
                       {printers.map((pr) => {
                         const checked = pr.id in selectedPrinterCopies;
                         const copies = selectedPrinterCopies[pr.id] ?? 1;
                         return (
                           <div
                             key={pr.id}
-                            className="flex items-center justify-between gap-2 p-2 rounded-xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.08)]"
+                            className="flex items-center justify-between gap-2 p-2 rounded-xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.08)] min-w-0"
                           >
                             <label className="flex items-center gap-2 min-w-0 cursor-pointer">
                               <input

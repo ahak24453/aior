@@ -9,7 +9,7 @@ import React, {
   type ComponentType,
   type FormEvent,
 } from 'react';
-import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { type SupabaseClient } from '@supabase/supabase-js';
 import { useParams, useRouter, usePathname } from 'next/navigation';
 import Link from 'next/link';
 import {
@@ -42,6 +42,7 @@ import {
   CheckCircle2,
   Globe,
 } from 'lucide-react';
+import { getSupabaseClient } from '@/lib/supabase/client';
 import {
   AdminLanguagePromptModal,
   DEFAULT_LANGUAGE,
@@ -50,7 +51,7 @@ import {
   useManagedLanguage,
   type AppLanguage,
   type SupabaseLikeClient,
-} from '@/components/language';
+} from '@/lib/language-manager';
 import {
   evaluateSubscription,
   SubscriptionBadge,
@@ -60,8 +61,7 @@ import {
 import {
   buildHomeRedirectUrl,
   performFullSessionCleanupAndLogout,
-  useIdleSessionGuard,
-} from '@/hooks/useIdleSessionGuard';
+} from '@/lib/session-idle-guard';
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -78,29 +78,6 @@ interface RestaurantRow extends RestaurantSubscriptionInput {
   preferred_language?: string | null;
   is_active?: boolean | null;
   plan_total_price?: number | string | null;
-}
-
-let cachedSupabase: SupabaseClient | null = null;
-
-function getSupabaseClient(): SupabaseClient | null {
-  if (cachedSupabase) return cachedSupabase;
-
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
-  const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim();
-
-  if (!supabaseUrl || !supabaseAnonKey) {
-    return null;
-  }
-
-  cachedSupabase = createClient(supabaseUrl, supabaseAnonKey, {
-    auth: {
-      persistSession: true,
-      autoRefreshToken: true,
-      detectSessionInUrl: true,
-    },
-  });
-
-  return cachedSupabase;
 }
 
 interface AdminModuleItem {
@@ -187,6 +164,7 @@ function useTheme() {
 interface ProfileModalProps {
   open: boolean;
   onClose: () => void;
+  supabase: SupabaseClient | null;
   lang: AppLanguage;
   onChangeLanguage: (v: AppLanguage) => Promise<unknown> | void;
   restaurantId: string;
@@ -206,6 +184,7 @@ interface ProfileModalProps {
 function ProfileModal({
   open,
   onClose,
+  supabase,
   lang,
   onChangeLanguage,
   restaurantId,
@@ -235,7 +214,6 @@ function ProfileModal({
   const handleSave = async (e: FormEvent) => {
     e.preventDefault();
     setSavedBanner(false);
-    const supabase = getSupabaseClient();
     setSaving(true);
     try {
       if (supabase && userId) {
@@ -319,23 +297,23 @@ function ProfileModal({
           </div>
 
           <div className="grid grid-cols-3 gap-2 text-xs">
-            <div className="rounded-xl bg-[rgb(var(--panel-2)/0.6)] border border-[rgb(var(--line)/0.08)] p-2.5">
+            <div className="rounded-xl bg-[rgb(var(--panel-2)/0.6)] border border-[rgb(var(--line)/0.08)] p-2.5 min-w-0">
               <span className="block text-[10px] text-[rgb(var(--muted))]">
                 {UI_TEXT.countryCode}
               </span>
-              <span className="font-black notranslate" translate="no">
+              <span className="font-black truncate block notranslate" translate="no">
                 {countryCode || 'US'}
               </span>
             </div>
-            <div className="rounded-xl bg-[rgb(var(--panel-2)/0.6)] border border-[rgb(var(--line)/0.08)] p-2.5">
+            <div className="rounded-xl bg-[rgb(var(--panel-2)/0.6)] border border-[rgb(var(--line)/0.08)] p-2.5 min-w-0">
               <span className="block text-[10px] text-[rgb(var(--muted))]">
                 {UI_TEXT.currencyCode}
               </span>
-              <span className="font-black notranslate" translate="no">
+              <span className="font-black truncate block notranslate" translate="no">
                 {currencyCode || 'USD'}
               </span>
             </div>
-            <div className="rounded-xl bg-[rgb(var(--panel-2)/0.6)] border border-[rgb(var(--line)/0.08)] p-2.5">
+            <div className="rounded-xl bg-[rgb(var(--panel-2)/0.6)] border border-[rgb(var(--line)/0.08)] p-2.5 min-w-0">
               <span className="block text-[10px] text-[rgb(var(--muted))]">
                 {UI_TEXT.timezone}
               </span>
@@ -442,7 +420,11 @@ export default function AdminRestaurantDashboardPage() {
 
     const segments = (pathname || '').split('/').filter(Boolean);
     const adminIndex = segments.indexOf('admin');
-    if (adminIndex !== -1 && segments[adminIndex + 1] && UUID_REGEX.test(segments[adminIndex + 1])) {
+    if (
+      adminIndex !== -1 &&
+      segments[adminIndex + 1] &&
+      UUID_REGEX.test(segments[adminIndex + 1])
+    ) {
       return segments[adminIndex + 1];
     }
     return '';
@@ -452,8 +434,6 @@ export default function AdminRestaurantDashboardPage() {
   const paymentHref = restaurantId ? `/admin/${restaurantId}/payment` : '/admin';
 
   const supabase = useMemo(() => getSupabaseClient(), []);
-
-  useIdleSessionGuard(supabase, restaurantId || undefined);
 
   const [mounted, setMounted] = useState(false);
   const [loadingSub, setLoadingSub] = useState(true);
@@ -482,9 +462,18 @@ export default function AdminRestaurantDashboardPage() {
   const resolvedInitialLang =
     restoRow?.preferred_language ?? profileLang ?? DEFAULT_LANGUAGE;
 
+  const langTarget = useMemo(
+    () => ({
+      scope: 'restaurant' as const,
+      recordId: restaurantId || null,
+      ownerId: restoRow?.owner_id ?? userId,
+    }),
+    [restaurantId, restoRow?.owner_id, userId]
+  );
+
   const langState = useManagedLanguage({
-    supabase: supabase as SupabaseLikeClient | null,
-    target: { scope: 'restaurant', recordId: restaurantId || null },
+    supabase: supabase as unknown as SupabaseLikeClient | null,
+    target: langTarget,
     initialDbLanguage: resolvedInitialLang,
     askAdminOnOpen: Boolean(restaurantId),
     syncDocument: true,
@@ -607,16 +596,20 @@ export default function AdminRestaurantDashboardPage() {
   const isBlocked = subEval.isLocked;
 
   const handleModuleNavigate = useCallback(
-    (slug: string) => {
-      if (isBlocked) return;
+    (e: React.MouseEvent<HTMLAnchorElement>, slug: string) => {
+      if (isBlocked || !restaurantId) {
+        e.preventDefault();
+        return;
+      }
       setMobileDrawerOpen(false);
-      if (!restaurantId) return;
+      e.preventDefault();
       router.push(`/admin/${restaurantId}/${slug}`);
     },
     [restaurantId, router, isBlocked]
   );
 
   const handleLogout = useCallback(async () => {
+    if (loggingOut) return;
     setLoggingOut(true);
     try {
       try {
@@ -626,12 +619,13 @@ export default function AdminRestaurantDashboardPage() {
       }
       await performFullSessionCleanupAndLogout(
         supabase,
-        buildHomeRedirectUrl('logout', restaurantId || undefined)
+        buildHomeRedirectUrl('logout', restaurantId || undefined),
+        { skipStaffRoutes: false }
       );
     } finally {
       setLoggingOut(false);
     }
-  }, [supabase, restaurantId]);
+  }, [supabase, restaurantId, loggingOut]);
 
   const moduleLinks = useMemo(
     () =>
@@ -659,10 +653,7 @@ export default function AdminRestaurantDashboardPage() {
             key={item.slug}
             href={item.href}
             aria-disabled={isBlocked}
-            onClick={(e) => {
-              e.preventDefault();
-              handleModuleNavigate(item.slug);
-            }}
+            onClick={(e) => handleModuleNavigate(e, item.slug)}
             title={compact ? item.label : undefined}
             className={`group flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-bold transition ${
               isBlocked
@@ -739,13 +730,16 @@ export default function AdminRestaurantDashboardPage() {
                 alt="AIOR Operation System"
                 className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl object-contain bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] p-0.5 shrink-0"
               />
-              <span className="text-xs sm:text-base font-black tracking-tight truncate notranslate" translate="no">
+              <span
+                className="text-xs sm:text-base font-black tracking-tight truncate notranslate"
+                translate="no"
+              >
                 AIOR OS
               </span>
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 min-w-0">
             {!isBlocked && (
               <SubscriptionBadge
                 evaluation={subEval}
@@ -835,7 +829,7 @@ export default function AdminRestaurantDashboardPage() {
             <SubscriptionGate
               restaurant={restoRow}
               paymentHref={paymentHref}
-              onLogout={handleLogout}
+              onLogout={() => void handleLogout()}
               loggingOut={loggingOut}
               lockOnSuspended={true}
               graceModalOpen={graceModalOpen}
@@ -863,7 +857,7 @@ export default function AdminRestaurantDashboardPage() {
                 <ChefHat className="w-4 h-4" aria-hidden />
               </div>
             )}
-            <span className="text-xs sm:text-sm font-black truncate max-w-[120px] sm:max-w-[240px]">
+            <span className="text-xs sm:text-sm font-black truncate max-w-[100px] sm:max-w-[220px]">
               {restaurantName}
             </span>
           </div>
@@ -897,7 +891,7 @@ export default function AdminRestaurantDashboardPage() {
             <button
               ref={logoutBtnRef}
               type="button"
-              onClick={handleLogout}
+              onClick={() => void handleLogout()}
               disabled={loggingOut}
               aria-label={loggingOut ? UI_TEXT.loggingOut : UI_TEXT.logout}
               className="flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl text-xs font-bold bg-rose-500/10 border border-rose-500/25 text-rose-500 hover:bg-rose-500/20 transition cursor-pointer disabled:opacity-60 shrink-0"
@@ -941,6 +935,7 @@ export default function AdminRestaurantDashboardPage() {
       <ProfileModal
         open={!isBlocked && profileOpen}
         onClose={() => setProfileOpen(false)}
+        supabase={supabase}
         lang={lang}
         onChangeLanguage={async (nextLang) => {
           await langState.changeLanguage(nextLang);

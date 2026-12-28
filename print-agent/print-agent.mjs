@@ -27,21 +27,88 @@ function sendTcpEscPos(host, port, buffer, timeoutMs = 5000) {
   });
 }
 
-function buildTestTicket({ restaurantName, orderNumber, tableLabel, items, cutPaper }) {
+function buildEscPosBuffer({ title, subtitle, lines = [], totalLine, cutPaper }) {
   const ESC = '\x1b';
   const GS = '\x1d';
-  const lines = [
+  const out = [
     `${ESC}@`,
     `${ESC}a\x01`,
-    `${restaurantName || 'Restaurant'}\n`,
-    `Order: ${orderNumber || 'TEST'} | ${tableLabel || ''}\n`,
+    `${title || 'Restaurant'}\n`,
+    subtitle ? `${subtitle}\n` : '',
     '--------------------------------\n',
     `${ESC}a\x00`,
-    ...(items || []).map((it) => `${it.quantity}x ${it.name}${it.notes ? ` (${it.notes})` : ''}\n`),
-    '--------------------------------\n\n\n',
+    ...lines.map((l) => `${l}\n`),
+    '--------------------------------\n',
+    totalLine ? `${ESC}a\x01${totalLine}\n` : '',
+    '\n\n',
   ];
-  if (cutPaper) lines.push(`${GS}V\x41\x00`);
-  return Buffer.from(lines.join(''), 'latin1');
+  if (cutPaper) out.push(`${GS}V\x41\x00`);
+  return Buffer.from(out.join(''), 'latin1');
+}
+
+function buildTicketPayload(payload) {
+  const items = Array.isArray(payload.items) ? payload.items : [];
+  return buildEscPosBuffer({
+    title: payload.restaurantName || 'Restaurant',
+    subtitle: `KOT #${payload.orderNumber || 'TEST'} | ${payload.tableLabel || ''}`,
+    lines: items.map(
+      (it) => `${it.quantity}x ${it.name}${it.notes ? ` (${it.notes})` : ''}`
+    ),
+    cutPaper: payload.printer?.cut_paper !== false,
+  });
+}
+
+function buildInvoicePayload(payload) {
+  const inv = payload.invoice || {};
+  const currency = inv.currencyCode || 'USD';
+  const items = Array.isArray(inv.items) ? inv.items : [];
+  const lines = items.map(
+    (it) =>
+      `${it.quantity}x ${it.name}  ${Number(it.line_total || 0).toFixed(2)} ${currency}`
+  );
+  if (Number(inv.discount || 0) > 0) {
+    lines.push(`Discount: -${Number(inv.discount).toFixed(2)} ${currency}`);
+  }
+  if (Number(inv.tax || 0) > 0) {
+    lines.push(`Tax: ${Number(inv.tax).toFixed(2)} ${currency}`);
+  }
+  if (Number(inv.tip || 0) > 0) {
+    lines.push(`Tip: ${Number(inv.tip).toFixed(2)} ${currency}`);
+  }
+  return buildEscPosBuffer({
+    title: inv.restaurantName || 'Restaurant',
+    subtitle: `INVOICE #${inv.orderNumber || ''} | ${inv.tableLabel || ''}`,
+    lines,
+    totalLine: `TOTAL: ${Number(inv.total || 0).toFixed(2)} ${currency}`,
+    cutPaper: payload.printer?.cut_paper !== false,
+  });
+}
+
+function buildReportPayload(payload) {
+  const rep = payload.report || {};
+  const currency = rep.currencyCode || 'USD';
+  const lines = [
+    `Date: ${rep.businessDate || ''}`,
+    `Orders: ${rep.ordersCount ?? 0}`,
+    `Subtotal: ${Number(rep.subtotal || 0).toFixed(2)} ${currency}`,
+    `Discounts: -${Number(rep.totalDiscounts || 0).toFixed(2)} ${currency}`,
+    `Tax: ${Number(rep.totalTax || 0).toFixed(2)} ${currency}`,
+    `Tips: ${Number(rep.totalTips || 0).toFixed(2)} ${currency}`,
+    `Cash: ${Number(rep.cashRevenue || 0).toFixed(2)} ${currency}`,
+    `Card: ${Number(rep.cardRevenue || 0).toFixed(2)} ${currency}`,
+    `Other: ${Number(rep.otherRevenue || 0).toFixed(2)} ${currency}`,
+    `Opening Cash: ${Number(rep.openingCash || 0).toFixed(2)} ${currency}`,
+    `Expected Cash: ${Number(rep.expectedCash || 0).toFixed(2)} ${currency}`,
+    `Closing Cash: ${Number(rep.closingCash || 0).toFixed(2)} ${currency}`,
+    `Variance: ${Number(rep.variance || 0).toFixed(2)} ${currency}`,
+  ];
+  return buildEscPosBuffer({
+    title: rep.restaurantName || 'Restaurant',
+    subtitle: 'END OF DAY REPORT',
+    lines,
+    totalLine: `NET SALES: ${Number(rep.totalRevenue || 0).toFixed(2)} ${currency}`,
+    cutPaper: payload.printer?.cut_paper !== false,
+  });
 }
 
 function readJson(req) {
@@ -73,26 +140,36 @@ const server = http.createServer(async (req, res) => {
     return res.end(JSON.stringify({ ok: true }));
   }
 
-  if (req.method === 'POST' && (req.url === '/print-ticket' || req.url === '/print-invoice' || req.url === '/print-report')) {
+  if (
+    req.method === 'POST' &&
+    (req.url === '/print-ticket' ||
+      req.url === '/print-invoice' ||
+      req.url === '/print-report')
+  ) {
     try {
       const payload = await readJson(req);
       const printer = payload.printer;
+
       if (!printer || printer.connection_type !== 'tcp' || !printer.host) {
         res.writeHead(400, { 'Content-Type': 'application/json' });
-        return res.end(JSON.stringify({ ok: false, error: 'TCP host is required' }));
+        return res.end(
+          JSON.stringify({
+            ok: false,
+            error: 'TCP host is required (usb/network_share not supported by agent)',
+          })
+        );
       }
 
       const copies = Math.min(10, Math.max(1, Number(payload.copies || 1)));
-      const ticket = buildTestTicket({
-        restaurantName: payload.restaurantName || payload.invoice?.restaurantName || payload.report?.restaurantName,
-        orderNumber: payload.orderNumber || payload.invoice?.orderNumber || 'REPORT',
-        tableLabel: payload.tableLabel || payload.invoice?.tableLabel || '',
-        items: payload.items || payload.invoice?.items || [],
-        cutPaper: printer.cut_paper !== false,
-      });
+      const buffer =
+        req.url === '/print-invoice'
+          ? buildInvoicePayload(payload)
+          : req.url === '/print-report'
+            ? buildReportPayload(payload)
+            : buildTicketPayload(payload);
 
       for (let i = 0; i < copies; i++) {
-        await sendTcpEscPos(printer.host, Number(printer.port || 9100), ticket);
+        await sendTcpEscPos(printer.host, Number(printer.port || 9100), buffer);
       }
 
       res.writeHead(200, { 'Content-Type': 'application/json' });

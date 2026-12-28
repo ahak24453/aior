@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect, useMemo, useCallback } from 'react';
-import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { useParams, useSearchParams, useRouter } from 'next/navigation';
 import {
   Calendar,
@@ -28,12 +28,13 @@ import {
   ArrowRight,
   ArrowLeft,
 } from 'lucide-react';
+import { getSupabaseClient } from '@/lib/supabase/client';
 import {
   DEFAULT_LANGUAGE,
   useManagedLanguage,
   type AppLanguage,
   type SupabaseLikeClient,
-} from '@/components/language';
+} from '@/lib/language-manager';
 import {
   evaluateSubscription,
   SubscriptionBadge,
@@ -44,7 +45,7 @@ import {
   buildHomeRedirectUrl,
   performFullSessionCleanupAndLogout,
   useIdleSessionGuard,
-} from '@/hooks/useIdleSessionGuard';
+} from '@/lib/session-idle-guard';
 
 type LangCode = AppLanguage;
 type ReservationStatus = 'pending' | 'confirmed' | 'cancelled' | 'completed';
@@ -86,10 +87,6 @@ interface RestaurantMeta extends RestaurantSubscriptionInput {
 interface ReservationsPageProps {
   restaurantId?: string;
 }
-
-type GlobalWithSupabase = typeof globalThis & {
-  __allinone_supabase__?: SupabaseClient;
-};
 
 const SUPPORTED_LANGS: readonly LangCode[] = ['en', 'fr', 'es', 'ru', 'ar'];
 const STATUS_OPTIONS: ReservationStatus[] = [
@@ -136,7 +133,6 @@ const UI_TEXT = {
   deleteError: 'Failed to delete reservation.',
   saveError: 'Failed to save reservation status.',
   loadError: 'Failed to load reservations.',
-  restaurantNotFound: 'Could not resolve restaurant for reservations.',
   supabaseNotReady: 'Supabase is not configured.',
   modalTitle: 'Guest & Reservation Details',
   clientSection: 'Guest Info',
@@ -165,27 +161,6 @@ const STATUS_BADGE_CLS: Record<ReservationStatus, string> = {
   cancelled: 'bg-rose-500/15 text-rose-400 border-rose-500/30',
   completed: 'bg-indigo-500/15 text-indigo-400 border-indigo-500/30',
 };
-
-function getSupabaseClient(): SupabaseClient | null {
-  if (typeof window === 'undefined') return null;
-  const g = globalThis as GlobalWithSupabase;
-  if (g.__allinone_supabase__) return g.__allinone_supabase__;
-
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
-  const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim();
-  if (!url || !key) return null;
-
-  const client = createClient(url, key, {
-    auth: {
-      storageKey: 'allinone-restaurant-auth',
-      persistSession: true,
-      autoRefreshToken: true,
-      detectSessionInUrl: true,
-    },
-  });
-  g.__allinone_supabase__ = client;
-  return client;
-}
 
 function isUuid(val: string): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
@@ -292,9 +267,8 @@ function buildCalendarDays(monthCursor: Date, timeZone: string) {
   const year = monthCursor.getFullYear();
   const month = monthCursor.getMonth();
   const firstDay = new Date(year, month, 1);
-  const lastDay = new Date(year, month + 1, 0);
   const startWeekday = (firstDay.getDay() + 6) % 7;
-  const daysInMonth = lastDay.getDate();
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
   const todayKey = getZonedDateKey(new Date().toISOString(), timeZone);
 
   const cells: {
@@ -382,16 +356,24 @@ export default function RestaurantReservationsPage({
   const supabase = useMemo(() => getSupabaseClient(), []);
   useIdleSessionGuard(supabase, activeRestaurantId || undefined);
 
+  const langTarget = useMemo(
+    () => ({
+      scope: 'restaurant' as const,
+      recordId: activeRestaurantId || null,
+      ownerId: restaurant?.owner_id ?? null,
+    }),
+    [activeRestaurantId, restaurant?.owner_id]
+  );
+
   const langState = useManagedLanguage({
-    supabase: supabase as SupabaseLikeClient | null,
-    target: { scope: 'restaurant', recordId: activeRestaurantId || null },
+    supabase: supabase as unknown as SupabaseLikeClient | null,
+    target: langTarget,
     initialDbLanguage: restaurant?.preferred_language ?? DEFAULT_LANGUAGE,
     askAdminOnOpen: false,
     syncDocument: true,
     syncGoogleTranslateCookie: true,
   });
 
-  const effectiveLang = langState.language;
   const dir = langState.dir;
   const isRtl = dir === 'rtl';
 
@@ -403,7 +385,7 @@ export default function RestaurantReservationsPage({
   const paymentHref = useMemo(
     () =>
       activeRestaurantId
-        ? `/admin/${encodeURIComponent(activeRestaurantId)}/payment`
+        ? `/admin/${encodeURIComponent(activeRestaurantId)}/settings?tab=billing`
         : '/admin',
     [activeRestaurantId]
   );
@@ -830,14 +812,14 @@ export default function RestaurantReservationsPage({
       <SubscriptionGate
         restaurant={restaurant}
         paymentHref={paymentHref}
-        onLogout={handleLogout}
+        onLogout={() => void handleLogout()}
         loggingOut={loggingOut}
         lockOnSuspended={true}
         graceModalOpen={graceModalOpen}
         onGraceModalChange={setGraceModalOpen}
         dir={dir}
       >
-        <div className="mx-auto w-full max-w-[1200px] min-h-dvh px-3 sm:px-6 lg:px-8 py-4 sm:py-6 pb-14 space-y-5">
+        <div className="mx-auto w-full max-w-[1200px] min-h-dvh px-3 sm:px-6 lg:px-8 py-4 sm:py-6 pb-20 space-y-5">
           {/* HEADER */}
           <header className="flex items-center justify-between gap-2.5 bg-[#0d1019] border border-white/10 rounded-2xl px-3.5 sm:px-5 py-3 min-w-0">
             <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
@@ -848,12 +830,12 @@ export default function RestaurantReservationsPage({
               >
                 {isRtl ? (
                   <ArrowRight
-                    className="w-4 h-4 text-indigo-400"
+                    className="w-4 h-4 text-indigo-400 shrink-0"
                     aria-hidden
                   />
                 ) : (
                   <ArrowLeft
-                    className="w-4 h-4 text-indigo-400"
+                    className="w-4 h-4 text-indigo-400 shrink-0"
                     aria-hidden
                   />
                 )}
@@ -923,7 +905,7 @@ export default function RestaurantReservationsPage({
               ) : (
                 <AlertCircle className="w-4 h-4 shrink-0" aria-hidden />
               )}
-              <span className="break-words">{toast.text}</span>
+              <span className="break-words min-w-0">{toast.text}</span>
             </div>
           )}
 
@@ -934,15 +916,15 @@ export default function RestaurantReservationsPage({
               {/* NEXT RESERVATIONS */}
               <section className="rounded-3xl bg-gradient-to-br from-indigo-600/20 via-[#0d1019] to-violet-600/15 border border-indigo-500/35 p-4 sm:p-5 shadow-xl space-y-3 min-w-0">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <div className="inline-flex items-center gap-2 text-xs sm:text-sm font-black text-indigo-300">
+                  <div className="inline-flex items-center gap-2 text-xs sm:text-sm font-black text-indigo-300 min-w-0">
                     <CalendarClock
                       className="w-4 h-4 text-indigo-400 shrink-0"
                       aria-hidden
                     />
-                    <span>{t.nextReservations}</span>
+                    <span className="truncate">{t.nextReservations}</span>
                   </div>
 
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1.5 shrink-0">
                     <span className="text-[11px] font-bold text-[#98a1b2] tabular-nums me-1 notranslate">
                       {safeNextPage + 1}/{totalNextPages}
                     </span>
@@ -1008,7 +990,7 @@ export default function RestaurantReservationsPage({
                           key={res.id}
                           className="rounded-2xl bg-black/35 border border-white/10 p-3.5 space-y-2.5 min-w-0"
                         >
-                          <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center justify-between gap-2 min-w-0">
                             <div className="flex items-center gap-2 min-w-0">
                               <span className="w-6 h-6 rounded-lg bg-indigo-500/20 text-indigo-300 text-[11px] font-black flex items-center justify-center shrink-0 tabular-nums notranslate">
                                 {globalIndex + 1}
@@ -1021,11 +1003,11 @@ export default function RestaurantReservationsPage({
                             <div
                               className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-black tabular-nums border shrink-0 ${
                                 cd.isNow
-                                  ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40 animate-pulse'
+                                  ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
                                   : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
                               }`}
                             >
-                              <Timer className="w-3 h-3" aria-hidden />
+                              <Timer className="w-3 h-3 shrink-0" aria-hidden />
                               <span className="notranslate" translate="no">
                                 {cd.label}
                               </span>
@@ -1056,7 +1038,7 @@ export default function RestaurantReservationsPage({
                             <button
                               type="button"
                               onClick={() => openProfileModal(res)}
-                              className="py-2 px-2 rounded-xl bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-400/30 text-indigo-200 text-[11px] font-black inline-flex items-center justify-center gap-1 cursor-pointer"
+                              className="py-2 px-2 rounded-xl bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-400/30 text-indigo-200 text-[11px] font-black inline-flex items-center justify-center gap-1 cursor-pointer min-w-0"
                             >
                               <Eye
                                 className="w-3.5 h-3.5 shrink-0"
@@ -1071,7 +1053,7 @@ export default function RestaurantReservationsPage({
                               onClick={() =>
                                 void handleAttendanceDecision(res, true)
                               }
-                              className="py-2 px-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-black inline-flex items-center justify-center gap-1 cursor-pointer disabled:opacity-60"
+                              className="py-2 px-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-black inline-flex items-center justify-center gap-1 cursor-pointer disabled:opacity-60 min-w-0"
                             >
                               {deletingId === res.id ? (
                                 <Loader2
@@ -1093,7 +1075,7 @@ export default function RestaurantReservationsPage({
                               onClick={() =>
                                 void handleAttendanceDecision(res, false)
                               }
-                              className="py-2 px-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-black inline-flex items-center justify-center gap-1 cursor-pointer disabled:opacity-60"
+                              className="py-2 px-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-black inline-flex items-center justify-center gap-1 cursor-pointer disabled:opacity-60 min-w-0"
                             >
                               {deletingId === res.id ? (
                                 <Loader2
@@ -1167,7 +1149,7 @@ export default function RestaurantReservationsPage({
 
                 <div className="grid grid-cols-7 gap-1 text-center text-[10px] font-bold text-[#98a1b2]">
                   {t.weekdays.map((d) => (
-                    <div key={d} className="py-1">
+                    <div key={d} className="py-1 truncate">
                       {d}
                     </div>
                   ))}
@@ -1232,7 +1214,7 @@ export default function RestaurantReservationsPage({
               {errorMsg ? (
                 <div className="bg-rose-500/10 border border-rose-500/25 text-rose-300 rounded-2xl p-4 text-xs font-bold flex items-center gap-2">
                   <AlertCircle className="w-4 h-4 shrink-0" aria-hidden />
-                  <span className="break-words">{errorMsg}</span>
+                  <span className="break-words min-w-0">{errorMsg}</span>
                 </div>
               ) : dayReservations.length === 0 ? (
                 <div className="bg-[#0d1019] border border-white/10 rounded-2xl p-8 text-center text-xs text-[#98a1b2] font-bold">
@@ -1250,10 +1232,10 @@ export default function RestaurantReservationsPage({
                         key={res.id}
                         className="bg-[#0d1019] border border-white/10 rounded-2xl p-4 space-y-3 min-w-0"
                       >
-                        <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-start justify-between gap-2 min-w-0">
                           <div className="flex items-center gap-2 min-w-0">
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-500/15 text-emerald-300 text-xs font-black tabular-nums shrink-0 notranslate">
-                              <Clock className="w-3.5 h-3.5" aria-hidden />
+                              <Clock className="w-3.5 h-3.5 shrink-0" aria-hidden />
                               {getZonedTimeLabel(res.reserved_at, timeZone)}
                             </span>
                             <h3 className="text-sm font-black truncate notranslate">
@@ -1307,16 +1289,16 @@ export default function RestaurantReservationsPage({
                         </div>
 
                         {res.notes && (
-                          <div className="bg-[#131724] rounded-xl px-3 py-2 text-xs text-[#98a1b2] flex items-start gap-2">
+                          <div className="bg-[#131724] rounded-xl px-3 py-2 text-xs text-[#98a1b2] flex items-start gap-2 min-w-0">
                             <FileText
                               className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5"
                               aria-hidden
                             />
-                            <span className="break-words">{res.notes}</span>
+                            <span className="break-words min-w-0">{res.notes}</span>
                           </div>
                         )}
 
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
                           <select
                             aria-label={t.status}
                             value={draftStatus}
@@ -1342,7 +1324,7 @@ export default function RestaurantReservationsPage({
                             onClick={() =>
                               void handleSaveStatus(res, draftStatus)
                             }
-                            className="py-2 px-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 shrink-0"
+                            className="py-2 px-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 shrink-0 whitespace-nowrap"
                           >
                             {savingId === res.id ? (
                               <Loader2
@@ -1363,15 +1345,15 @@ export default function RestaurantReservationsPage({
                             onClick={() =>
                               void handleAttendanceDecision(res, true)
                             }
-                            className="py-2 px-3 rounded-xl bg-emerald-600/90 hover:bg-emerald-500 text-white text-xs font-black inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+                            className="py-2 px-3 rounded-xl bg-emerald-600/90 hover:bg-emerald-500 text-white text-xs font-black inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60 min-w-0"
                           >
                             {deletingId === res.id ? (
                               <Loader2
-                                className="w-3.5 h-3.5 animate-spin"
+                                className="w-3.5 h-3.5 animate-spin shrink-0"
                                 aria-hidden
                               />
                             ) : (
-                              <UserCheck className="w-3.5 h-3.5" aria-hidden />
+                              <UserCheck className="w-3.5 h-3.5 shrink-0" aria-hidden />
                             )}
                             <span className="truncate">{t.guestAttend}</span>
                           </button>
@@ -1382,15 +1364,15 @@ export default function RestaurantReservationsPage({
                             onClick={() =>
                               void handleAttendanceDecision(res, false)
                             }
-                            className="py-2 px-3 rounded-xl bg-rose-600/90 hover:bg-rose-500 text-white text-xs font-black inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+                            className="py-2 px-3 rounded-xl bg-rose-600/90 hover:bg-rose-500 text-white text-xs font-black inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60 min-w-0"
                           >
                             {deletingId === res.id ? (
                               <Loader2
-                                className="w-3.5 h-3.5 animate-spin"
+                                className="w-3.5 h-3.5 animate-spin shrink-0"
                                 aria-hidden
                               />
                             ) : (
-                              <UserX className="w-3.5 h-3.5" aria-hidden />
+                              <UserX className="w-3.5 h-3.5 shrink-0" aria-hidden />
                             )}
                             <span className="truncate">{t.guestNotAttend}</span>
                           </button>
@@ -1418,9 +1400,9 @@ export default function RestaurantReservationsPage({
               className="w-full max-w-md rounded-3xl bg-[#0d1019] border border-white/15 p-5 space-y-4 shadow-2xl max-h-[90dvh] overflow-y-auto"
             >
               <div className="flex items-center justify-between gap-2">
-                <div className="inline-flex items-center gap-2 text-base font-black">
-                  <User className="w-4 h-4 text-indigo-400" aria-hidden />
-                  <span>{t.modalTitle}</span>
+                <div className="inline-flex items-center gap-2 text-base font-black min-w-0">
+                  <User className="w-4 h-4 text-indigo-400 shrink-0" aria-hidden />
+                  <span className="truncate">{t.modalTitle}</span>
                 </div>
                 <button
                   type="button"
@@ -1437,14 +1419,14 @@ export default function RestaurantReservationsPage({
                   {t.clientSection}
                 </div>
                 <div className="flex justify-between gap-2">
-                  <span className="text-[#98a1b2]">{t.fullName}:</span>
-                  <span className="font-bold text-end notranslate">
+                  <span className="text-[#98a1b2] shrink-0">{t.fullName}:</span>
+                  <span className="font-bold text-end break-words notranslate">
                     {selectedClientProfile?.full_name ||
                       profileReservation.guest_name}
                   </span>
                 </div>
                 <div className="flex justify-between gap-2">
-                  <span className="text-[#98a1b2]">{t.phone}:</span>
+                  <span className="text-[#98a1b2] shrink-0">{t.phone}:</span>
                   <span
                     className="font-bold tabular-nums notranslate"
                     dir="ltr"
@@ -1455,7 +1437,9 @@ export default function RestaurantReservationsPage({
                   </span>
                 </div>
                 <div className="flex justify-between gap-2">
-                  <span className="text-[#98a1b2]">{t.preferredLang}:</span>
+                  <span className="text-[#98a1b2] shrink-0">
+                    {t.preferredLang}:
+                  </span>
                   <span className="font-bold notranslate" translate="no">
                     {selectedClientProfile?.preferred_language
                       ? LANG_LABELS[
@@ -1471,7 +1455,7 @@ export default function RestaurantReservationsPage({
                   {t.reservationSection}
                 </div>
                 <div className="flex justify-between gap-2">
-                  <span className="text-[#98a1b2]">{t.dateTime}:</span>
+                  <span className="text-[#98a1b2] shrink-0">{t.dateTime}:</span>
                   <span className="font-bold text-end">
                     {getZonedDateTimeLabel(
                       profileReservation.reserved_at,
@@ -1481,13 +1465,13 @@ export default function RestaurantReservationsPage({
                   </span>
                 </div>
                 <div className="flex justify-between gap-2">
-                  <span className="text-[#98a1b2]">{t.partySize}:</span>
+                  <span className="text-[#98a1b2] shrink-0">{t.partySize}:</span>
                   <span className="font-bold tabular-nums notranslate">
                     {profileReservation.party_size}
                   </span>
                 </div>
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[#98a1b2]">{t.status}:</span>
+                  <span className="text-[#98a1b2] shrink-0">{t.status}:</span>
                   <select
                     aria-label={t.status}
                     value={modalStatus}
@@ -1508,7 +1492,7 @@ export default function RestaurantReservationsPage({
                   </select>
                 </div>
                 <div className="flex justify-between gap-2">
-                  <span className="text-[#98a1b2]">{t.notes}:</span>
+                  <span className="text-[#98a1b2] shrink-0">{t.notes}:</span>
                   <span className="font-bold text-end break-words">
                     {profileReservation.notes || '—'}
                   </span>

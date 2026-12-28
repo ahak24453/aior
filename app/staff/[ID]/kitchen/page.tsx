@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { useParams, usePathname, useRouter } from 'next/navigation';
 import {
   BellRing,
@@ -25,13 +25,14 @@ import {
   X,
   RefreshCw,
 } from 'lucide-react';
+import { getSupabaseClient } from '@/lib/supabase/client';
 import {
   DEFAULT_LANGUAGE,
   normalizeAppLanguage,
   readGoogleTranslateCookie,
   writeGoogleTranslateCookie,
   type AppLanguage,
-} from '@/components/language';
+} from '@/lib/language-manager';
 import {
   buildOrderPrintJobs,
   dispatchOrderTickets,
@@ -43,8 +44,6 @@ import {
 /* ============================================================
    TYPES & CONSTANTS
    ============================================================ */
-type LangCode = AppLanguage;
-
 type OrderStatus =
   | 'pending'
   | 'preparing'
@@ -54,7 +53,6 @@ type OrderStatus =
   | 'cancelled';
 
 type KitchenStatus = 'preparing' | 'ready';
-
 type OrderType = 'dine_in' | 'takeaway' | 'delivery';
 
 interface OrderItemEntry {
@@ -103,12 +101,6 @@ interface MenuItemCatalogRow {
   printer_targets?: string[] | null;
 }
 
-type RestaurantPrinterRow = PrinterConfigPayload & {
-  id: string;
-  section?: string;
-  is_active?: boolean;
-};
-
 interface RestaurantInfo {
   id: string;
   name: string;
@@ -147,269 +139,6 @@ type ConfirmActionState =
     }
   | null;
 
-const I18N: Record<
-  LangCode,
-  {
-    kitchenDisplay: string;
-    preparing: string;
-    ready: string;
-    loadingOrders: string;
-    noActiveOrders: string;
-    noActiveOrdersHint: string;
-    noItemsListed: string;
-    staff: string;
-    unassigned: string;
-    customer: string;
-    phone: string;
-    note: string;
-    orderNote: string;
-    table: string;
-    guests: string;
-    platform: string;
-    dineIn: string;
-    takeaway: string;
-    delivery: string;
-    readyToPickUp: string;
-    markAllReady: string;
-    newOrder: string;
-    moreOrders: string;
-    enableSound: string;
-    acceptOrder: string;
-    autoAcceptIn: string;
-    printOrder: string;
-    printedOk: string;
-    printFallback: string;
-    close: string;
-    kitchenTicket: string;
-    clarifyWith: string;
-    statusLabel: string;
-    warningTitle: string;
-    editedItemMsg: string;
-    confirmTitle: string;
-    confirmItemBody: string;
-    confirmAllBody: string;
-    confirmBtn: string;
-    cancelBtn: string;
-    pageUnavailable: string;
-  }
-> = {
-  en: {
-    kitchenDisplay: 'Kitchen Display',
-    preparing: 'Preparing',
-    ready: 'Ready',
-    loadingOrders: 'Loading kitchen orders...',
-    noActiveOrders: 'No preparing or ready orders',
-    noActiveOrdersHint: 'Accepted orders in preparing or ready state appear here.',
-    noItemsListed: 'No items listed',
-    staff: 'Staff',
-    unassigned: 'Unassigned',
-    customer: 'Customer',
-    phone: 'Phone',
-    note: 'Note',
-    orderNote: 'Order Note',
-    table: 'Table',
-    guests: 'guests',
-    platform: 'Platform',
-    dineIn: 'Dine In',
-    takeaway: 'Takeaway',
-    delivery: 'Delivery',
-    readyToPickUp: 'Ready to Pick Up',
-    markAllReady: 'All Ready',
-    newOrder: 'New Order',
-    moreOrders: 'more',
-    enableSound: 'Tap to enable notification sound',
-    acceptOrder: 'Accept Order',
-    autoAcceptIn: 'Auto-accept in',
-    printOrder: 'Print order',
-    printedOk: 'Sent to linked item printers',
-    printFallback: 'Printer fallback used',
-    close: 'Close',
-    kitchenTicket: 'KITCHEN ORDER TICKET',
-    clarifyWith: 'Check with',
-    statusLabel: 'Status',
-    warningTitle: 'Warning: Order Item Edited',
-    editedItemMsg: 'has been edited',
-    confirmTitle: 'Confirm Ready Status',
-    confirmItemBody: 'Mark this item as Ready in the database?',
-    confirmAllBody: 'Mark all items and this order as Ready in the database?',
-    confirmBtn: 'Confirm',
-    cancelBtn: 'Cancel',
-    pageUnavailable: 'Kitchen display is currently unavailable. Please try again later.',
-  },
-  ar: {
-    kitchenDisplay: 'شاشة المطبخ',
-    preparing: 'قيد التحضير',
-    ready: 'جاهز',
-    loadingOrders: 'جاري تحميل طلبات المطبخ...',
-    noActiveOrders: 'لا توجد طلبات قيد التحضير أو جاهزة',
-    noActiveOrdersHint: 'الطلبات المقبولة في حالة التحضير أو الجاهزة تظهر هنا.',
-    noItemsListed: 'لا توجد منتجات',
-    staff: 'الموظف',
-    unassigned: 'غير محدد',
-    customer: 'الزبون',
-    phone: 'الهاتف',
-    note: 'ملاحظة',
-    orderNote: 'ملاحظة الطلب',
-    table: 'طاولة',
-    guests: 'أشخاص',
-    platform: 'المنصة',
-    dineIn: 'داخل المطعم',
-    takeaway: 'سفري',
-    delivery: 'توصيل',
-    readyToPickUp: 'جاهز للاستلام',
-    markAllReady: 'تحديد الكل جاهز',
-    newOrder: 'طلب جديد',
-    moreOrders: 'إضافية',
-    enableSound: 'اضغط لتفعيل صوت التنبيه',
-    acceptOrder: 'قبول الطلب',
-    autoAcceptIn: 'قبول تلقائي خلال',
-    printOrder: 'طباعة الطلب',
-    printedOk: 'تم الإرسال إلى طابعات المنتجات المرتبطة',
-    printFallback: 'تم استخدام الطباعة الاحتياطية للمتصفح',
-    close: 'إغلاق',
-    kitchenTicket: 'تذكرة طلب المطبخ',
-    clarifyWith: 'للاستفسار تواصل مع',
-    statusLabel: 'الحالة',
-    warningTitle: 'تنبيه: تم تعديل منتج في الطلب',
-    editedItemMsg: 'تم تعديله',
-    confirmTitle: 'تأكيد الجاهزية',
-    confirmItemBody: 'هل تريد اعتماد هذا المنتج كـ جاهز في قاعدة البيانات؟',
-    confirmAllBody: 'هل تريد اعتماد جميع المنتجات وتحديث حالة الطلب إلى جاهز؟',
-    confirmBtn: 'تأكيد',
-    cancelBtn: 'إلغاء',
-    pageUnavailable: 'شاشة المطبخ غير متاحة حالياً. يرجى المحاولة لاحقاً.',
-  },
-  fr: {
-    kitchenDisplay: 'Affichage Cuisine',
-    preparing: 'En préparation',
-    ready: 'Prêt',
-    loadingOrders: 'Chargement des commandes...',
-    noActiveOrders: 'Aucune commande en préparation ou prête',
-    noActiveOrdersHint: 'Les commandes acceptées en préparation ou prêtes apparaissent ici.',
-    noItemsListed: 'Aucun article',
-    staff: 'Employé',
-    unassigned: 'Non assigné',
-    customer: 'Client',
-    phone: 'Téléphone',
-    note: 'Note',
-    orderNote: 'Note commande',
-    table: 'Table',
-    guests: 'convives',
-    platform: 'Plateforme',
-    dineIn: 'Sur place',
-    takeaway: 'À emporter',
-    delivery: 'Livraison',
-    readyToPickUp: 'Prêt à récupérer',
-    markAllReady: 'Tout prêt',
-    newOrder: 'Nouvelle commande',
-    moreOrders: 'de plus',
-    enableSound: 'Appuyer pour activer le son',
-    acceptOrder: 'Accepter la commande',
-    autoAcceptIn: 'Auto-acceptation dans',
-    printOrder: 'Imprimer',
-    printedOk: 'Envoyé aux imprimantes liées',
-    printFallback: 'Secours impression navigateur',
-    close: 'Fermer',
-    kitchenTicket: 'BON DE CUISINE',
-    clarifyWith: 'Vérifier avec',
-    statusLabel: 'Statut',
-    warningTitle: 'Attention : Article modifié',
-    editedItemMsg: 'has been edited',
-    confirmTitle: 'Confirmer Prêt',
-    confirmItemBody: 'Marquer cet article comme Prêt dans la base de données ?',
-    confirmAllBody: 'Marquer tous les articles et la commande comme Prêts ?',
-    confirmBtn: 'Confirmer',
-    cancelBtn: 'Annuler',
-    pageUnavailable: 'L’affichage cuisine est actuellement indisponible.',
-  },
-  es: {
-    kitchenDisplay: 'Pantalla de Cocina',
-    preparing: 'Preparando',
-    ready: 'Listo',
-    loadingOrders: 'Cargando pedidos...',
-    noActiveOrders: 'Sin pedidos en preparación o listos',
-    noActiveOrdersHint: 'Los pedidos aceptados en preparación o listos aparecen aquí.',
-    noItemsListed: 'Sin artículos',
-    staff: 'Empleado',
-    unassigned: 'Sin asignar',
-    customer: 'Cliente',
-    phone: 'Teléfono',
-    note: 'Nota',
-    orderNote: 'Nota del pedido',
-    table: 'Mesa',
-    guests: 'comensales',
-    platform: 'Plataforma',
-    dineIn: 'En local',
-    takeaway: 'Para llevar',
-    delivery: 'Entrega',
-    readyToPickUp: 'Listo para recoger',
-    markAllReady: 'Todo listo',
-    newOrder: 'Nuevo Pedido',
-    moreOrders: 'más',
-    enableSound: 'Toca para activar el sonido',
-    acceptOrder: 'Aceptar Pedido',
-    autoAcceptIn: 'Auto-aceptar en',
-    printOrder: 'Imprimir',
-    printedOk: 'Enviado a impresoras vinculadas',
-    printFallback: 'Respaldo de impresión del navegador',
-    close: 'Cerrar',
-    kitchenTicket: 'COMANDA DE COCINA',
-    clarifyWith: 'Consultar con',
-    statusLabel: 'Estado',
-    warningTitle: 'Aviso: Artículo editado',
-    editedItemMsg: 'has been edited',
-    confirmTitle: 'Confirmar Listo',
-    confirmItemBody: '¿Marcar este artículo como Listo en la base de datos?',
-    confirmAllBody: '¿Marcar todos los artículos y el pedido como Listos?',
-    confirmBtn: 'Confirmar',
-    cancelBtn: 'Cancelar',
-    pageUnavailable: 'La pantalla de cocina no está disponible actualmente.',
-  },
-  ru: {
-    kitchenDisplay: 'Экран кухни',
-    preparing: 'Готовится',
-    ready: 'Готово',
-    loadingOrders: 'Загрузка заказов...',
-    noActiveOrders: 'Нет заказов в работе или готовых',
-    noActiveOrdersHint: 'Принятые заказы в статусе подготовки или готовности появятся здесь.',
-    noItemsListed: 'Нет позиций',
-    staff: 'Сотрудник',
-    unassigned: 'Не назначен',
-    customer: 'Клиент',
-    phone: 'Телефон',
-    note: 'Заметка',
-    orderNote: 'Заметка к заказу',
-    table: 'Стол',
-    guests: 'гостей',
-    platform: 'Платформа',
-    dineIn: 'В зале',
-    takeaway: 'С собой',
-    delivery: 'Доставка',
-    readyToPickUp: 'Готово к выдаче',
-    markAllReady: 'Всё готово',
-    newOrder: 'Новый заказ',
-    moreOrders: 'ещё',
-    enableSound: 'Нажмите, чтобы включить звук',
-    acceptOrder: 'Принять заказ',
-    autoAcceptIn: 'Автопринятие через',
-    printOrder: 'Печать',
-    printedOk: 'Отправлено на связанные принтеры',
-    printFallback: 'Резервная печать браузера',
-    close: 'Закрыть',
-    kitchenTicket: 'КУХОННЫЙ ЧЕК',
-    clarifyWith: 'Уточнить у',
-    statusLabel: 'Статус',
-    warningTitle: 'Внимание: Позиция изменена',
-    editedItemMsg: 'has been edited',
-    confirmTitle: 'Подтвердить готовность',
-    confirmItemBody: 'Отметить позицию как готовую в базе данных?',
-    confirmAllBody: 'Отметить все позиции и заказ как готовые?',
-    confirmBtn: 'Подтвердить',
-    cancelBtn: 'Отмена',
-    pageUnavailable: 'Экран кухни сейчас недоступен.',
-  },
-};
-
 const FETCH_STATUSES: OrderStatus[] = ['pending', 'preparing', 'ready'];
 const POLL_INTERVAL_MS = 5000;
 const AUTO_ACCEPT_SECONDS = 5;
@@ -425,38 +154,14 @@ const KITCHEN_STAFF_LANG_STORAGE_PREFIX = 'kitchen_staff_lang_';
 /* ============================================================
    HELPERS
    ============================================================ */
-type GlobalWithSupabase = typeof globalThis & {
-  __allinone_supabase__?: SupabaseClient;
-};
-
-function getSupabaseClient(): SupabaseClient | null {
-  if (typeof window === 'undefined') return null;
-  const g = globalThis as GlobalWithSupabase;
-  if (g.__allinone_supabase__) return g.__allinone_supabase__;
-
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
-  const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim();
-  if (!url || !key) return null;
-
-  const client = createClient(url, key, {
-    auth: {
-      persistSession: true,
-      autoRefreshToken: true,
-      detectSessionInUrl: true,
-    },
-  });
-  g.__allinone_supabase__ = client;
-  return client;
-}
-
-function applyDocumentLanguage(lang: LangCode) {
+function syncGoogleTranslateTarget(preferredLang: string | null | undefined) {
   if (typeof document === 'undefined') return;
-  const normalized = normalizeAppLanguage(lang);
-  document.documentElement.lang = normalized;
-  document.documentElement.dir = normalized === 'ar' ? 'rtl' : 'ltr';
-  const prevCookie = readGoogleTranslateCookie();
-  if (prevCookie !== normalized) {
-    writeGoogleTranslateCookie(normalized, { forceReload: false });
+  const normalized: AppLanguage = normalizeAppLanguage(
+    preferredLang || DEFAULT_LANGUAGE
+  );
+  const currentCookie = readGoogleTranslateCookie();
+  if (currentCookie !== normalized) {
+    writeGoogleTranslateCookie(normalized);
   }
 }
 
@@ -506,18 +211,11 @@ function isDateOnOrAfterGraceStart(
 
 function resolveMenuItemName(
   menu: MenuItemCatalogRow | undefined,
-  lang: LangCode,
   fallback: string
 ): string {
   const tr = menu?.translations;
   if (!tr || typeof tr !== 'object') return fallback;
-  const candidate =
-    tr[lang]?.name ||
-    tr.en?.name ||
-    tr.ar?.name ||
-    tr.fr?.name ||
-    tr.es?.name ||
-    tr.ru?.name;
+  const candidate = tr.en?.name;
   return candidate && candidate.trim() ? candidate.trim() : fallback;
 }
 
@@ -582,8 +280,7 @@ function buildOrderItems(
   order: KitchenOrderRow,
   dbItems: OrderItemDbRow[] | undefined,
   catalogMap: Record<string, MenuItemCatalogRow>,
-  savedReadyMap: Record<string, boolean>,
-  lang: LangCode
+  savedReadyMap: Record<string, boolean>
 ): OrderItemEntry[] {
   const orderAlreadyReady = order.status === 'ready';
 
@@ -591,7 +288,7 @@ function buildOrderItems(
     return dbItems.map((row, index) => {
       const itemKey = `${order.id}:db:${row.id}:${index}`;
       const catalog = row.menu_item_id ? catalogMap[row.menu_item_id] : undefined;
-      const name = resolveMenuItemName(catalog, lang, row.item_name);
+      const name = resolveMenuItemName(catalog, row.item_name);
       const isReady = orderAlreadyReady || Boolean(savedReadyMap[itemKey]);
 
       return {
@@ -635,7 +332,7 @@ function buildOrderItems(
             ? obj.item_name.trim()
             : `Item #${index + 1}`;
 
-    const name = resolveMenuItemName(catalog, lang, rawName);
+    const name = resolveMenuItemName(catalog, rawName);
 
     const qtyCandidate = Number(obj.quantity ?? obj.qty ?? 1);
     const quantity =
@@ -713,18 +410,12 @@ function chunkArray<T>(arr: T[], size: number): T[][] {
   return out;
 }
 
-function normalizeActivePrinters(rows: unknown): RestaurantPrinterRow[] {
+function normalizeActivePrinters(rows: unknown): PrinterConfigPayload[] {
   if (!Array.isArray(rows)) return [];
-  return (rows as Array<Partial<RestaurantPrinterRow>>)
-    .filter(
-      (p): p is RestaurantPrinterRow =>
-        typeof p.id === 'string' && p.id.trim().length > 0 && p.is_active !== false
-    )
-    .map((p) => ({
-      ...(p as PrinterConfigPayload),
-      id: p.id,
-      is_active: p.is_active,
-    }));
+  return (rows as Array<Partial<PrinterConfigPayload>>).filter(
+    (p): p is PrinterConfigPayload =>
+      typeof p.id === 'string' && p.id.trim().length > 0 && p.is_active !== false
+  );
 }
 
 /* ============================================================
@@ -750,7 +441,7 @@ export default function KitchenOrdersPage() {
   const [restaurantInfo, setRestaurantInfo] = useState<RestaurantInfo | null>(
     null
   );
-  const [printers, setPrinters] = useState<RestaurantPrinterRow[]>([]);
+  const [printers, setPrinters] = useState<PrinterConfigPayload[]>([]);
   const [printerLinks, setPrinterLinks] = useState<MenuItemPrinterLinkRow[]>([]);
   const [staffNameMap, setStaffNameMap] = useState<Record<string, string>>({});
   const [orderItemsByOrder, setOrderItemsByOrder] = useState<
@@ -760,15 +451,7 @@ export default function KitchenOrdersPage() {
     Record<string, MenuItemCatalogRow>
   >({});
 
-  const [lang, setLang] = useState<LangCode>(DEFAULT_LANGUAGE);
-  const staffLangAppliedRef = useRef<boolean>(false);
-
-  const t = I18N[lang] ?? I18N.en;
-  const isRtl = lang === 'ar';
-
-  useEffect(() => {
-    applyDocumentLanguage(lang);
-  }, [lang]);
+  const staffLangSyncedRef = useRef<boolean>(false);
 
   const syncStaffPreferredLanguage = useCallback(
     async (
@@ -833,29 +516,27 @@ export default function KitchenOrdersPage() {
       }
 
       if (!staffRow) return;
-      const resolvedStaff = staffRow;
 
-      if (resolvedStaff.full_name?.trim()) {
+      if (staffRow.full_name?.trim()) {
         setStaffNameMap((prev) => ({
           ...prev,
-          [resolvedStaff.id]: resolvedStaff.full_name!.trim(),
+          [staffRow!.id]: staffRow!.full_name!.trim(),
         }));
       }
 
-      const staffLang = normalizeAppLanguage(resolvedStaff.preferred_language);
+      const staffLang = normalizeAppLanguage(staffRow.preferred_language);
       try {
         localStorage.setItem(
-          `${KITCHEN_STAFF_LANG_STORAGE_PREFIX}${resolvedStaff.id}`,
+          `${KITCHEN_STAFF_LANG_STORAGE_PREFIX}${staffRow.id}`,
           staffLang
         );
       } catch {
         // ignore
       }
 
-      if (!staffLangAppliedRef.current) {
-        staffLangAppliedRef.current = true;
-        setLang(staffLang);
-        applyDocumentLanguage(staffLang);
+      if (!staffLangSyncedRef.current) {
+        staffLangSyncedRef.current = true;
+        syncGoogleTranslateTarget(staffLang);
       }
     },
     []
@@ -1318,7 +999,7 @@ export default function KitchenOrdersPage() {
           }
         }
 
-        if (!staffLangAppliedRef.current) {
+        if (!staffLangSyncedRef.current) {
           const firstStaffId = rows.find((r) => r.staff_id)?.staff_id ?? null;
           await syncStaffPreferredLanguage(supabase, restaurantId, firstStaffId);
         }
@@ -1523,14 +1204,14 @@ export default function KitchenOrdersPage() {
   };
 
   const getOrderTypeLabel = (orderType: OrderType): string => {
-    if (orderType === 'delivery') return t.delivery;
-    if (orderType === 'takeaway') return t.takeaway;
-    return t.dineIn;
+    if (orderType === 'delivery') return 'Delivery';
+    if (orderType === 'takeaway') return 'Takeaway';
+    return 'Dine In';
   };
 
   const getStaffFullName = (order: KitchenOrderRow): string => {
-    if (!order.staff_id) return t.unassigned;
-    return staffNameMap[order.staff_id] || t.unassigned;
+    if (!order.staff_id) return 'Unassigned';
+    return staffNameMap[order.staff_id] || 'Unassigned';
   };
 
   const printTicketFallbackHtml = (
@@ -1553,7 +1234,7 @@ export default function KitchenOrdersPage() {
                 <div class="item-row">
                   <span class="qty">${it.quantity}x</span>
                   <span class="name">${escapeHtml(it.name)}</span>
-                  <span class="tag">${it.ready ? t.ready.toUpperCase() : t.preparing.toUpperCase()}</span>
+                  <span class="tag">${it.ready ? 'READY' : 'PREPARING'}</span>
                 </div>
                 ${
                   it.modifiers.length
@@ -1562,19 +1243,19 @@ export default function KitchenOrdersPage() {
                 }
                 ${
                   it.notes
-                    ? `<div class="note">${escapeHtml(t.note)}: ${escapeHtml(it.notes)}</div>`
+                    ? `<div class="note">Note: ${escapeHtml(it.notes)}</div>`
                     : ''
                 }
               </div>
             `
             )
             .join('')
-        : `<div class="empty">${escapeHtml(t.noItemsListed)}</div>`;
+        : '<div class="empty">No items listed</div>';
 
     printWin.document.open();
     printWin.document.write(`
       <!doctype html>
-      <html dir="${isRtl ? 'rtl' : 'ltr'}">
+      <html>
         <head>
           <meta charset="utf-8" />
           <title>#${order.order_number}</title>
@@ -1590,24 +1271,24 @@ export default function KitchenOrdersPage() {
             .name { flex: 1; }
             .tag { font-size: 10px; border: 1px solid #000; padding: 1px 4px; }
             .sub { font-size: 11px; margin-top: 3px; }
-            .note { font-size: 12px; font-weight: 700; margin-top: 4px; padding: 4px 6px; border-inline-start: 3px solid #000; background: #f3f3f3; }
+            .note { font-size: 12px; font-weight: 700; margin-top: 4px; padding: 4px 6px; border-left: 3px solid #000; background: #f3f3f3; }
             .footer { margin-top: 14px; text-align: center; font-size: 11px; border-top: 1px dashed #000; padding-top: 8px; }
           </style>
         </head>
         <body>
           <div class="store">${escapeHtml(storeName)}</div>
-          <div class="ticket-title">${escapeHtml(t.kitchenTicket)}</div>
+          <div class="ticket-title">KITCHEN ORDER TICKET</div>
           <div class="order-num">
             <span>#${order.order_number}</span>
             <span>${escapeHtml(getOrderTypeLabel(order.order_type))}</span>
           </div>
           <div class="meta">
-            <div><strong>${escapeHtml(t.staff)}:</strong> ${escapeHtml(staffFullName)}</div>
-            ${order.table_number ? `<div><strong>${escapeHtml(t.table)}:</strong> ${escapeHtml(order.table_number)}</div>` : ''}
-            <div><strong>${escapeHtml(t.statusLabel)}:</strong> ${escapeHtml(order.status.toUpperCase())}</div>
+            <div><strong>Staff:</strong> ${escapeHtml(staffFullName)}</div>
+            ${order.table_number ? `<div><strong>Table:</strong> ${escapeHtml(order.table_number)}</div>` : ''}
+            <div><strong>Status:</strong> ${escapeHtml(order.status.toUpperCase())}</div>
           </div>
           ${itemsHtml}
-          <div class="footer">${escapeHtml(t.clarifyWith)} ${escapeHtml(staffFullName)}</div>
+          <div class="footer">Check with ${escapeHtml(staffFullName)}</div>
           <script>window.onload = function(){ setTimeout(function(){ window.print(); }, 180); };</script>
         </body>
       </html>
@@ -1683,7 +1364,7 @@ export default function KitchenOrdersPage() {
 
       if (jobs.length > 0) {
         const tableLabel = order.table_number
-          ? `${t.table} ${order.table_number}`
+          ? `Table ${order.table_number}`
           : order.delivery_platform ||
             order.customer_name ||
             getOrderTypeLabel(order.order_type);
@@ -1696,13 +1377,19 @@ export default function KitchenOrdersPage() {
         });
 
         if (result.ok) {
-          showPrintNotice('ok', `#${order.order_number} · ${t.printedOk}`);
+          showPrintNotice(
+            'ok',
+            `#${order.order_number} · Sent to linked item printers`
+          );
           return;
         }
       }
 
       printTicketFallbackHtml(order, items);
-      showPrintNotice('warn', `#${order.order_number} · ${t.printFallback}`);
+      showPrintNotice(
+        'warn',
+        `#${order.order_number} · Printer fallback used`
+      );
     } finally {
       setPrintingOrderId(null);
     }
@@ -1733,10 +1420,9 @@ export default function KitchenOrdersPage() {
       activeAlertOrder,
       orderItemsByOrder[activeAlertOrder.id],
       catalogMap,
-      itemReadyMap,
-      lang
+      itemReadyMap
     );
-  }, [activeAlertOrder, orderItemsByOrder, catalogMap, itemReadyMap, lang]);
+  }, [activeAlertOrder, orderItemsByOrder, catalogMap, itemReadyMap]);
 
   const handleBackToStaff = () => {
     const target = routeParamId
@@ -1747,7 +1433,6 @@ export default function KitchenOrdersPage() {
 
   return (
     <div
-      dir={isRtl ? 'rtl' : 'ltr'}
       className={`${
         theme === 'dark' ? 'dark' : ''
       } bg-[rgb(var(--bg))] text-[rgb(var(--fg))] min-h-dvh w-full max-w-full overflow-x-clip`}
@@ -1767,10 +1452,7 @@ export default function KitchenOrdersPage() {
               aria-label="Back to staff"
               className="w-8 h-8 rounded-lg bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] flex items-center justify-center cursor-pointer shrink-0"
             >
-              <ArrowLeft
-                className={`w-4 h-4 ${isRtl ? 'rotate-180' : ''}`}
-                aria-hidden
-              />
+              <ArrowLeft className="w-4 h-4 rtl:rotate-180" aria-hidden />
             </button>
 
             {restaurantInfo?.logo_url ? (
@@ -1780,17 +1462,17 @@ export default function KitchenOrdersPage() {
                 className="w-8 h-8 rounded-lg object-cover border border-[rgb(var(--line)/0.12)] shrink-0 bg-[rgb(var(--panel-2))]"
               />
             ) : (
-              <div className="w-8 h-8 rounded-lg bg-gradient-to-tr from-orange-600 to-amber-500 flex items-center justify-center shrink-0 text-[11px] font-black text-white">
+              <div className="w-8 h-8 rounded-lg bg-gradient-to-tr from-orange-600 to-amber-500 flex items-center justify-center shrink-0 text-[11px] font-black text-white notranslate">
                 {(restaurantInfo?.name || 'K').slice(0, 2).toUpperCase()}
               </div>
             )}
 
             <div className="min-w-0">
-              <h1 className="text-xs sm:text-sm font-black truncate leading-tight">
+              <h1 className="text-xs sm:text-sm font-black truncate leading-tight notranslate">
                 {restaurantInfo?.name || 'Kitchen'}
               </h1>
               <p className="text-[10px] text-[rgb(var(--muted))] font-semibold truncate">
-                {t.kitchenDisplay}
+                Kitchen Display
               </p>
             </div>
           </div>
@@ -1829,7 +1511,9 @@ export default function KitchenOrdersPage() {
             <div className="w-12 h-12 rounded-2xl bg-amber-500/15 border border-amber-500/30 mx-auto flex items-center justify-center">
               <AlertCircle className="w-6 h-6 text-amber-400" aria-hidden />
             </div>
-            <p className="text-sm font-black">{t.pageUnavailable}</p>
+            <p className="text-sm font-black">
+              Kitchen display is currently unavailable. Please try again later.
+            </p>
           </div>
         ) : (
           <>
@@ -1839,7 +1523,7 @@ export default function KitchenOrdersPage() {
                 className="flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-bold bg-rose-500/10 border border-rose-500/25 text-rose-400"
               >
                 <AlertCircle className="w-4 h-4 shrink-0" aria-hidden />
-                <span className="break-words">{errorMsg}</span>
+                <span className="break-words min-w-0">{errorMsg}</span>
               </div>
             )}
 
@@ -1852,7 +1536,7 @@ export default function KitchenOrdersPage() {
                 }`}
               >
                 <Printer className="w-4 h-4 shrink-0" aria-hidden />
-                <span className="break-words">{printNotice.text}</span>
+                <span className="break-words min-w-0">{printNotice.text}</span>
               </div>
             )}
 
@@ -1860,8 +1544,8 @@ export default function KitchenOrdersPage() {
             <div className="grid grid-cols-2 gap-2 w-full sm:max-w-md">
               {(
                 [
-                  { key: 'preparing', label: t.preparing, count: counts.preparing },
-                  { key: 'ready', label: t.ready, count: counts.ready },
+                  { key: 'preparing', label: 'Preparing', count: counts.preparing },
+                  { key: 'ready', label: 'Ready', count: counts.ready },
                 ] as const
               ).map((tab) => (
                 <button
@@ -1875,7 +1559,7 @@ export default function KitchenOrdersPage() {
                   }`}
                 >
                   <span className="truncate">{tab.label}</span>
-                  <span className="px-1.5 py-0.5 rounded-md bg-black/20 tabular-nums shrink-0">
+                  <span className="px-1.5 py-0.5 rounded-md bg-black/20 tabular-nums shrink-0 notranslate">
                     {tab.count}
                   </span>
                 </button>
@@ -1889,13 +1573,13 @@ export default function KitchenOrdersPage() {
                   className="w-4 h-4 animate-spin text-indigo-500"
                   aria-hidden
                 />
-                <span>{t.loadingOrders}</span>
+                <span>Loading kitchen orders...</span>
               </div>
             ) : filteredOrders.length === 0 ? (
               <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-8 sm:p-10 text-center space-y-1">
-                <p className="text-sm font-black">{t.noActiveOrders}</p>
+                <p className="text-sm font-black">No preparing or ready orders</p>
                 <p className="text-xs text-[rgb(var(--muted))]">
-                  {t.noActiveOrdersHint}
+                  Accepted orders in preparing or ready state appear here.
                 </p>
               </div>
             ) : (
@@ -1905,8 +1589,7 @@ export default function KitchenOrdersPage() {
                     order,
                     orderItemsByOrder[order.id],
                     catalogMap,
-                    itemReadyMap,
-                    lang
+                    itemReadyMap
                   );
                   const readyCount = items.filter((item) => item.ready).length;
                   const isBusy = busyOrderId === order.id;
@@ -1933,18 +1616,18 @@ export default function KitchenOrdersPage() {
                       <div className="space-y-2 min-w-0">
                         <div className="flex items-center justify-between gap-1.5 border-b border-[rgb(var(--line)/0.08)] pb-2">
                           <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
-                            <span className="text-sm sm:text-base font-black tabular-nums">
+                            <span className="text-sm sm:text-base font-black tabular-nums notranslate">
                               #{order.order_number}
                             </span>
                             <span
                               className={`px-1.5 py-0.5 rounded-md border text-[10px] font-black uppercase ${statusBadgeCls}`}
                             >
-                              {order.status === 'ready' ? t.ready : t.preparing}
+                              {order.status === 'ready' ? 'Ready' : 'Preparing'}
                             </span>
                           </div>
 
                           <div className="flex items-center gap-1 shrink-0">
-                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-[rgb(var(--panel-2))] text-[10px] font-mono font-bold tabular-nums text-[rgb(var(--muted))]">
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-[rgb(var(--panel-2))] text-[10px] font-mono font-bold tabular-nums text-[rgb(var(--muted))] notranslate">
                               <Clock className="w-3 h-3" aria-hidden />
                               {formatElapsedTime(order.created_at, nowMs)}
                             </span>
@@ -1952,8 +1635,8 @@ export default function KitchenOrdersPage() {
                               type="button"
                               disabled={isPrinting}
                               onClick={() => void handlePrintOrder(order, items)}
-                              aria-label={t.printOrder}
-                              title={t.printOrder}
+                              aria-label="Print order"
+                              title="Print order"
                               className="w-7 h-7 rounded-lg bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 flex items-center justify-center cursor-pointer disabled:opacity-50"
                             >
                               {isPrinting ? (
@@ -1970,31 +1653,31 @@ export default function KitchenOrdersPage() {
 
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] font-bold text-[rgb(var(--muted))]">
                           <span className="inline-flex items-center gap-1 text-[rgb(var(--fg))]">
-                            <TypeIcon className="w-3 h-3" aria-hidden />
+                            <TypeIcon className="w-3 h-3 shrink-0" aria-hidden />
                             {getOrderTypeLabel(order.order_type)}
                           </span>
                           {order.table_number && (
-                            <span>
-                              • {t.table} {order.table_number}
+                            <span className="notranslate">
+                              • Table {order.table_number}
                             </span>
                           )}
                           {order.delivery_platform && (
-                            <span>• {order.delivery_platform}</span>
+                            <span className="truncate">
+                              • {order.delivery_platform}
+                            </span>
                           )}
                           {order.guests_count && (
-                            <span>
-                              • {order.guests_count} {t.guests}
-                            </span>
+                            <span>• {order.guests_count} guests</span>
                           )}
                         </div>
 
-                        <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] bg-[rgb(var(--panel-2))] rounded-lg px-2.5 py-1.5">
-                          <span className="inline-flex items-center gap-1 font-bold text-indigo-300 truncate">
+                        <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] bg-[rgb(var(--panel-2))] rounded-lg px-2.5 py-1.5 min-w-0">
+                          <span className="inline-flex items-center gap-1 font-bold text-indigo-300 truncate notranslate">
                             <User className="w-3 h-3 shrink-0" aria-hidden />
                             {staffFullName}
                           </span>
                           {order.customer_name && (
-                            <span className="font-semibold text-[rgb(var(--muted))] truncate">
+                            <span className="font-semibold text-[rgb(var(--muted))] truncate notranslate">
                               {order.customer_name}
                             </span>
                           )}
@@ -2002,28 +1685,28 @@ export default function KitchenOrdersPage() {
 
                         {order.notes && (
                           <div className="text-[11px] text-amber-300 font-semibold bg-amber-500/10 border border-amber-500/20 rounded-lg px-2.5 py-1 break-words">
-                            {t.note}: {order.notes}
+                            Note: {order.notes}
                           </div>
                         )}
 
                         <div className="space-y-1.5">
                           {items.length === 0 ? (
                             <div className="text-[11px] text-[rgb(var(--muted))] py-2 text-center rounded-lg bg-[rgb(var(--panel-2))]">
-                              {t.noItemsListed}
+                              No items listed
                             </div>
                           ) : (
                             items.map((item) => (
                               <div
                                 key={item.id}
-                                className={`rounded-xl border px-2.5 py-1.5 flex items-center justify-between gap-2 ${
+                                className={`rounded-xl border px-2.5 py-1.5 flex items-center justify-between gap-2 min-w-0 ${
                                   item.ready
                                     ? 'bg-emerald-500/10 border-emerald-500/30'
                                     : 'bg-[rgb(var(--panel-2))] border-[rgb(var(--line)/0.08)]'
                                 }`}
                               >
                                 <div className="min-w-0 flex-1">
-                                  <div className="text-xs font-black flex items-center gap-1.5">
-                                    <span className="px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-300 font-mono text-[11px] tabular-nums shrink-0">
+                                  <div className="text-xs font-black flex items-center gap-1.5 min-w-0">
+                                    <span className="px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-300 font-mono text-[11px] tabular-nums shrink-0 notranslate">
                                       {item.quantity}x
                                     </span>
                                     <span
@@ -2061,7 +1744,7 @@ export default function KitchenOrdersPage() {
                                   }`}
                                 >
                                   <CheckCircle2 className="w-3 h-3" aria-hidden />
-                                  <span>{t.ready}</span>
+                                  <span>Ready</span>
                                 </button>
                               </div>
                             ))
@@ -2076,7 +1759,7 @@ export default function KitchenOrdersPage() {
                           className="w-full py-2 px-3 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[11px] font-black flex items-center justify-center gap-1.5 opacity-80 cursor-not-allowed"
                         >
                           <PackageCheck className="w-3.5 h-3.5" aria-hidden />
-                          <span>{t.readyToPickUp}</span>
+                          <span>Ready to Pick Up</span>
                         </button>
                       ) : (
                         <button
@@ -2100,7 +1783,7 @@ export default function KitchenOrdersPage() {
                             <CheckCheck className="w-3.5 h-3.5" aria-hidden />
                           )}
                           <span>
-                            {t.markAllReady} ({readyCount}/{items.length})
+                            All Ready ({readyCount}/{items.length})
                           </span>
                         </button>
                       )}
@@ -2128,12 +1811,12 @@ export default function KitchenOrdersPage() {
                 </div>
                 <div className="min-w-0">
                   <h2 className="text-sm font-black text-rose-300 truncate">
-                    {t.warningTitle}
+                    Warning: Order Item Edited
                   </h2>
-                  <p className="text-[11px] text-[rgb(var(--muted))] font-bold truncate">
+                  <p className="text-[11px] text-[rgb(var(--muted))] font-bold truncate notranslate">
                     #{activeEditWarning.orderNumber}
                     {activeEditWarning.tableNumber
-                      ? ` • ${t.table} ${activeEditWarning.tableNumber}`
+                      ? ` • Table ${activeEditWarning.tableNumber}`
                       : ''}
                   </p>
                 </div>
@@ -2142,7 +1825,7 @@ export default function KitchenOrdersPage() {
               <button
                 type="button"
                 onClick={dismissActiveWarning}
-                aria-label={t.close}
+                aria-label="Close"
                 className="w-8 h-8 rounded-lg bg-[rgb(var(--panel-2))] hover:bg-rose-500/20 flex items-center justify-center cursor-pointer shrink-0"
               >
                 <X className="w-4 h-4" aria-hidden />
@@ -2150,12 +1833,12 @@ export default function KitchenOrdersPage() {
             </div>
 
             <div className="rounded-xl bg-rose-500/10 border border-rose-500/25 px-3.5 py-3 text-xs font-bold text-rose-200 break-words">
-              this items ({activeEditWarning.itemName}
+              This item ({activeEditWarning.itemName}
               {activeEditWarning.tableNumber
-                ? ` - ${t.table} ${activeEditWarning.tableNumber}`
+                ? ` - Table ${activeEditWarning.tableNumber}`
                 : ''}
-              ) {t.editedItemMsg}
-              <span className="mx-1 uppercase text-[10px] px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300">
+              ) has been edited
+              <span className="mx-1 uppercase text-[10px] px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 notranslate">
                 {activeEditWarning.action}
               </span>
             </div>
@@ -2166,7 +1849,7 @@ export default function KitchenOrdersPage() {
                 onClick={dismissActiveWarning}
                 className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-black cursor-pointer"
               >
-                {t.close}
+                Close
               </button>
             </div>
           </div>
@@ -2182,11 +1865,11 @@ export default function KitchenOrdersPage() {
         >
           <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.16)] rounded-2xl max-w-sm w-full max-h-[90dvh] overflow-y-auto p-4 sm:p-5 shadow-2xl space-y-4">
             <div className="space-y-1.5">
-              <h2 className="text-base font-black">{t.confirmTitle}</h2>
-              <p className="text-xs text-[rgb(var(--muted))] font-semibold">
+              <h2 className="text-base font-black">Confirm Ready Status</h2>
+              <p className="text-xs text-[rgb(var(--muted))] font-semibold break-words">
                 {confirmAction.kind === 'single_item'
-                  ? `${t.confirmItemBody} (${confirmAction.item.quantity}x ${confirmAction.item.name})`
-                  : `${t.confirmAllBody} (#${confirmAction.order.order_number})`}
+                  ? `Mark this item as Ready in the database? (${confirmAction.item.quantity}x ${confirmAction.item.name})`
+                  : `Mark all items and this order as Ready in the database? (#${confirmAction.order.order_number})`}
               </p>
             </div>
 
@@ -2196,14 +1879,14 @@ export default function KitchenOrdersPage() {
                 onClick={() => setConfirmAction(null)}
                 className="px-3.5 py-2 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-xs font-black cursor-pointer"
               >
-                {t.cancelBtn}
+                Cancel
               </button>
               <button
                 type="button"
                 onClick={() => void executeConfirmedAction()}
                 className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black cursor-pointer"
               >
-                {t.confirmBtn}
+                Confirm
               </button>
             </div>
           </div>
@@ -2227,14 +1910,14 @@ export default function KitchenOrdersPage() {
                 <div className="min-w-0">
                   <h2
                     id="new-order-modal-title"
-                    className="text-sm sm:text-lg font-black text-amber-300 truncate"
+                    className="text-sm sm:text-lg font-black text-amber-300 truncate notranslate"
                   >
-                    {t.newOrder} #{activeAlertOrder.order_number}
+                    New Order #{activeAlertOrder.order_number}
                   </h2>
                   <p className="text-[11px] text-[rgb(var(--muted))] font-bold truncate">
                     {getOrderTypeLabel(activeAlertOrder.order_type)}
                     {activeAlertOrder.table_number
-                      ? ` • ${t.table} ${activeAlertOrder.table_number}`
+                      ? ` • Table ${activeAlertOrder.table_number}`
                       : ''}
                     {activeAlertOrder.delivery_platform
                       ? ` • ${activeAlertOrder.delivery_platform}`
@@ -2242,13 +1925,13 @@ export default function KitchenOrdersPage() {
                   </p>
                 </div>
               </div>
-              <div className="flex items-center gap-1.5 shrink-0">
+              <div className="flex items-center gap-1.5 shrink-0 notranslate">
                 <span className="px-2 py-0.5 rounded-lg bg-amber-500/20 text-amber-300 text-[11px] font-black tabular-nums">
                   {autoAcceptSecondsLeft}s
                 </span>
                 {alertQueue.length > 1 && (
                   <span className="px-2 py-0.5 rounded-lg bg-amber-500/15 text-amber-300 text-[11px] font-black tabular-nums">
-                    +{alertQueue.length - 1} {t.moreOrders}
+                    +{alertQueue.length - 1} more
                   </span>
                 )}
               </div>
@@ -2256,25 +1939,25 @@ export default function KitchenOrdersPage() {
 
             <div className="rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)] p-2.5 text-xs space-y-1">
               <div className="flex flex-wrap items-center justify-between gap-2 font-bold">
-                <span className="inline-flex items-center gap-1 text-indigo-300 truncate">
+                <span className="inline-flex items-center gap-1 text-indigo-300 truncate notranslate">
                   <User className="w-3.5 h-3.5 shrink-0" aria-hidden />
-                  {t.staff}: {getStaffFullName(activeAlertOrder)}
+                  Staff: {getStaffFullName(activeAlertOrder)}
                 </span>
                 {activeAlertOrder.customer_name && (
-                  <span className="truncate">
-                    {t.customer}: {activeAlertOrder.customer_name}
+                  <span className="truncate notranslate">
+                    Customer: {activeAlertOrder.customer_name}
                   </span>
                 )}
               </div>
               {activeAlertOrder.customer_phone && (
-                <div className="inline-flex items-center gap-1 text-[rgb(var(--muted))]">
+                <div className="inline-flex items-center gap-1 text-[rgb(var(--muted))] notranslate">
                   <Phone className="w-3.5 h-3.5 shrink-0" aria-hidden />
                   <span>{activeAlertOrder.customer_phone}</span>
                 </div>
               )}
               {activeAlertOrder.notes && (
                 <div className="text-amber-300 font-bold break-words">
-                  {t.orderNote}: {activeAlertOrder.notes}
+                  Order Note: {activeAlertOrder.notes}
                 </div>
               )}
             </div>
@@ -2286,7 +1969,7 @@ export default function KitchenOrdersPage() {
                 className="w-full py-2 px-3 rounded-xl bg-amber-500/15 border border-amber-500/40 text-amber-200 text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 <Volume2 className="w-4 h-4 shrink-0" aria-hidden />
-                <span>{t.enableSound}</span>
+                <span>Tap to enable notification sound</span>
               </button>
             )}
 
@@ -2296,15 +1979,15 @@ export default function KitchenOrdersPage() {
                   key={item.id}
                   className="text-xs font-bold border-b last:border-b-0 border-[rgb(var(--line)/0.08)] pb-1.5 last:pb-0"
                 >
-                  <div className="flex items-center gap-2">
-                    <span className="px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-300 font-mono tabular-nums shrink-0">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-300 font-mono tabular-nums shrink-0 notranslate">
                       {item.quantity}x
                     </span>
                     <span className="truncate">{item.name}</span>
                   </div>
                   {item.notes && (
                     <div className="text-[11px] text-amber-400 mt-0.5 break-words">
-                      {t.note}: {item.notes}
+                      Note: {item.notes}
                     </div>
                   )}
                 </div>
@@ -2323,7 +2006,7 @@ export default function KitchenOrdersPage() {
                 <CheckCircle2 className="w-4 h-4" aria-hidden />
               )}
               <span>
-                {t.acceptOrder} ({t.autoAcceptIn} {autoAcceptSecondsLeft}s)
+                Accept Order (Auto-accept in {autoAcceptSecondsLeft}s)
               </span>
             </button>
           </div>

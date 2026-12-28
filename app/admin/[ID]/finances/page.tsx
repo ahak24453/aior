@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import Link from 'next/link';
 import { useParams, useSearchParams } from 'next/navigation';
 import {
@@ -31,7 +31,9 @@ import {
   Download,
   Plus,
   Trash2,
+  Filter,
 } from 'lucide-react';
+import { getSupabaseClient } from '@/lib/supabase/client';
 import {
   DEFAULT_LANGUAGE,
   normalizeAppLanguage,
@@ -39,7 +41,7 @@ import {
   type AppLanguage,
   type LanguageTarget,
   type SupabaseLikeClient,
-} from '@/components/language';
+} from '@/lib/language-manager';
 import {
   evaluateSubscription,
   SubscriptionBadge,
@@ -49,10 +51,12 @@ import {
 import {
   buildHomeRedirectUrl,
   performFullSessionCleanupAndLogout,
-  useIdleSessionGuard,
-} from '@/hooks/useIdleSessionGuard';
+} from '@/lib/session-idle-guard';
 
 type AttendanceStatus = 'present' | 'late' | 'absent' | 'off' | 'overtime';
+type InvoiceCategory = 'suppliers' | 'other';
+type PaymentMode = 'cash' | 'card';
+type FilterMode = 'month' | 'day';
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -100,6 +104,23 @@ interface OrderMonthRow {
   total_amount: number | string | null;
   tip_amount: number | string | null;
   created_at: string;
+}
+
+interface InvoiceRow {
+  id: string;
+  restaurant_id: string;
+  row_number: number;
+  transaction_date: string;
+  invoice_number: string;
+  invoice_date: string;
+  category: InvoiceCategory;
+  supplier_name: string;
+  amount: number;
+  vat: number;
+  discount: number;
+  amount_include_vat: number;
+  payment_mode: PaymentMode;
+  created_at?: string;
 }
 
 interface DayBreakdown {
@@ -151,21 +172,22 @@ interface PnLExpensesDraft {
   customLosses: CustomLossItem[];
 }
 
+interface InvoiceFormDraft {
+  transaction_date: string;
+  invoice_number: string;
+  invoice_date: string;
+  category: InvoiceCategory;
+  supplier_name: string;
+  amount: string;
+  vat: string;
+  discount: string;
+  amount_include_vat: string;
+  payment_mode: PaymentMode;
+}
+
 const DEFAULT_WORK_HOURS_PER_DAY = 8;
 const DEFAULT_OVERTIME_MULTIPLIER = 1.5;
 const PRESET_MULTIPLIERS = [1, 1.25, 1.5, 1.75, 2];
-
-let cachedSupabase: SupabaseClient | null = null;
-function getSupabase(): SupabaseClient | null {
-  if (cachedSupabase) return cachedSupabase;
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
-  const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim();
-  if (!url || !key) return null;
-  cachedSupabase = createClient(url, key, {
-    auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
-  });
-  return cachedSupabase;
-}
 
 function escapeHtml(raw: string): string {
   return raw
@@ -186,6 +208,10 @@ function parseNonNegative(raw: string): number {
   return Number.isFinite(n) && n >= 0 ? roundMoney(n) : 0;
 }
 
+function computeInvoiceTotal(amount: number, vat: number, discount: number): number {
+  return roundMoney(Math.max(0, amount + vat - discount));
+}
+
 function sanitizeDutyHours(raw: unknown, fallback = DEFAULT_WORK_HOURS_PER_DAY): number {
   const num = typeof raw === 'number' ? raw : Number(raw);
   if (!Number.isFinite(num) || num <= 0 || num > 24) return fallback;
@@ -202,8 +228,12 @@ function getOvertimeStorageKey(restaurantId: string): string {
   return `aior_overtime_multiplier_${restaurantId}`;
 }
 
-function getPnlStorageKey(restaurantId: string, month: string): string {
-  return `aior_pnl_draft_${restaurantId}_${month}`;
+function getPnlStorageKey(restaurantId: string, periodKey: string): string {
+  return `aior_pnl_draft_${restaurantId}_${periodKey}`;
+}
+
+function getTodayIsoDate(): string {
+  return new Date().toISOString().slice(0, 10);
 }
 
 function getMonthDateRange(monthStr: string): {
@@ -224,6 +254,18 @@ function getMonthDateRange(monthStr: string): {
   const startIso = new Date(Date.UTC(year, monthIndex, 1, 0, 0, 0, 0)).toISOString();
   const endIso = new Date(Date.UTC(year, monthIndex, daysInMonth, 23, 59, 59, 999)).toISOString();
   return { start, end, startIso, endIso, daysInMonth };
+}
+
+function getDayDateRange(dayStr: string): {
+  start: string;
+  end: string;
+  startIso: string;
+  endIso: string;
+} {
+  const safeDay = /^\d{4}-\d{2}-\d{2}$/.test(dayStr) ? dayStr : getTodayIsoDate();
+  const startIso = `${safeDay}T00:00:00.000Z`;
+  const endIso = `${safeDay}T23:59:59.999Z`;
+  return { start: safeDay, end: safeDay, startIso, endIso };
 }
 
 function computeStaffPayroll(
@@ -305,7 +347,9 @@ function computeStaffPayroll(
   const absenceDeduction = roundMoney(dailyRate * absentDays);
   const lateDeduction = roundMoney(totalLateMinutes * minuteRate);
   const overtimePay = roundMoney(totalOvertimeMinutes * minuteRate * multiplier);
-  const netPay = roundMoney(Math.max(0, baseSalary - absenceDeduction - lateDeduction + overtimePay));
+  const netPay = roundMoney(
+    Math.max(0, baseSalary - absenceDeduction - lateDeduction + overtimePay)
+  );
 
   return {
     staff,
@@ -331,10 +375,99 @@ function computeStaffPayroll(
   };
 }
 
+function downloadInvoicesPdf(params: {
+  restaurant: RestaurantRow | null;
+  periodLabel: string;
+  dir: 'ltr' | 'rtl';
+  invoices: InvoiceRow[];
+  singleInvoice?: InvoiceRow | null;
+}) {
+  const { restaurant, periodLabel, dir, invoices, singleInvoice } = params;
+  const currency = escapeHtml(restaurant?.currency_code || 'USD');
+  const restName = escapeHtml(restaurant?.name || 'AIOR Restaurant');
+  const rows = singleInvoice ? [singleInvoice] : invoices;
+
+  const totalInclVat = roundMoney(
+    rows.reduce((sum, r) => sum + Number(r.amount_include_vat || 0), 0)
+  );
+
+  const rowsHtml = rows
+    .map(
+      (inv) => `
+      <tr>
+        <td>${inv.row_number}</td>
+        <td>${escapeHtml(inv.transaction_date)}</td>
+        <td>${escapeHtml(inv.invoice_number)}</td>
+        <td>${escapeHtml(inv.invoice_date)}</td>
+        <td>${escapeHtml(inv.category)}</td>
+        <td>${escapeHtml(inv.supplier_name || '-')}</td>
+        <td class="num">${Number(inv.amount).toFixed(2)}</td>
+        <td class="num">${Number(inv.vat).toFixed(2)}</td>
+        <td class="num">${Number(inv.discount).toFixed(2)}</td>
+        <td class="num"><strong>${Number(inv.amount_include_vat).toFixed(2)}</strong></td>
+        <td>${escapeHtml(inv.payment_mode.toUpperCase())}</td>
+      </tr>`
+    )
+    .join('');
+
+  const html = `<!doctype html>
+<html lang="en" dir="${dir}">
+<head>
+  <meta charset="utf-8" />
+  <title>Invoices - ${restName} (${escapeHtml(periodLabel)})</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: system-ui, -apple-system, sans-serif; margin: 0; padding: 24px; color: #0f172a; background: #fff; }
+    .header { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #4f46e5; padding-bottom: 12px; margin-bottom: 16px; }
+    table { width: 100%; border-collapse: collapse; font-size: 11px; }
+    th, td { border: 1px solid #cbd5e1; padding: 6px 7px; text-align: start; }
+    th { background: #f1f5f9; font-weight: 800; }
+    .num { text-align: end; font-variant-numeric: tabular-nums; }
+    .summary { margin-top: 14px; text-align: end; font-size: 14px; font-weight: 900; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div>
+      <div style="font-size:18px;font-weight:900;">${restName}</div>
+      <div style="font-size:12px;color:#475569;">${singleInvoice ? `Invoice #${escapeHtml(singleInvoice.invoice_number)}` : `Invoices Report · ${escapeHtml(periodLabel)}`}</div>
+    </div>
+    <div style="font-size:12px;color:#475569;">Currency: ${currency}</div>
+  </div>
+  <table>
+    <thead>
+      <tr>
+        <th>#</th>
+        <th>Tx Date</th>
+        <th>Invoice #</th>
+        <th>Inv Date</th>
+        <th>Category</th>
+        <th>Supplier</th>
+        <th class="num">Amount</th>
+        <th class="num">VAT</th>
+        <th class="num">Discount</th>
+        <th class="num">Incl. VAT</th>
+        <th>Mode</th>
+      </tr>
+    </thead>
+    <tbody>${rowsHtml || '<tr><td colspan="11" style="text-align:center;padding:12px;">No invoices found.</td></tr>'}</tbody>
+  </table>
+  <div class="summary">Total (Incl. VAT): ${totalInclVat.toFixed(2)} ${currency}</div>
+  <script>window.onload = function () { setTimeout(function () { window.print(); }, 200); };</script>
+</body>
+</html>`;
+
+  const win = window.open('', '_blank', 'width=1024,height=820');
+  if (!win) return;
+  win.document.open();
+  win.document.write(html);
+  win.document.close();
+}
+
 function downloadStaffPayrollPdf(
   calc: PayrollCalculation,
   restaurant: RestaurantRow | null,
-  month: string,
+  periodLabel: string,
   dir: 'ltr' | 'rtl'
 ) {
   const currency = restaurant?.currency_code || 'USD';
@@ -358,13 +491,13 @@ function downloadStaffPayrollPdf(
       </tr>`
           )
           .join('')
-      : `<tr><td colspan="6" style="text-align:center;color:#64748b;padding:14px;">No staff_attendance records for this month.</td></tr>`;
+      : `<tr><td colspan="6" style="text-align:center;color:#64748b;padding:14px;">No staff_attendance records for this period.</td></tr>`;
 
   const html = `<!doctype html>
-<html lang="${dir === 'rtl' ? 'ar' : 'en'}" dir="${dir}">
+<html lang="en" dir="${dir}">
 <head>
   <meta charset="utf-8" />
-  <title>Payslip - ${escapeHtml(calc.staff.full_name)} (${escapeHtml(month)})</title>
+  <title>Payslip - ${escapeHtml(calc.staff.full_name)} (${escapeHtml(periodLabel)})</title>
   <style>
     * { box-sizing: border-box; }
     body { font-family: system-ui, -apple-system, sans-serif; margin: 0; padding: 28px; color: #0f172a; background: #fff; }
@@ -387,12 +520,11 @@ function downloadStaffPayrollPdf(
     .b-absent { background: #fee2e2; color: #991b1b; }
     .b-overtime { background: #e0e7ff; color: #3730a3; }
     .b-off { background: #f1f5f9; color: #475569; }
-    .summary { border: 2px solid #4f46e5; border-radius: 14px; padding: 16px 20px; background: #eef2ff; display: flex; justify-content: space-between; align-items: center; }
+    .summary { border: 2px solid #4f46e5; border-radius: 14px; padding: 16px 20px; background: #eef2ff; display: flex; justify-content: space-between; align-items: center; gap: 16px; }
     .summary .breakdown { font-size: 12px; color: #334155; line-height: 1.7; }
     .summary .total { text-align: end; }
     .summary .total .lbl { font-size: 11px; font-weight: 800; color: #4338ca; text-transform: uppercase; }
     .summary .total .amt { font-size: 26px; font-weight: 900; color: #0f172a; }
-    @media print { body { padding: 12px; } }
   </style>
 </head>
 <body>
@@ -401,7 +533,7 @@ function downloadStaffPayrollPdf(
       ${logoHtml}
       <div>
         <div style="font-size:18px;font-weight:900;">${restName}</div>
-        <div style="font-size:12px;color:#475569;">Monthly Staff Payslip · ${escapeHtml(month)}</div>
+        <div style="font-size:12px;color:#475569;">Monthly Staff Payslip · ${escapeHtml(periodLabel)}</div>
       </div>
     </div>
     <div class="meta">
@@ -445,7 +577,7 @@ function downloadStaffPayrollPdf(
 
 function downloadProfitAndLossPdf(params: {
   restaurant: RestaurantRow | null;
-  month: string;
+  periodLabel: string;
   dir: 'ltr' | 'rtl';
   ordersRevenue: number;
   totalProfits: number;
@@ -455,13 +587,14 @@ function downloadProfitAndLossPdf(params: {
   electricity: number;
   internet: number;
   suppliers: number;
+  othersInvoicesTotal: number;
   customLosses: CustomLossItem[];
   totalLosses: number;
   netProfit: number;
 }) {
   const {
     restaurant,
-    month,
+    periodLabel,
     dir,
     ordersRevenue,
     totalProfits,
@@ -471,6 +604,7 @@ function downloadProfitAndLossPdf(params: {
     electricity,
     internet,
     suppliers,
+    othersInvoicesTotal,
     customLosses,
     totalLosses,
     netProfit,
@@ -490,10 +624,10 @@ function downloadProfitAndLossPdf(params: {
     .join('');
 
   const html = `<!doctype html>
-<html lang="${dir === 'rtl' ? 'ar' : 'en'}" dir="${dir}">
+<html lang="en" dir="${dir}">
 <head>
   <meta charset="utf-8" />
-  <title>Profit & Loss - ${restName} (${escapeHtml(month)})</title>
+  <title>Profit & Loss - ${restName} (${escapeHtml(periodLabel)})</title>
   <style>
     * { box-sizing: border-box; }
     body { font-family: system-ui, -apple-system, sans-serif; margin: 0; padding: 30px; color: #0f172a; background: #fff; }
@@ -527,18 +661,16 @@ function downloadProfitAndLossPdf(params: {
       </div>
     </div>
     <div class="meta">
-      <div><strong>Period:</strong> ${escapeHtml(month)}</div>
+      <div><strong>Period:</strong> ${escapeHtml(periodLabel)}</div>
       <div><strong>Currency:</strong> ${currency}</div>
     </div>
   </div>
-
   <div class="cols">
     <div class="box p">
       <h3>Profits</h3>
       <div class="row"><span>Orders Revenue</span><strong>${ordersRevenue.toFixed(2)} ${currency}</strong></div>
       <div class="total-row"><span>Total Profits</span><span>${totalProfits.toFixed(2)} ${currency}</span></div>
     </div>
-
     <div class="box l">
       <h3>Losses</h3>
       <div class="row"><span>Payroll</span><strong>${payrollTotal.toFixed(2)} ${currency}</strong></div>
@@ -546,17 +678,16 @@ function downloadProfitAndLossPdf(params: {
       <div class="row"><span>Rent</span><strong>${rent.toFixed(2)} ${currency}</strong></div>
       <div class="row"><span>Electricity</span><strong>${electricity.toFixed(2)} ${currency}</strong></div>
       <div class="row"><span>Internet</span><strong>${internet.toFixed(2)} ${currency}</strong></div>
-      <div class="row"><span>Suppliers</span><strong>${suppliers.toFixed(2)} ${currency}</strong></div>
+      <div class="row"><span>Suppliers (incl. Invoices)</span><strong>${suppliers.toFixed(2)} ${currency}</strong></div>
+      <div class="row"><span>Others (Invoices)</span><strong>${othersInvoicesTotal.toFixed(2)} ${currency}</strong></div>
       ${customRowsHtml}
       <div class="total-row"><span>Total Losses</span><span>${totalLosses.toFixed(2)} ${currency}</span></div>
     </div>
   </div>
-
   <div class="net">
     <div class="lbl">Net Profit</div>
     <div class="val">${netProfit >= 0 ? '+' : ''}${netProfit.toFixed(2)} ${currency}</div>
   </div>
-
   <script>window.onload = function () { setTimeout(function () { window.print(); }, 250); };</script>
 </body>
 </html>`;
@@ -584,13 +715,18 @@ function ProfitLossChart({
   const maxVal = Math.max(...items.map((i) => Math.abs(i.amount)), totalProfits, totalLosses, 1);
 
   return (
-    <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-4 space-y-3">
+    <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-4 space-y-3 min-w-0">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <BarChart3 className="w-4 h-4 text-indigo-400" aria-hidden />
-          <h3 className="text-xs font-black uppercase tracking-wide">Profit vs Loss Chart</h3>
+        <div className="flex items-center gap-2 min-w-0">
+          <BarChart3 className="w-4 h-4 text-indigo-400 shrink-0" aria-hidden />
+          <h3 className="text-xs font-black uppercase tracking-wide truncate">
+            Profit vs Loss Chart
+          </h3>
         </div>
-        <div className="flex flex-wrap items-center gap-3 text-[10px] font-black tabular-nums notranslate" translate="no">
+        <div
+          className="flex flex-wrap items-center gap-3 text-[10px] font-black tabular-nums notranslate"
+          translate="no"
+        >
           <span className="text-emerald-400">P: {totalProfits.toFixed(2)}</span>
           <span className="text-rose-400">L: {totalLosses.toFixed(2)}</span>
           <span className={netProfit >= 0 ? 'text-indigo-400' : 'text-amber-400'}>
@@ -621,8 +757,8 @@ function ProfitLossChart({
                 : 'text-rose-400';
 
           return (
-            <div key={item.label}>
-              <div className="flex justify-between gap-2 font-bold mb-1">
+            <div key={item.label} className="min-w-0">
+              <div className="flex items-center justify-between gap-2 font-bold mb-1">
                 <span className={`${textClass} truncate`}>{item.label}</span>
                 <span className="tabular-nums shrink-0 notranslate" translate="no">
                   {item.tone === 'net' && item.amount >= 0 ? '+' : ''}
@@ -654,7 +790,7 @@ function StatusBadge({ status }: { status: AttendanceStatus }) {
   const cfg = styles[status];
   return (
     <span
-      className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-black border shrink-0 ${cfg.cls}`}
+      className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-black border shrink-0 whitespace-nowrap ${cfg.cls}`}
     >
       {cfg.label}
     </span>
@@ -676,25 +812,28 @@ export default function FinancePayrollPage() {
     return val && UUID_REGEX.test(val.trim()) ? val.trim() : '';
   }, [params, searchParams]);
 
-  const supabase = useMemo(() => getSupabase(), []);
+  const supabase = useMemo<SupabaseClient | null>(() => getSupabaseClient(), []);
   const managedSupabase = useMemo(
     () => supabase as unknown as SupabaseLikeClient | null,
     [supabase]
   );
 
-  useIdleSessionGuard(supabase, restaurantId || undefined);
-
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
-  const [activeTab, setActiveTab] = useState<'overview' | 'payroll' | 'pnl'>('payroll');
+  const [activeTab, setActiveTab] = useState<'overview' | 'payroll' | 'pnl' | 'invoices'>('payroll');
+
+  const [filterMode, setFilterMode] = useState<FilterMode>('month');
   const [selectedMonth, setSelectedMonth] = useState<string>(() => {
     const now = new Date();
     return `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
   });
+  const [selectedDay, setSelectedDay] = useState<string>(() => getTodayIsoDate());
+
   const [searchQuery, setSearchQuery] = useState('');
 
   const [loading, setLoading] = useState(true);
   const [savingSalaryId, setSavingSalaryId] = useState<string | null>(null);
   const [savingOvertime, setSavingOvertime] = useState(false);
+  const [savingInvoice, setSavingInvoice] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const [graceModalOpen, setGraceModalOpen] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -703,6 +842,7 @@ export default function FinancePayrollPage() {
   const [staffList, setStaffList] = useState<StaffRow[]>([]);
   const [attendance, setAttendance] = useState<AttendanceRow[]>([]);
   const [monthOrders, setMonthOrders] = useState<OrderMonthRow[]>([]);
+  const [invoices, setInvoices] = useState<InvoiceRow[]>([]);
 
   const [overtimeMultiplier, setOvertimeMultiplier] = useState<number>(DEFAULT_OVERTIME_MULTIPLIER);
   const [overtimeDraft, setOvertimeDraft] = useState<string>(String(DEFAULT_OVERTIME_MULTIPLIER));
@@ -722,6 +862,20 @@ export default function FinancePayrollPage() {
   const [isAddLossModalOpen, setIsAddLossModalOpen] = useState(false);
   const [newLossLabel, setNewLossLabel] = useState('');
   const [newLossAmount, setNewLossAmount] = useState('');
+
+  const [isAddInvoiceOpen, setIsAddInvoiceOpen] = useState(false);
+  const [invoiceDraft, setInvoiceDraft] = useState<InvoiceFormDraft>({
+    transaction_date: getTodayIsoDate(),
+    invoice_number: '',
+    invoice_date: getTodayIsoDate(),
+    category: 'suppliers',
+    supplier_name: '',
+    amount: '0',
+    vat: '0',
+    discount: '0',
+    amount_include_vat: '0',
+    payment_mode: 'cash',
+  });
 
   const restaurantLang: AppLanguage = restaurant?.preferred_language ?? DEFAULT_LANGUAGE;
   const shouldTranslateWithGoogle = restaurantLang !== DEFAULT_LANGUAGE;
@@ -748,6 +902,8 @@ export default function FinancePayrollPage() {
   const paymentHref = restaurant?.id
     ? `/admin/${encodeURIComponent(restaurant.id)}/payment`
     : '/admin';
+
+  const periodKey = filterMode === 'day' ? selectedDay : selectedMonth;
 
   const handleLogout = useCallback(async () => {
     setLoggingOut(true);
@@ -824,6 +980,7 @@ export default function FinancePayrollPage() {
         setStaffList([]);
         setAttendance([]);
         setMonthOrders([]);
+        setInvoices([]);
         setLoading(false);
         return;
       }
@@ -871,7 +1028,7 @@ export default function FinancePayrollPage() {
         if (cached !== null) {
           localMultiplier = sanitizeMultiplier(cached, DEFAULT_OVERTIME_MULTIPLIER);
         }
-        const rawPnl = localStorage.getItem(getPnlStorageKey(restRow.id, selectedMonth));
+        const rawPnl = localStorage.getItem(getPnlStorageKey(restRow.id, periodKey));
         if (rawPnl) {
           const parsedPnl = JSON.parse(rawPnl) as Partial<PnLExpensesDraft>;
           setPnlDraft({
@@ -911,9 +1068,12 @@ export default function FinancePayrollPage() {
       setOvertimeMultiplier(resolvedMultiplier);
       setOvertimeDraft(String(resolvedMultiplier));
 
-      const { start, end, startIso, endIso } = getMonthDateRange(selectedMonth);
+      const range =
+        filterMode === 'day'
+          ? getDayDateRange(selectedDay)
+          : getMonthDateRange(selectedMonth);
 
-      const [staffRes, attRes, ordersRes] = await Promise.all([
+      const [staffRes, attRes, ordersRes, invRes] = await Promise.all([
         supabase
           .from('restaurant_staff')
           .select('id, restaurant_id, full_name, role, username, is_active, monthly_salary')
@@ -925,15 +1085,25 @@ export default function FinancePayrollPage() {
             'id, restaurant_id, staff_id, work_date, status, check_in, check_out, notes, late_minutes, overtime_minutes'
           )
           .eq('restaurant_id', restRow.id)
-          .gte('work_date', start)
-          .lte('work_date', end)
+          .gte('work_date', range.start)
+          .lte('work_date', range.end)
           .order('work_date', { ascending: true }),
         supabase
           .from('orders')
           .select('id, restaurant_id, status, payment_status, total_amount, tip_amount, created_at')
           .eq('restaurant_id', restRow.id)
-          .gte('created_at', startIso)
-          .lte('created_at', endIso),
+          .gte('created_at', range.startIso)
+          .lte('created_at', range.endIso),
+        supabase
+          .from('restaurant_invoices')
+          .select(
+            'id, restaurant_id, row_number, transaction_date, invoice_number, invoice_date, category, supplier_name, amount, vat, discount, amount_include_vat, payment_mode, created_at'
+          )
+          .eq('restaurant_id', restRow.id)
+          .gte('transaction_date', range.start)
+          .lte('transaction_date', range.end)
+          .order('row_number', { ascending: true })
+          .order('created_at', { ascending: true }),
       ]);
 
       const staffRows = ((staffRes.data ?? []) as StaffRow[]).filter(
@@ -947,10 +1117,14 @@ export default function FinancePayrollPage() {
         if (o.status === 'cancelled' || o.payment_status === 'refunded') return false;
         return true;
       });
+      const invRows = ((invRes.data ?? []) as InvoiceRow[]).filter(
+        (inv) => inv.restaurant_id === restRow.id
+      );
 
       setStaffList(staffRows);
       setAttendance(attRows);
       setMonthOrders(orderRows);
+      setInvoices(invRows);
 
       setSalaryInputs((prev) => {
         const next: Record<string, string> = {};
@@ -966,10 +1140,10 @@ export default function FinancePayrollPage() {
     } finally {
       setLoading(false);
     }
-  }, [supabase, restaurantId, selectedMonth]);
+  }, [supabase, restaurantId, filterMode, selectedMonth, selectedDay, periodKey]);
 
   useEffect(() => {
-    loadData();
+    void loadData();
   }, [loadData]);
 
   const persistPnlDraft = useCallback(
@@ -977,12 +1151,12 @@ export default function FinancePayrollPage() {
       setPnlDraft(next);
       if (!restaurant?.id) return;
       try {
-        localStorage.setItem(getPnlStorageKey(restaurant.id, selectedMonth), JSON.stringify(next));
+        localStorage.setItem(getPnlStorageKey(restaurant.id, periodKey), JSON.stringify(next));
       } catch {
         // ignore
       }
     },
-    [restaurant?.id, selectedMonth]
+    [restaurant?.id, periodKey]
   );
 
   const handleSaveNewLossItem = useCallback(() => {
@@ -1013,6 +1187,97 @@ export default function FinancePayrollPage() {
     [pnlDraft, persistPnlDraft]
   );
 
+  const handleOpenAddInvoice = useCallback(() => {
+    const defaultDate = filterMode === 'day' ? selectedDay : getTodayIsoDate();
+    setInvoiceDraft({
+      transaction_date: defaultDate,
+      invoice_number: '',
+      invoice_date: defaultDate,
+      category: 'suppliers',
+      supplier_name: '',
+      amount: '0',
+      vat: '0',
+      discount: '0',
+      amount_include_vat: '0',
+      payment_mode: 'cash',
+    });
+    setIsAddInvoiceOpen(true);
+  }, [filterMode, selectedDay]);
+
+  const handleSaveInvoice = useCallback(async () => {
+    if (!supabase || !restaurant?.id) return;
+    const invNum = invoiceDraft.invoice_number.trim();
+    if (!invNum) {
+      setStatusMessage('Please enter an invoice number.');
+      return;
+    }
+
+    const amount = parseNonNegative(invoiceDraft.amount);
+    const vat = parseNonNegative(invoiceDraft.vat);
+    const discount = parseNonNegative(invoiceDraft.discount);
+    const computedInclVat = computeInvoiceTotal(amount, vat, discount);
+    const finalInclVat =
+      invoiceDraft.amount_include_vat.trim() !== ''
+        ? parseNonNegative(invoiceDraft.amount_include_vat)
+        : computedInclVat;
+
+    const nextRowNumber =
+      invoices.reduce((max, row) => Math.max(max, Number(row.row_number) || 0), 0) + 1;
+
+    setSavingInvoice(true);
+    setStatusMessage(null);
+    try {
+      const { data, error } = await supabase
+        .from('restaurant_invoices')
+        .insert({
+          restaurant_id: restaurant.id,
+          row_number: nextRowNumber,
+          transaction_date: invoiceDraft.transaction_date || getTodayIsoDate(),
+          invoice_number: invNum,
+          invoice_date: invoiceDraft.invoice_date || getTodayIsoDate(),
+          category: invoiceDraft.category,
+          supplier_name: invoiceDraft.supplier_name.trim(),
+          amount,
+          vat,
+          discount,
+          amount_include_vat: finalInclVat,
+          payment_mode: invoiceDraft.payment_mode,
+        })
+        .select(
+          'id, restaurant_id, row_number, transaction_date, invoice_number, invoice_date, category, supplier_name, amount, vat, discount, amount_include_vat, payment_mode, created_at'
+        )
+        .single();
+
+      if (error || !data) {
+        setStatusMessage('Failed to save invoice.');
+        return;
+      }
+
+      setInvoices((prev) => [...prev, data as InvoiceRow]);
+      setIsAddInvoiceOpen(false);
+      setStatusMessage(`Invoice #${invNum} added.`);
+    } finally {
+      setSavingInvoice(false);
+    }
+  }, [supabase, restaurant?.id, invoiceDraft, invoices]);
+
+  const handleDeleteInvoice = useCallback(
+    async (invoiceId: string) => {
+      if (!supabase || !restaurant?.id) return;
+      const { error } = await supabase
+        .from('restaurant_invoices')
+        .delete()
+        .eq('id', invoiceId)
+        .eq('restaurant_id', restaurant.id);
+
+      if (!error) {
+        setInvoices((prev) => prev.filter((row) => row.id !== invoiceId));
+        setStatusMessage('Invoice removed.');
+      }
+    },
+    [supabase, restaurant?.id]
+  );
+
   const { daysInMonth } = useMemo(() => getMonthDateRange(selectedMonth), [selectedMonth]);
   const currency = restaurant?.currency_code || 'USD';
   const dutyHoursPerDay = restaurant?.duty_hours ?? DEFAULT_WORK_HOURS_PER_DAY;
@@ -1029,10 +1294,38 @@ export default function FinancePayrollPage() {
     );
   }, [staffList, searchQuery]);
 
+  const filteredInvoices = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return invoices;
+    return invoices.filter(
+      (inv) =>
+        inv.invoice_number.toLowerCase().includes(q) ||
+        inv.supplier_name.toLowerCase().includes(q) ||
+        inv.category.toLowerCase().includes(q) ||
+        inv.payment_mode.toLowerCase().includes(q)
+    );
+  }, [invoices, searchQuery]);
+
+  const invoiceTotals = useMemo(() => {
+    let suppliersTotal = 0;
+    let othersTotal = 0;
+    for (const inv of invoices) {
+      const val = Number(inv.amount_include_vat || 0);
+      if (inv.category === 'suppliers') suppliersTotal += val;
+      else othersTotal += val;
+    }
+    return {
+      suppliersTotal: roundMoney(suppliersTotal),
+      othersTotal: roundMoney(othersTotal),
+      allTotal: roundMoney(suppliersTotal + othersTotal),
+    };
+  }, [invoices]);
+
   const persistStaffSalary = useCallback(
     async (staffId: string, salaryValue: number) => {
       if (!supabase || !restaurant?.id) return false;
-      const safeSalary = Number.isFinite(salaryValue) && salaryValue >= 0 ? roundMoney(salaryValue) : 0;
+      const safeSalary =
+        Number.isFinite(salaryValue) && salaryValue >= 0 ? roundMoney(salaryValue) : 0;
       setSavingSalaryId(staffId);
       setStatusMessage(null);
       try {
@@ -1161,13 +1454,22 @@ export default function FinancePayrollPage() {
     const rent = parseNonNegative(pnlDraft.rent);
     const electricity = parseNonNegative(pnlDraft.electricity);
     const internet = parseNonNegative(pnlDraft.internet);
-    const suppliers = parseNonNegative(pnlDraft.suppliers);
+    const manualSuppliers = parseNonNegative(pnlDraft.suppliers);
+    const suppliers = roundMoney(manualSuppliers + invoiceTotals.suppliersTotal);
+    const othersInvoicesTotal = invoiceTotals.othersTotal;
     const customTotal = pnlDraft.customLosses.reduce(
       (acc, x) => acc + parseNonNegative(String(x.amount)),
       0
     );
     const totalLosses = roundMoney(
-      totalNetMonthlyPayroll + ordersTotals.tipsTotal + rent + electricity + internet + suppliers + customTotal
+      totalNetMonthlyPayroll +
+        ordersTotals.tipsTotal +
+        rent +
+        electricity +
+        internet +
+        suppliers +
+        othersInvoicesTotal +
+        customTotal
     );
     const netProfit = roundMoney(totalProfits - totalLosses);
     return {
@@ -1178,12 +1480,14 @@ export default function FinancePayrollPage() {
       rent,
       electricity,
       internet,
+      manualSuppliers,
       suppliers,
+      othersInvoicesTotal,
       customLosses: pnlDraft.customLosses,
       totalLosses,
       netProfit,
     };
-  }, [pnlDraft, totalNetMonthlyPayroll, ordersTotals]);
+  }, [pnlDraft, totalNetMonthlyPayroll, ordersTotals, invoiceTotals]);
 
   const chartItems = useMemo(() => {
     const base: { label: string; amount: number; tone: 'profit' | 'loss' | 'net' }[] = [
@@ -1194,6 +1498,7 @@ export default function FinancePayrollPage() {
       { label: 'Electricity', amount: pnlSummary.electricity, tone: 'loss' },
       { label: 'Internet', amount: pnlSummary.internet, tone: 'loss' },
       { label: 'Suppliers', amount: pnlSummary.suppliers, tone: 'loss' },
+      { label: 'Others (Invoices)', amount: pnlSummary.othersInvoicesTotal, tone: 'loss' },
     ];
     for (const item of pnlSummary.customLosses) {
       base.push({ label: item.label, amount: item.amount, tone: 'loss' });
@@ -1201,6 +1506,56 @@ export default function FinancePayrollPage() {
     base.push({ label: 'Net Profit', amount: pnlSummary.netProfit, tone: 'net' });
     return base;
   }, [pnlSummary, totalNetMonthlyPayroll]);
+
+  const renderDateFilterControls = () => (
+    <div className="flex flex-wrap items-center gap-2 shrink-0">
+      <div className="inline-flex rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] p-0.5">
+        <button
+          type="button"
+          onClick={() => setFilterMode('month')}
+          className={`px-2.5 py-1 rounded-lg text-[11px] font-black transition cursor-pointer ${
+            filterMode === 'month'
+              ? 'bg-indigo-600 text-white'
+              : 'text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))]'
+          }`}
+        >
+          Month
+        </button>
+        <button
+          type="button"
+          onClick={() => setFilterMode('day')}
+          className={`px-2.5 py-1 rounded-lg text-[11px] font-black transition cursor-pointer ${
+            filterMode === 'day'
+              ? 'bg-indigo-600 text-white'
+              : 'text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))]'
+          }`}
+        >
+          Day
+        </button>
+      </div>
+
+      <div className="flex items-center gap-1.5">
+        <Filter className="w-3.5 h-3.5 text-indigo-400 shrink-0" aria-hidden />
+        {filterMode === 'day' ? (
+          <input
+            type="date"
+            aria-label="Filter by day"
+            value={selectedDay}
+            onChange={(e) => setSelectedDay(e.target.value || getTodayIsoDate())}
+            className="bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] rounded-xl px-2.5 py-1.5 text-xs font-black tabular-nums"
+          />
+        ) : (
+          <input
+            type="month"
+            aria-label="Filter by month"
+            value={selectedMonth}
+            onChange={(e) => setSelectedMonth(e.target.value)}
+            className="bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] rounded-xl px-2.5 py-1.5 text-xs font-black tabular-nums"
+          />
+        )}
+      </div>
+    </div>
+  );
 
   return (
     <div
@@ -1219,7 +1574,7 @@ export default function FinancePayrollPage() {
 
       {/* TOP BAR */}
       <header className="sticky top-0 z-30 bg-[rgb(var(--panel)/0.95)] backdrop-blur-xl border-b border-[rgb(var(--line)/0.1)]">
-        <div className="max-w-5xl mx-auto px-3 sm:px-5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 min-w-0">
+        <div className="max-w-6xl mx-auto px-3 sm:px-5 py-2.5 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 min-w-0">
           <div className="flex items-center gap-2 min-w-0">
             <Link
               href={backHref}
@@ -1233,13 +1588,16 @@ export default function FinancePayrollPage() {
             </div>
             <div className="min-w-0">
               <h1 className="text-sm font-black truncate">Finance</h1>
-              <p className="text-[10px] text-[rgb(var(--muted))] truncate notranslate" translate="no">
+              <p
+                className="text-[10px] text-[rgb(var(--muted))] truncate notranslate"
+                translate="no"
+              >
                 {restaurant?.name || 'AIOR OS'}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 sm:pb-0 shrink-0">
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 lg:pb-0 min-w-0">
             {!isBlocked && (
               <SubscriptionBadge
                 evaluation={subEval}
@@ -1286,6 +1644,19 @@ export default function FinancePayrollPage() {
                   <BarChart3 className="w-3.5 h-3.5 shrink-0" aria-hidden />
                   <span>Profit &amp; Loss</span>
                 </button>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('invoices')}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-xs font-black transition cursor-pointer shrink-0 whitespace-nowrap ${
+                    activeTab === 'invoices'
+                      ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/25'
+                      : 'bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40'
+                  }`}
+                >
+                  <Receipt className="w-3.5 h-3.5 shrink-0" aria-hidden />
+                  <span>Invoices</span>
+                </button>
               </>
             )}
 
@@ -1305,43 +1676,34 @@ export default function FinancePayrollPage() {
         </div>
       </header>
 
-      <main className="max-w-5xl mx-auto px-3 sm:px-5 pt-4 space-y-3 min-w-0">
+      <main className="max-w-6xl mx-auto px-3 sm:px-5 pt-4 space-y-3 min-w-0">
         {loading ? (
           <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-8 flex items-center justify-center gap-2 text-xs font-bold text-[rgb(var(--muted))]">
             <Loader2 className="w-4 h-4 animate-spin text-indigo-500" aria-hidden />
-            <span>Loading staff_attendance...</span>
+            <span>Loading finance records...</span>
           </div>
         ) : (
           <SubscriptionGate
             restaurant={restaurant}
             paymentHref={paymentHref}
-            onLogout={handleLogout}
+            onLogout={() => void handleLogout()}
             loggingOut={loggingOut}
             lockOnSuspended={true}
             graceModalOpen={graceModalOpen}
             onGraceModalChange={setGraceModalOpen}
             dir={dir}
           >
-            <div className="space-y-3">
-              {/* MONTH, SEARCH, OVERTIME SETTING & TOTAL (HIDDEN IN P&L) */}
-              {activeTab !== 'pnl' && (
-                <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-3 flex flex-col md:flex-row md:items-center justify-between gap-2.5">
+            <div className="space-y-3 min-w-0">
+              {/* FILTER BAR FOR OVERVIEW & PAYROLL */}
+              {(activeTab === 'overview' || activeTab === 'payroll') && (
+                <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-3 flex flex-col md:flex-row md:items-center justify-between gap-2.5 min-w-0">
                   <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <Calendar className="w-4 h-4 text-indigo-400 shrink-0" aria-hidden />
-                      <input
-                        id="payroll-month"
-                        type="month"
-                        value={selectedMonth}
-                        onChange={(e) => setSelectedMonth(e.target.value)}
-                        className="bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] rounded-xl px-2.5 py-1.5 text-xs font-black tabular-nums"
-                      />
-                    </div>
+                    {renderDateFilterControls()}
 
                     {activeTab === 'payroll' && (
                       <div className="relative flex-1 min-w-[160px] max-w-xs">
                         <Search
-                          className="w-3.5 h-3.5 text-[rgb(var(--muted))] absolute start-3 top-1/2 -translate-y-1/2"
+                          className="w-3.5 h-3.5 text-[rgb(var(--muted))] absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none"
                           aria-hidden
                         />
                         <input
@@ -1363,9 +1725,12 @@ export default function FinancePayrollPage() {
                       }}
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-black bg-indigo-600/15 border border-indigo-500/35 text-indigo-300 hover:bg-indigo-600 hover:text-white transition cursor-pointer shrink-0 whitespace-nowrap"
                     >
-                      <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden />
+                      <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" aria-hidden />
                       <span>Over Time Setting</span>
-                      <span className="px-1.5 py-0.5 rounded-md bg-black/25 text-[10px] tabular-nums">
+                      <span
+                        className="px-1.5 py-0.5 rounded-md bg-black/25 text-[10px] tabular-nums notranslate"
+                        translate="no"
+                      >
                         {overtimeMultiplier}x
                       </span>
                     </button>
@@ -1387,7 +1752,7 @@ export default function FinancePayrollPage() {
 
               {statusMessage && (
                 <div className="rounded-xl bg-indigo-500/10 border border-indigo-500/30 px-3 py-2 text-xs font-semibold text-indigo-300 flex items-center justify-between gap-2">
-                  <span>{statusMessage}</span>
+                  <span className="min-w-0">{statusMessage}</span>
                   <button
                     type="button"
                     onClick={() => setStatusMessage(null)}
@@ -1400,54 +1765,237 @@ export default function FinancePayrollPage() {
 
               {activeTab === 'overview' ? (
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-3.5">
+                  <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-3.5 min-w-0">
                     <div className="flex items-center gap-2 text-xs font-bold text-[rgb(var(--muted))]">
-                      <Users className="w-4 h-4 text-indigo-400" aria-hidden />
-                      <span>Active Staff</span>
+                      <Users className="w-4 h-4 text-indigo-400 shrink-0" aria-hidden />
+                      <span className="truncate">Active Staff</span>
                     </div>
                     <div className="text-xl font-black mt-1.5 tabular-nums">{staffList.length}</div>
                   </div>
-                  <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-3.5">
+                  <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-3.5 min-w-0">
                     <div className="flex items-center gap-2 text-xs font-bold text-[rgb(var(--muted))]">
-                      <Receipt className="w-4 h-4 text-emerald-400" aria-hidden />
-                      <span>Overtime Rate</span>
+                      <Receipt className="w-4 h-4 text-emerald-400 shrink-0" aria-hidden />
+                      <span className="truncate">Invoices Total</span>
                     </div>
-                    <div className="text-xl font-black mt-1.5 tabular-nums">{overtimeMultiplier}x</div>
+                    <div className="text-xl font-black mt-1.5 tabular-nums text-rose-400">
+                      {invoiceTotals.allTotal.toFixed(2)} {currency}
+                    </div>
                   </div>
-                  <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-3.5">
+                  <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-3.5 min-w-0">
                     <div className="flex items-center gap-2 text-xs font-bold text-[rgb(var(--muted))]">
-                      <TrendingUp className="w-4 h-4 text-violet-400" aria-hidden />
-                      <span>Net Monthly Payout</span>
+                      <TrendingUp className="w-4 h-4 text-violet-400 shrink-0" aria-hidden />
+                      <span className="truncate">Net Profit ({periodKey})</span>
                     </div>
                     <div
-                      className="text-xl font-black mt-1.5 tabular-nums text-emerald-400 notranslate"
+                      className={`text-xl font-black mt-1.5 tabular-nums notranslate ${
+                        pnlSummary.netProfit >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                      }`}
                       translate="no"
                     >
-                      {totalNetMonthlyPayroll.toFixed(2)} {currency}
+                      {pnlSummary.netProfit >= 0 ? '+' : ''}
+                      {pnlSummary.netProfit.toFixed(2)} {currency}
+                    </div>
+                  </div>
+                </div>
+              ) : activeTab === 'invoices' ? (
+                <div className="space-y-3 min-w-0">
+                  <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-3 flex flex-col md:flex-row md:items-center justify-between gap-2.5 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
+                      {renderDateFilterControls()}
+                      <div className="relative flex-1 min-w-[160px] max-w-xs">
+                        <Search
+                          className="w-3.5 h-3.5 text-[rgb(var(--muted))] absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                          aria-hidden
+                        />
+                        <input
+                          type="search"
+                          value={searchQuery}
+                          onChange={(e) => setSearchQuery(e.target.value)}
+                          placeholder="Search invoice or supplier..."
+                          aria-label="Search invoices"
+                          className="w-full bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] rounded-xl ps-8 pe-3 py-1.5 text-xs font-semibold focus:outline-none focus:border-indigo-500"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          downloadInvoicesPdf({
+                            restaurant,
+                            periodLabel: periodKey,
+                            dir,
+                            invoices: filteredInvoices,
+                          })
+                        }
+                        className="h-8 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                      >
+                        <Download className="w-3.5 h-3.5 shrink-0" aria-hidden />
+                        <span>Download Invoice</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleOpenAddInvoice}
+                        className="h-8 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                      >
+                        <Plus className="w-3.5 h-3.5 shrink-0" aria-hidden />
+                        <span>Add Invoice</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* INVOICES SUMMARY STRIP */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-xl p-3">
+                      <div className="text-[10px] font-bold text-[rgb(var(--muted))] uppercase">
+                        Suppliers Invoices
+                      </div>
+                      <div className="text-sm font-black text-rose-400 tabular-nums mt-0.5">
+                        {invoiceTotals.suppliersTotal.toFixed(2)} {currency}
+                      </div>
+                    </div>
+                    <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-xl p-3">
+                      <div className="text-[10px] font-bold text-[rgb(var(--muted))] uppercase">
+                        Others Invoices
+                      </div>
+                      <div className="text-sm font-black text-amber-300 tabular-nums mt-0.5">
+                        {invoiceTotals.othersTotal.toFixed(2)} {currency}
+                      </div>
+                    </div>
+                    <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-xl p-3">
+                      <div className="text-[10px] font-bold text-[rgb(var(--muted))] uppercase">
+                        Total (Incl. VAT)
+                      </div>
+                      <div className="text-sm font-black text-indigo-300 tabular-nums mt-0.5">
+                        {invoiceTotals.allTotal.toFixed(2)} {currency}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* INVOICES TABLE (RESPONSIVE HORIZONTAL SCROLL) */}
+                  <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl overflow-hidden">
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left border-collapse text-xs min-w-[920px]">
+                        <thead>
+                          <tr className="bg-[rgb(var(--panel-2))] border-b border-[rgb(var(--line)/0.1)] text-[10px] font-black uppercase text-[rgb(var(--muted))]">
+                            <th className="py-2.5 px-3">Number</th>
+                            <th className="py-2.5 px-3">Transaction Date</th>
+                            <th className="py-2.5 px-3">Invoice Number</th>
+                            <th className="py-2.5 px-3">Invoice Date</th>
+                            <th className="py-2.5 px-3">Category</th>
+                            <th className="py-2.5 px-3">Supplier Name</th>
+                            <th className="py-2.5 px-3 text-right">Amount</th>
+                            <th className="py-2.5 px-3 text-right">VAT</th>
+                            <th className="py-2.5 px-3 text-right">Discount</th>
+                            <th className="py-2.5 px-3 text-right">Amount Incl. VAT</th>
+                            <th className="py-2.5 px-3">Payment Mode</th>
+                            <th className="py-2.5 px-3 text-right">Actions</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[rgb(var(--line)/0.08)]">
+                          {filteredInvoices.length === 0 ? (
+                            <tr>
+                              <td
+                                colSpan={12}
+                                className="py-8 text-center text-xs font-bold text-[rgb(var(--muted))]"
+                              >
+                                No invoices recorded for {periodKey}.
+                              </td>
+                            </tr>
+                          ) : (
+                            filteredInvoices.map((inv) => (
+                              <tr key={inv.id} className="hover:bg-[rgb(var(--panel-2)/0.5)]">
+                                <td className="py-2.5 px-3 font-black tabular-nums">
+                                  {inv.row_number}
+                                </td>
+                                <td className="py-2.5 px-3 tabular-nums whitespace-nowrap">
+                                  {inv.transaction_date}
+                                </td>
+                                <td className="py-2.5 px-3 font-bold whitespace-nowrap">
+                                  {inv.invoice_number}
+                                </td>
+                                <td className="py-2.5 px-3 tabular-nums whitespace-nowrap">
+                                  {inv.invoice_date}
+                                </td>
+                                <td className="py-2.5 px-3">
+                                  <span
+                                    className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${
+                                      inv.category === 'suppliers'
+                                        ? 'bg-indigo-500/15 text-indigo-300'
+                                        : 'bg-amber-500/15 text-amber-300'
+                                    }`}
+                                  >
+                                    {inv.category}
+                                  </span>
+                                </td>
+                                <td className="py-2.5 px-3 font-semibold max-w-[180px] truncate">
+                                  {inv.supplier_name || '-'}
+                                </td>
+                                <td className="py-2.5 px-3 text-right tabular-nums">
+                                  {Number(inv.amount).toFixed(2)}
+                                </td>
+                                <td className="py-2.5 px-3 text-right tabular-nums">
+                                  {Number(inv.vat).toFixed(2)}
+                                </td>
+                                <td className="py-2.5 px-3 text-right tabular-nums">
+                                  {Number(inv.discount).toFixed(2)}
+                                </td>
+                                <td className="py-2.5 px-3 text-right font-black text-emerald-400 tabular-nums whitespace-nowrap">
+                                  {Number(inv.amount_include_vat).toFixed(2)} {currency}
+                                </td>
+                                <td className="py-2.5 px-3 uppercase text-[10px] font-black">
+                                  {inv.payment_mode}
+                                </td>
+                                <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                                  <div className="inline-flex items-center gap-1">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        downloadInvoicesPdf({
+                                          restaurant,
+                                          periodLabel: periodKey,
+                                          dir,
+                                          invoices: filteredInvoices,
+                                          singleInvoice: inv,
+                                        })
+                                      }
+                                      aria-label={`Download invoice ${inv.invoice_number}`}
+                                      className="h-7 px-2 rounded-lg bg-emerald-600/15 border border-emerald-500/30 text-emerald-300 hover:bg-emerald-600 hover:text-white text-[10px] font-black inline-flex items-center gap-1 cursor-pointer"
+                                    >
+                                      <Download className="w-3 h-3" aria-hidden />
+                                      <span>PDF</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleDeleteInvoice(inv.id)}
+                                      aria-label={`Delete invoice ${inv.invoice_number}`}
+                                      className="h-7 w-7 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 inline-flex items-center justify-center cursor-pointer"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" aria-hidden />
+                                    </button>
+                                  </div>
+                                </td>
+                              </tr>
+                            ))
+                          )}
+                        </tbody>
+                      </table>
                     </div>
                   </div>
                 </div>
               ) : activeTab === 'pnl' ? (
-                <div className="space-y-3">
+                <div className="space-y-3 min-w-0">
                   <div className="flex flex-wrap items-center justify-between gap-2 bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl px-4 py-2.5">
-                    <div className="flex items-center gap-2">
-                      <Calendar className="w-4 h-4 text-indigo-400 shrink-0" aria-hidden />
-                      <input
-                        id="pnl-month-filter"
-                        type="month"
-                        aria-label="Filter Profit & Loss by month"
-                        value={selectedMonth}
-                        onChange={(e) => setSelectedMonth(e.target.value)}
-                        className="bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] rounded-xl px-2.5 py-1.5 text-xs font-black tabular-nums"
-                      />
-                    </div>
+                    {renderDateFilterControls()}
 
                     <button
                       type="button"
                       onClick={() =>
                         downloadProfitAndLossPdf({
                           restaurant,
-                          month: selectedMonth,
+                          periodLabel: periodKey,
                           dir,
                           ordersRevenue: pnlSummary.ordersRevenue,
                           totalProfits: pnlSummary.totalProfits,
@@ -1457,55 +2005,65 @@ export default function FinancePayrollPage() {
                           electricity: pnlSummary.electricity,
                           internet: pnlSummary.internet,
                           suppliers: pnlSummary.suppliers,
+                          othersInvoicesTotal: pnlSummary.othersInvoicesTotal,
                           customLosses: pnlSummary.customLosses,
                           totalLosses: pnlSummary.totalLosses,
                           netProfit: pnlSummary.netProfit,
                         })
                       }
-                      className="h-8 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                      className="h-8 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black inline-flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap"
                     >
-                      <Download className="w-3.5 h-3.5" aria-hidden />
+                      <Download className="w-3.5 h-3.5 shrink-0" aria-hidden />
                       <span>Download P&amp;L</span>
                     </button>
                   </div>
 
                   {/* PROFITS */}
-                  <div className="bg-[rgb(var(--panel))] border border-emerald-500/25 rounded-2xl p-3.5 space-y-2">
-                    <div className="flex items-center justify-between">
+                  <div className="bg-[rgb(var(--panel))] border border-emerald-500/25 rounded-2xl p-3.5 space-y-2 min-w-0">
+                    <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2 text-emerald-400">
-                        <TrendingUp className="w-4 h-4" aria-hidden />
+                        <TrendingUp className="w-4 h-4 shrink-0" aria-hidden />
                         <h3 className="text-xs font-black uppercase">Profits</h3>
                       </div>
-                      <span className="text-xs font-black text-emerald-400 tabular-nums notranslate" translate="no">
+                      <span
+                        className="text-xs font-black text-emerald-400 tabular-nums notranslate"
+                        translate="no"
+                      >
                         {pnlSummary.totalProfits.toFixed(2)} {currency}
                       </span>
                     </div>
 
                     <div className="flex items-center justify-between gap-2 bg-[rgb(var(--panel-2))] rounded-lg px-3 py-1.5 text-xs">
                       <span className="font-bold">Orders ({pnlSummary.ordersCount})</span>
-                      <span className="font-black text-emerald-400 tabular-nums notranslate" translate="no">
+                      <span
+                        className="font-black text-emerald-400 tabular-nums notranslate"
+                        translate="no"
+                      >
                         {pnlSummary.ordersRevenue.toFixed(2)} {currency}
                       </span>
                     </div>
                   </div>
 
                   {/* LOSSES */}
-                  <div className="bg-[rgb(var(--panel))] border border-rose-500/25 rounded-2xl p-3.5 space-y-2">
-                    <div className="flex items-center justify-between gap-2">
+                  <div className="bg-[rgb(var(--panel))] border border-rose-500/25 rounded-2xl p-3.5 space-y-2 min-w-0">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2 text-rose-400">
-                        <TrendingDown className="w-4 h-4" aria-hidden />
+                        <TrendingDown className="w-4 h-4 shrink-0" aria-hidden />
                         <h3 className="text-xs font-black uppercase">Losses</h3>
                       </div>
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs font-black text-rose-400 tabular-nums notranslate" translate="no">
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span
+                          className="text-xs font-black text-rose-400 tabular-nums notranslate"
+                          translate="no"
+                        >
                           {pnlSummary.totalLosses.toFixed(2)} {currency}
                         </span>
                         <button
                           type="button"
                           onClick={() => setIsAddLossModalOpen(true)}
-                          className="h-7 px-2.5 rounded-lg bg-rose-600/15 border border-rose-500/35 text-rose-300 hover:bg-rose-600 hover:text-white text-[11px] font-black inline-flex items-center gap-1 cursor-pointer transition shrink-0"
+                          className="h-7 px-2.5 rounded-lg bg-rose-600/15 border border-rose-500/35 text-rose-300 hover:bg-rose-600 hover:text-white text-[11px] font-black inline-flex items-center gap-1 cursor-pointer transition shrink-0 whitespace-nowrap"
                         >
-                          <Plus className="w-3.5 h-3.5" aria-hidden />
+                          <Plus className="w-3.5 h-3.5 shrink-0" aria-hidden />
                           <span>Add</span>
                         </button>
                       </div>
@@ -1513,14 +2071,20 @@ export default function FinancePayrollPage() {
 
                     <div className="flex items-center justify-between gap-2 bg-[rgb(var(--panel-2))] rounded-lg px-3 py-1.5 text-xs">
                       <span className="font-bold">Payroll</span>
-                      <span className="font-black text-indigo-300 tabular-nums notranslate" translate="no">
+                      <span
+                        className="font-black text-indigo-300 tabular-nums notranslate"
+                        translate="no"
+                      >
                         {totalNetMonthlyPayroll.toFixed(2)} {currency}
                       </span>
                     </div>
 
                     <div className="flex items-center justify-between gap-2 bg-[rgb(var(--panel-2))] rounded-lg px-3 py-1.5 text-xs">
                       <span className="font-bold">Tips</span>
-                      <span className="font-black text-amber-300 tabular-nums notranslate" translate="no">
+                      <span
+                        className="font-black text-amber-300 tabular-nums notranslate"
+                        translate="no"
+                      >
                         {pnlSummary.tipsTotal.toFixed(2)} {currency}
                       </span>
                     </div>
@@ -1530,26 +2094,53 @@ export default function FinancePayrollPage() {
                         ['rent', 'Rent'],
                         ['electricity', 'Electricity'],
                         ['internet', 'Internet'],
-                        ['suppliers', 'Suppliers'],
+                        ['suppliers', 'Suppliers (Manual Base)'],
                       ] as const
                     ).map(([key, label]) => (
                       <div key={key} className="flex items-center justify-between gap-2">
-                        <label className="text-xs font-bold text-[rgb(var(--muted))]">{label}</label>
+                        <label className="text-xs font-bold text-[rgb(var(--muted))] truncate">
+                          {label}
+                        </label>
                         <div className="relative w-36 shrink-0">
                           <input
                             type="number"
                             min="0"
                             step="0.01"
                             value={pnlDraft[key]}
-                            onChange={(e) => persistPnlDraft({ ...pnlDraft, [key]: e.target.value })}
-                            className="w-full bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] rounded-lg px-2.5 py-1.5 pe-11 text-xs font-black tabular-nums text-end"
+                            onChange={(e) =>
+                              persistPnlDraft({ ...pnlDraft, [key]: e.target.value })
+                            }
+                            className="w-full bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] rounded-lg px-2.5 py-1.5 pe-12 text-xs font-black tabular-nums text-end"
                           />
-                          <span className="absolute end-2 top-1/2 -translate-y-1/2 text-[9px] font-bold text-[rgb(var(--muted))]">
+                          <span
+                            className="absolute end-2 top-1/2 -translate-y-1/2 text-[9px] font-bold text-[rgb(var(--muted))] pointer-events-none notranslate"
+                            translate="no"
+                          >
                             {currency}
                           </span>
                         </div>
                       </div>
                     ))}
+
+                    <div className="flex items-center justify-between gap-2 bg-[rgb(var(--panel-2))] rounded-lg px-3 py-1.5 text-xs">
+                      <span className="font-bold">Suppliers (Invoices Total)</span>
+                      <span
+                        className="font-black text-rose-300 tabular-nums notranslate"
+                        translate="no"
+                      >
+                        {invoiceTotals.suppliersTotal.toFixed(2)} {currency}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 bg-[rgb(var(--panel-2))] rounded-lg px-3 py-1.5 text-xs">
+                      <span className="font-bold">Others (Invoices)</span>
+                      <span
+                        className="font-black text-amber-300 tabular-nums notranslate"
+                        translate="no"
+                      >
+                        {pnlSummary.othersInvoicesTotal.toFixed(2)} {currency}
+                      </span>
+                    </div>
 
                     {pnlSummary.customLosses.map((item) => (
                       <div
@@ -1558,7 +2149,10 @@ export default function FinancePayrollPage() {
                       >
                         <span className="font-bold truncate">{item.label}</span>
                         <div className="flex items-center gap-2 shrink-0">
-                          <span className="font-black text-rose-300 tabular-nums notranslate" translate="no">
+                          <span
+                            className="font-black text-rose-300 tabular-nums notranslate"
+                            translate="no"
+                          >
                             {item.amount.toFixed(2)} {currency}
                           </span>
                           <button
@@ -1609,34 +2203,37 @@ export default function FinancePayrollPage() {
                         >
                           <div className="flex items-start justify-between gap-2">
                             <div className="min-w-0">
-                              <div className="flex items-center gap-1.5">
+                              <div className="flex items-center gap-1.5 min-w-0">
                                 <h2 className="text-xs font-black truncate">{staff.full_name}</h2>
                                 <span className="px-1.5 py-0.5 rounded-md bg-indigo-500/15 text-indigo-300 text-[9px] font-black uppercase shrink-0">
                                   {staff.role}
                                 </span>
                               </div>
-                              <p className="text-[10px] text-[rgb(var(--muted))] mt-0.5 tabular-nums">
+                              <p className="text-[10px] text-[rgb(var(--muted))] mt-0.5 tabular-nums truncate">
                                 {calc.presentDays}P · {calc.lateDays}L ({calc.totalLateMinutes}m) ·{' '}
-                                {calc.absentDays}A · {calc.totalOvertimeMinutes}m OT · {calc.recordedDays}d
+                                {calc.absentDays}A · {calc.totalOvertimeMinutes}m OT ·{' '}
+                                {calc.recordedDays}d
                               </p>
                             </div>
 
                             <div className="flex items-center gap-1 shrink-0">
                               <button
                                 type="button"
-                                onClick={() => downloadStaffPayrollPdf(calc, restaurant, selectedMonth, dir)}
-                                className="h-7 px-2 rounded-lg bg-emerald-600/15 border border-emerald-500/35 text-emerald-400 hover:bg-emerald-600 hover:text-white inline-flex items-center gap-1 text-[10px] font-black transition cursor-pointer"
+                                onClick={() =>
+                                  downloadStaffPayrollPdf(calc, restaurant, periodKey, dir)
+                                }
+                                className="h-7 px-2 rounded-lg bg-emerald-600/15 border border-emerald-500/35 text-emerald-400 hover:bg-emerald-600 hover:text-white inline-flex items-center gap-1 text-[10px] font-black transition cursor-pointer whitespace-nowrap"
                               >
-                                <FileText className="w-3 h-3" aria-hidden />
+                                <FileText className="w-3 h-3 shrink-0" aria-hidden />
                                 <span>PDF</span>
                               </button>
 
                               <button
                                 type="button"
                                 onClick={() => setSelectedStaffId(staff.id)}
-                                className="h-7 px-2 rounded-lg bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] hover:border-indigo-500/40 inline-flex items-center gap-1 text-[10px] font-black transition cursor-pointer"
+                                className="h-7 px-2 rounded-lg bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] hover:border-indigo-500/40 inline-flex items-center gap-1 text-[10px] font-black transition cursor-pointer whitespace-nowrap"
                               >
-                                <Eye className="w-3 h-3 text-indigo-400" aria-hidden />
+                                <Eye className="w-3 h-3 text-indigo-400 shrink-0" aria-hidden />
                                 <span>View</span>
                               </button>
                             </div>
@@ -1644,7 +2241,7 @@ export default function FinancePayrollPage() {
 
                           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                             <div className="flex items-center gap-1.5">
-                              <div className="relative w-32">
+                              <div className="relative w-32 shrink-0">
                                 <input
                                   type="number"
                                   min="0"
@@ -1658,10 +2255,10 @@ export default function FinancePayrollPage() {
                                   }
                                   placeholder="Salary"
                                   aria-label={`Monthly salary for ${staff.full_name}`}
-                                  className="w-full bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] rounded-lg px-2 py-1 pe-10 text-[11px] font-black tabular-nums focus:outline-none focus:border-indigo-500"
+                                  className="w-full bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] rounded-lg px-2 py-1 pe-11 text-[11px] font-black tabular-nums focus:outline-none focus:border-indigo-500"
                                 />
                                 <span
-                                  className="absolute end-2 top-1/2 -translate-y-1/2 text-[9px] font-black text-[rgb(var(--muted))] notranslate"
+                                  className="absolute end-2 top-1/2 -translate-y-1/2 text-[9px] font-black text-[rgb(var(--muted))] pointer-events-none notranslate"
                                   translate="no"
                                 >
                                   {currency}
@@ -1672,12 +2269,12 @@ export default function FinancePayrollPage() {
                                 type="button"
                                 disabled={isSavingThis}
                                 onClick={() =>
-                                  persistStaffSalary(
+                                  void persistStaffSalary(
                                     staff.id,
                                     Math.max(0, Number(salaryInputs[staff.id] ?? 0) || 0)
                                   )
                                 }
-                                className="h-7 px-2.5 rounded-lg bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] hover:border-indigo-500/40 text-[10px] font-black inline-flex items-center gap-1 cursor-pointer disabled:opacity-50 shrink-0"
+                                className="h-7 px-2.5 rounded-lg bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] hover:border-indigo-500/40 text-[10px] font-black inline-flex items-center gap-1 cursor-pointer disabled:opacity-50 shrink-0 whitespace-nowrap"
                               >
                                 {isSavingThis ? (
                                   <Loader2 className="w-3 h-3 animate-spin" aria-hidden />
@@ -1688,14 +2285,18 @@ export default function FinancePayrollPage() {
                               </button>
                             </div>
 
-                            <span className="font-black text-[11px] text-emerald-400 tabular-nums notranslate" translate="no">
+                            <span
+                              className="font-black text-[11px] text-emerald-400 tabular-nums notranslate"
+                              translate="no"
+                            >
                               Net: {calc.netPay.toFixed(2)} {currency}
                             </span>
                           </div>
 
                           <div className="pt-1 border-t border-[rgb(var(--line)/0.08)] text-[10px] text-[rgb(var(--muted))] tabular-nums">
-                            A:-{calc.absenceDeduction.toFixed(2)} · L:-{calc.lateDeduction.toFixed(2)} · OT:+
-                            {calc.overtimePay.toFixed(2)} ({calc.overtimeMultiplier}x)
+                            A:-{calc.absenceDeduction.toFixed(2)} · L:-
+                            {calc.lateDeduction.toFixed(2)} · OT:+{calc.overtimePay.toFixed(2)} (
+                            {calc.overtimeMultiplier}x)
                           </div>
                         </div>
                       );
@@ -1707,6 +2308,239 @@ export default function FinancePayrollPage() {
           </SubscriptionGate>
         )}
       </main>
+
+      {/* ADD INVOICE MODAL (VERTICAL FORM) */}
+      {isAddInvoiceOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setIsAddInvoiceOpen(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] rounded-3xl overflow-hidden max-h-[88dvh] flex flex-col"
+          >
+            <div className="p-4 border-b border-[rgb(var(--line)/0.1)] flex items-center justify-between">
+              <h2 className="text-sm font-black">Add Invoice</h2>
+              <button
+                type="button"
+                onClick={() => setIsAddInvoiceOpen(false)}
+                aria-label="Close add invoice modal"
+                className="w-8 h-8 rounded-full bg-[rgb(var(--panel-2))] flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" aria-hidden />
+              </button>
+            </div>
+
+            <div className="p-4 space-y-2.5 overflow-y-auto text-xs">
+              <div>
+                <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                  Transaction Date
+                </label>
+                <input
+                  type="date"
+                  value={invoiceDraft.transaction_date}
+                  onChange={(e) =>
+                    setInvoiceDraft((prev) => ({ ...prev, transaction_date: e.target.value }))
+                  }
+                  className="w-full bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] rounded-xl px-3 py-2 font-bold tabular-nums"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                  Invoice Number
+                </label>
+                <input
+                  type="text"
+                  value={invoiceDraft.invoice_number}
+                  onChange={(e) =>
+                    setInvoiceDraft((prev) => ({ ...prev, invoice_number: e.target.value }))
+                  }
+                  placeholder="INV-2026-001"
+                  className="w-full bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] rounded-xl px-3 py-2 font-bold"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                  Invoice Date
+                </label>
+                <input
+                  type="date"
+                  value={invoiceDraft.invoice_date}
+                  onChange={(e) =>
+                    setInvoiceDraft((prev) => ({ ...prev, invoice_date: e.target.value }))
+                  }
+                  className="w-full bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] rounded-xl px-3 py-2 font-bold tabular-nums"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                  Category
+                </label>
+                <select
+                  value={invoiceDraft.category}
+                  onChange={(e) =>
+                    setInvoiceDraft((prev) => ({
+                      ...prev,
+                      category: e.target.value as InvoiceCategory,
+                    }))
+                  }
+                  className="w-full bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] rounded-xl px-3 py-2 font-bold"
+                >
+                  <option value="suppliers">Suppliers</option>
+                  <option value="other">Other</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                  Supplier Name
+                </label>
+                <input
+                  type="text"
+                  value={invoiceDraft.supplier_name}
+                  onChange={(e) =>
+                    setInvoiceDraft((prev) => ({ ...prev, supplier_name: e.target.value }))
+                  }
+                  placeholder="Supplier name"
+                  className="w-full bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] rounded-xl px-3 py-2 font-bold"
+                />
+              </div>
+
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                    Amount
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={invoiceDraft.amount}
+                    onChange={(e) => {
+                      const amt = e.target.value;
+                      const calc = computeInvoiceTotal(
+                        parseNonNegative(amt),
+                        parseNonNegative(invoiceDraft.vat),
+                        parseNonNegative(invoiceDraft.discount)
+                      );
+                      setInvoiceDraft((prev) => ({
+                        ...prev,
+                        amount: amt,
+                        amount_include_vat: String(calc),
+                      }));
+                    }}
+                    className="w-full bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] rounded-xl px-2.5 py-2 font-black tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                    VAT
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={invoiceDraft.vat}
+                    onChange={(e) => {
+                      const vatVal = e.target.value;
+                      const calc = computeInvoiceTotal(
+                        parseNonNegative(invoiceDraft.amount),
+                        parseNonNegative(vatVal),
+                        parseNonNegative(invoiceDraft.discount)
+                      );
+                      setInvoiceDraft((prev) => ({
+                        ...prev,
+                        vat: vatVal,
+                        amount_include_vat: String(calc),
+                      }));
+                    }}
+                    className="w-full bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] rounded-xl px-2.5 py-2 font-black tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                    Discount
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={invoiceDraft.discount}
+                    onChange={(e) => {
+                      const disc = e.target.value;
+                      const calc = computeInvoiceTotal(
+                        parseNonNegative(invoiceDraft.amount),
+                        parseNonNegative(invoiceDraft.vat),
+                        parseNonNegative(disc)
+                      );
+                      setInvoiceDraft((prev) => ({
+                        ...prev,
+                        discount: disc,
+                        amount_include_vat: String(calc),
+                      }));
+                    }}
+                    className="w-full bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] rounded-xl px-2.5 py-2 font-black tabular-nums"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                  Amount Include VAT ({currency})
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={invoiceDraft.amount_include_vat}
+                  onChange={(e) =>
+                    setInvoiceDraft((prev) => ({ ...prev, amount_include_vat: e.target.value }))
+                  }
+                  className="w-full bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] rounded-xl px-3 py-2 font-black tabular-nums"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                  Mode Payment
+                </label>
+                <select
+                  value={invoiceDraft.payment_mode}
+                  onChange={(e) =>
+                    setInvoiceDraft((prev) => ({
+                      ...prev,
+                      payment_mode: e.target.value as PaymentMode,
+                    }))
+                  }
+                  className="w-full bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] rounded-xl px-3 py-2 font-bold"
+                >
+                  <option value="cash">Cash</option>
+                  <option value="card">Card</option>
+                </select>
+              </div>
+
+              <button
+                type="button"
+                disabled={savingInvoice}
+                onClick={() => void handleSaveInvoice()}
+                className="w-full h-10 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-black inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                {savingInvoice ? (
+                  <Loader2 className="w-4 h-4 animate-spin" aria-hidden />
+                ) : (
+                  <Save className="w-4 h-4" aria-hidden />
+                )}
+                <span>Save Invoice</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ADD LOSS MODAL */}
       {isAddLossModalOpen && (
@@ -1725,6 +2559,7 @@ export default function FinancePayrollPage() {
               <button
                 type="button"
                 onClick={() => setIsAddLossModalOpen(false)}
+                aria-label="Close add loss modal"
                 className="w-8 h-8 rounded-full bg-[rgb(var(--panel-2))] flex items-center justify-center cursor-pointer"
               >
                 <X className="w-4 h-4" aria-hidden />
@@ -1802,8 +2637,7 @@ export default function FinancePayrollPage() {
 
             <div className="p-4 space-y-4">
               <p className="text-xs text-[rgb(var(--muted))] leading-relaxed">
-                إذا كان لدى الموظف ساعات إضافية (Overtime)، فما هو المعامل الذي يُحتسب به الأجر
-                الإضافي لمطعمك؟
+                Select the multiplier used to calculate overtime pay for your restaurant staff.
               </p>
 
               <div className="flex flex-wrap gap-1.5">
@@ -1848,7 +2682,7 @@ export default function FinancePayrollPage() {
               <button
                 type="button"
                 disabled={savingOvertime}
-                onClick={handleSaveOvertimeSettings}
+                onClick={() => void handleSaveOvertimeSettings()}
                 className="w-full h-10 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white text-xs font-black inline-flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-50"
               >
                 {savingOvertime ? (
@@ -1878,33 +2712,33 @@ export default function FinancePayrollPage() {
             <div className="p-4 border-b border-[rgb(var(--line)/0.1)] flex items-center justify-between gap-2">
               <div className="min-w-0">
                 <h2 className="text-sm font-black truncate">
-                  {selectedPayroll.staff.full_name} — {selectedMonth}
+                  {selectedPayroll.staff.full_name} — {periodKey}
                 </h2>
                 <p
                   className="text-[11px] text-emerald-400 font-black tabular-nums notranslate"
                   translate="no"
                 >
-                  Net Pay: {selectedPayroll.netPay.toFixed(2)} {currency} · {selectedPayroll.recordedDays}{' '}
-                  attendance days · {selectedPayroll.workHoursPerDay}h/d · OT{' '}
-                  {selectedPayroll.overtimeMultiplier}x
+                  Net Pay: {selectedPayroll.netPay.toFixed(2)} {currency} ·{' '}
+                  {selectedPayroll.recordedDays} attendance days · {selectedPayroll.workHoursPerDay}
+                  h/d · OT {selectedPayroll.overtimeMultiplier}x
                 </p>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
                   onClick={() =>
-                    downloadStaffPayrollPdf(selectedPayroll, restaurant, selectedMonth, dir)
+                    downloadStaffPayrollPdf(selectedPayroll, restaurant, periodKey, dir)
                   }
-                  className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-black inline-flex items-center gap-1 cursor-pointer"
+                  className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-black inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
                 >
-                  <FileText className="w-3.5 h-3.5" aria-hidden />
+                  <FileText className="w-3.5 h-3.5 shrink-0" aria-hidden />
                   <span>Download Payroll</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setSelectedStaffId(null)}
                   aria-label="Close breakdown"
-                  className="w-8 h-8 rounded-full bg-[rgb(var(--panel-2))] flex items-center justify-center cursor-pointer"
+                  className="w-8 h-8 rounded-full bg-[rgb(var(--panel-2))] flex items-center justify-center cursor-pointer shrink-0"
                 >
                   <X className="w-4 h-4" aria-hidden />
                 </button>
@@ -1914,14 +2748,16 @@ export default function FinancePayrollPage() {
             <div className="p-3 grid grid-cols-2 sm:grid-cols-4 gap-2 border-b border-[rgb(var(--line)/0.08)] text-[11px]">
               <div className="bg-[rgb(var(--panel-2))] rounded-xl p-2.5">
                 <div className="text-[rgb(var(--muted))] flex items-center gap-1">
-                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" aria-hidden />
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" aria-hidden />
                   <span>Present</span>
                 </div>
-                <div className="font-black mt-0.5 tabular-nums">{selectedPayroll.presentDays}</div>
+                <div className="font-black mt-0.5 tabular-nums">
+                  {selectedPayroll.presentDays}
+                </div>
               </div>
               <div className="bg-[rgb(var(--panel-2))] rounded-xl p-2.5">
                 <div className="text-[rgb(var(--muted))] flex items-center gap-1">
-                  <AlertTriangle className="w-3.5 h-3.5 text-amber-400" aria-hidden />
+                  <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" aria-hidden />
                   <span>Late Min</span>
                 </div>
                 <div className="font-black mt-0.5 tabular-nums">
@@ -1930,14 +2766,16 @@ export default function FinancePayrollPage() {
               </div>
               <div className="bg-[rgb(var(--panel-2))] rounded-xl p-2.5">
                 <div className="text-[rgb(var(--muted))] flex items-center gap-1">
-                  <XCircle className="w-3.5 h-3.5 text-rose-400" aria-hidden />
+                  <XCircle className="w-3.5 h-3.5 text-rose-400 shrink-0" aria-hidden />
                   <span>Absent</span>
                 </div>
-                <div className="font-black mt-0.5 tabular-nums">{selectedPayroll.absentDays}</div>
+                <div className="font-black mt-0.5 tabular-nums">
+                  {selectedPayroll.absentDays}
+                </div>
               </div>
               <div className="bg-[rgb(var(--panel-2))] rounded-xl p-2.5">
                 <div className="text-[rgb(var(--muted))] flex items-center gap-1">
-                  <Palmtree className="w-3.5 h-3.5 text-sky-400" aria-hidden />
+                  <Palmtree className="w-3.5 h-3.5 text-sky-400 shrink-0" aria-hidden />
                   <span>Overtime</span>
                 </div>
                 <div className="font-black mt-0.5 tabular-nums">
@@ -1949,7 +2787,7 @@ export default function FinancePayrollPage() {
             <div className="p-3 overflow-y-auto space-y-2 flex-1">
               {selectedPayroll.days.length === 0 ? (
                 <div className="bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)] rounded-xl p-6 text-center text-xs font-bold text-[rgb(var(--muted))]">
-                  No attendance records found in staff_attendance for {selectedMonth}.
+                  No attendance records found in staff_attendance for {periodKey}.
                 </div>
               ) : (
                 selectedPayroll.days.map((d) => (
@@ -1963,7 +2801,7 @@ export default function FinancePayrollPage() {
                       </div>
                       <div className="text-[10px] text-[rgb(var(--muted))] flex flex-wrap items-center gap-2 mt-0.5 tabular-nums">
                         <span className="inline-flex items-center gap-1">
-                          <FileCheck2 className="w-3 h-3" aria-hidden />
+                          <FileCheck2 className="w-3 h-3 shrink-0" aria-hidden />
                           In: {d.checkIn || '--'} · Out: {d.checkOut || '--'}
                         </span>
                         {d.lateMinutes > 0 && (

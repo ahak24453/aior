@@ -8,7 +8,7 @@ import {
   useRef,
   type FormEvent,
 } from 'react';
-import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { useRouter } from 'next/navigation';
 import {
   UtensilsCrossed,
@@ -31,14 +31,21 @@ import {
   BookOpen,
   CalendarPlus,
 } from 'lucide-react';
+import { getSupabaseClient } from '@/lib/supabase/client';
 import {
   DEFAULT_LANGUAGE,
   GOOGTRANS_COOKIE,
+  SUPPORTED_LANGUAGES,
   normalizeAppLanguage,
   readGoogleTranslateCookie,
   writeGoogleTranslateCookie,
   type AppLanguage,
-} from '@/components/language';
+  type SupabaseLikeClient,
+} from '@/lib/language-manager';
+import {
+  performFullSessionCleanupAndLogout,
+  buildHomeRedirectUrl,
+} from '@/lib/session-idle-guard';
 
 type LangCode = AppLanguage;
 
@@ -157,325 +164,13 @@ declare global {
   }
 }
 
-interface Dictionary {
-  appTitle: string;
-  searchPlaceholder: string;
-  clearSearch: string;
-  closeModal: string;
-  dismissNotice: string;
-  suggestionsRestaurants: string;
-  suggestionsDishes: string;
-  enableGpsNotice: string;
-  enableGpsBtn: string;
-  nearMe: string;
-  locating: string;
-  loadingCatalog: string;
-  searchAreaBtn: string;
-  rangeLabel: string;
-  rangeHint: string;
-  mapPickHint: string;
-  foundInRange: string;
-  metersAway: string;
-  kmAway: string;
-  openNow: string;
-  closedNow: string;
-  viewMenu: string;
-  bookBtn: string;
-  noRestaurantsFound: string;
-  bookingModalTitle: string;
-  guestName: string;
-  guestPhone: string;
-  dateLabel: string;
-  timeLabel: string;
-  guestsCount: string;
-  noteLabel: string;
-  notePlaceholder: string;
-  submitReservation: string;
-  reservationSuccess: string;
-  profileModalTitle: string;
-  languageLabel: string;
-  themeLabel: string;
-  saveProfile: string;
-  profileSaved: string;
-  logoutLabel: string;
-  gpsRequiredError: string;
-  gpsUnavailableError: string;
-  fillRequiredFields: string;
-  searchPointLabel: string;
-}
-
 const PLATFORM_OWNER_ID = 'ae98b6f1-01d6-4e2f-8726-7c569ff81509';
 const MIN_RADIUS_METERS = 100;
 const MAX_RADIUS_METERS = 50000;
 const FALLBACK_LANG_ORDER: LangCode[] = ['en', 'ar', 'fr', 'es', 'ru'];
 
-const DICTIONARY: Record<LangCode, Dictionary> = {
-  ar: {
-    appTitle: 'منصات المطاعم',
-    searchPlaceholder: 'ابحث عن طبق أو مطعم...',
-    clearSearch: 'مسح البحث',
-    closeModal: 'إغلاق',
-    dismissNotice: 'إخفاء التنبيه',
-    suggestionsRestaurants: 'المطاعم',
-    suggestionsDishes: 'الأطباق',
-    enableGpsNotice: 'يرجى تفعيل خدمة GPS لتحديد المسافة والبحث حولك بسلاسة.',
-    enableGpsBtn: 'تفعيل GPS',
-    nearMe: 'مطاعم قريبة مني',
-    locating: 'جاري التحديد...',
-    loadingCatalog: 'جاري تحميل المطاعم...',
-    searchAreaBtn: 'بحث',
-    rangeLabel: 'نطاق البحث',
-    rangeHint: '100م – 50كم',
-    mapPickHint: 'انقر على الخريطة لاختيار موقع آخر ثم اضغط بحث',
-    foundInRange: 'مطاعم',
-    metersAway: 'م',
-    kmAway: 'كم',
-    openNow: 'مفتوح',
-    closedNow: 'مغلق',
-    viewMenu: 'عرض القائمة',
-    bookBtn: 'احجز',
-    noRestaurantsFound: 'لا توجد مطاعم ضمن النطاق المحدد.',
-    bookingModalTitle: 'حجز طاولة',
-    guestName: 'اسم الزبون',
-    guestPhone: 'رقم الهاتف',
-    dateLabel: 'تاريخ الحجز',
-    timeLabel: 'الوقت',
-    guestsCount: 'عدد الأفراد',
-    noteLabel: 'ملاحظة',
-    notePlaceholder: 'اكتب ملاحظتك هنا...',
-    submitReservation: 'تأكيد الحجز',
-    reservationSuccess: 'تم إرسال حجزك بنجاح.',
-    profileModalTitle: 'الملف الشخصي',
-    languageLabel: 'لغة العرض',
-    themeLabel: 'المظهر',
-    saveProfile: 'حفظ',
-    profileSaved: 'تم حفظ البيانات.',
-    logoutLabel: 'تسجيل الخروج',
-    gpsRequiredError: 'تعذر تحديد موقع GPS. يرجى تفعيل الموقع.',
-    gpsUnavailableError: 'المتصفح لا يدعم GPS.',
-    fillRequiredFields: 'يرجى تعبئة الاسم والهاتف والتاريخ والوقت.',
-    searchPointLabel: 'نقطة البحث',
-  },
-  en: {
-    appTitle: 'Restaurant Platforms',
-    searchPlaceholder: 'Search dish or restaurant...',
-    clearSearch: 'Clear search',
-    closeModal: 'Close',
-    dismissNotice: 'Dismiss',
-    suggestionsRestaurants: 'Restaurants',
-    suggestionsDishes: 'Dishes',
-    enableGpsNotice: 'Please enable GPS so distance and nearby search work smoothly.',
-    enableGpsBtn: 'Enable GPS',
-    nearMe: 'Restaurants near me',
-    locating: 'Locating...',
-    loadingCatalog: 'Loading restaurants...',
-    searchAreaBtn: 'Search',
-    rangeLabel: 'Search Range',
-    rangeHint: '100m – 50km',
-    mapPickHint: 'Tap on the map to pick another place, then press Search',
-    foundInRange: 'restaurants',
-    metersAway: 'm',
-    kmAway: 'km',
-    openNow: 'Open',
-    closedNow: 'Closed',
-    viewMenu: 'View Menu',
-    bookBtn: 'Book',
-    noRestaurantsFound: 'No restaurants found in this range.',
-    bookingModalTitle: 'Reserve a Table',
-    guestName: 'Customer Name',
-    guestPhone: 'Phone Number',
-    dateLabel: 'Reservation Date',
-    timeLabel: 'Time',
-    guestsCount: 'Guests',
-    noteLabel: 'Note',
-    notePlaceholder: 'Write a note...',
-    submitReservation: 'Confirm Booking',
-    reservationSuccess: 'Your reservation has been saved.',
-    profileModalTitle: 'Profile',
-    languageLabel: 'Display Language',
-    themeLabel: 'Theme',
-    saveProfile: 'Save',
-    profileSaved: 'Profile saved.',
-    logoutLabel: 'Logout',
-    gpsRequiredError: 'Could not get GPS location. Please enable location.',
-    gpsUnavailableError: 'Geolocation is not supported on this browser.',
-    fillRequiredFields: 'Please fill name, phone, date, and time.',
-    searchPointLabel: 'Search Pin',
-  },
-  es: {
-    appTitle: 'Plataformas de Restaurantes',
-    searchPlaceholder: 'Buscar plato o restaurante...',
-    clearSearch: 'Borrar búsqueda',
-    closeModal: 'Cerrar',
-    dismissNotice: 'Descartar',
-    suggestionsRestaurants: 'Restaurantes',
-    suggestionsDishes: 'Platos',
-    enableGpsNotice: 'Activa el GPS para calcular distancias y buscar con fluidez.',
-    enableGpsBtn: 'Activar GPS',
-    nearMe: 'Restaurantes cerca de mí',
-    locating: 'Ubicando...',
-    loadingCatalog: 'Cargando restaurantes...',
-    searchAreaBtn: 'Buscar',
-    rangeLabel: 'Rango de búsqueda',
-    rangeHint: '100m – 50km',
-    mapPickHint: 'Toca el mapa para elegir otro lugar y pulsa Buscar',
-    foundInRange: 'restaurantes',
-    metersAway: 'm',
-    kmAway: 'km',
-    openNow: 'Abierto',
-    closedNow: 'Cerrado',
-    viewMenu: 'Ver menú',
-    bookBtn: 'Reservar',
-    noRestaurantsFound: 'No se encontraron restaurantes en este rango.',
-    bookingModalTitle: 'Reservar una mesa',
-    guestName: 'Nombre del cliente',
-    guestPhone: 'Teléfono',
-    dateLabel: 'Fecha de reserva',
-    timeLabel: 'Hora',
-    guestsCount: 'Personas',
-    noteLabel: 'Nota',
-    notePlaceholder: 'Escribe una nota...',
-    submitReservation: 'Confirmar reserva',
-    reservationSuccess: 'Reserva guardada con éxito.',
-    profileModalTitle: 'Perfil',
-    languageLabel: 'Idioma de visualización',
-    themeLabel: 'Tema',
-    saveProfile: 'Guardar',
-    profileSaved: 'Perfil guardado.',
-    logoutLabel: 'Cerrar sesión',
-    gpsRequiredError: 'No se pudo obtener GPS. Activa la ubicación.',
-    gpsUnavailableError: 'El navegador no soporta GPS.',
-    fillRequiredFields: 'Completa nombre, teléfono, fecha y hora.',
-    searchPointLabel: 'Punto de búsqueda',
-  },
-  fr: {
-    appTitle: 'Plateformes de Restaurants',
-    searchPlaceholder: 'Rechercher un plat ou restaurant...',
-    clearSearch: 'Effacer la recherche',
-    closeModal: 'Fermer',
-    dismissNotice: 'Ignorer',
-    suggestionsRestaurants: 'Restaurants',
-    suggestionsDishes: 'Plats',
-    enableGpsNotice: 'Activez le GPS pour afficher les distances et rechercher facilement.',
-    enableGpsBtn: 'Activer GPS',
-    nearMe: 'Restaurants près de moi',
-    locating: 'Localisation...',
-    loadingCatalog: 'Chargement des restaurants...',
-    searchAreaBtn: 'Rechercher',
-    rangeLabel: 'Rayon de recherche',
-    rangeHint: '100m – 50km',
-    mapPickHint: 'Appuyez sur la carte pour choisir un lieu, puis Rechercher',
-    foundInRange: 'restaurants',
-    metersAway: 'm',
-    kmAway: 'km',
-    openNow: 'Ouvert',
-    closedNow: 'Fermé',
-    viewMenu: 'Voir le menu',
-    bookBtn: 'Réserver',
-    noRestaurantsFound: 'Aucun restaurant trouvé dans ce rayon.',
-    bookingModalTitle: 'Réserver une table',
-    guestName: 'Nom du client',
-    guestPhone: 'Téléphone',
-    dateLabel: 'Date de réservation',
-    timeLabel: 'Heure',
-    guestsCount: 'Personnes',
-    noteLabel: 'Note',
-    notePlaceholder: 'Ajouter une note...',
-    submitReservation: 'Confirmer',
-    reservationSuccess: 'Réservation enregistrée.',
-    profileModalTitle: 'Profil',
-    languageLabel: "Langue d'affichage",
-    themeLabel: 'Thème',
-    saveProfile: 'Enregistrer',
-    profileSaved: 'Profil enregistré.',
-    logoutLabel: 'Déconnexion',
-    gpsRequiredError: 'GPS indisponible. Activez la localisation.',
-    gpsUnavailableError: 'Géolocalisation non prise en charge.',
-    fillRequiredFields: 'Veuillez remplir nom, téléphone, date et heure.',
-    searchPointLabel: 'Point de recherche',
-  },
-  ru: {
-    appTitle: 'Платформы ресторанов',
-    searchPlaceholder: 'Поиск блюда или ресторана...',
-    clearSearch: 'Очистить поиск',
-    closeModal: 'Закрыть',
-    dismissNotice: 'Скрыть',
-    suggestionsRestaurants: 'Рестораны',
-    suggestionsDishes: 'Блюда',
-    enableGpsNotice: 'Включите GPS для точного расчёта расстояния и поиска.',
-    enableGpsBtn: 'Включить GPS',
-    nearMe: 'Рестораны рядом',
-    locating: 'Поиск...',
-    loadingCatalog: 'Загрузка ресторанов...',
-    searchAreaBtn: 'Найти',
-    rangeLabel: 'Радиус поиска',
-    rangeHint: '100м – 50км',
-    mapPickHint: 'Нажмите на карту, чтобы выбрать точку, затем нажмите Найти',
-    foundInRange: 'ресторанов',
-    metersAway: 'м',
-    kmAway: 'км',
-    openNow: 'Открыто',
-    closedNow: 'Закрыто',
-    viewMenu: 'Меню',
-    bookBtn: 'Бронь',
-    noRestaurantsFound: 'Рестораны в заданном радиусе не найдены.',
-    bookingModalTitle: 'Бронирование стола',
-    guestName: 'Имя клиента',
-    guestPhone: 'Телефон',
-    dateLabel: 'Дата бронирования',
-    timeLabel: 'Время',
-    guestsCount: 'Гости',
-    noteLabel: 'Заметка',
-    notePlaceholder: 'Введите заметку...',
-    submitReservation: 'Подтвердить',
-    reservationSuccess: 'Бронирование сохранено.',
-    profileModalTitle: 'Профиль',
-    languageLabel: 'Язык интерфейса',
-    themeLabel: 'Тема',
-    saveProfile: 'Сохранить',
-    profileSaved: 'Профиль сохранён.',
-    logoutLabel: 'Выйти',
-    gpsRequiredError: 'Не удалось получить GPS. Разрешите доступ.',
-    gpsUnavailableError: 'Геолокация не поддерживается.',
-    fillRequiredFields: 'Заполните имя, телефон, дату и время.',
-    searchPointLabel: 'Точка поиска',
-  },
-};
-
-const LANG_OPTIONS: { code: LangCode; label: string }[] = [
-  { code: 'en', label: 'English' },
-  { code: 'ar', label: 'العربية' },
-  { code: 'es', label: 'Español' },
-  { code: 'fr', label: 'Français' },
-  { code: 'ru', label: 'Русский' },
-];
-
 const STORAGE_LANG_KEY = 'allinone_client_lang';
 const STORAGE_CLIENT_PROFILE_KEY = 'allinone_client_profile';
-
-type GlobalWithSupabase = typeof globalThis & {
-  __allinone_supabase__?: SupabaseClient;
-};
-
-function getSupabaseClient(): SupabaseClient | null {
-  if (typeof window === 'undefined') return null;
-  const g = globalThis as GlobalWithSupabase;
-  if (g.__allinone_supabase__) return g.__allinone_supabase__;
-
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
-  const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim();
-  if (!url || !key) return null;
-
-  const client = createClient(url, key, {
-    auth: {
-      persistSession: true,
-      autoRefreshToken: true,
-      detectSessionInUrl: true,
-    },
-  });
-  g.__allinone_supabase__ = client;
-  return client;
-}
 
 function getCalendarDayKeyInTimezone(
   dateInput: Date | string,
@@ -686,6 +381,7 @@ export default function CustomerRestaurantsPage() {
   const [customerPhone, setCustomerPhone] = useState<string>('');
   const [profileModalOpen, setProfileModalOpen] = useState<boolean>(false);
   const [savingProfile, setSavingProfile] = useState<boolean>(false);
+  const [loggingOut, setLoggingOut] = useState<boolean>(false);
 
   const [bookingRestaurant, setBookingRestaurant] =
     useState<RestaurantRow | null>(null);
@@ -700,7 +396,6 @@ export default function CustomerRestaurantsPage() {
     text: string;
   } | null>(null);
 
-  const t = DICTIONARY[lang];
   const rtl = lang === 'ar';
 
   const persistLangLocal = useCallback((nextLang: LangCode) => {
@@ -720,21 +415,19 @@ export default function CustomerRestaurantsPage() {
       document.documentElement.dir = normalized === 'ar' ? 'rtl' : 'ltr';
       writeGoogleTranslateCookie(normalized, {
         forceReload: Boolean(options?.reload),
+        explicitUserChange: Boolean(options?.reload),
       });
     },
     [persistLangLocal]
   );
 
-  const formatDistance = useCallback(
-    (meters: number | null) => {
-      if (meters === null) return null;
-      if (meters < 1000) return `${meters} ${t.metersAway}`;
-      const km = meters / 1000;
-      const formatted = Number.isInteger(km) ? String(km) : km.toFixed(1);
-      return `${formatted} ${t.kmAway}`;
-    },
-    [t.metersAway, t.kmAway]
-  );
+  const formatDistance = useCallback((meters: number | null) => {
+    if (meters === null) return null;
+    if (meters < 1000) return `${meters} m`;
+    const km = meters / 1000;
+    const formatted = Number.isInteger(km) ? String(km) : km.toFixed(1);
+    return `${formatted} km`;
+  }, []);
 
   const notify = useCallback((type: 'success' | 'error', text: string) => {
     setBanner({ type, text });
@@ -861,7 +554,7 @@ export default function CustomerRestaurantsPage() {
       await fetchClientPreferredLanguage(supabase, userId);
     };
 
-    (async () => {
+    void (async () => {
       try {
         const { data: authData } = await supabase.auth.getUser();
         const uid = authData?.user?.id;
@@ -902,11 +595,21 @@ export default function CustomerRestaurantsPage() {
   };
 
   const handleLogout = async () => {
-    const supabase = getSupabaseClient();
-    if (supabase) {
-      await supabase.auth.signOut().catch(() => {});
+    if (loggingOut) return;
+    setLoggingOut(true);
+    try {
+      const supabase = getSupabaseClient();
+      const cleaned = await performFullSessionCleanupAndLogout(
+        supabase,
+        buildHomeRedirectUrl('logout'),
+        { skipStaffRoutes: false }
+      );
+      if (!cleaned) {
+        router.replace('/');
+      }
+    } finally {
+      setLoggingOut(false);
     }
-    router.push('/');
   };
 
   const fetchVisibleCatalog = useCallback(async (supabase: SupabaseClient) => {
@@ -999,12 +702,13 @@ export default function CustomerRestaurantsPage() {
     } catch (err) {
       notify(
         'error',
-        (err as { message?: string })?.message || t.gpsRequiredError
+        (err as { message?: string })?.message ||
+          'Could not get GPS location. Please enable location.'
       );
     } finally {
       setLoadingRestaurants(false);
     }
-  }, [fetchClientPreferredLanguage, fetchVisibleCatalog, notify, t.gpsRequiredError]);
+  }, [fetchClientPreferredLanguage, fetchVisibleCatalog, notify]);
 
   useEffect(() => {
     void loadRestaurantsAndItems();
@@ -1012,7 +716,7 @@ export default function CustomerRestaurantsPage() {
 
   const handleNearMeClick = useCallback(() => {
     if (typeof window === 'undefined' || !navigator.geolocation) {
-      notify('error', t.gpsUnavailableError);
+      notify('error', 'Geolocation is not supported on this browser.');
       return;
     }
 
@@ -1056,7 +760,10 @@ export default function CustomerRestaurantsPage() {
       () => {
         setLocatingGps(false);
         setShowGpsNotice(true);
-        notify('error', t.gpsRequiredError);
+        notify(
+          'error',
+          'Could not get GPS location. Please enable location.'
+        );
       },
       {
         enableHighAccuracy: true,
@@ -1066,8 +773,6 @@ export default function CustomerRestaurantsPage() {
     );
   }, [
     notify,
-    t.gpsUnavailableError,
-    t.gpsRequiredError,
     searchRadiusMeters,
     searchQuery,
     fetchClientPreferredLanguage,
@@ -1101,7 +806,8 @@ export default function CustomerRestaurantsPage() {
     } catch (err) {
       notify(
         'error',
-        (err as { message?: string })?.message || t.gpsRequiredError
+        (err as { message?: string })?.message ||
+          'Could not get GPS location. Please enable location.'
       );
     } finally {
       setLoadingRestaurants(false);
@@ -1354,6 +1060,19 @@ export default function CustomerRestaurantsPage() {
     formatDistance,
   ]);
 
+  useEffect(() => {
+    return () => {
+      restaurantMarkersRef.current.forEach((m) => m.remove());
+      restaurantMarkersRef.current = [];
+      circleLayerRef.current?.remove();
+      circleLayerRef.current = null;
+      centerMarkerRef.current?.remove();
+      centerMarkerRef.current = null;
+      mapInstanceRef.current?.remove();
+      mapInstanceRef.current = null;
+    };
+  }, []);
+
   const handleOpenProfileModal = async () => {
     setProfileModalOpen(true);
     const supabase = getSupabaseClient();
@@ -1416,14 +1135,18 @@ export default function CustomerRestaurantsPage() {
       }
 
       const prevCookieLang = readGoogleTranslateCookie() ?? DEFAULT_LANGUAGE;
-      writeGoogleTranslateCookie(lang, { forceReload: prevCookieLang !== lang });
+      writeGoogleTranslateCookie(lang, {
+        forceReload: prevCookieLang !== lang,
+        explicitUserChange: prevCookieLang !== lang,
+      });
 
       setProfileModalOpen(false);
-      notify('success', t.profileSaved);
+      notify('success', 'Profile saved.');
     } catch (err) {
       notify(
         'error',
-        (err as { message?: string })?.message || t.fillRequiredFields
+        (err as { message?: string })?.message ||
+          'Please fill name, phone, date, and time.'
       );
     } finally {
       setSavingProfile(false);
@@ -1446,7 +1169,7 @@ export default function CustomerRestaurantsPage() {
       !bookingDate ||
       !bookingTime
     ) {
-      notify('error', t.fillRequiredFields);
+      notify('error', 'Please fill name, phone, date, and time.');
       return;
     }
 
@@ -1504,11 +1227,12 @@ export default function CustomerRestaurantsPage() {
 
       setBookingNote('');
       setBookingRestaurant(null);
-      notify('success', t.reservationSuccess);
+      notify('success', 'Your reservation has been saved.');
     } catch (err) {
       notify(
         'error',
-        (err as { message?: string })?.message || t.fillRequiredFields
+        (err as { message?: string })?.message ||
+          'Please fill name, phone, date, and time.'
       );
     } finally {
       setSubmittingBooking(false);
@@ -1526,42 +1250,41 @@ export default function CustomerRestaurantsPage() {
       dir={rtl ? 'rtl' : 'ltr'}
       lang={lang}
       data-googtrans-cookie={GOOGTRANS_COOKIE}
+      data-lang-bridge={String(Boolean(getSupabaseClient() as unknown as SupabaseLikeClient))}
       className={`${
         theme === 'dark' ? 'dark' : ''
-      } min-h-dvh w-full bg-[rgb(var(--bg))] text-[rgb(var(--fg))] flex justify-center`}
+      } min-h-dvh w-full overflow-x-clip bg-[rgb(var(--bg))] text-[rgb(var(--fg))] flex flex-col`}
     >
-      <style>{`
-        :root { --bg:241 244 249; --panel:255 255 255; --panel-2:245 247 251; --fg:12 15 24; --muted:95 103 118; --line:0 0 0; }
-        .dark { --bg:6 8 13; --panel:13 16 25; --panel-2:19 23 36; --fg:244 246 250; --muted:152 161 178; --line:255 255 255; }
-      `}</style>
-
-      <div className="w-full max-w-[430px] min-h-dvh bg-[rgb(var(--bg))] border-x border-[rgb(var(--line)/0.08)] flex flex-col relative shadow-2xl">
-        <header className="sticky top-0 z-30 bg-[rgb(var(--panel)/0.96)] backdrop-blur-xl border-b border-[rgb(var(--line)/0.08)] px-3.5 pt-3 pb-3 space-y-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-indigo-600 to-violet-500 flex items-center justify-center text-white shrink-0 shadow-md shadow-indigo-600/25">
+      <div className="w-full max-w-7xl mx-auto flex-1 flex flex-col min-w-0">
+        <header className="sticky top-0 z-30 bg-[rgb(var(--panel)/0.95)] backdrop-blur-xl border-b border-[rgb(var(--line)/0.1)] px-4 sm:px-6 py-3.5 space-y-3">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-indigo-600 to-violet-500 flex items-center justify-center text-white shrink-0 shadow-md shadow-indigo-600/25">
                 <UtensilsCrossed className="w-4 h-4" aria-hidden />
               </div>
-              <h1 className="text-sm font-black truncate">{t.appTitle}</h1>
+              <h1 className="text-sm sm:text-base font-black truncate">
+                Restaurant Platforms
+              </h1>
             </div>
 
-            <div className="flex items-center gap-1.5 shrink-0">
+            <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
                 onClick={handleOpenProfileModal}
-                aria-label={t.profileModalTitle}
-                title={t.profileModalTitle}
-                className="w-8 h-8 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] flex items-center justify-center text-[rgb(var(--fg))] hover:border-indigo-500/50 transition cursor-pointer"
+                aria-label="Profile"
+                title="Profile"
+                className="h-9 px-3 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] flex items-center gap-1.5 text-xs font-bold text-[rgb(var(--fg))] hover:border-indigo-500/50 transition cursor-pointer shrink-0"
               >
-                <User className="w-4 h-4 text-indigo-400" aria-hidden />
+                <User className="w-4 h-4 text-indigo-400 shrink-0" aria-hidden />
+                <span className="hidden sm:inline">Profile</span>
               </button>
 
               <button
                 type="button"
                 onClick={handleToggleTheme}
-                aria-label={t.themeLabel}
-                title={t.themeLabel}
-                className="w-8 h-8 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] flex items-center justify-center text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] transition cursor-pointer"
+                aria-label="Theme"
+                title="Theme"
+                className="w-9 h-9 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] flex items-center justify-center text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] transition cursor-pointer shrink-0"
               >
                 {theme === 'dark' ? (
                   <Sun className="w-4 h-4" aria-hidden />
@@ -1573,19 +1296,25 @@ export default function CustomerRestaurantsPage() {
               <button
                 type="button"
                 onClick={handleLogout}
-                aria-label={t.logoutLabel}
-                title={t.logoutLabel}
-                className="w-8 h-8 rounded-xl bg-rose-500/10 border border-rose-500/25 flex items-center justify-center text-rose-400 hover:bg-rose-500/20 transition cursor-pointer"
+                disabled={loggingOut}
+                aria-label="Logout"
+                title="Logout"
+                className="h-9 px-3 rounded-xl bg-rose-500/10 border border-rose-500/25 flex items-center gap-1.5 text-xs font-bold text-rose-400 hover:bg-rose-500/20 transition cursor-pointer shrink-0 disabled:opacity-60"
               >
-                <LogOut className="w-4 h-4" aria-hidden />
+                {loggingOut ? (
+                  <Loader2 className="w-4 h-4 animate-spin" aria-hidden />
+                ) : (
+                  <LogOut className="w-4 h-4 shrink-0" aria-hidden />
+                )}
+                <span className="hidden sm:inline">Logout</span>
               </button>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
             <div ref={searchBoxRef} className="relative flex-1 min-w-0">
               <Search
-                className="w-4 h-4 text-[rgb(var(--muted))] absolute top-1/2 -translate-y-1/2 start-3 pointer-events-none"
+                className="w-4 h-4 text-[rgb(var(--muted))] absolute top-1/2 -translate-y-1/2 start-3.5 pointer-events-none"
                 aria-hidden
               />
               <input
@@ -1598,8 +1327,8 @@ export default function CustomerRestaurantsPage() {
                   setSearchFocused(true);
                   if (!radiusFilterApplied) setAppliedQuery(val);
                 }}
-                placeholder={t.searchPlaceholder}
-                className="w-full min-w-0 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] rounded-xl ps-9 pe-8 py-2 text-xs font-semibold text-[rgb(var(--fg))] placeholder:text-[rgb(var(--muted))]/70 focus:outline-none focus:border-indigo-500/60"
+                placeholder="Search dish or restaurant..."
+                className="w-full min-w-0 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] rounded-xl ps-10 pe-9 py-2.5 text-xs sm:text-sm font-semibold text-[rgb(var(--fg))] placeholder:text-[rgb(var(--muted))]/70 focus:outline-none focus:border-indigo-500/60"
               />
               {searchQuery && (
                 <button
@@ -1609,20 +1338,20 @@ export default function CustomerRestaurantsPage() {
                     setAppliedQuery('');
                     setSearchFocused(false);
                   }}
-                  aria-label={t.clearSearch}
-                  title={t.clearSearch}
-                  className="absolute top-1/2 -translate-y-1/2 end-2.5 text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] cursor-pointer"
+                  aria-label="Clear search"
+                  title="Clear search"
+                  className="absolute top-1/2 -translate-y-1/2 end-3 text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] cursor-pointer"
                 >
-                  <X className="w-3.5 h-3.5" aria-hidden />
+                  <X className="w-4 h-4" aria-hidden />
                 </button>
               )}
 
               {hasSuggestions && (
-                <div className="absolute top-full mt-1.5 inset-x-0 z-40 rounded-2xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] shadow-2xl max-h-72 overflow-y-auto p-2 space-y-2">
+                <div className="absolute top-full mt-1.5 inset-x-0 z-40 rounded-2xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] shadow-2xl max-h-72 overflow-y-auto p-2.5 space-y-2.5">
                   {searchSuggestions.matchedRestaurants.length > 0 && (
                     <div className="space-y-1">
                       <div className="px-2 py-0.5 text-[10px] font-black uppercase text-indigo-400">
-                        {t.suggestionsRestaurants}
+                        Restaurants
                       </div>
                       {searchSuggestions.matchedRestaurants.map((rest) => (
                         <button
@@ -1633,7 +1362,7 @@ export default function CustomerRestaurantsPage() {
                             setAppliedQuery(rest.name);
                             setSearchFocused(false);
                           }}
-                          className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl hover:bg-[rgb(var(--panel-2))] text-start text-xs font-bold cursor-pointer"
+                          className="w-full flex items-center justify-between gap-3 px-3 py-2 rounded-xl hover:bg-[rgb(var(--panel-2))] text-start text-xs font-bold cursor-pointer"
                         >
                           <span className="truncate">{rest.name}</span>
                           <span className="text-[10px] text-[rgb(var(--muted))] shrink-0">
@@ -1647,7 +1376,7 @@ export default function CustomerRestaurantsPage() {
                   {searchSuggestions.matchedDishes.length > 0 && (
                     <div className="space-y-1">
                       <div className="px-2 py-0.5 text-[10px] font-black uppercase text-emerald-400">
-                        {t.suggestionsDishes}
+                        Dishes
                       </div>
                       {searchSuggestions.matchedDishes.map(
                         ({ item, name, restaurant }) => (
@@ -1664,7 +1393,7 @@ export default function CustomerRestaurantsPage() {
                                 'noopener,noreferrer'
                               );
                             }}
-                            className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl hover:bg-[rgb(var(--panel-2))] text-start cursor-pointer"
+                            className="w-full flex items-center justify-between gap-3 px-3 py-2 rounded-xl hover:bg-[rgb(var(--panel-2))] text-start cursor-pointer"
                           >
                             <div className="min-w-0">
                               <div className="text-xs font-black truncate">
@@ -1674,7 +1403,7 @@ export default function CustomerRestaurantsPage() {
                                 {restaurant.name}
                               </div>
                             </div>
-                            <span className="text-[10px] font-extrabold text-indigo-400 tabular-nums shrink-0">
+                            <span className="text-[11px] font-extrabold text-indigo-400 tabular-nums shrink-0">
                               {item.price_label?.trim() ||
                                 `${Number(item.price).toFixed(2)} ${
                                   restaurant.currency_code
@@ -1693,50 +1422,50 @@ export default function CustomerRestaurantsPage() {
               type="button"
               onClick={handleNearMeClick}
               disabled={locatingGps}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-black transition cursor-pointer shrink-0 shadow-md shadow-indigo-600/25 disabled:opacity-60"
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black transition cursor-pointer shrink-0 shadow-md shadow-indigo-600/25 disabled:opacity-60"
             >
               {locatingGps ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden />
+                <Loader2 className="w-4 h-4 animate-spin" aria-hidden />
               ) : (
-                <Navigation className="w-3.5 h-3.5" aria-hidden />
+                <Navigation className="w-4 h-4" aria-hidden />
               )}
-              <span className="max-w-[116px] truncate">
-                {locatingGps ? t.locating : t.nearMe}
-              </span>
+              <span>{locatingGps ? 'Locating...' : 'Restaurants near me'}</span>
             </button>
           </div>
         </header>
 
-        <main className="flex-1 px-3.5 py-3.5 pb-8 space-y-4">
+        <main className="flex-1 px-4 sm:px-6 py-5 pb-10 space-y-5 min-w-0">
           {!gpsEnabled && showGpsNotice && (
             <div
               role="alert"
-              className="flex items-center justify-between gap-2.5 rounded-2xl px-3.5 py-2.5 text-xs font-bold border bg-indigo-500/12 border-indigo-500/30 text-indigo-300"
+              className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl px-4 py-3 text-xs font-bold border bg-indigo-500/12 border-indigo-500/30 text-indigo-300"
             >
-              <div className="flex items-center gap-2 min-w-0">
+              <div className="flex items-center gap-2.5 min-w-0">
                 <Navigation
                   className="w-4 h-4 shrink-0 text-indigo-400"
                   aria-hidden
                 />
-                <span className="leading-snug">{t.enableGpsNotice}</span>
+                <span className="leading-snug">
+                  Please enable GPS so distance and nearby search work smoothly.
+                </span>
               </div>
-              <div className="flex items-center gap-1.5 shrink-0">
+              <div className="flex items-center gap-2 shrink-0 self-end sm:self-auto">
                 <button
                   type="button"
                   onClick={handleNearMeClick}
                   disabled={locatingGps}
-                  className="px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-black cursor-pointer disabled:opacity-60"
+                  className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black cursor-pointer disabled:opacity-60"
                 >
-                  {t.enableGpsBtn}
+                  Enable GPS
                 </button>
                 <button
                   type="button"
                   onClick={() => setShowGpsNotice(false)}
-                  aria-label={t.dismissNotice}
-                  title={t.dismissNotice}
-                  className="p-1 rounded-lg hover:bg-white/10 cursor-pointer"
+                  aria-label="Dismiss"
+                  title="Dismiss"
+                  className="p-1.5 rounded-lg hover:bg-white/10 cursor-pointer"
                 >
-                  <X className="w-3.5 h-3.5" aria-hidden />
+                  <X className="w-4 h-4" aria-hidden />
                 </button>
               </div>
             </div>
@@ -1745,7 +1474,7 @@ export default function CustomerRestaurantsPage() {
           {banner && (
             <div
               role="status"
-              className={`flex items-center gap-2 rounded-2xl px-3.5 py-2.5 text-xs font-bold border ${
+              className={`flex items-center gap-2.5 rounded-2xl px-4 py-3 text-xs font-bold border ${
                 banner.type === 'success'
                   ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-400'
                   : 'bg-rose-500/10 border-rose-500/25 text-rose-400'
@@ -1760,217 +1489,223 @@ export default function CustomerRestaurantsPage() {
             </div>
           )}
 
-          <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-3 space-y-3 shadow-sm">
-            <div className="flex items-center gap-1.5 text-[11px] text-[rgb(var(--muted))] font-bold">
-              <Crosshair
-                className="w-3.5 h-3.5 text-indigo-400 shrink-0"
-                aria-hidden
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+            <section className="lg:col-span-5 lg:sticky lg:top-28 bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-4 space-y-3.5 shadow-sm min-w-0">
+              <div className="flex items-center gap-2 text-xs text-[rgb(var(--muted))] font-bold">
+                <Crosshair
+                  className="w-4 h-4 text-indigo-400 shrink-0"
+                  aria-hidden
+                />
+                <span className="leading-snug">
+                  Tap on the map to pick another place, then press Search
+                </span>
+              </div>
+
+              <div
+                ref={mapContainerRef}
+                className="w-full h-56 sm:h-64 rounded-xl overflow-hidden border border-[rgb(var(--line)/0.12)] bg-[rgb(var(--panel-2))] z-10"
               />
-              <span className="truncate">{t.mapPickHint}</span>
-            </div>
 
-            <div
-              ref={mapContainerRef}
-              className="w-full h-48 rounded-xl overflow-hidden border border-[rgb(var(--line)/0.12)] bg-[rgb(var(--panel-2))] z-10"
-            />
+              <div className="space-y-1.5 pt-0.5">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="inline-flex items-center gap-1.5 font-black">
+                    <SlidersHorizontal
+                      className="w-3.5 h-3.5 text-indigo-400"
+                      aria-hidden
+                    />
+                    <span>Search Range:</span>
+                    <span className="text-indigo-400 tabular-nums">
+                      {formatDistance(searchRadiusMeters)}
+                    </span>
+                  </span>
+                  <span className="text-[11px] font-bold text-[rgb(var(--muted))] tabular-nums">
+                    100m – 50km
+                  </span>
+                </div>
 
-            <div className="space-y-1.5 pt-0.5">
-              <div className="flex items-center justify-between gap-2 text-xs">
-                <span className="inline-flex items-center gap-1.5 font-black">
-                  <SlidersHorizontal
-                    className="w-3.5 h-3.5 text-indigo-400"
+                <input
+                  type="range"
+                  min={MIN_RADIUS_METERS}
+                  max={MAX_RADIUS_METERS}
+                  step={100}
+                  value={searchRadiusMeters}
+                  onChange={(e) => setSearchRadiusMeters(Number(e.target.value))}
+                  aria-label="Search Range"
+                  className="w-full accent-indigo-600 cursor-pointer"
+                />
+
+                <div className="flex items-center justify-between text-[11px] font-bold text-[rgb(var(--muted))] tabular-nums">
+                  <span>100 m</span>
+                  <span>50 km</span>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1">
+                <span className="text-xs text-[rgb(var(--muted))] font-semibold truncate tabular-nums">
+                  Search Pin: {searchCenter.lat.toFixed(4)},{' '}
+                  {searchCenter.lng.toFixed(4)}
+                </span>
+
+                <button
+                  type="button"
+                  onClick={handleSearchClick}
+                  disabled={loadingRestaurants}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black transition cursor-pointer shrink-0 shadow-md shadow-indigo-600/25 disabled:opacity-60"
+                >
+                  {loadingRestaurants ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden />
+                  ) : (
+                    <Search className="w-3.5 h-3.5" aria-hidden />
+                  )}
+                  <span>Search</span>
+                </button>
+              </div>
+            </section>
+
+            <section className="lg:col-span-7 space-y-3.5 min-w-0">
+              <div className="flex items-center justify-between gap-2 px-0.5">
+                <span className="text-xs font-black text-[rgb(var(--muted))] uppercase tracking-wider">
+                  Restaurant Platforms
+                </span>
+                <span className="text-xs font-bold text-[rgb(var(--muted))] tabular-nums">
+                  {filteredRestaurants.length} restaurants
+                </span>
+              </div>
+
+              {loadingRestaurants ? (
+                <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-10 flex items-center justify-center gap-2.5 text-xs sm:text-sm font-bold text-[rgb(var(--muted))]">
+                  <Loader2
+                    className="w-4 h-4 animate-spin text-indigo-400"
                     aria-hidden
                   />
-                  <span>{t.rangeLabel}:</span>
-                  <span className="text-indigo-400 tabular-nums">
-                    {formatDistance(searchRadiusMeters)}
-                  </span>
-                </span>
-                <span className="text-[10px] font-bold text-[rgb(var(--muted))] tabular-nums">
-                  {t.rangeHint}
-                </span>
-              </div>
-
-              <input
-                type="range"
-                min={MIN_RADIUS_METERS}
-                max={MAX_RADIUS_METERS}
-                step={100}
-                value={searchRadiusMeters}
-                onChange={(e) => setSearchRadiusMeters(Number(e.target.value))}
-                aria-label={t.rangeLabel}
-                className="w-full accent-indigo-600 cursor-pointer"
-              />
-
-              <div className="flex items-center justify-between text-[10px] font-bold text-[rgb(var(--muted))] tabular-nums">
-                <span>100 {t.metersAway}</span>
-                <span>50 {t.kmAway}</span>
-              </div>
-            </div>
-
-            <div className="flex items-center justify-between gap-2 pt-1">
-              <span className="text-[11px] text-[rgb(var(--muted))] font-semibold truncate tabular-nums">
-                {t.searchPointLabel}: {searchCenter.lat.toFixed(4)},{' '}
-                {searchCenter.lng.toFixed(4)}
-              </span>
-
-              <button
-                type="button"
-                onClick={handleSearchClick}
-                disabled={loadingRestaurants}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black transition cursor-pointer shrink-0 shadow-md shadow-indigo-600/25 disabled:opacity-60"
-              >
-                {loadingRestaurants ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden />
-                ) : (
-                  <Search className="w-3.5 h-3.5" aria-hidden />
-                )}
-                <span>{t.searchAreaBtn}</span>
-              </button>
-            </div>
-          </div>
-
-          <div className="flex items-center justify-between gap-2 px-0.5">
-            <span className="text-xs font-black text-[rgb(var(--muted))] uppercase tracking-wider">
-              {t.appTitle}
-            </span>
-            <span className="text-[11px] font-bold text-[rgb(var(--muted))] tabular-nums">
-              {filteredRestaurants.length} {t.foundInRange}
-            </span>
-          </div>
-
-          {loadingRestaurants ? (
-            <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-8 flex items-center justify-center gap-2 text-xs font-bold text-[rgb(var(--muted))]">
-              <Loader2
-                className="w-4 h-4 animate-spin text-indigo-400"
-                aria-hidden
-              />
-              <span>{t.loadingCatalog}</span>
-            </div>
-          ) : filteredRestaurants.length === 0 ? (
-            <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-8 text-center text-xs text-[rgb(var(--muted))]">
-              {t.noRestaurantsFound}
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {filteredRestaurants.map((rest) => {
-                const distLabel = formatDistance(rest.distanceMeters);
-                return (
-                  <article
-                    key={rest.id}
-                    className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-3.5 space-y-3"
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      {rest.logo_url ? (
-                        <img
-                          src={rest.logo_url}
-                          alt={rest.name}
-                          className="w-12 h-12 rounded-xl object-cover border border-[rgb(var(--line)/0.12)] shrink-0"
-                        />
-                      ) : (
-                        <div className="w-12 h-12 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] flex items-center justify-center shrink-0">
-                          <UtensilsCrossed
-                            className="w-5 h-5 text-indigo-400"
-                            aria-hidden
-                          />
-                        </div>
-                      )}
-
-                      <div className="min-w-0 flex-1 space-y-1">
-                        <h2 className="text-sm font-black truncate">
-                          {rest.name}
-                        </h2>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          {distLabel && (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-500/15 text-emerald-400 text-[10px] font-black tabular-nums">
-                              <MapPin className="w-3 h-3" aria-hidden />
-                              <span>{distLabel}</span>
-                            </span>
-                          )}
-                          {rest.openNow !== null && (
-                            <span
-                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-bold ${
-                                rest.openNow
-                                  ? 'bg-indigo-500/15 text-indigo-400'
-                                  : 'bg-rose-500/15 text-rose-400'
-                              }`}
-                            >
-                              <Clock className="w-3 h-3" aria-hidden />
-                              <span>
-                                {rest.openNow ? t.openNow : t.closedNow}
-                              </span>
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-2 pt-1">
-                      <button
-                        type="button"
-                        onClick={() => setBookingRestaurant(rest)}
-                        className="py-2 px-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-black transition cursor-pointer inline-flex items-center justify-center gap-1.5 min-w-0"
+                  <span>Loading restaurants...</span>
+                </div>
+              ) : filteredRestaurants.length === 0 ? (
+                <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-10 text-center text-xs sm:text-sm text-[rgb(var(--muted))]">
+                  No restaurants found in this range.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                  {filteredRestaurants.map((rest) => {
+                    const distLabel = formatDistance(rest.distanceMeters);
+                    return (
+                      <article
+                        key={rest.id}
+                        className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-4 flex flex-col justify-between gap-3.5 min-w-0"
                       >
-                        <CalendarPlus
-                          className="w-3.5 h-3.5 shrink-0"
-                          aria-hidden
-                        />
-                        <span className="truncate">{t.bookBtn}</span>
-                      </button>
+                        <div className="flex items-start gap-3 min-w-0">
+                          {rest.logo_url ? (
+                            <img
+                              src={rest.logo_url}
+                              alt={rest.name}
+                              className="w-12 h-12 rounded-xl object-cover border border-[rgb(var(--line)/0.12)] shrink-0"
+                            />
+                          ) : (
+                            <div className="w-12 h-12 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] flex items-center justify-center shrink-0">
+                              <UtensilsCrossed
+                                className="w-5 h-5 text-indigo-400"
+                                aria-hidden
+                              />
+                            </div>
+                          )}
 
-                      <button
-                        type="button"
-                        onClick={() => {
-                          window.open(
-                            `/restaurant-menu/${encodeURIComponent(rest.id)}`,
-                            '_blank',
-                            'noopener,noreferrer'
-                          );
-                        }}
-                        className="py-2 px-2.5 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] hover:border-indigo-500/40 text-[11px] font-bold transition cursor-pointer inline-flex items-center justify-center gap-1.5 min-w-0"
-                      >
-                        <BookOpen
-                          className="w-3.5 h-3.5 text-indigo-400 shrink-0"
-                          aria-hidden
-                        />
-                        <span className="truncate">{t.viewMenu}</span>
-                      </button>
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
-          )}
+                          <div className="min-w-0 flex-1 space-y-1.5">
+                            <h2 className="text-sm font-black truncate">
+                              {rest.name}
+                            </h2>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {distLabel && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-500/15 text-emerald-400 text-[11px] font-black tabular-nums">
+                                  <MapPin className="w-3 h-3" aria-hidden />
+                                  <span>{distLabel}</span>
+                                </span>
+                              )}
+                              {rest.openNow !== null && (
+                                <span
+                                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-bold ${
+                                    rest.openNow
+                                      ? 'bg-indigo-500/15 text-indigo-400'
+                                      : 'bg-rose-500/15 text-rose-400'
+                                  }`}
+                                >
+                                  <Clock className="w-3 h-3" aria-hidden />
+                                  <span>{rest.openNow ? 'Open' : 'Closed'}</span>
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => setBookingRestaurant(rest)}
+                            className="py-2.5 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black transition cursor-pointer inline-flex items-center justify-center gap-1.5 min-w-0"
+                          >
+                            <CalendarPlus
+                              className="w-3.5 h-3.5 shrink-0"
+                              aria-hidden
+                            />
+                            <span className="truncate">Book</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              window.open(
+                                `/restaurant-menu/${encodeURIComponent(
+                                  rest.id
+                                )}`,
+                                '_blank',
+                                'noopener,noreferrer'
+                              );
+                            }}
+                            className="py-2.5 px-3 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] hover:border-indigo-500/40 text-xs font-bold transition cursor-pointer inline-flex items-center justify-center gap-1.5 min-w-0"
+                          >
+                            <BookOpen
+                              className="w-3.5 h-3.5 text-indigo-400 shrink-0"
+                              aria-hidden
+                            />
+                            <span className="truncate">View Menu</span>
+                          </button>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          </div>
         </main>
       </div>
 
       {profileModalOpen && (
         <div
-          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3.5"
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
           onClick={() => setProfileModalOpen(false)}
         >
           <div
             role="dialog"
             aria-modal="true"
             onClick={(e) => e.stopPropagation()}
-            className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] rounded-3xl max-w-sm w-full p-5 relative shadow-2xl space-y-4"
+            className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] rounded-3xl max-w-md w-full max-h-[90dvh] overflow-y-auto p-5 sm:p-6 relative shadow-2xl space-y-4"
           >
             <button
               type="button"
               onClick={() => setProfileModalOpen(false)}
-              aria-label={t.closeModal}
-              className="absolute top-4 end-4 w-8 h-8 rounded-full bg-[rgb(var(--panel-2))] flex items-center justify-center cursor-pointer"
+              aria-label="Close"
+              className="absolute top-5 end-5 w-8 h-8 rounded-full bg-[rgb(var(--panel-2))] flex items-center justify-center cursor-pointer"
             >
               <X className="w-4 h-4" aria-hidden />
             </button>
 
-            <h3 className="text-base font-black">{t.profileModalTitle}</h3>
+            <h3 className="text-base font-black pe-10">Profile</h3>
 
-            <form onSubmit={handleSaveProfile} className="space-y-3">
+            <form onSubmit={handleSaveProfile} className="space-y-3.5">
               <div className="notranslate" translate="no">
-                <label className="flex items-center gap-1.5 text-xs font-bold text-[rgb(var(--muted))] mb-1">
+                <label className="flex items-center gap-1.5 text-xs font-bold text-[rgb(var(--muted))] mb-1.5">
                   <Globe className="w-3.5 h-3.5 text-indigo-400" aria-hidden />
-                  <span>{t.languageLabel}</span>
+                  <span>Display Language</span>
                 </label>
                 <select
                   value={lang}
@@ -1980,17 +1715,17 @@ export default function CustomerRestaurantsPage() {
                   }}
                   className={inputCls}
                 >
-                  {LANG_OPTIONS.map((opt) => (
+                  {SUPPORTED_LANGUAGES.map((opt) => (
                     <option key={opt.code} value={opt.code}>
-                      {opt.label}
+                      {opt.nativeLabel}
                     </option>
                   ))}
                 </select>
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1">
-                  {t.guestName}
+                <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1.5">
+                  Customer Name
                 </label>
                 <input
                   type="text"
@@ -2001,9 +1736,9 @@ export default function CustomerRestaurantsPage() {
               </div>
 
               <div>
-                <label className="flex items-center gap-1.5 text-xs font-bold text-[rgb(var(--muted))] mb-1">
+                <label className="flex items-center gap-1.5 text-xs font-bold text-[rgb(var(--muted))] mb-1.5">
                   <Phone className="w-3.5 h-3.5 text-indigo-400" aria-hidden />
-                  <span>{t.guestPhone}</span>
+                  <span>Phone Number</span>
                 </label>
                 <input
                   type="tel"
@@ -2016,12 +1751,12 @@ export default function CustomerRestaurantsPage() {
               <button
                 type="submit"
                 disabled={savingProfile}
-                className="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black cursor-pointer flex items-center justify-center gap-2 disabled:opacity-60"
+                className="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs sm:text-sm font-black cursor-pointer flex items-center justify-center gap-2 disabled:opacity-60"
               >
                 {savingProfile && (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden />
+                  <Loader2 className="w-4 h-4 animate-spin" aria-hidden />
                 )}
-                <span>{t.saveProfile}</span>
+                <span>Save</span>
               </button>
             </form>
           </div>
@@ -2030,25 +1765,25 @@ export default function CustomerRestaurantsPage() {
 
       {bookingRestaurant && (
         <div
-          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3.5"
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
           onClick={() => setBookingRestaurant(null)}
         >
           <div
             role="dialog"
             aria-modal="true"
             onClick={(e) => e.stopPropagation()}
-            className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] rounded-3xl max-w-sm w-full max-h-[90dvh] overflow-y-auto p-5 relative shadow-2xl space-y-4"
+            className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] rounded-3xl max-w-md w-full max-h-[90dvh] overflow-y-auto p-5 sm:p-6 relative shadow-2xl space-y-4"
           >
             <button
               type="button"
               onClick={() => setBookingRestaurant(null)}
-              aria-label={t.closeModal}
-              className="absolute top-4 end-4 w-8 h-8 rounded-full bg-[rgb(var(--panel-2))] flex items-center justify-center cursor-pointer"
+              aria-label="Close"
+              className="absolute top-5 end-5 w-8 h-8 rounded-full bg-[rgb(var(--panel-2))] flex items-center justify-center cursor-pointer"
             >
               <X className="w-4 h-4" aria-hidden />
             </button>
 
-            <div className="pe-8 flex items-center gap-3 min-w-0">
+            <div className="pe-10 flex items-center gap-3 min-w-0">
               {bookingRestaurant.logo_url ? (
                 <img
                   src={bookingRestaurant.logo_url}
@@ -2066,7 +1801,7 @@ export default function CustomerRestaurantsPage() {
 
               <div className="min-w-0">
                 <h3 className="text-base font-black truncate">
-                  {t.bookingModalTitle}
+                  Reserve a Table
                 </h3>
                 <p className="text-xs text-[rgb(var(--muted))] font-bold truncate">
                   {bookingRestaurant.name}
@@ -2074,10 +1809,10 @@ export default function CustomerRestaurantsPage() {
               </div>
             </div>
 
-            <form onSubmit={handleConfirmBooking} className="space-y-3">
+            <form onSubmit={handleConfirmBooking} className="space-y-3.5">
               <div>
-                <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1">
-                  {t.guestName}
+                <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1.5">
+                  Customer Name
                 </label>
                 <input
                   required
@@ -2089,8 +1824,8 @@ export default function CustomerRestaurantsPage() {
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1">
-                  {t.guestPhone}
+                <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1.5">
+                  Phone Number
                 </label>
                 <input
                   required
@@ -2101,10 +1836,10 @@ export default function CustomerRestaurantsPage() {
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1">
-                    {t.dateLabel}
+                  <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1.5">
+                    Reservation Date
                   </label>
                   <input
                     required
@@ -2116,8 +1851,8 @@ export default function CustomerRestaurantsPage() {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1">
-                    {t.timeLabel}
+                  <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1.5">
+                    Time
                   </label>
                   <input
                     required
@@ -2130,8 +1865,8 @@ export default function CustomerRestaurantsPage() {
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1">
-                  {t.guestsCount}
+                <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1.5">
+                  Guests
                 </label>
                 <input
                   required
@@ -2147,14 +1882,14 @@ export default function CustomerRestaurantsPage() {
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1">
-                  {t.noteLabel}
+                <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1.5">
+                  Note
                 </label>
                 <textarea
                   rows={2}
                   value={bookingNote}
                   onChange={(e) => setBookingNote(e.target.value)}
-                  placeholder={t.notePlaceholder}
+                  placeholder="Write a note..."
                   className={inputCls}
                 />
               </div>
@@ -2162,12 +1897,12 @@ export default function CustomerRestaurantsPage() {
               <button
                 type="submit"
                 disabled={submittingBooking}
-                className="w-full py-3 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 text-white text-xs font-black cursor-pointer flex items-center justify-center gap-2 disabled:opacity-60"
+                className="w-full py-3 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 text-white text-xs sm:text-sm font-black cursor-pointer flex items-center justify-center gap-2 disabled:opacity-60"
               >
                 {submittingBooking && (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden />
+                  <Loader2 className="w-4 h-4 animate-spin" aria-hidden />
                 )}
-                <span>{t.submitReservation}</span>
+                <span>Confirm Booking</span>
               </button>
             </form>
           </div>

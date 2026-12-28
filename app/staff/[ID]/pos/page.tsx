@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { type SupabaseClient } from '@supabase/supabase-js';
 import { useParams, usePathname, useRouter } from 'next/navigation';
 import {
   Search,
@@ -35,6 +35,7 @@ import {
   Check,
 } from 'lucide-react';
 
+import { getSupabaseClient } from '@/lib/supabase/client';
 import {
   applyDocumentLanguage,
   DEFAULT_LANGUAGE,
@@ -44,7 +45,7 @@ import {
   type AppLanguage,
   type LanguageTarget,
   type SupabaseLikeClient,
-} from '@/components/language';
+} from '@/lib/language-manager';
 
 import {
   buildOrderPrintJobs,
@@ -229,6 +230,9 @@ interface QueuedOrderItem {
 interface QueuedOrder {
   clientId: string;
   existingOrderId?: string | null;
+  existingOrderNumber?: number | null;
+  existingSubtotal?: number;
+  existingDiscountAmount?: number;
   restaurant_id: string;
   staff_id: string | null;
   order_type: OrderType;
@@ -253,346 +257,73 @@ const SECTION_LABELS: Record<PrinterSection, string> = {
   bakery: 'Bakery',
 };
 
+// English-only code strings; translation is handled via Google Translate bridge.
 const POS_LABELS = {
-  ar: {
-    activeOrders: 'الطلبات النشطة',
-    readyOrders: 'Ready',
-    newOrder: 'New Order',
-    noActiveOrders: 'لا توجد طلبات لليوم مطابقة للطاولات المحددة',
-    chooseType: 'اختر نوع الطلب',
-    dineIn: 'داخل المطعم',
-    takeaway: 'سفري',
-    delivery: 'توصيل',
-    assignedTablesBtn: 'Assigned Tables',
-    assignedTableModalTitle: 'Assigned Table',
-    assignedBillPrinterBtn: 'Assigned Bill Printer',
-    assignedBillPrinterTitle: 'اختيار طابعة الفواتير للنادل',
-    assignedBillPrinterHint:
-      'تظهر فقط الطابعات النشطة المفعّلة لطباعة الفواتير والموجهة للنادل (waiter أو both).',
-    noWaiterBillPrinters:
-      'لا توجد طابعة فواتير مخصصة للنادل حالياً. فعّل Prints Bills و Bill Recipient (Waiter / Both) من إعدادات المطعم.',
-    selectPrinterAction: 'اختيار',
-    selectedLabel: 'محددة',
-    tableNumber: 'رقم الطاولة',
-    guestsCount: 'عدد الزبناء',
-    customerName: 'اسم الزبون',
-    customerPhone: 'رقم الهاتف',
-    deliveryPlatform: 'شركة التوصيل',
-    start: 'Start',
-    back: 'Back',
-    categoriesTitle: 'الفئات',
-    searchPlaceholder: 'ابحث عن منتج...',
-    quantity: 'الكمية',
-    itemNotePlaceholder: 'ملاحظة للمطبخ (مثلاً: بدون سكر...)',
-    confirmOrder: 'Confirm Order',
-    confirmedBtn: 'Confirmed',
-    currentOrder: 'Current Order',
-    emptyCart: 'لا توجد منتجات جديدة في الطلب الحالي',
-    sendToProcess: 'Send to process the order',
-    addMoreItems: 'Add items',
-    printBill: 'Print Bill',
-    billPrinted: 'تم إرسال الفاتورة إلى طابعة النادل',
-    billPrintFallback: 'تعذر الوصول لوكيل الطباعة — تم فتح الفاتورة للطباعة',
-    sentItemsLocked: 'منتجات مرسلة للمطبخ',
-    unpaidAddAllowed: 'الطلب غير مدفوع — يمكنك إضافة منتجات جديدة',
-    table: 'طاولة',
-    sync: 'مزامنة',
-    orderSent: 'تم إرسال الطلب وطباعة التذاكر بنجاح',
-    orderSentPrintWarn: 'تم إرسال الطلب، لكن بعض الطابعات لم تستجب',
-    queuedOffline: 'تم حفظ الطلب محلياً للمزامنة',
-    staffAuthTitle: 'تأكيد هوية الموظف',
-    staffPasswordPlaceholder: 'أدخل كلمة السر',
-    wrongPassword: 'كلمة السر غير صحيحة',
-    unlockStaff: 'تأكيد الدخول',
-    orderDetails: 'Order Details',
-    sortByUpdated: 'حسب آخر تعديل',
-    sortByTable: 'حسب أرقام الطاولات',
-    rangeFrom: 'من طاولة',
-    rangeTo: 'إلى طاولة',
-    addRange: 'إضافة المجال',
-    singleTable: 'طاولة إضافية (مثلاً 55 أو 68)',
-    addTable: 'إضافة',
-    clearTables: 'مسح الكل',
-    selectedTablesHint: 'اختر الطاولات ثم اضغط Confirmed لعرض طلباتها فقط.',
-    allUnpaidFilter: 'كل غير المدفوعة',
-    showAllTablesFilter: 'عرض الكل',
-    pageUnavailable: 'هذه الصفحة غير متاحة حالياً. يرجى المحاولة لاحقاً.',
-  },
-  en: {
-    activeOrders: 'Active Orders',
-    readyOrders: 'Ready',
-    newOrder: 'New Order',
-    noActiveOrders: 'No orders today match the assigned tables',
-    chooseType: 'Select order type',
-    dineIn: 'Dine-in',
-    takeaway: 'Takeaway',
-    delivery: 'Delivery',
-    assignedTablesBtn: 'Assigned Tables',
-    assignedTableModalTitle: 'Assigned Table',
-    assignedBillPrinterBtn: 'Assigned Bill Printer',
-    assignedBillPrinterTitle: 'Assigned Bill Printer',
-    assignedBillPrinterHint:
-      'Only active printers with Prints Bills enabled for Waiter (waiter or both) are shown.',
-    noWaiterBillPrinters:
-      'No waiter bill printer configured. Enable Prints Bills and Waiter/Both in Restaurant Settings.',
-    selectPrinterAction: 'Select',
-    selectedLabel: 'Selected',
-    tableNumber: 'Table number',
-    guestsCount: 'Guests count',
-    customerName: 'Customer name',
-    customerPhone: 'Phone number',
-    deliveryPlatform: 'Delivery provider',
-    start: 'Start',
-    back: 'Back',
-    categoriesTitle: 'Categories',
-    searchPlaceholder: 'Search items...',
-    quantity: 'Quantity',
-    itemNotePlaceholder: 'Kitchen note (e.g. no sugar...)',
-    confirmOrder: 'Confirm Order',
-    confirmedBtn: 'Confirmed',
-    currentOrder: 'Current Order',
-    emptyCart: 'No new items in current order',
-    sendToProcess: 'Send to process the order',
-    addMoreItems: 'Add items',
-    printBill: 'Print Bill',
-    billPrinted: 'Bill sent to assigned waiter printer',
-    billPrintFallback: 'Print agent unreachable — opened browser print',
-    sentItemsLocked: 'Sent to kitchen',
-    unpaidAddAllowed: 'Order is unpaid — You can add new items',
-    table: 'Table',
-    sync: 'Sync',
-    orderSent: 'Order sent and tickets dispatched',
-    orderSentPrintWarn: 'Order sent, but some printers did not respond',
-    queuedOffline: 'Saved offline for sync',
-    staffAuthTitle: 'Staff Password Required',
-    staffPasswordPlaceholder: 'Enter password',
-    wrongPassword: 'Incorrect password',
-    unlockStaff: 'Confirm',
-    orderDetails: 'Order Details',
-    sortByUpdated: 'Last updated',
-    sortByTable: 'Table numbers',
-    rangeFrom: 'From table',
-    rangeTo: 'To table',
-    addRange: 'Add range',
-    singleTable: 'Extra table (e.g. 55, 68)',
-    addTable: 'Add',
-    clearTables: 'Clear all',
-    selectedTablesHint: 'Pick tables then click Confirmed to show only those tables.',
-    allUnpaidFilter: 'All unpaid',
-    showAllTablesFilter: 'Show all',
-    pageUnavailable: 'This page is currently unavailable. Please try again later.',
-  },
-  fr: {
-    activeOrders: 'Commandes actives',
-    readyOrders: 'Ready',
-    newOrder: 'New Order',
-    noActiveOrders: "Aucune commande aujourd'hui pour les tables assignées",
-    chooseType: 'Choisir le type',
-    dineIn: 'Sur place',
-    takeaway: 'À emporter',
-    delivery: 'Livraison',
-    assignedTablesBtn: 'Assigned Tables',
-    assignedTableModalTitle: 'Assigned Table',
-    assignedBillPrinterBtn: 'Assigned Bill Printer',
-    assignedBillPrinterTitle: 'Imprimante de facture assignée',
-    assignedBillPrinterHint:
-      'Seules les imprimantes actives avec impression de factures pour serveur (waiter ou both) sont affichées.',
-    noWaiterBillPrinters:
-      'Aucune imprimante serveur configurée dans les paramètres du restaurant.',
-    selectPrinterAction: 'Choisir',
-    selectedLabel: 'Sélectionnée',
-    tableNumber: 'Numéro de table',
-    guestsCount: 'Nombre de clients',
-    customerName: 'Nom du client',
-    customerPhone: 'Téléphone',
-    deliveryPlatform: 'Plateforme de livraison',
-    start: 'Start',
-    back: 'Back',
-    categoriesTitle: 'Catégories',
-    searchPlaceholder: 'Rechercher un produit...',
-    quantity: 'Quantité',
-    itemNotePlaceholder: 'Note cuisine...',
-    confirmOrder: 'Confirm Order',
-    confirmedBtn: 'Confirmed',
-    currentOrder: 'Current Order',
-    emptyCart: 'Aucun nouvel article',
-    sendToProcess: 'Send to process the order',
-    addMoreItems: 'Add items',
-    printBill: 'Print Bill',
-    billPrinted: 'Facture envoyée à l’imprimante serveur',
-    billPrintFallback: 'Agent indisponible — impression navigateur ouverte',
-    sentItemsLocked: 'Envoyés en cuisine',
-    unpaidAddAllowed: 'Commande non payée — Ajout autorisé',
-    table: 'Table',
-    sync: 'Sync',
-    orderSent: 'Commande envoyée et tickets imprimés',
-    orderSentPrintWarn: 'Commande envoyée, certaines imprimantes ont échoué',
-    queuedOffline: 'Enregistré hors ligne',
-    staffAuthTitle: 'Mot de passe employé',
-    staffPasswordPlaceholder: 'Mot de passe',
-    wrongPassword: 'Mot de passe incorrect',
-    unlockStaff: 'Valider',
-    orderDetails: 'Order Details',
-    sortByUpdated: 'Dernière mise à jour',
-    sortByTable: 'Numéros de table',
-    rangeFrom: 'De la table',
-    rangeTo: 'À la table',
-    addRange: 'Ajouter plage',
-    singleTable: 'Table supp. (ex. 55, 68)',
-    addTable: 'Ajouter',
-    clearTables: 'Tout effacer',
-    selectedTablesHint: 'Sélectionnez des tables puis cliquez sur Confirmed.',
-    allUnpaidFilter: 'Toutes non payées',
-    showAllTablesFilter: 'Tout afficher',
-    pageUnavailable: 'Cette page est actuellement indisponible. Veuillez réessayer plus tard.',
-  },
-  es: {
-    activeOrders: 'Pedidos activos',
-    readyOrders: 'Ready',
-    newOrder: 'New Order',
-    noActiveOrders: 'Sin pedidos hoy para las mesas asignadas',
-    chooseType: 'Tipo de pedido',
-    dineIn: 'En local',
-    takeaway: 'Para llevar',
-    delivery: 'Entrega',
-    assignedTablesBtn: 'Assigned Tables',
-    assignedTableModalTitle: 'Assigned Table',
-    assignedBillPrinterBtn: 'Assigned Bill Printer',
-    assignedBillPrinterTitle: 'Impresora de cuenta asignada',
-    assignedBillPrinterHint:
-      'Solo se muestran impresoras activas con cuentas habilitadas para camarero (waiter o both).',
-    noWaiterBillPrinters:
-      'No hay impresora de cuentas para camarero configurada.',
-    selectPrinterAction: 'Seleccionar',
-    selectedLabel: 'Seleccionada',
-    tableNumber: 'Mesa',
-    guestsCount: 'Comensales',
-    customerName: 'Nombre',
-    customerPhone: 'Teléfono',
-    deliveryPlatform: 'Plataforma de entrega',
-    start: 'Start',
-    back: 'Back',
-    categoriesTitle: 'Categorías',
-    searchPlaceholder: 'Buscar...',
-    quantity: 'Cantidad',
-    itemNotePlaceholder: 'Nota cocina...',
-    confirmOrder: 'Confirm Order',
-    confirmedBtn: 'Confirmed',
-    currentOrder: 'Current Order',
-    emptyCart: 'Sin artículos nuevos',
-    sendToProcess: 'Send to process the order',
-    addMoreItems: 'Add items',
-    printBill: 'Print Bill',
-    billPrinted: 'Cuenta enviada a la impresora asignada',
-    billPrintFallback: 'Agente no disponible — impresión abierta',
-    sentItemsLocked: 'Enviados a cocina',
-    unpaidAddAllowed: 'Pedido sin pagar — Puedes añadir artículos',
-    table: 'Mesa',
-    sync: 'Sync',
-    orderSent: 'Pedido enviado y tickets impresos',
-    orderSentPrintWarn: 'Pedido enviado, algunas impresoras fallaron',
-    queuedOffline: 'Guardado sin conexión',
-    staffAuthTitle: 'Contraseña del empleado',
-    staffPasswordPlaceholder: 'Contraseña',
-    wrongPassword: 'Contraseña incorrecta',
-    unlockStaff: 'Confirmar',
-    orderDetails: 'Order Details',
-    sortByUpdated: 'Última actualización',
-    sortByTable: 'Números de mesa',
-    rangeFrom: 'Desde mesa',
-    rangeTo: 'Hasta mesa',
-    addRange: 'Añadir rango',
-    singleTable: 'Mesa extra (ej. 55, 68)',
-    addTable: 'Añadir',
-    clearTables: 'Limpiar',
-    selectedTablesHint: 'Elige mesas y pulsa Confirmed para mostrarlas.',
-    allUnpaidFilter: 'Todos sin pagar',
-    showAllTablesFilter: 'Mostrar todo',
-    pageUnavailable: 'Esta página no está disponible actualmente. Inténtalo más tarde.',
-  },
-  ru: {
-    activeOrders: 'Активные заказы',
-    readyOrders: 'Ready',
-    newOrder: 'New Order',
-    noActiveOrders: 'Сегодня нет заказов для назначенных столов',
-    chooseType: 'Тип заказа',
-    dineIn: 'В зале',
-    takeaway: 'С собой',
-    delivery: 'Доставка',
-    assignedTablesBtn: 'Assigned Tables',
-    assignedTableModalTitle: 'Assigned Table',
-    assignedBillPrinterBtn: 'Assigned Bill Printer',
-    assignedBillPrinterTitle: 'Назначенный принтер счетов',
-    assignedBillPrinterHint:
-      'Показаны только активные принтеры счетов для официанта (waiter или both).',
-    noWaiterBillPrinters:
-      'Принтер счетов для официанта не настроен.',
-    selectPrinterAction: 'Выбрать',
-    selectedLabel: 'Выбран',
-    tableNumber: 'Стол',
-    guestsCount: 'Гостей',
-    customerName: 'Имя',
-    customerPhone: 'Телефон',
-    deliveryPlatform: 'Служба доставки',
-    start: 'Start',
-    back: 'Back',
-    categoriesTitle: 'Категории',
-    searchPlaceholder: 'Поиск...',
-    quantity: 'Количество',
-    itemNotePlaceholder: 'Заметка...',
-    confirmOrder: 'Confirm Order',
-    confirmedBtn: 'Confirmed',
-    currentOrder: 'Current Order',
-    emptyCart: 'Нет новых блюд',
-    sendToProcess: 'Send to process the order',
-    addMoreItems: 'Add items',
-    printBill: 'Print Bill',
-    billPrinted: 'Чек отправлен на принтер официанта',
-    billPrintFallback: 'Агент недоступен — открыта печать в браузере',
-    sentItemsLocked: 'Отправлено на кухню',
-    unpaidAddAllowed: 'Не оплачен — можно добавлять блюда',
-    table: 'Стол',
-    sync: 'Синхр.',
-    orderSent: 'Заказ отправлен и чеки напечатаны',
-    orderSentPrintWarn: 'Заказ отправлен, но часть принтеров не ответила',
-    queuedOffline: 'Сохранено офлайн',
-    staffAuthTitle: 'Пароль сотрудника',
-    staffPasswordPlaceholder: 'Введите пароль',
-    wrongPassword: 'Неверный пароль',
-    unlockStaff: 'Подтвердить',
-    orderDetails: 'Order Details',
-    sortByUpdated: 'По обновлению',
-    sortByTable: 'По номерам столов',
-    rangeFrom: 'От стола',
-    rangeTo: 'До стола',
-    addRange: 'Добавить диапазон',
-    singleTable: 'Доп. стол (напр. 55, 68)',
-    addTable: 'Добавить',
-    clearTables: 'Очистить',
-    selectedTablesHint: 'Выберите столы и нажмите Confirmed.',
-    allUnpaidFilter: 'Все неоплаченные',
-    showAllTablesFilter: 'Показать все',
-    pageUnavailable: 'Эта страница сейчас недоступна. Повторите попытку позже.',
-  },
+  activeOrders: 'Active Orders',
+  readyOrders: 'Ready',
+  newOrder: 'New Order',
+  noActiveOrders: 'No orders today match the assigned tables',
+  chooseType: 'Select order type',
+  dineIn: 'Dine-in',
+  takeaway: 'Takeaway',
+  delivery: 'Delivery',
+  assignedTablesBtn: 'Assigned Tables',
+  assignedTableModalTitle: 'Assigned Table',
+  assignedBillPrinterBtn: 'Assigned Bill Printer',
+  assignedBillPrinterTitle: 'Assigned Bill Printer',
+  assignedBillPrinterHint:
+    'Only active printers with Prints Bills enabled for Waiter (waiter or both) are shown.',
+  noWaiterBillPrinters:
+    'No waiter bill printer configured. Enable Prints Bills and Waiter/Both in Restaurant Settings.',
+  selectPrinterAction: 'Select',
+  selectedLabel: 'Selected',
+  tableNumber: 'Table number',
+  tableRequired: 'Table number is required',
+  customerRequired: 'Customer name and phone are required',
+  guestsCount: 'Guests count',
+  customerName: 'Customer name',
+  customerPhone: 'Phone number',
+  deliveryPlatform: 'Delivery provider',
+  start: 'Start',
+  back: 'Back',
+  categoriesTitle: 'Categories',
+  searchPlaceholder: 'Search items...',
+  quantity: 'Quantity',
+  itemNotePlaceholder: 'Kitchen note (e.g. no sugar...)',
+  confirmOrder: 'Confirm Order',
+  confirmedBtn: 'Confirmed',
+  currentOrder: 'Current Order',
+  emptyCart: 'No new items in current order',
+  sendToProcess: 'Send to process the order',
+  addMoreItems: 'Add items',
+  printBill: 'Print Bill',
+  billPrinted: 'Bill sent to assigned waiter printer',
+  billPrintFallback: 'Print agent unreachable — opened browser print',
+  sentItemsLocked: 'Sent to kitchen',
+  unpaidAddAllowed: 'Order is unpaid — You can add new items',
+  table: 'Table',
+  sync: 'Sync',
+  orderSent: 'Order sent and tickets dispatched',
+  orderSentPrintWarn: 'Order sent, but some printers did not respond',
+  queuedOffline: 'Saved offline for sync',
+  staffAuthTitle: 'Staff Password Required',
+  staffPasswordPlaceholder: 'Enter password',
+  wrongPassword: 'Incorrect password',
+  unlockStaff: 'Confirm',
+  orderDetails: 'Order Details',
+  sortByUpdated: 'Last updated',
+  sortByTable: 'Table numbers',
+  rangeFrom: 'From table',
+  rangeTo: 'To table',
+  addRange: 'Add range',
+  singleTable: 'Extra table (e.g. 55, 68)',
+  addTable: 'Add',
+  clearTables: 'Clear all',
+  selectedTablesHint: 'Pick tables then click Confirmed to show only those tables.',
+  allUnpaidFilter: 'All unpaid',
+  showAllTablesFilter: 'Show all',
+  pageUnavailable: 'This page is currently unavailable. Please try again later.',
 } as const;
-
-type GlobalWithSupabase = typeof globalThis & {
-  __allinone_supabase__?: SupabaseClient;
-};
-
-function getSupabaseClient(): SupabaseClient | null {
-  if (typeof window === 'undefined') return null;
-  const g = globalThis as GlobalWithSupabase;
-  if (g.__allinone_supabase__) return g.__allinone_supabase__;
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
-  const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim();
-  if (!url || !key) return null;
-  const client = createClient(url, key, {
-    auth: { persistSession: true, autoRefreshToken: true },
-  });
-  g.__allinone_supabase__ = client;
-  return client;
-}
 
 function isUuid(v: string): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
@@ -679,8 +410,8 @@ function getTimePartsInTimeZone(
 function resolveItemName(item: MenuItemRow, lang: AppLanguage): string {
   const tr = item.translations || {};
   return (
-    tr[lang]?.name?.trim() ||
     tr.en?.name?.trim() ||
+    tr[lang]?.name?.trim() ||
     tr.ar?.name?.trim() ||
     item.category_key ||
     'Item'
@@ -690,8 +421,8 @@ function resolveItemName(item: MenuItemRow, lang: AppLanguage): string {
 function resolveCategoryTitle(cat: MenuCategoryRow, lang: AppLanguage): string {
   const tMap = cat.title_i18n || {};
   return (
-    tMap[lang]?.trim() ||
     tMap.en?.trim() ||
+    tMap[lang]?.trim() ||
     tMap.ar?.trim() ||
     cat.category_key
   );
@@ -768,6 +499,7 @@ export default function StaffPosPage() {
   const params = useParams<{ ID?: string; id?: string }>();
   const pathname = usePathname();
   const router = useRouter();
+  const t = POS_LABELS;
 
   const routeParam = useMemo(() => {
     const raw = params?.ID ?? params?.id;
@@ -818,7 +550,7 @@ export default function StaffPosPage() {
     if (restaurant?.preferred_language) {
       return normalizeAppLanguage(restaurant.preferred_language);
     }
-    return null;
+    return DEFAULT_LANGUAGE;
   }, [activeStaff?.preferred_language, restaurant?.preferred_language]);
 
   const { language: managedLang, changeLanguage: changeManagedLanguage } =
@@ -828,23 +560,17 @@ export default function StaffPosPage() {
       initialDbLanguage: initialManagedDbLanguage,
       askAdminOnOpen: false,
       syncDocument: true,
-      syncGoogleTranslateCookie: false,
+      syncGoogleTranslateCookie: true,
     });
 
-  const lang: AppLanguage = useMemo(() => {
-    if (activeStaff?.preferred_language) {
-      return normalizeAppLanguage(activeStaff.preferred_language);
-    }
-    return normalizeAppLanguage(
-      managedLang || restaurant?.preferred_language || DEFAULT_LANGUAGE
-    );
-  }, [activeStaff?.preferred_language, managedLang, restaurant?.preferred_language]);
-
+  const lang: AppLanguage = useMemo(
+    () => normalizeAppLanguage(managedLang || DEFAULT_LANGUAGE),
+    [managedLang]
+  );
   const dir = getLanguageDirection(lang);
-  const t = POS_LABELS[lang] ?? POS_LABELS.en;
 
   useEffect(() => {
-    applyDocumentLanguage(lang, { syncGoogleTranslateCookie: false });
+    applyDocumentLanguage(lang, { syncGoogleTranslateCookie: true });
   }, [lang]);
 
   const [pageUnavailable, setPageUnavailable] = useState<boolean>(false);
@@ -1293,11 +1019,6 @@ export default function StaffPosPage() {
         setSelectedStaffId(currentStaff.id);
       }
 
-      const effectiveLang = normalizeAppLanguage(
-        currentStaff?.preferred_language || restRow.preferred_language
-      );
-      applyDocumentLanguage(effectiveLang, { syncGoogleTranslateCookie: false });
-
       const promoRows = (promoRes.data ?? []) as PromotionRow[];
       setPromotions(promoRows);
 
@@ -1433,7 +1154,7 @@ export default function StaffPosPage() {
     );
     setSelectedStaffId(pendingStaffSwitch.id);
     await changeManagedLanguage(nextLang);
-    applyDocumentLanguage(nextLang, { syncGoogleTranslateCookie: false });
+    applyDocumentLanguage(nextLang, { syncGoogleTranslateCookie: true });
     setPendingStaffSwitch(null);
     setStaffPasswordInput('');
     setStaffAuthError('');
@@ -1532,14 +1253,14 @@ export default function StaffPosPage() {
 
   const handleStartOrder = () => {
     if (orderType === 'dine_in' && !tableNumber.trim()) {
-      notify('error', `${t.tableNumber} مطلوب`);
+      notify('error', t.tableRequired);
       return;
     }
     if (
       orderType === 'takeaway' &&
       (!customerName.trim() || !customerPhone.trim())
     ) {
-      notify('error', `${t.customerName} / ${t.customerPhone}`);
+      notify('error', t.customerRequired);
       return;
     }
     setNewOrderModalOpen(false);
@@ -1678,7 +1399,7 @@ export default function StaffPosPage() {
         orderNumber: String(ord.order_number),
         orderType: ord.order_type,
         tableLabel,
-        createdAt: new Date().toLocaleString(lang, {
+        createdAt: new Date().toLocaleString('en-US', {
           year: 'numeric',
           month: 'short',
           day: '2-digit',
@@ -1756,7 +1477,9 @@ export default function StaffPosPage() {
       if (q) {
         const name = resolveItemName(item, lang).toLowerCase();
         const desc = (
-          item.translations?.[lang]?.description || ''
+          item.translations?.en?.description ||
+          item.translations?.[lang]?.description ||
+          ''
         ).toLowerCase();
         return name.includes(q) || desc.includes(q);
       }
@@ -1840,18 +1563,28 @@ export default function StaffPosPage() {
     qOrder: QueuedOrder
   ): Promise<number | null> => {
     let targetOrderId = qOrder.existingOrderId || null;
-    let orderNumber: number | null = editingOrder?.order_number ?? null;
+    let orderNumber: number | null = qOrder.existingOrderNumber ?? null;
 
     if (targetOrderId) {
-      const existingSub = existingOrderItems.reduce(
-        (s, r) => s + Number(r.line_total || 0),
-        0
+      const { data: currentOrderRow } = await supabase
+        .from('orders')
+        .select('subtotal, discount_amount, order_number')
+        .eq('id', targetOrderId)
+        .maybeSingle();
+
+      const baseSubtotal = Number(
+        currentOrderRow?.subtotal ?? qOrder.existingSubtotal ?? 0
       );
-      const newSubtotal = Number((existingSub + qOrder.subtotal).toFixed(2));
+      const baseDiscount = Number(
+        currentOrderRow?.discount_amount ?? qOrder.existingDiscountAmount ?? 0
+      );
+      if (currentOrderRow?.order_number != null) {
+        orderNumber = Number(currentOrderRow.order_number);
+      }
+
+      const newSubtotal = Number((baseSubtotal + qOrder.subtotal).toFixed(2));
       const newDiscount = Number(
-        ((editingOrder?.discount_amount || 0) + qOrder.discount_amount).toFixed(
-          2
-        )
+        (baseDiscount + qOrder.discount_amount).toFixed(2)
       );
       const taxable = Math.max(0, Number((newSubtotal - newDiscount).toFixed(2)));
       const newTax = Number(((taxable * taxRatePercent) / 100).toFixed(2));
@@ -1948,6 +1681,7 @@ export default function StaffPosPage() {
     loadData,
     t.sync,
     dispatchOrderToLinkedPrinters,
+    taxRatePercent,
   ]);
 
   useEffect(() => {
@@ -1978,6 +1712,9 @@ export default function StaffPosPage() {
     const qOrder: QueuedOrder = {
       clientId: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       existingOrderId: editingOrder?.id || null,
+      existingOrderNumber: editingOrder?.order_number ?? null,
+      existingSubtotal: Number(editingOrder?.subtotal || 0),
+      existingDiscountAmount: Number(editingOrder?.discount_amount || 0),
       restaurant_id: restaurantId,
       staff_id: selectedStaffId || null,
       order_type: orderType,
@@ -2071,12 +1808,12 @@ export default function StaffPosPage() {
 
       {/* Top Bar */}
       <header className="sticky top-0 z-30 border-b border-[rgb(var(--line)/0.12)] bg-[rgb(var(--bg)/0.95)] backdrop-blur-xl">
-        <div className="max-w-[1440px] mx-auto px-2.5 sm:px-5 min-h-14 py-1.5 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
+        <div className="max-w-[1440px] mx-auto px-2.5 sm:px-5 min-h-14 py-2 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0 flex-1">
             <button
               type="button"
               onClick={() => router.push(`/staff/${routeParam}`)}
-              className="inline-flex items-center gap-1 px-2 h-8 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-xs font-black cursor-pointer shrink-0"
+              className="inline-flex items-center gap-1 px-2.5 h-8 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-xs font-black cursor-pointer shrink-0"
             >
               <ArrowLeft className="w-3.5 h-3.5 rtl:rotate-180" />
               <span className="hidden sm:inline">{t.back}</span>
@@ -2094,16 +1831,16 @@ export default function StaffPosPage() {
               </div>
             )}
 
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               <h1 className="text-xs sm:text-sm font-black truncate leading-tight">
                 {restaurant?.name || routeParam}
               </h1>
-              <div className="flex items-center gap-1 text-[11px] text-[rgb(var(--muted))]">
+              <div className="flex items-center gap-1.5 text-[11px] text-[rgb(var(--muted))] min-w-0">
                 <UserCheck className="w-3 h-3 text-indigo-400 shrink-0" />
                 <select
                   value={selectedStaffId}
                   onChange={(e) => handleStaffSelectChange(e.target.value)}
-                  className="bg-transparent font-bold text-[rgb(var(--fg))] focus:outline-none truncate max-w-[125px] sm:max-w-[190px] notranslate"
+                  className="bg-transparent font-bold text-[rgb(var(--fg))] focus:outline-none truncate max-w-[160px] sm:max-w-[220px] notranslate"
                 >
                   {staffList.map((s) => (
                     <option
@@ -2127,7 +1864,7 @@ export default function StaffPosPage() {
               <button
                 type="button"
                 onClick={syncOfflineQueue}
-                className="inline-flex items-center gap-1 px-2 h-8 rounded-xl bg-amber-500/15 text-amber-500 border border-amber-500/30 text-xs font-black cursor-pointer"
+                className="inline-flex items-center gap-1 px-2.5 h-8 rounded-xl bg-amber-500/15 text-amber-500 border border-amber-500/30 text-xs font-black cursor-pointer shrink-0"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
                 <span className="tabular-nums">{offlineQueue.length}</span>
@@ -2139,13 +1876,13 @@ export default function StaffPosPage() {
                 <button
                   type="button"
                   onClick={() => setTablesModalOpen(true)}
-                  className={`inline-flex items-center gap-1.5 px-2.5 h-8 rounded-xl border text-xs font-black cursor-pointer ${
+                  className={`inline-flex items-center gap-1.5 px-2.5 h-8 rounded-xl border text-xs font-black cursor-pointer shrink-0 ${
                     filterByAssignedTables && assignedTables.length > 0
                       ? 'bg-indigo-600 text-white border-indigo-500'
                       : 'bg-[rgb(var(--panel-2))] border-[rgb(var(--line)/0.14)] hover:border-indigo-500/50'
                   }`}
                 >
-                  <LayoutGrid className="w-3.5 h-3.5" />
+                  <LayoutGrid className="w-3.5 h-3.5 shrink-0" />
                   <span className="hidden md:inline">{t.assignedTablesBtn}</span>
                   {assignedTables.length > 0 && (
                     <span className="px-1.5 py-0.5 rounded-md bg-black/25 text-[10px] tabular-nums leading-none">
@@ -2162,7 +1899,7 @@ export default function StaffPosPage() {
                       ? `${t.assignedBillPrinterBtn}: ${selectedBillPrinter.name}`
                       : t.assignedBillPrinterBtn
                   }
-                  className={`inline-flex items-center gap-1.5 px-2.5 h-8 rounded-xl border text-xs font-black cursor-pointer max-w-[190px] sm:max-w-[240px] ${
+                  className={`inline-flex items-center gap-1.5 px-2.5 h-8 rounded-xl border text-xs font-black cursor-pointer max-w-[165px] sm:max-w-[220px] shrink-0 ${
                     selectedBillPrinter
                       ? 'bg-violet-600/20 text-violet-300 border-violet-500/50'
                       : 'bg-[rgb(var(--panel-2))] border-[rgb(var(--line)/0.14)] hover:border-violet-500/50'
@@ -2179,7 +1916,7 @@ export default function StaffPosPage() {
                 <button
                   type="button"
                   onClick={() => void handleReadyButtonClick()}
-                  className={`inline-flex items-center gap-1.5 px-2.5 h-8 rounded-xl border text-xs font-black cursor-pointer transition ${
+                  className={`inline-flex items-center gap-1.5 px-2.5 h-8 rounded-xl border text-xs font-black cursor-pointer transition shrink-0 ${
                     readyAssignedCount > 0
                       ? 'bg-emerald-600/20 border-emerald-500 text-emerald-300 animate-pulse'
                       : onlyReadyMode
@@ -2201,7 +1938,7 @@ export default function StaffPosPage() {
                 <button
                   type="button"
                   onClick={openNewOrderModal}
-                  className="inline-flex items-center gap-1 px-2.5 sm:px-3 h-8 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2.5 sm:px-3 h-8 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black cursor-pointer shrink-0"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>{t.newOrder}</span>
@@ -2241,7 +1978,7 @@ export default function StaffPosPage() {
             ) : (
               <AlertCircle className="w-4 h-4 shrink-0" />
             )}
-            <span>{feedback.text}</span>
+            <span className="break-words">{feedback.text}</span>
           </div>
         )}
 
@@ -2279,9 +2016,9 @@ export default function StaffPosPage() {
             ) : viewMode === 'orders' ? (
               <section className="space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 flex-wrap">
+                  <div className="flex items-center gap-1.5 flex-wrap min-w-0">
                     <h2 className="text-xs sm:text-sm font-black flex items-center gap-1.5">
-                      <Sparkles className="w-3.5 h-3.5 text-indigo-500" />
+                      <Sparkles className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
                       <span>
                         {onlyReadyMode ? t.readyOrders : t.activeOrders} (
                         {displayedOrders.length})
@@ -2312,13 +2049,13 @@ export default function StaffPosPage() {
                       <button
                         type="button"
                         onClick={() => setTablesModalOpen(true)}
-                        className="px-2 py-1 rounded-lg bg-indigo-500/10 border border-indigo-500/30 text-[11px] font-black text-indigo-400 cursor-pointer"
+                        className="px-2 py-1 rounded-lg bg-indigo-500/10 border border-indigo-500/30 text-[11px] font-black text-indigo-400 cursor-pointer max-w-[180px] truncate"
                       >
                         {assignedTables.join(', ')}
                       </button>
                     )}
                     <div className="inline-flex items-center gap-1 bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-lg px-2 py-1 text-[11px] font-bold">
-                      <ArrowUpDown className="w-3 h-3 text-indigo-400" />
+                      <ArrowUpDown className="w-3 h-3 text-indigo-400 shrink-0" />
                       <select
                         value={ordersSortMode}
                         onChange={(e) =>
@@ -2350,21 +2087,21 @@ export default function StaffPosPage() {
                     </p>
                   </div>
                 ) : (
-                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-2.5">
                     {displayedOrders.map((ord) => {
                       const isReady = ord.status === 'ready';
                       return (
                         <div
                           key={ord.id}
-                          className={`rounded-xl bg-[rgb(var(--panel))] border p-2.5 flex flex-col gap-1.5 transition ${
+                          className={`rounded-xl bg-[rgb(var(--panel))] border p-2.5 flex flex-col gap-1.5 transition min-w-0 ${
                             isReady
                               ? 'border-emerald-500/70 bg-emerald-500/5'
                               : 'border-[rgb(var(--line)/0.12)]'
                           }`}
                         >
-                          <div className="flex items-center justify-between gap-1">
-                            <div className="flex items-center gap-1 min-w-0">
-                              <span className="text-xs font-black tabular-nums">
+                          <div className="flex items-center justify-between gap-1.5">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="text-xs font-black tabular-nums shrink-0">
                                 #{ord.order_number}
                               </span>
                               <span
@@ -2383,35 +2120,41 @@ export default function StaffPosPage() {
                               onClick={() => void openOrderDetailsModal(ord)}
                               aria-label={t.orderDetails}
                               title={t.orderDetails}
-                              className="w-6 h-6 rounded-md bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500 flex items-center justify-center cursor-pointer shrink-0"
+                              className="w-7 h-7 rounded-md bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500 flex items-center justify-center cursor-pointer shrink-0"
                             >
                               <Eye className="w-3.5 h-3.5 text-indigo-400" />
                             </button>
                           </div>
 
-                          <div className="flex items-center justify-between gap-1 text-[11px] font-bold">
+                          <div className="flex items-center justify-between gap-2 text-[11px] font-bold min-w-0">
                             <span className="inline-flex items-center gap-1 truncate">
                               {ord.order_type === 'dine_in' && (
                                 <>
                                   <Utensils className="w-3 h-3 text-indigo-400 shrink-0" />
-                                  {t.table} {ord.table_number}
-                                  {ord.guests_count
-                                    ? ` • ${ord.guests_count}`
-                                    : ''}
+                                  <span className="truncate">
+                                    {t.table} {ord.table_number}
+                                    {ord.guests_count
+                                      ? ` • ${ord.guests_count}`
+                                      : ''}
+                                  </span>
                                 </>
                               )}
                               {ord.order_type === 'takeaway' && (
                                 <>
                                   <Package className="w-3 h-3 text-emerald-400 shrink-0" />
-                                  {ord.customer_name || t.takeaway}
+                                  <span className="truncate">
+                                    {ord.customer_name || t.takeaway}
+                                  </span>
                                 </>
                               )}
                               {ord.order_type === 'delivery' && (
                                 <>
                                   <Truck className="w-3 h-3 text-sky-400 shrink-0" />
-                                  {ord.delivery_platform ||
-                                    deliveryPlatformName ||
-                                    t.delivery}
+                                  <span className="truncate">
+                                    {ord.delivery_platform ||
+                                      deliveryPlatformName ||
+                                      t.delivery}
+                                  </span>
                                 </>
                               )}
                             </span>
@@ -2441,8 +2184,8 @@ export default function StaffPosPage() {
                   >
                     {t.activeOrders}
                   </button>
-                  <div className="relative flex-1">
-                    <Search className="w-4 h-4 text-[rgb(var(--muted))] absolute start-3 top-1/2 -translate-y-1/2" />
+                  <div className="relative flex-1 min-w-0">
+                    <Search className="w-4 h-4 text-[rgb(var(--muted))] absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                     <input
                       type="search"
                       value={searchQuery}
@@ -2464,7 +2207,7 @@ export default function StaffPosPage() {
                       <FolderOpen className="w-4 h-4 text-indigo-500" />
                       <span>{t.categoriesTitle}</span>
                     </h2>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-2">
                       {categories.map((cat) => {
                         const count = items.filter(
                           (it) =>
@@ -2480,12 +2223,12 @@ export default function StaffPosPage() {
                               setSelectedCategory(cat);
                               setViewMode('items');
                             }}
-                            className="rounded-xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500 p-3 text-start flex items-center justify-between gap-2 transition cursor-pointer"
+                            className="rounded-xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500 p-3 text-start flex items-center justify-between gap-2 transition cursor-pointer min-w-0"
                           >
                             <span className="text-xs font-black truncate">
                               {resolveCategoryTitle(cat, lang)}
                             </span>
-                            <span className="text-[11px] font-bold text-[rgb(var(--muted))] tabular-nums">
+                            <span className="text-[11px] font-bold text-[rgb(var(--muted))] tabular-nums shrink-0">
                               {count}
                             </span>
                           </button>
@@ -2495,8 +2238,8 @@ export default function StaffPosPage() {
                   </div>
                 ) : (
                   <div className="space-y-2.5">
-                    <div className="flex items-center justify-between">
-                      <h2 className="text-sm font-black">
+                    <div className="flex items-center justify-between gap-2">
+                      <h2 className="text-sm font-black truncate">
                         {searchQuery.trim()
                           ? `${t.searchPlaceholder} (${visibleItems.length})`
                           : selectedCategory
@@ -2507,14 +2250,14 @@ export default function StaffPosPage() {
                         <button
                           type="button"
                           onClick={() => setViewMode('categories')}
-                          className="text-xs font-black text-indigo-400 hover:underline cursor-pointer"
+                          className="text-xs font-black text-indigo-400 hover:underline cursor-pointer shrink-0"
                         >
                           {t.categoriesTitle}
                         </button>
                       )}
                     </div>
 
-                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-2.5">
                       {visibleItems.map((item) => {
                         const name = resolveItemName(item, lang);
                         const discountPct = getItemDiscountPercent(item.id);
@@ -2529,14 +2272,14 @@ export default function StaffPosPage() {
                             key={item.id}
                             type="button"
                             onClick={() => handleOpenItemModal(item)}
-                            className="group text-start rounded-xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500 p-2 flex items-center gap-2 transition cursor-pointer relative"
+                            className="group text-start rounded-xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500 p-2 flex items-center gap-2.5 transition cursor-pointer relative min-w-0"
                           >
                             {discountPct > 0 && (
                               <span className="absolute -top-1.5 start-2 z-10 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-emerald-600 text-white text-[9px] font-black">
                                 <Tag className="w-2 h-2" /> -{discountPct}%
                               </span>
                             )}
-                            <div className="w-10 h-10 rounded-lg bg-[rgb(var(--panel-2))] overflow-hidden shrink-0">
+                            <div className="w-11 h-11 rounded-lg bg-[rgb(var(--panel-2))] overflow-hidden shrink-0">
                               {item.image_url ? (
                                 <img
                                   src={item.image_url}
@@ -2569,7 +2312,7 @@ export default function StaffPosPage() {
         )}
       </main>
 
-      {/* Fixed Bottom Centered Blinking "Confirm Order" Button */}
+      {/* Fixed Bottom Centered Confirm Order Button */}
       {!pageUnavailable &&
         (viewMode === 'categories' || viewMode === 'items') &&
         totalCount > 0 && (
@@ -2577,9 +2320,9 @@ export default function StaffPosPage() {
             <button
               type="button"
               onClick={() => setCurrentOrderModalOpen(true)}
-              className="pointer-events-auto inline-flex items-center gap-2.5 px-6 py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-black shadow-2xl shadow-emerald-600/40 ring-4 ring-emerald-500/30 animate-pulse cursor-pointer"
+              className="pointer-events-auto inline-flex items-center gap-2.5 px-6 py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-black shadow-2xl shadow-emerald-600/40 ring-4 ring-emerald-500/30 cursor-pointer"
             >
-              <ShoppingBag className="w-4 h-4" />
+              <ShoppingBag className="w-4 h-4 shrink-0" />
               <span>
                 {t.confirmOrder} ({totalCount})
               </span>
@@ -2597,15 +2340,15 @@ export default function StaffPosPage() {
             className="w-full max-w-md rounded-2xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] p-4 space-y-3.5"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <h3 className="text-sm font-black flex items-center gap-2">
-                <Printer className="w-4 h-4 text-violet-400" />
+                <Printer className="w-4 h-4 text-violet-400 shrink-0" />
                 <span>{t.assignedBillPrinterTitle}</span>
               </h3>
               <button
                 type="button"
                 onClick={() => setBillPrinterModalOpen(false)}
-                className="p-1.5 rounded-lg bg-[rgb(var(--panel-2))] cursor-pointer"
+                className="p-1.5 rounded-lg bg-[rgb(var(--panel-2))] cursor-pointer shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -2687,15 +2430,15 @@ export default function StaffPosPage() {
             className="w-full max-w-md rounded-2xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] p-4 space-y-3.5"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <h3 className="text-sm font-black flex items-center gap-2">
-                <LayoutGrid className="w-4 h-4 text-indigo-400" />
+                <LayoutGrid className="w-4 h-4 text-indigo-400 shrink-0" />
                 <span>{t.assignedTableModalTitle}</span>
               </h3>
               <button
                 type="button"
                 onClick={() => setTablesModalOpen(false)}
-                className="p-1.5 rounded-lg bg-[rgb(var(--panel-2))] cursor-pointer"
+                className="p-1.5 rounded-lg bg-[rgb(var(--panel-2))] cursor-pointer shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -2746,12 +2489,12 @@ export default function StaffPosPage() {
                 onChange={(e) => setExtraTableInput(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && handleAddSingleTable()}
                 placeholder={t.singleTable}
-                className="flex-1 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] rounded-xl px-3 py-1.5 text-xs font-bold"
+                className="flex-1 min-w-0 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] rounded-xl px-3 py-1.5 text-xs font-bold"
               />
               <button
                 type="button"
                 onClick={handleAddSingleTable}
-                className="px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black inline-flex items-center gap-1 cursor-pointer"
+                className="px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black inline-flex items-center gap-1 cursor-pointer shrink-0"
               >
                 <Plus className="w-3.5 h-3.5" /> {t.addTable}
               </button>
@@ -2816,15 +2559,15 @@ export default function StaffPosPage() {
             className="w-full max-w-sm rounded-2xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] p-4 space-y-3.5"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <h3 className="text-sm font-black flex items-center gap-2">
-                <Lock className="w-4 h-4 text-indigo-500" />
+                <Lock className="w-4 h-4 text-indigo-500 shrink-0" />
                 <span>{t.staffAuthTitle}</span>
               </h3>
               <button
                 type="button"
                 onClick={() => setPendingStaffSwitch(null)}
-                className="p-1.5 rounded-lg bg-[rgb(var(--panel-2))] cursor-pointer"
+                className="p-1.5 rounded-lg bg-[rgb(var(--panel-2))] cursor-pointer shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -2868,12 +2611,12 @@ export default function StaffPosPage() {
             className="w-full max-w-md rounded-2xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] p-4 space-y-3.5"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <h3 className="text-sm font-black">{t.chooseType}</h3>
               <button
                 type="button"
                 onClick={() => setNewOrderModalOpen(false)}
-                className="p-1.5 rounded-lg bg-[rgb(var(--panel-2))] cursor-pointer"
+                className="p-1.5 rounded-lg bg-[rgb(var(--panel-2))] cursor-pointer shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -2898,7 +2641,7 @@ export default function StaffPosPage() {
                   }`}
                 >
                   <Icon className="w-4 h-4" />
-                  <span>{label}</span>
+                  <span className="truncate max-w-full px-1">{label}</span>
                 </button>
               ))}
             </div>
@@ -2986,14 +2729,14 @@ export default function StaffPosPage() {
             className="w-full max-w-md rounded-2xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] p-4 space-y-3.5"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-black">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-black truncate">
                 {resolveItemName(itemModal.item, lang)}
               </h3>
               <button
                 type="button"
                 onClick={() => setItemModal(null)}
-                className="p-1.5 rounded-lg bg-[rgb(var(--panel-2))] cursor-pointer"
+                className="p-1.5 rounded-lg bg-[rgb(var(--panel-2))] cursor-pointer shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -3061,12 +2804,12 @@ export default function StaffPosPage() {
             className="w-full max-w-lg max-h-[88dvh] rounded-2xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] flex flex-col overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="p-3.5 border-b border-[rgb(var(--line)/0.12)] flex items-center justify-between">
+            <div className="p-3.5 border-b border-[rgb(var(--line)/0.12)] flex items-center justify-between gap-2">
               <h3 className="text-sm font-black">{t.currentOrder}</h3>
               <button
                 type="button"
                 onClick={() => setCurrentOrderModalOpen(false)}
-                className="p-1.5 rounded-lg bg-[rgb(var(--panel-2))] cursor-pointer"
+                className="p-1.5 rounded-lg bg-[rgb(var(--panel-2))] cursor-pointer shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -3081,17 +2824,19 @@ export default function StaffPosPage() {
                   {existingOrderItems.map((oi) => (
                     <div
                       key={oi.id}
-                      className="rounded-xl bg-[rgb(var(--panel-2)/0.6)] border border-[rgb(var(--line)/0.1)] p-2.5 flex items-center justify-between text-xs"
+                      className="rounded-xl bg-[rgb(var(--panel-2)/0.6)] border border-[rgb(var(--line)/0.1)] p-2.5 flex items-center justify-between text-xs gap-2"
                     >
-                      <div>
-                        <span className="font-black">{oi.item_name}</span>
+                      <div className="min-w-0">
+                        <span className="font-black truncate block">
+                          {oi.item_name}
+                        </span>
                         {oi.notes && (
-                          <div className="text-[11px] text-[rgb(var(--muted))]">
+                          <div className="text-[11px] text-[rgb(var(--muted))] break-words">
                             {oi.notes}
                           </div>
                         )}
                       </div>
-                      <span className="font-black tabular-nums">
+                      <span className="font-black tabular-nums shrink-0">
                         x{oi.quantity}
                       </span>
                     </div>
@@ -3110,10 +2855,10 @@ export default function StaffPosPage() {
                     className="rounded-xl bg-[rgb(var(--panel-2))] p-3 space-y-2"
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs sm:text-sm font-black">
+                      <span className="text-xs sm:text-sm font-black truncate">
                         {c.name}
                       </span>
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex items-center gap-1.5 shrink-0">
                         <div className="inline-flex items-center gap-1 bg-[rgb(var(--panel))] rounded-lg p-0.5">
                           <button
                             type="button"
@@ -3184,14 +2929,14 @@ export default function StaffPosPage() {
             className="w-full max-w-md rounded-2xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] p-4 space-y-3.5"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-black">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-black truncate">
                 {t.orderDetails} #{detailOrder.order.order_number}
               </h3>
               <button
                 type="button"
                 onClick={() => setDetailOrder(null)}
-                className="p-1.5 rounded-lg bg-[rgb(var(--panel-2))] cursor-pointer"
+                className="p-1.5 rounded-lg bg-[rgb(var(--panel-2))] cursor-pointer shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -3214,8 +2959,9 @@ export default function StaffPosPage() {
               </div>
 
               {selectedBillPrinter && (
-                <span className="inline-flex items-center gap-1 text-[11px] text-violet-300">
-                  <Printer className="w-3 h-3" /> {selectedBillPrinter.name}
+                <span className="inline-flex items-center gap-1 text-[11px] text-violet-300 truncate max-w-[200px]">
+                  <Printer className="w-3 h-3 shrink-0" />{' '}
+                  <span className="truncate">{selectedBillPrinter.name}</span>
                 </span>
               )}
             </div>

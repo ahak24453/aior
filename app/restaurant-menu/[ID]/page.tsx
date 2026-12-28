@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { useParams, useSearchParams } from 'next/navigation';
 import {
   Clock,
@@ -15,13 +15,18 @@ import {
   MapPin,
   ExternalLink,
   Eye,
-  Globe,
-  Check,
   ChevronLeft,
   ChevronRight,
 } from 'lucide-react';
+import { getSupabaseClient } from '@/lib/supabase/client';
+import {
+  useManagedLanguage,
+  LanguageSwitcher,
+  type SupabaseLikeClient,
+  type AppLanguage,
+} from '@/lib/language-manager';
 
-type LangCode = 'ar' | 'en' | 'es' | 'fr' | 'ru';
+type LangCode = AppLanguage;
 
 interface DayWorkingHour {
   open?: string;
@@ -106,35 +111,8 @@ interface ResolvedItemContent {
   discount: ResolvedDiscount;
 }
 
-interface Dictionary {
-  selectLanguage: string;
-  restaurantInfo: string;
-  toggleTheme: string;
-  openNow: string;
-  closedNow: string;
-  workingHoursTitle: string;
-  locationTitle: string;
-  openInMaps: string;
-  noLocation: string;
-  allCategories: string;
-  noItems: string;
-  loadingMenu: string;
-  unavailableBadge: string;
-  loadError: string;
-  notFound: string;
-  viewDetails: string;
-  close: string;
-  previousItems: string;
-  nextItems: string;
-  days: Record<string, string>;
-}
-
 const STORAGE_BUCKET = 'restaurant-media';
-const STORAGE_LANG_KEY = 'allinone_client_lang';
-const GOOGTRANS_COOKIE = 'googtrans';
-const DEFAULT_LANG: LangCode = 'en';
-
-const SUPPORTED_LANGS: LangCode[] = ['ar', 'en', 'es', 'fr', 'ru'];
+const SUPPORTED_LANGS: LangCode[] = ['en', 'ar', 'es', 'fr', 'ru'];
 const FALLBACK_ORDER: LangCode[] = ['en', 'fr', 'es', 'ar', 'ru'];
 
 const ORDERED_DAYS = [
@@ -145,193 +123,17 @@ const ORDERED_DAYS = [
   'friday',
   'saturday',
   'sunday',
-];
+] as const;
 
-const LANG_OPTIONS: { code: LangCode; label: string; short: string }[] = [
-  { code: 'en', label: 'English', short: 'EN' },
-  { code: 'ar', label: 'العربية', short: 'AR' },
-  { code: 'es', label: 'Español', short: 'ES' },
-  { code: 'fr', label: 'Français', short: 'FR' },
-  { code: 'ru', label: 'Русский', short: 'RU' },
-];
-
-const DICTIONARY: Record<LangCode, Dictionary> = {
-  ar: {
-    selectLanguage: 'اختر اللغة',
-    restaurantInfo: 'معلومات المطعم',
-    toggleTheme: 'تغيير المظهر',
-    openNow: 'مفتوح الآن',
-    closedNow: 'مغلق الآن',
-    workingHoursTitle: 'أوقات العمل اليومية',
-    locationTitle: 'موقع المطعم',
-    openInMaps: 'فتح الموقع في الخرائط',
-    noLocation: 'الموقع غير متوفر حالياً.',
-    allCategories: 'الكل',
-    noItems: 'لا توجد أطباق متاحة في هذا التصنيف حالياً.',
-    loadingMenu: 'جاري تحميل قائمة الطعام...',
-    unavailableBadge: 'غير متوفر',
-    loadError: 'تعذر تحميل بيانات المطعم أو القائمة.',
-    notFound: 'المطعم غير موجود أو غير متاح.',
-    viewDetails: 'عرض التفاصيل',
-    close: 'إغلاق',
-    previousItems: 'السابق',
-    nextItems: 'التالي',
-    days: {
-      monday: 'الإثنين',
-      tuesday: 'الثلاثاء',
-      wednesday: 'الأربعاء',
-      thursday: 'الخميس',
-      friday: 'الجمعة',
-      saturday: 'السبت',
-      sunday: 'الأحد',
-    },
-  },
-  en: {
-    selectLanguage: 'Select language',
-    restaurantInfo: 'Restaurant information',
-    toggleTheme: 'Toggle theme',
-    openNow: 'Open Now',
-    closedNow: 'Closed',
-    workingHoursTitle: 'Daily Working Hours',
-    locationTitle: 'Restaurant Location',
-    openInMaps: 'Open in Maps',
-    noLocation: 'Location not available.',
-    allCategories: 'All',
-    noItems: 'No menu items available in this category.',
-    loadingMenu: 'Loading menu...',
-    unavailableBadge: 'Unavailable',
-    loadError: 'Failed to load restaurant menu.',
-    notFound: 'Restaurant not found.',
-    viewDetails: 'View details',
-    close: 'Close',
-    previousItems: 'Previous',
-    nextItems: 'Next',
-    days: {
-      monday: 'Monday',
-      tuesday: 'Tuesday',
-      wednesday: 'Wednesday',
-      thursday: 'Thursday',
-      friday: 'Friday',
-      saturday: 'Saturday',
-      sunday: 'Sunday',
-    },
-  },
-  es: {
-    selectLanguage: 'Seleccionar idioma',
-    restaurantInfo: 'Información del restaurante',
-    toggleTheme: 'Cambiar tema',
-    openNow: 'Abierto',
-    closedNow: 'Cerrado',
-    workingHoursTitle: 'Horario Diario',
-    locationTitle: 'Ubicación del Restaurante',
-    openInMaps: 'Abrir en Maps',
-    noLocation: 'Ubicación no disponible.',
-    allCategories: 'Todo',
-    noItems: 'No hay platos disponibles en esta categoría.',
-    loadingMenu: 'Cargando menú...',
-    unavailableBadge: 'No disponible',
-    loadError: 'No se pudo cargar el menú.',
-    notFound: 'Restaurante no encontrado.',
-    viewDetails: 'Ver detalles',
-    close: 'Cerrar',
-    previousItems: 'Anterior',
-    nextItems: 'Siguiente',
-    days: {
-      monday: 'Lunes',
-      tuesday: 'Martes',
-      wednesday: 'Miércoles',
-      thursday: 'Jueves',
-      friday: 'Viernes',
-      saturday: 'Sábado',
-      sunday: 'Domingo',
-    },
-  },
-  fr: {
-    selectLanguage: 'Choisir la langue',
-    restaurantInfo: 'Informations du restaurant',
-    toggleTheme: 'Changer le thème',
-    openNow: 'Ouvert',
-    closedNow: 'Fermé',
-    workingHoursTitle: 'Horaires Quotidiens',
-    locationTitle: 'Localisation du Restaurant',
-    openInMaps: 'Ouvrir dans Maps',
-    noLocation: 'Localisation indisponible.',
-    allCategories: 'Tout',
-    noItems: 'Aucun plat disponible dans cette catégorie.',
-    loadingMenu: 'Chargement du menu...',
-    unavailableBadge: 'Indisponible',
-    loadError: 'Impossible de charger le menu.',
-    notFound: 'Restaurant introuvable.',
-    viewDetails: 'Voir détails',
-    close: 'Fermer',
-    previousItems: 'Précédent',
-    nextItems: 'Suivant',
-    days: {
-      monday: 'Lundi',
-      tuesday: 'Mardi',
-      wednesday: 'Mercredi',
-      thursday: 'Jeudi',
-      friday: 'Vendredi',
-      saturday: 'Samedi',
-      sunday: 'Dimanche',
-    },
-  },
-  ru: {
-    selectLanguage: 'Выбрать язык',
-    restaurantInfo: 'Информация о ресторане',
-    toggleTheme: 'Сменить тему',
-    openNow: 'Открыто',
-    closedNow: 'Закрыто',
-    workingHoursTitle: 'Ежедневные часы работы',
-    locationTitle: 'Расположение ресторана',
-    openInMaps: 'Открыть на карте',
-    noLocation: 'Локация недоступна.',
-    allCategories: 'Все',
-    noItems: 'В этой категории пока нет блюд.',
-    loadingMenu: 'Загрузка меню...',
-    unavailableBadge: 'Нет в наличии',
-    loadError: 'Не удалось загрузить меню.',
-    notFound: 'Ресторан не найден.',
-    viewDetails: 'Подробнее',
-    close: 'Закрыть',
-    previousItems: 'Назад',
-    nextItems: 'Далее',
-    days: {
-      monday: 'Понедельник',
-      tuesday: 'Вторник',
-      wednesday: 'Среда',
-      thursday: 'Четверг',
-      friday: 'Пятница',
-      saturday: 'Суббота',
-      sunday: 'Воскресенье',
-    },
-  },
+const DAY_LABELS_EN: Record<string, string> = {
+  monday: 'Monday',
+  tuesday: 'Tuesday',
+  wednesday: 'Wednesday',
+  thursday: 'Thursday',
+  friday: 'Friday',
+  saturday: 'Saturday',
+  sunday: 'Sunday',
 };
-
-type GlobalWithSupabase = typeof globalThis & {
-  __allinone_supabase__?: SupabaseClient;
-};
-
-function getSupabaseClient(): SupabaseClient | null {
-  if (typeof window === 'undefined') return null;
-  const g = globalThis as GlobalWithSupabase;
-  if (g.__allinone_supabase__) return g.__allinone_supabase__;
-
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
-  const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim();
-  if (!url || !key) return null;
-
-  const client = createClient(url, key, {
-    auth: {
-      storageKey: 'allinone-restaurant-auth',
-      persistSession: true,
-      autoRefreshToken: true,
-      detectSessionInUrl: true,
-    },
-  });
-  g.__allinone_supabase__ = client;
-  return client;
-}
 
 function isUuid(val: string): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
@@ -342,69 +144,10 @@ function isUuid(val: string): boolean {
 function normalizeLangKey(raw: unknown): LangCode | null {
   if (typeof raw !== 'string') return null;
   const base = raw.trim().toLowerCase().replace('_', '-').split('-')[0];
-  if (SUPPORTED_LANGS.includes(base as LangCode)) {
-    return base as LangCode;
-  }
-  return null;
+  return SUPPORTED_LANGS.includes(base as LangCode) ? (base as LangCode) : null;
 }
 
-function readGoogTransLang(): LangCode | null {
-  if (typeof document === 'undefined') return null;
-  const match = document.cookie.match(/(?:^|;\s*)googtrans=([^;]+)/);
-  if (!match) return null;
-  const parts = decodeURIComponent(match[1]).split('/').filter(Boolean);
-  const target = parts[parts.length - 1];
-  return normalizeLangKey(target);
-}
-
-function setCookieAllScopes(name: string, value: string, maxAgeSeconds?: number) {
-  if (typeof document === 'undefined' || typeof window === 'undefined') return;
-  const host = window.location.hostname;
-  const isDomainHost = Boolean(
-    host && host !== 'localhost' && !/^\d+\.\d+\.\d+\.\d+$/.test(host)
-  );
-  const agePart =
-    typeof maxAgeSeconds === 'number'
-      ? `max-age=${maxAgeSeconds}`
-      : 'expires=Thu, 01 Jan 1970 00:00:00 GMT';
-
-  document.cookie = `${name}=${value}; ${agePart}; path=/; SameSite=Lax`;
-  if (isDomainHost) {
-    document.cookie = `${name}=${value}; ${agePart}; path=/; domain=${host}; SameSite=Lax`;
-    document.cookie = `${name}=${value}; ${agePart}; path=/; domain=.${host}; SameSite=Lax`;
-  }
-}
-
-function applyGoogleTranslateLanguage(lang: LangCode, reloadIfChanged = true): void {
-  if (typeof document === 'undefined' || typeof window === 'undefined') return;
-  const prev = readGoogTransLang() ?? DEFAULT_LANG;
-
-  if (lang === DEFAULT_LANG) {
-    setCookieAllScopes(GOOGTRANS_COOKIE, '');
-  } else {
-    setCookieAllScopes(
-      GOOGTRANS_COOKIE,
-      `/${DEFAULT_LANG}/${lang}`,
-      60 * 60 * 24 * 365
-    );
-  }
-
-  const selectEl = document.querySelector<HTMLSelectElement>('.goog-te-combo');
-  if (selectEl) {
-    selectEl.value = lang;
-    selectEl.dispatchEvent(new Event('change'));
-  }
-
-  if (reloadIfChanged && prev !== lang) {
-    window.setTimeout(() => {
-      window.location.reload();
-    }, 100);
-  }
-}
-
-function normalizeLocaleMap<T>(
-  raw: unknown
-): Partial<Record<LangCode, T>> | null {
+function normalizeLocaleMap<T>(raw: unknown): Partial<Record<LangCode, T>> | null {
   if (!raw) return null;
   let obj: unknown = raw;
   if (typeof raw === 'string') {
@@ -419,10 +162,8 @@ function normalizeLocaleMap<T>(
   const out: Partial<Record<LangCode, T>> = {};
   for (const [k, v] of Object.entries(obj as Record<string, unknown>)) {
     const lang = normalizeLangKey(k);
-    if (lang && v && typeof v === 'object') {
+    if (lang && v !== null && v !== undefined) {
       out[lang] = v as T;
-    } else if (lang && typeof v === 'string') {
-      out[lang] = v as unknown as T;
     }
   }
   return Object.keys(out).length > 0 ? out : null;
@@ -453,25 +194,10 @@ function getCalendarDayKeyInTimezone(
     const day = parts.find((p) => p.type === 'day')?.value;
     if (year && month && day) return `${year}-${month}-${day}`;
   } catch {
-    // fallback to UTC if invalid timezone string
+    // fallback to UTC
   }
 
   return date.toISOString().slice(0, 10);
-}
-
-function hasReachedGracePeriodDay(
-  gracePeriodStartedAt: string | null | undefined,
-  timeZone?: string | null,
-  nowDate: Date = new Date()
-): boolean {
-  if (!gracePeriodStartedAt) return false;
-  const graceDayKey = getCalendarDayKeyInTimezone(
-    gracePeriodStartedAt,
-    timeZone
-  );
-  const todayDayKey = getCalendarDayKeyInTimezone(nowDate, timeZone);
-  if (!graceDayKey || !todayDayKey) return false;
-  return todayDayKey >= graceDayKey;
 }
 
 function isRestaurantHiddenFromClient(row: {
@@ -487,9 +213,12 @@ function isRestaurantHiddenFromClient(row: {
     row.grace_period_started_at.trim()
       ? row.grace_period_started_at.trim()
       : null;
-  const tz = typeof row.timezone === 'string' ? row.timezone : null;
 
-  return hasReachedGracePeriodDay(graceStartedAt, tz, new Date());
+  if (!graceStartedAt) return false;
+  const tz = typeof row.timezone === 'string' ? row.timezone : null;
+  const graceDay = getCalendarDayKeyInTimezone(graceStartedAt, tz);
+  const todayDay = getCalendarDayKeyInTimezone(new Date(), tz);
+  return Boolean(graceDay && todayDay && todayDay >= graceDay);
 }
 
 function resolveMediaUrl(
@@ -582,16 +311,14 @@ function pickLocalizedTitle(
   return fallback;
 }
 
-function formatNumericPrice(num: number, currencyCode: string): string {
-  if (!Number.isFinite(num)) return currencyCode;
-  return `${num.toFixed(2)} ${currencyCode}`;
-}
-
 function parseNumericPrice(price: number | string): number {
   if (typeof price === 'number') return Number.isFinite(price) ? price : NaN;
-  const cleaned = String(price).replace(',', '.').trim();
-  const num = Number(cleaned);
+  const num = Number(String(price).replace(',', '.').trim());
   return Number.isFinite(num) ? num : NaN;
+}
+
+function formatNumericPrice(num: number, currencyCode: string): string {
+  return Number.isFinite(num) ? `${num.toFixed(2)} ${currencyCode}` : currencyCode;
 }
 
 function formatPrice(
@@ -666,7 +393,7 @@ function getZonedNow(timeZone?: string): {
       };
     }
   } catch {
-    // fallback to local time
+    // fallback
   }
 
   const dayKeys = [
@@ -699,9 +426,7 @@ function isPromotionValidNow(
   restaurantId: string,
   zoned: { dateStr: string; dayShort: string; hhmm: string }
 ): boolean {
-  if (promo.restaurant_id !== restaurantId) return false;
-  if (!promo.is_active) return false;
-
+  if (promo.restaurant_id !== restaurantId || !promo.is_active) return false;
   const pct = Number(promo.discount_percent);
   if (!Number.isFinite(pct) || pct <= 0 || pct > 100) return false;
 
@@ -760,7 +485,6 @@ function resolveItemDiscount(
     const applies =
       promo.scope === 'full_menu' ||
       (promo.scope === 'selected_items' && promo.item_ids.includes(item.id));
-
     if (!applies) continue;
 
     const pct = Math.min(100, Math.max(0, Number(promo.discount_percent) || 0));
@@ -782,12 +506,12 @@ function resolveItemDiscount(
 
   const discountedNum = Number((basePrice * (1 - bestPct / 100)).toFixed(2));
   const formattedPct = Number.isInteger(bestPct)
-    ? String(bestPct)
-    : bestPct.toFixed(1);
+    ? bestPct
+    : Number(bestPct.toFixed(1));
 
   return {
     hasDiscount: true,
-    discountPercent: Number(formattedPct),
+    discountPercent: formattedPct,
     originalPriceText: formatNumericPrice(basePrice, currencyCode),
     discountedPriceText: formatNumericPrice(discountedNum, currencyCode),
     scope: bestPromo.scope,
@@ -832,7 +556,7 @@ function isRestaurantOpenNow(
 
 function buildMapsHref(restaurant: RestaurantRow | null): string | null {
   if (!restaurant) return null;
-  if (restaurant.google_maps_url && restaurant.google_maps_url.trim()) {
+  if (restaurant.google_maps_url?.trim()) {
     return restaurant.google_maps_url.trim();
   }
   if (
@@ -844,91 +568,6 @@ function buildMapsHref(restaurant: RestaurantRow | null): string | null {
     return `https://www.google.com/maps/search/?api=1&query=${restaurant.latitude},${restaurant.longitude}`;
   }
   return null;
-}
-
-function LanguageMenuButton({
-  lang,
-  ariaLabel,
-  onSelect,
-}: {
-  lang: LangCode;
-  ariaLabel: string;
-  onSelect: (nextLang: LangCode) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const containerRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const onDocClick = (e: MouseEvent) => {
-      if (
-        containerRef.current &&
-        !containerRef.current.contains(e.target as Node)
-      ) {
-        setOpen(false);
-      }
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
-    };
-    document.addEventListener('mousedown', onDocClick);
-    document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('mousedown', onDocClick);
-      document.removeEventListener('keydown', onKeyDown);
-    };
-  }, [open]);
-
-  return (
-    <div ref={containerRef} className="relative shrink-0 notranslate" translate="no">
-      <button
-        type="button"
-        onClick={() => setOpen((prev) => !prev)}
-        aria-label={ariaLabel}
-        aria-expanded={open}
-        aria-haspopup="menu"
-        className="h-8 px-2 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] flex items-center gap-1 text-indigo-500 dark:text-indigo-400 hover:border-indigo-500/40 transition cursor-pointer shrink-0"
-      >
-        <Globe className="w-4 h-4 shrink-0" aria-hidden />
-        <span className="text-[10px] font-black uppercase">{lang}</span>
-      </button>
-
-      {open && (
-        <div
-          role="menu"
-          className="absolute end-0 mt-1.5 w-40 rounded-2xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] shadow-2xl p-1.5 z-50 space-y-0.5"
-        >
-          {LANG_OPTIONS.map((opt) => {
-            const active = lang === opt.code;
-            return (
-              <button
-                key={opt.code}
-                type="button"
-                role="menuitemradio"
-                aria-checked={active}
-                onClick={() => {
-                  onSelect(opt.code);
-                  setOpen(false);
-                }}
-                className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-xs font-black transition cursor-pointer ${
-                  active
-                    ? 'bg-indigo-600 text-white'
-                    : 'text-[rgb(var(--fg))] hover:bg-[rgb(var(--panel-2))]'
-                }`}
-              >
-                <span>{opt.label}</span>
-                {active ? (
-                  <Check className="w-3.5 h-3.5 shrink-0" aria-hidden />
-                ) : (
-                  <span className="text-[10px] opacity-60">{opt.short}</span>
-                )}
-              </button>
-            );
-          })}
-        </div>
-      )}
-    </div>
-  );
 }
 
 function BrandMark({
@@ -977,30 +616,37 @@ function RestaurantInfoModal({
   restaurant,
   openStatus,
   mapsHref,
-  t,
 }: {
   open: boolean;
   onClose: () => void;
   restaurant: RestaurantRow | null;
   openStatus: boolean | null;
   mapsHref: string | null;
-  t: Dictionary;
 }) {
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+
   if (!open || !restaurant) return null;
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md flex items-center justify-center p-3.5"
+      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md flex items-center justify-center p-4"
       onClick={onClose}
     >
       <div
         role="dialog"
         aria-modal="true"
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-[400px] bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] rounded-3xl p-4 relative shadow-2xl space-y-4 max-h-[88dvh] overflow-y-auto"
+        className="w-full max-w-md bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] rounded-3xl p-5 shadow-2xl space-y-4 max-h-[88dvh] overflow-y-auto"
       >
-        <div className="flex items-center justify-between gap-2 pe-1">
-          <div className="flex items-center gap-2.5 min-w-0">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
             <BrandMark
               logoUrl={restaurant.logo_url}
               name={restaurant.name}
@@ -1011,11 +657,11 @@ function RestaurantInfoModal({
               <h2 className="text-sm font-black truncate">{restaurant.name}</h2>
               {openStatus !== null && (
                 <span
-                  className={`text-[10px] font-black ${
+                  className={`text-[11px] font-black ${
                     openStatus ? 'text-emerald-500' : 'text-rose-500'
                   }`}
                 >
-                  {openStatus ? t.openNow : t.closedNow}
+                  {openStatus ? 'Open Now' : 'Closed'}
                 </span>
               )}
             </div>
@@ -1024,7 +670,7 @@ function RestaurantInfoModal({
           <button
             type="button"
             onClick={onClose}
-            aria-label={t.close}
+            aria-label="Close"
             className="w-8 h-8 rounded-full bg-[rgb(var(--panel-2))] flex items-center justify-center text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] transition cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" aria-hidden />
@@ -1034,30 +680,27 @@ function RestaurantInfoModal({
         <div className="space-y-2">
           <div className="flex items-center gap-1.5 text-xs font-black text-[rgb(var(--muted))]">
             <Clock className="w-3.5 h-3.5 text-indigo-500" aria-hidden />
-            <span>{t.workingHoursTitle}</span>
+            <span>Daily Working Hours</span>
           </div>
 
           <div className="bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)] rounded-2xl p-3 space-y-2">
             {ORDERED_DAYS.map((dayKey) => {
               const dayObj = restaurant.working_hours?.[dayKey];
               const isDayOpen =
-                dayObj?.is_open !== false &&
-                Boolean(dayObj?.open && dayObj?.close);
+                dayObj?.is_open !== false && Boolean(dayObj?.open && dayObj?.close);
 
               return (
                 <div
                   key={dayKey}
                   className="flex items-center justify-between gap-2 text-xs"
                 >
-                  <span className="font-bold">{t.days[dayKey] || dayKey}</span>
+                  <span className="font-bold">{DAY_LABELS_EN[dayKey] || dayKey}</span>
                   <span
-                    className={`font-black tabular-nums ${
+                    className={`font-black tabular-nums shrink-0 ${
                       isDayOpen ? 'text-[rgb(var(--fg))]' : 'text-rose-500'
                     }`}
                   >
-                    {isDayOpen
-                      ? `${dayObj?.open} – ${dayObj?.close}`
-                      : t.closedNow}
+                    {isDayOpen ? `${dayObj?.open} – ${dayObj?.close}` : 'Closed'}
                   </span>
                 </div>
               );
@@ -1068,15 +711,14 @@ function RestaurantInfoModal({
         <div className="space-y-2">
           <div className="flex items-center gap-1.5 text-xs font-black text-[rgb(var(--muted))]">
             <MapPin className="w-3.5 h-3.5 text-indigo-500" aria-hidden />
-            <span>{t.locationTitle}</span>
+            <span>Restaurant Location</span>
           </div>
 
           <div className="bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)] rounded-2xl p-3 space-y-2.5">
             {typeof restaurant.latitude === 'number' &&
               typeof restaurant.longitude === 'number' && (
                 <div className="text-[11px] font-mono text-[rgb(var(--muted))] tabular-nums">
-                  {restaurant.latitude.toFixed(6)},{' '}
-                  {restaurant.longitude.toFixed(6)}
+                  {restaurant.latitude.toFixed(6)}, {restaurant.longitude.toFixed(6)}
                 </div>
               )}
 
@@ -1085,13 +727,15 @@ function RestaurantInfoModal({
                 href={mapsHref}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="w-full inline-flex items-center justify-center gap-2 bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white py-2.5 px-3.5 rounded-xl text-xs font-black transition"
+                className="w-full inline-flex items-center justify-center gap-2 bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white py-2.5 px-4 rounded-xl text-xs font-black transition"
               >
                 <ExternalLink className="w-3.5 h-3.5 shrink-0" aria-hidden />
-                <span>{t.openInMaps}</span>
+                <span>Open in Maps</span>
               </a>
             ) : (
-              <p className="text-xs text-[rgb(var(--muted))]">{t.noLocation}</p>
+              <p className="text-xs text-[rgb(var(--muted))]">
+                Location not available.
+              </p>
             )}
           </div>
         </div>
@@ -1105,13 +749,11 @@ function MenuItemModal({
   resolved,
   restaurant,
   onClose,
-  t,
 }: {
   item: MenuItemRow | null;
   resolved: ResolvedItemContent | null;
   restaurant: RestaurantRow | null;
   onClose: () => void;
-  t: Dictionary;
 }) {
   const [imgBroken, setImgBroken] = useState(false);
 
@@ -1119,20 +761,29 @@ function MenuItemModal({
     setImgBroken(false);
   }, [item?.image_url]);
 
+  useEffect(() => {
+    if (!item) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [item, onClose]);
+
   if (!item || !resolved) return null;
 
   const hasDiscount = resolved.discount.hasDiscount;
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-3.5"
+      className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4"
       onClick={onClose}
     >
       <div
         role="dialog"
         aria-modal="true"
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-[400px] bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] rounded-3xl overflow-hidden shadow-2xl max-h-[90dvh] flex flex-col"
+        className="w-full max-w-md bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] rounded-3xl overflow-hidden shadow-2xl max-h-[90dvh] flex flex-col"
       >
         <div className="relative w-full aspect-[4/3] bg-[rgb(var(--panel-2))] shrink-0 flex items-center justify-center overflow-hidden">
           {item.image_url && !imgBroken ? (
@@ -1154,16 +805,16 @@ function MenuItemModal({
           <button
             type="button"
             onClick={onClose}
-            aria-label={t.close}
+            aria-label="Close"
             className="absolute top-3 end-3 w-9 h-9 rounded-full bg-black/65 hover:bg-black/85 text-white flex items-center justify-center backdrop-blur-sm transition cursor-pointer"
           >
             <X className="w-4 h-4" aria-hidden />
           </button>
         </div>
 
-        <div className="p-4 space-y-3 overflow-y-auto flex-1">
+        <div className="p-4 sm:p-5 space-y-3 overflow-y-auto flex-1">
           <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0 space-y-0.5">
+            <div className="min-w-0 space-y-1">
               <h2 className="text-base font-black leading-snug break-words">
                 {resolved.name}
               </h2>
@@ -1179,7 +830,7 @@ function MenuItemModal({
             </div>
 
             {hasDiscount && (
-              <div className="flex flex-col items-end shrink-0 gap-0.5">
+              <div className="flex flex-col items-end shrink-0 gap-1">
                 <span className="px-2 py-0.5 rounded-lg bg-emerald-500/15 text-emerald-500 text-[10px] font-black tabular-nums">
                   -{resolved.discount.discountPercent}%
                 </span>
@@ -1199,7 +850,7 @@ function MenuItemModal({
             )}
             {!item.is_available && (
               <span className="px-2 py-0.5 rounded-lg bg-rose-500/15 text-rose-500 text-[10px] font-black">
-                {t.unavailableBadge}
+                Unavailable
               </span>
             )}
           </div>
@@ -1211,13 +862,13 @@ function MenuItemModal({
           )}
         </div>
 
-        <div className="px-4 pb-4 pt-1 shrink-0">
+        <div className="px-4 sm:px-5 pb-4 pt-1 shrink-0">
           <button
             type="button"
             onClick={onClose}
             className="w-full py-2.5 px-4 rounded-xl bg-[rgb(var(--panel-2))] hover:bg-[rgb(var(--line)/0.1)] border border-[rgb(var(--line)/0.12)] text-xs font-black transition cursor-pointer"
           >
-            {t.close}
+            Close
           </button>
         </div>
       </div>
@@ -1230,15 +881,11 @@ function CompactProductTile({
   resolved,
   restaurant,
   onSelect,
-  unavailableText,
-  viewDetailsText,
 }: {
   item: MenuItemRow;
   resolved: ResolvedItemContent;
   restaurant: RestaurantRow;
   onSelect: () => void;
-  unavailableText: string;
-  viewDetailsText: string;
 }) {
   const [imgBroken, setImgBroken] = useState(false);
 
@@ -1249,15 +896,15 @@ function CompactProductTile({
   const { discount } = resolved;
 
   return (
-    <div
-      className={`group flex flex-col gap-1.5 w-[124px] sm:w-[130px] shrink-0 snap-start ${
+    <article
+      className={`group flex flex-col gap-2 min-w-0 ${
         item.is_available ? '' : 'opacity-60'
       }`}
     >
       <button
         type="button"
         onClick={onSelect}
-        aria-label={`${viewDetailsText}: ${resolved.name}`}
+        aria-label={`View details: ${resolved.name}`}
         className="relative w-full aspect-square rounded-2xl overflow-hidden bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] hover:border-indigo-500/50 transition cursor-pointer flex items-center justify-center"
       >
         {item.image_url && !imgBroken ? (
@@ -1278,50 +925,50 @@ function CompactProductTile({
 
         <span
           aria-hidden
-          className="absolute bottom-1.5 end-1.5 w-6 h-6 rounded-lg bg-black/60 text-white flex items-center justify-center backdrop-blur-sm opacity-90 group-hover:bg-indigo-600 transition"
+          className="absolute bottom-2 end-2 w-7 h-7 rounded-lg bg-black/65 text-white flex items-center justify-center backdrop-blur-sm group-hover:bg-indigo-600 transition"
         >
           <Eye className="w-3.5 h-3.5" />
         </span>
 
         {!item.is_available && (
-          <span className="absolute top-1.5 start-1.5 px-1.5 py-0.5 rounded-md bg-rose-600/90 text-white text-[9px] font-black leading-none">
-            {unavailableText}
+          <span className="absolute top-2 start-2 px-1.5 py-0.5 rounded-md bg-rose-600/95 text-white text-[10px] font-black leading-none">
+            Unavailable
           </span>
         )}
       </button>
 
-      <div className="flex items-start justify-between gap-1 px-0.5 min-w-0">
+      <div className="flex items-start justify-between gap-1.5 px-0.5 min-w-0">
         <div className="min-w-0 flex-1 space-y-0.5">
-          <h3 className="text-[10.5px] font-black leading-tight line-clamp-1">
+          <h3 className="text-xs font-black leading-snug line-clamp-1">
             {resolved.name}
           </h3>
           {discount.hasDiscount ? (
-            <div className="text-[9.5px] font-bold line-through text-[rgb(var(--muted))] tabular-nums truncate">
+            <div className="text-[10px] font-bold line-through text-[rgb(var(--muted))] tabular-nums truncate">
               {discount.originalPriceText}
             </div>
           ) : (
-            <div className="text-[10px] font-extrabold text-indigo-500 dark:text-indigo-400 tabular-nums truncate">
+            <div className="text-[11px] font-extrabold text-indigo-500 dark:text-indigo-400 tabular-nums truncate">
               {resolved.priceText}
             </div>
           )}
         </div>
 
         {discount.hasDiscount && (
-          <div className="flex flex-col items-end shrink-0 space-y-0.5">
-            <span className="px-1 py-0.2 rounded bg-emerald-500/15 text-[8.5px] font-black text-emerald-500 leading-tight tabular-nums">
+          <div className="flex flex-col items-end shrink-0 gap-0.5">
+            <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-[9px] font-black text-emerald-500 leading-none tabular-nums">
               -{discount.discountPercent}%
             </span>
-            <span className="text-[10px] font-black text-indigo-500 dark:text-indigo-400 leading-tight tabular-nums">
+            <span className="text-[11px] font-black text-indigo-500 dark:text-indigo-400 leading-tight tabular-nums">
               {discount.discountedPriceText}
             </span>
           </div>
         )}
       </div>
-    </div>
+    </article>
   );
 }
 
-function CategorySlider({
+function CategoryShowcase({
   items,
   restaurant,
   lang,
@@ -1329,10 +976,6 @@ function CategorySlider({
   promotions,
   zonedNow,
   rtl,
-  unavailableText,
-  viewDetailsText,
-  previousText,
-  nextText,
   onSelectItem,
 }: {
   items: MenuItemRow[];
@@ -1342,10 +985,6 @@ function CategorySlider({
   promotions: PromotionRow[];
   zonedNow: { dateStr: string; dayShort: string; dayKey: string; hhmm: string };
   rtl: boolean;
-  unavailableText: string;
-  viewDetailsText: string;
-  previousText: string;
-  nextText: string;
   onSelectItem: (itemId: string) => void;
 }) {
   const trackRef = useRef<HTMLDivElement | null>(null);
@@ -1361,20 +1000,10 @@ function CategorySlider({
       setCanNext(false);
       return;
     }
-
-    if (rtl) {
-      const current =
-        el.scrollLeft <= 0
-          ? Math.abs(el.scrollLeft)
-          : maxScroll - el.scrollLeft;
-      setCanNext(current > 4);
-      setCanPrev(current < maxScroll - 4);
-    } else {
-      const pos = Math.abs(el.scrollLeft);
-      setCanPrev(pos > 4);
-      setCanNext(pos < maxScroll - 4);
-    }
-  }, [rtl]);
+    const pos = Math.abs(el.scrollLeft);
+    setCanPrev(pos > 4);
+    setCanNext(pos < maxScroll - 4);
+  }, []);
 
   useEffect(() => {
     updateScrollButtons();
@@ -1385,18 +1014,19 @@ function CategorySlider({
   const slideBy = (direction: 'prev' | 'next') => {
     const el = trackRef.current;
     if (!el) return;
-    const step = Math.max(220, Math.round(el.clientWidth * 0.78));
+    const step = Math.max(240, Math.round(el.clientWidth * 0.75));
     const delta =
       direction === 'next' ? (rtl ? -step : step) : rtl ? step : -step;
     el.scrollBy({ left: delta, behavior: 'smooth' });
   };
 
   return (
-    <div className="relative">
+    <div className="space-y-3">
+      {/* Mobile horizontal rail; Desktop responsive grid */}
       <div
         ref={trackRef}
         onScroll={updateScrollButtons}
-        className="flex items-stretch gap-3 overflow-x-auto no-scrollbar snap-x snap-mandatory scroll-smooth pb-1"
+        className="flex md:grid md:grid-cols-3 lg:grid-cols-4 gap-3.5 overflow-x-auto md:overflow-visible no-scrollbar snap-x snap-mandatory scroll-smooth pb-1"
       >
         {items.map((item) => {
           const resolved = resolveItemContent(
@@ -1408,44 +1038,46 @@ function CategorySlider({
             zonedNow
           );
           return (
-            <CompactProductTile
+            <div
               key={item.id}
-              item={item}
-              resolved={resolved}
-              restaurant={restaurant}
-              onSelect={() => onSelectItem(item.id)}
-              unavailableText={unavailableText}
-              viewDetailsText={viewDetailsText}
-            />
+              className="w-[144px] sm:w-[164px] md:w-auto shrink-0 snap-start"
+            >
+              <CompactProductTile
+                item={item}
+                resolved={resolved}
+                restaurant={restaurant}
+                onSelect={() => onSelectItem(item.id)}
+              />
+            </div>
           );
         })}
       </div>
 
       {(canPrev || canNext) && (
-        <div className="mt-2.5 flex items-center justify-between gap-2">
+        <div className="flex md:hidden items-center justify-between gap-2 pt-0.5">
           <button
             type="button"
             onClick={() => slideBy('prev')}
             disabled={!canPrev}
-            aria-label={previousText}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-[11px] font-black text-[rgb(var(--fg))] hover:border-indigo-500/40 disabled:opacity-35 disabled:pointer-events-none transition cursor-pointer"
+            aria-label="Previous"
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-[11px] font-black disabled:opacity-35 disabled:pointer-events-none transition cursor-pointer"
           >
             {rtl ? (
               <ChevronRight className="w-3.5 h-3.5" aria-hidden />
             ) : (
               <ChevronLeft className="w-3.5 h-3.5" aria-hidden />
             )}
-            <span>{previousText}</span>
+            <span>Previous</span>
           </button>
 
           <button
             type="button"
             onClick={() => slideBy('next')}
             disabled={!canNext}
-            aria-label={nextText}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-[11px] font-black text-[rgb(var(--fg))] hover:border-indigo-500/40 disabled:opacity-35 disabled:pointer-events-none transition cursor-pointer"
+            aria-label="Next"
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-[11px] font-black disabled:opacity-35 disabled:pointer-events-none transition cursor-pointer"
           >
-            <span>{nextText}</span>
+            <span>Next</span>
             {rtl ? (
               <ChevronLeft className="w-3.5 h-3.5" aria-hidden />
             ) : (
@@ -1482,9 +1114,9 @@ export default function RestaurantMenuPage() {
     }
   }, [params, searchParams]);
 
-  const [lang, setLang] = useState<LangCode>(DEFAULT_LANG);
-  const [theme, setTheme] = useState<'light' | 'dark'>('dark');
+  const supabase = useMemo(() => getSupabaseClient(), []);
 
+  const [theme, setTheme] = useState<'light' | 'dark'>('dark');
   const [restaurant, setRestaurant] = useState<RestaurantRow | null>(null);
   const [categories, setCategories] = useState<MenuCategoryRow[]>([]);
   const [items, setItems] = useState<MenuItemRow[]>([]);
@@ -1497,53 +1129,39 @@ export default function RestaurantMenuPage() {
   const [loading, setLoading] = useState<boolean>(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const t = DICTIONARY[lang];
-  const rtl = lang === 'ar';
+  const langTarget = useMemo(
+    () => ({
+      scope: 'client' as const,
+      recordId: restaurant?.id ?? (rawParam || null),
+    }),
+    [restaurant?.id, rawParam]
+  );
+
+  const {
+    language: lang,
+    dir,
+    saving: savingLang,
+    changeLanguage,
+  } = useManagedLanguage({
+    supabase: supabase as unknown as SupabaseLikeClient | null,
+    target: langTarget,
+    askAdminOnOpen: false,
+    syncDocument: true,
+    syncGoogleTranslateCookie: true,
+  });
+
+  const rtl = dir === 'rtl';
 
   useEffect(() => {
-    let resolvedTheme: 'light' | 'dark' = 'dark';
-    let resolvedLang: LangCode = DEFAULT_LANG;
     try {
-      const cookieLang = readGoogTransLang();
-      const savedLang = normalizeLangKey(localStorage.getItem(STORAGE_LANG_KEY));
-      resolvedLang = cookieLang ?? savedLang ?? DEFAULT_LANG;
-
       const savedTheme = localStorage.getItem('theme');
       if (savedTheme === 'light' || savedTheme === 'dark') {
-        resolvedTheme = savedTheme;
+        setTheme(savedTheme);
+        document.documentElement.classList.toggle('dark', savedTheme === 'dark');
       }
     } catch {
       // ignore
     }
-    setLang(resolvedLang);
-    setTheme(resolvedTheme);
-    document.documentElement.lang = resolvedLang;
-    document.documentElement.dir = resolvedLang === 'ar' ? 'rtl' : 'ltr';
-    document.documentElement.classList.toggle('dark', resolvedTheme === 'dark');
-  }, []);
-
-  useEffect(() => {
-    if (!infoModalOpen && !selectedItemId) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setInfoModalOpen(false);
-        setSelectedItemId(null);
-      }
-    };
-    document.addEventListener('keydown', onKeyDown);
-    return () => document.removeEventListener('keydown', onKeyDown);
-  }, [infoModalOpen, selectedItemId]);
-
-  const handleLanguageChange = useCallback((nextLang: LangCode) => {
-    setLang(nextLang);
-    document.documentElement.lang = nextLang;
-    document.documentElement.dir = nextLang === 'ar' ? 'rtl' : 'ltr';
-    try {
-      localStorage.setItem(STORAGE_LANG_KEY, nextLang);
-    } catch {
-      // ignore
-    }
-    applyGoogleTranslateLanguage(nextLang, true);
   }, []);
 
   const handleToggleTheme = () => {
@@ -1560,7 +1178,6 @@ export default function RestaurantMenuPage() {
   };
 
   const loadMenuData = useCallback(async () => {
-    const supabase = getSupabaseClient();
     if (!supabase) {
       setErrorMsg('Supabase is not configured.');
       setLoading(false);
@@ -1598,7 +1215,6 @@ export default function RestaurantMenuPage() {
       }
 
       const row = restData as Record<string, unknown>;
-
       if (isRestaurantHiddenFromClient(row)) {
         setRestaurant(null);
         setCategories([]);
@@ -1609,18 +1225,15 @@ export default function RestaurantMenuPage() {
         return;
       }
 
-      const resolvedLogoUrl = resolveMediaUrl(
-        typeof row.logo_url === 'string' ? row.logo_url : null,
-        supabase,
-        STORAGE_BUCKET
-      );
-      const resolvedName = String(row.name ?? '');
-
       const normalizedRestaurant: RestaurantRow = {
         id: String(row.id),
         slug: typeof row.slug === 'string' ? row.slug : null,
-        name: resolvedName,
-        logo_url: resolvedLogoUrl,
+        name: String(row.name ?? ''),
+        logo_url: resolveMediaUrl(
+          typeof row.logo_url === 'string' ? row.logo_url : null,
+          supabase,
+          STORAGE_BUCKET
+        ),
         currency_code:
           typeof row.currency_code === 'string' && row.currency_code
             ? row.currency_code
@@ -1720,14 +1333,14 @@ export default function RestaurantMenuPage() {
         err && typeof err === 'object' && 'message' in err
           ? String((err as { message?: string }).message || '')
           : '';
-      setErrorMsg(msg || DICTIONARY[lang].loadError);
+      setErrorMsg(msg || 'Failed to load restaurant menu.');
     } finally {
       setLoading(false);
     }
-  }, [rawParam, lang]);
+  }, [rawParam, supabase]);
 
   useEffect(() => {
-    loadMenuData();
+    void loadMenuData();
   }, [loadMenuData]);
 
   const zonedNow = useMemo(
@@ -1767,7 +1380,7 @@ export default function RestaurantMenuPage() {
       sections.push({
         id: 'other',
         key: 'other',
-        title: t.allCategories,
+        title: 'All',
         items: orphanItems,
       });
     }
@@ -1775,16 +1388,16 @@ export default function RestaurantMenuPage() {
     if (selectedCategoryKey === 'all') {
       return sections.filter((s) => s.items.length > 0);
     }
-
     return sections.filter((s) => s.key === selectedCategoryKey);
-  }, [categories, items, lang, selectedCategoryKey, t.allCategories]);
+  }, [categories, items, lang, selectedCategoryKey]);
 
   const handleSelectCategory = (key: string) => {
     setSelectedCategoryKey(key);
     if (key !== 'all') {
       requestAnimationFrame(() => {
-        const el = document.getElementById(`category-${key}`);
-        el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        document
+          .getElementById(`category-${key}`)
+          ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       });
     }
   };
@@ -1811,30 +1424,25 @@ export default function RestaurantMenuPage() {
 
   return (
     <div
-      dir={rtl ? 'rtl' : 'ltr'}
+      dir={dir}
       lang={lang}
       className={`${
         theme === 'dark' ? 'dark' : ''
-      } min-h-dvh w-full bg-[rgb(var(--bg))] text-[rgb(var(--fg))] flex justify-center transition-colors duration-200`}
+      } min-h-dvh w-full overflow-x-clip bg-[rgb(var(--bg))] text-[rgb(var(--fg))] transition-colors duration-200`}
     >
-      <style>{`
-        :root { --bg:241 244 249; --panel:255 255 255; --panel-2:244 246 250; --fg:12 15 24; --muted:95 103 118; --line:0 0 0; }
-        .dark { --bg:6 8 13; --panel:13 16 25; --panel-2:19 23 36; --fg:244 246 250; --muted:152 161 178; --line:255 255 255; }
-      `}</style>
-
-      <div className="w-full max-w-[460px] min-h-dvh bg-[rgb(var(--bg))] border-x border-[rgb(var(--line)/0.08)] flex flex-col shadow-2xl">
-        <header className="sticky top-0 z-30 bg-[rgb(var(--panel)/0.96)] backdrop-blur-xl border-b border-[rgb(var(--line)/0.08)] px-3.5 py-2.5 flex items-center justify-between gap-2 min-w-0">
+      <div className="w-full max-w-6xl mx-auto min-h-dvh bg-[rgb(var(--bg))] border-x border-[rgb(var(--line)/0.08)] flex flex-col">
+        <header className="sticky top-0 z-30 h-16 bg-[rgb(var(--panel)/0.96)] backdrop-blur-xl border-b border-[rgb(var(--line)/0.08)] px-3.5 sm:px-6 flex items-center justify-between gap-2 min-w-0">
           <div className="flex items-center gap-2.5 min-w-0">
             <BrandMark
               logoUrl={restaurant?.logo_url}
-              name={restaurant?.name || ''}
-              sizeClass="w-11 h-11 rounded-2xl"
+              name={restaurant?.name || 'Restaurant'}
+              sizeClass="w-10 h-10 sm:w-11 sm:h-11 rounded-2xl"
               textClass="text-sm"
             />
 
             <div className="min-w-0">
-              <h1 className="text-sm font-black truncate leading-tight">
-                {restaurant?.name || ''}
+              <h1 className="text-sm sm:text-base font-black truncate leading-tight">
+                {restaurant?.name || 'Menu'}
               </h1>
               {restaurant && openStatus !== null && (
                 <span
@@ -1847,35 +1455,36 @@ export default function RestaurantMenuPage() {
                       openStatus ? 'bg-emerald-500' : 'bg-rose-500'
                     }`}
                   />
-                  <span>{openStatus ? t.openNow : t.closedNow}</span>
+                  <span>{openStatus ? 'Open Now' : 'Closed'}</span>
                 </span>
               )}
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             {restaurant && (
               <button
                 type="button"
                 onClick={() => setInfoModalOpen(true)}
-                aria-label={t.restaurantInfo}
-                className="w-8 h-8 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] flex items-center justify-center text-indigo-500 dark:text-indigo-400 hover:border-indigo-500/40 transition cursor-pointer shrink-0"
+                aria-label="Restaurant information"
+                className="h-8 sm:h-9 px-2.5 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] flex items-center gap-1.5 text-indigo-500 dark:text-indigo-400 hover:border-indigo-500/40 transition cursor-pointer shrink-0"
               >
-                <Info className="w-4 h-4" aria-hidden />
+                <Info className="w-4 h-4 shrink-0" aria-hidden />
+                <span className="hidden sm:inline text-xs font-bold">Info</span>
               </button>
             )}
 
-            <LanguageMenuButton
-              lang={lang}
-              ariaLabel={t.selectLanguage}
-              onSelect={handleLanguageChange}
+            <LanguageSwitcher
+              value={lang}
+              disabled={savingLang}
+              onChange={(nextLang) => void changeLanguage(nextLang)}
             />
 
             <button
               type="button"
               onClick={handleToggleTheme}
-              aria-label={t.toggleTheme}
-              className="w-8 h-8 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] flex items-center justify-center text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] transition cursor-pointer shrink-0"
+              aria-label="Toggle theme"
+              className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] flex items-center justify-center text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] transition cursor-pointer shrink-0"
             >
               {theme === 'dark' ? (
                 <Sun className="w-4 h-4 text-amber-400" aria-hidden />
@@ -1886,14 +1495,14 @@ export default function RestaurantMenuPage() {
           </div>
         </header>
 
-        <main className="flex-1 px-3.5 py-3.5 pb-10 flex flex-col space-y-5">
+        <main className="flex-1 px-3.5 sm:px-6 py-4 pb-12 flex flex-col space-y-5 min-w-0">
           {loading ? (
             <div className="my-auto bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-10 flex items-center justify-center gap-2 text-xs font-bold text-[rgb(var(--muted))]">
               <Loader2
                 className="w-4 h-4 animate-spin text-indigo-500"
                 aria-hidden
               />
-              <span>{t.loadingMenu}</span>
+              <span>Loading menu...</span>
             </div>
           ) : errorMsg ? (
             <div className="bg-rose-500/10 border border-rose-500/25 text-rose-500 rounded-2xl p-4 flex items-center gap-2 text-xs font-bold">
@@ -1902,11 +1511,14 @@ export default function RestaurantMenuPage() {
             </div>
           ) : !restaurant ? (
             <div className="my-auto bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-8 text-center text-xs font-bold text-[rgb(var(--muted))]">
-              {t.notFound}
+              Restaurant not found.
             </div>
           ) : (
             <>
-              <div className="sticky top-[64px] z-20 -mx-3.5 px-3.5 py-2 bg-[rgb(var(--bg)/0.92)] backdrop-blur-md border-b border-[rgb(var(--line)/0.06)] flex items-center gap-2 overflow-x-auto no-scrollbar">
+              <nav
+                aria-label="Menu categories"
+                className="sticky top-16 z-20 -mx-3.5 sm:-mx-6 px-3.5 sm:px-6 py-2.5 bg-[rgb(var(--bg)/0.92)] backdrop-blur-md border-b border-[rgb(var(--line)/0.06)] flex items-center gap-2 overflow-x-auto no-scrollbar"
+              >
                 <button
                   type="button"
                   onClick={() => handleSelectCategory('all')}
@@ -1916,7 +1528,7 @@ export default function RestaurantMenuPage() {
                       : 'bg-[rgb(var(--panel))] text-[rgb(var(--muted))] border-[rgb(var(--line)/0.1)] hover:text-[rgb(var(--fg))]'
                   }`}
                 >
-                  {t.allCategories}
+                  All
                 </button>
 
                 {categories.map((cat) => {
@@ -1941,11 +1553,11 @@ export default function RestaurantMenuPage() {
                     </button>
                   );
                 })}
-              </div>
+              </nav>
 
               {groupedSections.length === 0 ? (
                 <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-8 text-center text-xs text-[rgb(var(--muted))]">
-                  {t.noItems}
+                  No menu items available in this category.
                 </div>
               ) : (
                 <div className="space-y-6">
@@ -1953,18 +1565,18 @@ export default function RestaurantMenuPage() {
                     <section
                       key={section.id}
                       id={`category-${section.key}`}
-                      className="scroll-mt-28 bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 shadow-sm space-y-3.5"
+                      className="scroll-mt-32 bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-5 shadow-sm space-y-4 min-w-0"
                     >
                       <div className="pb-3 border-b border-[rgb(var(--line)/0.08)] flex items-center justify-between gap-2">
-                        <h2 className="text-sm font-black tracking-tight">
+                        <h2 className="text-sm sm:text-base font-black tracking-tight truncate">
                           {section.title}
                         </h2>
-                        <span className="text-[10px] font-black text-[rgb(var(--muted))] tabular-nums">
+                        <span className="px-2 py-0.5 rounded-lg bg-[rgb(var(--panel-2))] text-[11px] font-black text-[rgb(var(--muted))] tabular-nums shrink-0">
                           {section.items.length}
                         </span>
                       </div>
 
-                      <CategorySlider
+                      <CategoryShowcase
                         items={section.items}
                         restaurant={restaurant}
                         lang={lang}
@@ -1972,10 +1584,6 @@ export default function RestaurantMenuPage() {
                         promotions={promotions}
                         zonedNow={zonedNow}
                         rtl={rtl}
-                        unavailableText={t.unavailableBadge}
-                        viewDetailsText={t.viewDetails}
-                        previousText={t.previousItems}
-                        nextText={t.nextItems}
                         onSelectItem={(itemId) => setSelectedItemId(itemId)}
                       />
                     </section>
@@ -1995,7 +1603,6 @@ export default function RestaurantMenuPage() {
             restaurant={restaurant}
             openStatus={openStatus}
             mapsHref={mapsHref}
-            t={t}
           />
 
           <MenuItemModal
@@ -2003,7 +1610,6 @@ export default function RestaurantMenuPage() {
             resolved={activeResolvedItem}
             restaurant={restaurant}
             onClose={() => setSelectedItemId(null)}
-            t={t}
           />
         </>
       )}

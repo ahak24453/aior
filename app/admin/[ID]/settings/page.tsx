@@ -9,7 +9,6 @@ import {
   type FormEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
-import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { useParams, usePathname, useRouter } from 'next/navigation';
 import {
   ArrowLeft,
@@ -43,16 +42,20 @@ import {
 } from 'lucide-react';
 import MenuImageUploader from '@/components/MenuImageUploader';
 import type { ParsedCoords } from '@/lib/googleMaps';
+import { getSupabaseClient } from '@/lib/supabase/client';
 import {
   dispatchOrderTickets,
+  type BillAudience as ClientBillAudience,
   type PrinterConfigPayload,
+  type PrinterConnectionType,
+  type PrinterSection,
 } from '@/lib/print-client';
 import {
   DEFAULT_LANGUAGE,
   useManagedLanguage,
   type AppLanguage,
   type SupabaseLikeClient,
-} from '@/components/language';
+} from '@/lib/language-manager';
 import {
   evaluateSubscription,
   SubscriptionBadge,
@@ -62,8 +65,7 @@ import {
 import {
   buildHomeRedirectUrl,
   performFullSessionCleanupAndLogout,
-  useIdleSessionGuard,
-} from '@/hooks/useIdleSessionGuard';
+} from '@/lib/session-idle-guard';
 
 type DbLangCode = AppLanguage;
 
@@ -90,9 +92,7 @@ interface DeliveryPlatformItem {
   url: string;
 }
 
-type PrinterSection = 'kitchen' | 'bar' | 'cashier' | 'grill' | 'bakery';
-type PrinterConnectionType = 'tcp' | 'usb' | 'network_share';
-type BillAudience = 'none' | 'cashier' | 'waiter' | 'both';
+type BillAudience = ClientBillAudience;
 
 interface PrinterFormItem {
   id: string;
@@ -315,7 +315,6 @@ const SETTINGS_TEXT = {
   gpsUnsupported: 'Geolocation is not supported in this browser.',
   gpsLocated: 'Located your restaurant coordinates.',
   gpsDenied: 'Please allow location permission.',
-  restaurantNotFound: 'Restaurant record not found.',
   invalidId: 'Invalid restaurant ID.',
   enterName: 'Please enter restaurant name.',
   invalidRange:
@@ -479,6 +478,11 @@ function mapPrinterFormToPayload(p: PrinterFormItem): PrinterConfigPayload {
     Math.min(120, Number(p.chars_per_line) || (paperNum === 58 ? 32 : 48))
   );
   const portNum = Math.max(1, Math.min(65535, Number(p.port) || 9100));
+  const normalizedAudience: BillAudience = p.prints_bills
+    ? p.bill_audience === 'none'
+      ? 'cashier'
+      : p.bill_audience
+    : 'none';
 
   return {
     id: p.id,
@@ -494,6 +498,8 @@ function mapPrinterFormToPayload(p: PrinterFormItem): PrinterConfigPayload {
     cut_paper: Boolean(p.cut_paper),
     is_active: Boolean(p.is_active),
     is_default_for_section: Boolean(p.is_default_for_section),
+    prints_bills: Boolean(p.prints_bills),
+    bill_audience: normalizedAudience,
   };
 }
 
@@ -621,31 +627,6 @@ function tileToLatLng(x: number, y: number, zoom: number): ParsedCoords {
   };
 }
 
-type GlobalWithSupabase = typeof globalThis & {
-  __allinone_supabase__?: SupabaseClient;
-};
-
-function getSupabaseClient(): SupabaseClient | null {
-  if (typeof window === 'undefined') return null;
-  const g = globalThis as GlobalWithSupabase;
-  if (g.__allinone_supabase__) return g.__allinone_supabase__;
-
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
-  const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim();
-  if (!url || !key) return null;
-
-  const client = createClient(url, key, {
-    auth: {
-      storageKey: 'allinone-restaurant-auth',
-      persistSession: true,
-      autoRefreshToken: true,
-      detectSessionInUrl: true,
-    },
-  });
-  g.__allinone_supabase__ = client;
-  return client;
-}
-
 const inputCls =
   'w-full min-w-0 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] rounded-xl px-3.5 py-2.5 text-sm text-[rgb(var(--fg))] placeholder:text-[rgb(var(--muted))]/65 focus:outline-none focus:border-indigo-500/60 focus:ring-2 focus:ring-indigo-500/20 transition';
 
@@ -700,12 +681,11 @@ export default function RestaurantSettingsPage() {
   const activeRestaurantId = restaurantUuid || routeParamId;
 
   const supabase = useMemo(() => getSupabaseClient(), []);
-  useIdleSessionGuard(supabase, activeRestaurantId || undefined);
 
   const paymentHref = useMemo(
     () =>
       activeRestaurantId
-        ? `/admin/${encodeURIComponent(activeRestaurantId)}/payment`
+        ? `/admin/${encodeURIComponent(activeRestaurantId)}/settings?tab=billing`
         : '/admin',
     [activeRestaurantId]
   );
@@ -789,8 +769,12 @@ export default function RestaurantSettingsPage() {
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   const langState = useManagedLanguage({
-    supabase: supabase as SupabaseLikeClient | null,
-    target: { scope: 'restaurant', recordId: activeRestaurantId || null },
+    supabase: supabase as unknown as SupabaseLikeClient | null,
+    target: {
+      scope: 'restaurant',
+      recordId: activeRestaurantId || null,
+      ownerId: restaurantRow?.owner_id ?? null,
+    },
     initialDbLanguage: restaurantRow?.preferred_language ?? DEFAULT_LANGUAGE,
     askAdminOnOpen: false,
     syncDocument: true,
@@ -871,7 +855,8 @@ export default function RestaurantSettingsPage() {
     try {
       await performFullSessionCleanupAndLogout(
         supabase,
-        buildHomeRedirectUrl('logout', activeRestaurantId || undefined)
+        buildHomeRedirectUrl('logout', activeRestaurantId || undefined),
+        { skipStaffRoutes: false }
       );
     } finally {
       setLoggingOut(false);
@@ -1170,7 +1155,6 @@ export default function RestaurantSettingsPage() {
     setDeliveryPlatforms((prev) => prev.filter((p) => p.id !== id));
   };
 
-  /* -------------------- PRINTERS HANDLERS -------------------- */
   const handleAddPrinter = () => {
     if (subscriptionLocked) return;
     setPrinterFeedback(null);
@@ -1324,25 +1308,17 @@ export default function RestaurantSettingsPage() {
     try {
       const payload = printers.map((p) => {
         const mapped = mapPrinterFormToPayload(p);
-        const normalizedAudience: BillAudience = p.prints_bills
-          ? p.bill_audience === 'none'
-            ? 'cashier'
-            : p.bill_audience
-          : 'none';
-
         const base = {
           ...mapped,
           restaurant_id: targetId,
           updated_at: new Date().toISOString(),
         };
 
-        if (!supportsBillColumns) return base;
-
-        return {
-          ...base,
-          prints_bills: Boolean(p.prints_bills),
-          bill_audience: normalizedAudience,
-        };
+        if (!supportsBillColumns) {
+          const { prints_bills: _pb, bill_audience: _ba, ...rest } = base;
+          return rest;
+        }
+        return base;
       });
 
       if (payload.length > 0) {
@@ -1564,6 +1540,10 @@ export default function RestaurantSettingsPage() {
   const displayedLang: DbLangCode =
     (restaurantRow?.preferred_language as DbLangCode | null) || effectiveLang;
 
+  const backHref = activeRestaurantId
+    ? `/admin/${encodeURIComponent(activeRestaurantId)}`
+    : '/admin';
+
   return (
     <div
       dir={mounted ? dir : 'ltr'}
@@ -1576,20 +1556,19 @@ export default function RestaurantSettingsPage() {
       <SubscriptionGate
         restaurant={restaurantRow}
         paymentHref={paymentHref}
-        onLogout={handleLogout}
+        onLogout={() => void handleLogout()}
         loggingOut={loggingOut}
-        lockOnSuspended={true}
         graceModalOpen={graceModalOpen}
         onGraceModalChange={setGraceModalOpen}
         dir={dir}
       >
         <header className="sticky top-0 z-30 border-b border-[rgb(var(--line)/0.08)] bg-[rgb(var(--bg)/0.92)] backdrop-blur-xl">
-          <div className="max-w-4xl mx-auto px-2.5 sm:px-6 h-14 sm:h-20 flex items-center justify-between gap-2 min-w-0">
-            <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
+          <div className="max-w-4xl mx-auto px-3 sm:px-6 h-16 sm:h-20 flex items-center justify-between gap-2 min-w-0">
+            <div className="flex items-center gap-2 min-w-0">
               <button
                 type="button"
-                onClick={() => router.push(`/admin/${routeParamId}`)}
-                className="inline-flex items-center gap-1 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 px-2.5 sm:px-3 py-2 rounded-xl text-xs font-bold transition cursor-pointer shrink-0 whitespace-nowrap"
+                onClick={() => router.push(backHref)}
+                className="inline-flex items-center gap-1.5 bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 px-2.5 sm:px-3 py-2 rounded-xl text-xs font-bold transition cursor-pointer shrink-0 whitespace-nowrap"
               >
                 <ArrowLeft
                   className="w-4 h-4 rtl:rotate-180 shrink-0"
@@ -1602,15 +1581,15 @@ export default function RestaurantSettingsPage() {
                 <img
                   src={logoUrl}
                   alt={name || t.pageTitle}
-                  className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl object-cover bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] shadow-md shrink-0"
+                  className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl object-cover bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] shadow-md shrink-0"
                 />
               ) : (
-                <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl bg-gradient-to-tr from-indigo-600 to-violet-500 flex items-center justify-center shadow-lg shadow-indigo-600/25 shrink-0">
+                <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl bg-gradient-to-tr from-indigo-600 to-violet-500 flex items-center justify-center shadow-lg shadow-indigo-600/25 shrink-0">
                   <Settings className="w-4 h-4 text-white" aria-hidden />
                 </div>
               )}
 
-              <h1 className="text-xs sm:text-base font-black truncate max-w-[200px] sm:max-w-[360px]">
+              <h1 className="text-xs sm:text-base font-black truncate min-w-0">
                 {t.pageTitle}
               </h1>
             </div>
@@ -1625,7 +1604,7 @@ export default function RestaurantSettingsPage() {
                 type="button"
                 onClick={toggleTheme}
                 aria-label={t.themeToggle}
-                className="w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] transition cursor-pointer shrink-0"
+                className="w-9 h-9 flex items-center justify-center rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] transition cursor-pointer shrink-0"
               >
                 {theme === 'dark' ? (
                   <Sun className="w-4 h-4" aria-hidden />
@@ -1637,7 +1616,7 @@ export default function RestaurantSettingsPage() {
           </div>
         </header>
 
-        <main className="max-w-4xl mx-auto px-3 sm:px-6 py-5 sm:py-8 space-y-5 sm:space-y-6">
+        <main className="max-w-4xl mx-auto px-3 sm:px-6 py-5 sm:py-8 space-y-5 sm:space-y-6 min-w-0">
           {feedback && (
             <div
               role="status"
@@ -1652,7 +1631,7 @@ export default function RestaurantSettingsPage() {
               ) : (
                 <AlertCircle className="w-4 h-4 shrink-0" aria-hidden />
               )}
-              <span className="break-words">{feedback.text}</span>
+              <span className="break-words min-w-0">{feedback.text}</span>
             </div>
           )}
 
@@ -1665,7 +1644,7 @@ export default function RestaurantSettingsPage() {
               <span>{t.loading}</span>
             </div>
           ) : (
-            <form onSubmit={handleSave} className="space-y-5 sm:space-y-6">
+            <form onSubmit={handleSave} className="space-y-5 sm:space-y-6 min-w-0">
               <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-4 min-w-0">
                 <h2 className="text-sm font-black">{t.restaurantIdentity}</h2>
 
@@ -1708,7 +1687,7 @@ export default function RestaurantSettingsPage() {
                   </label>
                   <div className="flex items-start gap-2 p-3 rounded-2xl bg-indigo-500/10 border border-indigo-500/25 text-xs font-bold text-indigo-400">
                     <Info className="w-4 h-4 shrink-0 mt-0.5" aria-hidden />
-                    <span>{t.logoNotice}</span>
+                    <span className="break-words">{t.logoNotice}</span>
                   </div>
                   <div className="flex items-center gap-3 flex-wrap">
                     <MenuImageUploader
@@ -1839,7 +1818,7 @@ export default function RestaurantSettingsPage() {
                 </h2>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div className="flex items-start justify-between gap-3 p-3.5 rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)]">
+                  <div className="flex items-start justify-between gap-3 p-3.5 rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)] min-w-0">
                     <div className="space-y-1 min-w-0">
                       <div className="text-xs font-black">
                         {t.acceptsWhatsappOrders}
@@ -1855,7 +1834,7 @@ export default function RestaurantSettingsPage() {
                           ? t.readyToAcceptOrder
                           : t.busyStatus}
                       </span>
-                      <p className="text-[11px] text-[rgb(var(--muted))] leading-snug">
+                      <p className="text-[11px] text-[rgb(var(--muted))] leading-snug break-words">
                         {t.acceptsWhatsappOrdersHint}
                       </p>
                     </div>
@@ -1867,11 +1846,11 @@ export default function RestaurantSettingsPage() {
                     />
                   </div>
 
-                  <div className="flex items-start justify-between gap-3 p-3.5 rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)]">
+                  <div className="flex items-start justify-between gap-3 p-3.5 rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.08)] min-w-0">
                     <div className="space-y-1 min-w-0">
                       <div className="text-xs font-black flex items-center gap-1.5">
                         <Bike className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
-                        <span>{t.hasCompanyDelivery}</span>
+                        <span className="truncate">{t.hasCompanyDelivery}</span>
                       </div>
                       <span
                         className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-black ${
@@ -1882,7 +1861,7 @@ export default function RestaurantSettingsPage() {
                       >
                         {hasCompanyDelivery ? t.onLabel : t.offLabel}
                       </span>
-                      <p className="text-[11px] text-[rgb(var(--muted))] leading-snug">
+                      <p className="text-[11px] text-[rgb(var(--muted))] leading-snug break-words">
                         {t.hasCompanyDeliveryHint}
                       </p>
                     </div>
@@ -1895,23 +1874,21 @@ export default function RestaurantSettingsPage() {
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 gap-3 sm:gap-4">
-                  <div className="min-w-0">
-                    <label className="flex items-center gap-1.5 text-xs font-bold text-[rgb(var(--muted))] mb-1.5">
-                      <Phone
-                        className="w-3.5 h-3.5 text-emerald-500 shrink-0"
-                        aria-hidden
-                      />
-                      <span>{t.whatsappPhone}</span>
-                    </label>
-                    <input
-                      type="tel"
-                      value={whatsappPhone}
-                      onChange={(e) => setWhatsappPhone(e.target.value)}
-                      placeholder={t.whatsappPhonePlaceholder}
-                      className={`${inputCls} notranslate`}
+                <div className="min-w-0">
+                  <label className="flex items-center gap-1.5 text-xs font-bold text-[rgb(var(--muted))] mb-1.5">
+                    <Phone
+                      className="w-3.5 h-3.5 text-emerald-500 shrink-0"
+                      aria-hidden
                     />
-                  </div>
+                    <span>{t.whatsappPhone}</span>
+                  </label>
+                  <input
+                    type="tel"
+                    value={whatsappPhone}
+                    onChange={(e) => setWhatsappPhone(e.target.value)}
+                    placeholder={t.whatsappPhonePlaceholder}
+                    className={`${inputCls} notranslate`}
+                  />
                 </div>
 
                 {!hasCompanyDelivery && (
@@ -2011,7 +1988,6 @@ export default function RestaurantSettingsPage() {
                 )}
               </section>
 
-              {/* -------------------- PRINTERS SECTION -------------------- */}
               <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-4 min-w-0">
                 <div className="flex items-start justify-between gap-3 flex-wrap">
                   <div className="space-y-1 min-w-0">
@@ -2022,12 +1998,12 @@ export default function RestaurantSettingsPage() {
                       />
                       <span>{t.printersSection}</span>
                     </h2>
-                    <p className="text-xs text-[rgb(var(--muted))]">
+                    <p className="text-xs text-[rgb(var(--muted))] break-words">
                       {t.printersHint}
                     </p>
                   </div>
 
-                  <div className="flex items-center gap-2 flex-wrap">
+                  <div className="flex items-center gap-2 flex-wrap shrink-0">
                     <button
                       type="button"
                       onClick={handleAddPrinter}
@@ -2077,7 +2053,9 @@ export default function RestaurantSettingsPage() {
                     ) : (
                       <AlertCircle className="w-4 h-4 shrink-0" aria-hidden />
                     )}
-                    <span className="break-words">{printerFeedback.text}</span>
+                    <span className="break-words min-w-0">
+                      {printerFeedback.text}
+                    </span>
                   </div>
                 )}
 
@@ -2095,10 +2073,10 @@ export default function RestaurantSettingsPage() {
                       return (
                         <div
                           key={printer.id}
-                          className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] p-4 space-y-3.5"
+                          className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] p-4 space-y-3.5 min-w-0"
                         >
                           <div className="flex items-center justify-between gap-2 flex-wrap">
-                            <span className="text-xs font-black text-indigo-400">
+                            <span className="text-xs font-black text-indigo-400 truncate">
                               #{idx + 1} · {printer.name.trim() || t.printerName}
                             </span>
 
@@ -2165,7 +2143,9 @@ export default function RestaurantSettingsPage() {
                                   aria-hidden
                                 />
                               )}
-                              <span className="break-words">{testRes.text}</span>
+                              <span className="break-words min-w-0">
+                                {testRes.text}
+                              </span>
                             </div>
                           )}
 
@@ -2309,7 +2289,7 @@ export default function RestaurantSettingsPage() {
                             </div>
                           </div>
 
-                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 items-center pt-1">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end pt-1">
                             <div className="min-w-0">
                               <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
                                 {t.printerPaperWidth}
@@ -2348,7 +2328,7 @@ export default function RestaurantSettingsPage() {
                               />
                             </div>
 
-                            <label className="flex items-center gap-2 text-xs font-bold cursor-pointer pt-4">
+                            <label className="flex items-center gap-2 text-xs font-bold cursor-pointer py-2.5">
                               <input
                                 type="checkbox"
                                 checked={printer.cut_paper}
@@ -2362,7 +2342,7 @@ export default function RestaurantSettingsPage() {
                               <span>{t.printerCutPaper}</span>
                             </label>
 
-                            <div className="flex items-center gap-3 pt-4 flex-wrap">
+                            <div className="flex items-center gap-3 py-2.5 flex-wrap">
                               <label className="flex items-center gap-1.5 text-xs font-bold cursor-pointer">
                                 <input
                                   type="checkbox"
@@ -2393,7 +2373,7 @@ export default function RestaurantSettingsPage() {
                             </div>
                           </div>
 
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-[rgb(var(--line)/0.08)] items-center">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2.5 border-t border-[rgb(var(--line)/0.08)] items-center">
                             <label className="flex items-center gap-2 text-xs font-bold cursor-pointer">
                               <input
                                 type="checkbox"
@@ -2493,7 +2473,9 @@ export default function RestaurantSettingsPage() {
                     ) : (
                       <AlertCircle className="w-4 h-4 shrink-0" aria-hidden />
                     )}
-                    <span>{passwordFeedback.text}</span>
+                    <span className="break-words min-w-0">
+                      {passwordFeedback.text}
+                    </span>
                   </div>
                 )}
 
