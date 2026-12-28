@@ -39,9 +39,14 @@ import {
   Eye,
   EyeOff,
   Languages,
+  Printer,
 } from 'lucide-react';
 import MenuImageUploader from '@/components/MenuImageUploader';
 import type { ParsedCoords } from '@/lib/googleMaps';
+import {
+  dispatchOrderTickets,
+  type PrinterConfigPayload,
+} from '@/lib/print-client';
 import {
   DEFAULT_LANGUAGE,
   useManagedLanguage,
@@ -83,6 +88,48 @@ interface DeliveryPlatformItem {
   id: string;
   name: string;
   url: string;
+}
+
+type PrinterSection = 'kitchen' | 'bar' | 'cashier' | 'grill' | 'bakery';
+type PrinterConnectionType = 'tcp' | 'usb' | 'network_share';
+type BillAudience = 'none' | 'cashier' | 'waiter' | 'both';
+
+interface PrinterFormItem {
+  id: string;
+  isNew: boolean;
+  name: string;
+  section: PrinterSection;
+  connection_type: PrinterConnectionType;
+  host: string;
+  port: string;
+  system_printer_name: string;
+  paper_width_mm: '58' | '80';
+  chars_per_line: string;
+  encoding: string;
+  cut_paper: boolean;
+  is_active: boolean;
+  is_default_for_section: boolean;
+  prints_bills: boolean;
+  bill_audience: BillAudience;
+}
+
+interface RestaurantPrinterRow {
+  id: string;
+  restaurant_id: string;
+  name: string;
+  section: PrinterSection;
+  connection_type: PrinterConnectionType;
+  host: string | null;
+  port: number;
+  system_printer_name: string | null;
+  paper_width_mm: number;
+  chars_per_line: number;
+  encoding: string;
+  cut_paper: boolean;
+  is_active: boolean;
+  is_default_for_section: boolean;
+  prints_bills?: boolean | null;
+  bill_audience?: BillAudience | null;
 }
 
 interface RestaurantRow extends RestaurantSubscriptionInput {
@@ -139,6 +186,28 @@ const ORDERED_DAYS: WeekDayKey[] = [
   'sunday',
 ];
 
+const PRINTER_SECTIONS: { value: PrinterSection; label: string }[] = [
+  { value: 'kitchen', label: 'Kitchen' },
+  { value: 'bar', label: 'Bar' },
+  { value: 'cashier', label: 'Cashier' },
+  { value: 'grill', label: 'Grill' },
+  { value: 'bakery', label: 'Bakery' },
+];
+
+const PRINTER_CONNECTIONS: { value: PrinterConnectionType; label: string }[] = [
+  { value: 'tcp', label: 'TCP / Network (IP:Port)' },
+  { value: 'usb', label: 'USB Local Printer' },
+  { value: 'network_share', label: 'Network Share' },
+];
+
+const BILL_AUDIENCES: { value: Exclude<BillAudience, 'none'>; label: string }[] = [
+  { value: 'cashier', label: 'Cashier' },
+  { value: 'waiter', label: 'Waiter' },
+  { value: 'both', label: 'Both (Cashier & Waiter)' },
+];
+
+const PRINTER_ENCODINGS = ['CP864', 'PC858', 'UTF-8', 'CP1256', 'CP437'];
+
 const LANGUAGE_LABELS: Record<DbLangCode, string> = {
   ar: 'Arabic (AR)',
   en: 'English (EN)',
@@ -190,6 +259,40 @@ const SETTINGS_TEXT = {
   deliveryPlatformNamePlaceholder: 'e.g. Uber Eats, Glovo',
   deliveryPlatformUrl: 'Platform URL',
   deliveryPlatformUrlPlaceholder: 'https://www.ubereats.com/...',
+  printersSection: 'Printers Settings',
+  printersHint:
+    'Configure receipt & kitchen printers (TCP host/port or USB/network share name).',
+  addPrinter: 'Add Printer',
+  savePrinters: 'Save Printers',
+  savingPrinters: 'Saving printers...',
+  testPrinter: 'Test Printer',
+  testingPrinter: 'Testing...',
+  printerTestOk: 'Test ticket sent successfully.',
+  printersEmpty: 'No printers configured yet. Click "Add Printer" to create one.',
+  printerName: 'Printer Name',
+  printerNamePlaceholder: 'e.g. Kitchen Main',
+  printerSection: 'Section',
+  printerConnection: 'Connection Type',
+  printerHost: 'Host / IP',
+  printerHostPlaceholder: '192.168.1.50',
+  printerPort: 'Port',
+  printerSystemName: 'System Printer Name',
+  printerSystemNamePlaceholder: 'EPSON_TM_T88V',
+  printerPaperWidth: 'Paper Width (mm)',
+  printerCharsPerLine: 'Chars / Line',
+  printerEncoding: 'Encoding',
+  printerCutPaper: 'Auto Cut',
+  printerActive: 'Active',
+  printerDefaultSection: 'Default for Section',
+  printerPrintsBills: 'Prints Bills',
+  printerBillAudience: 'Bill Recipient',
+  removePrinter: 'Remove',
+  printerValidationName: 'Please enter a name for every printer.',
+  printerValidationTcp: 'TCP printers require a valid host/IP and port greater than 0.',
+  printerValidationSystem:
+    'USB and Network Share printers require a system printer name.',
+  printerValidationPaper: 'Paper width must be 58 or 80 mm.',
+  printersSavedSuccess: 'Printers saved to database.',
   editVoidSection: 'Edit / Void Items Password',
   editVoidPasswordBtn: 'Edit / Void Items Password',
   defaultPasswordNotice: 'Default password is 1234',
@@ -236,84 +339,19 @@ const COUNTRIES: {
   defaultCurrency: string;
   defaultTimezone: string;
 }[] = [
-  {
-    code: 'US',
-    name: 'United States',
-    defaultCurrency: 'USD',
-    defaultTimezone: 'America/New_York',
-  },
-  {
-    code: 'GB',
-    name: 'United Kingdom',
-    defaultCurrency: 'GBP',
-    defaultTimezone: 'Europe/London',
-  },
-  {
-    code: 'FR',
-    name: 'France',
-    defaultCurrency: 'EUR',
-    defaultTimezone: 'Europe/Paris',
-  },
-  {
-    code: 'ES',
-    name: 'Spain',
-    defaultCurrency: 'EUR',
-    defaultTimezone: 'Europe/Madrid',
-  },
-  {
-    code: 'RU',
-    name: 'Russia',
-    defaultCurrency: 'RUB',
-    defaultTimezone: 'Europe/Moscow',
-  },
-  {
-    code: 'PE',
-    name: 'Peru',
-    defaultCurrency: 'PEN',
-    defaultTimezone: 'America/Lima',
-  },
-  {
-    code: 'MA',
-    name: 'Morocco',
-    defaultCurrency: 'MAD',
-    defaultTimezone: 'Africa/Casablanca',
-  },
-  {
-    code: 'SA',
-    name: 'Saudi Arabia',
-    defaultCurrency: 'SAR',
-    defaultTimezone: 'Asia/Riyadh',
-  },
-  {
-    code: 'AE',
-    name: 'UAE',
-    defaultCurrency: 'AED',
-    defaultTimezone: 'Asia/Dubai',
-  },
-  {
-    code: 'EG',
-    name: 'Egypt',
-    defaultCurrency: 'EGP',
-    defaultTimezone: 'Africa/Cairo',
-  },
-  {
-    code: 'QA',
-    name: 'Qatar',
-    defaultCurrency: 'QAR',
-    defaultTimezone: 'Asia/Qatar',
-  },
-  {
-    code: 'KW',
-    name: 'Kuwait',
-    defaultCurrency: 'KWD',
-    defaultTimezone: 'Asia/Kuwait',
-  },
-  {
-    code: 'JO',
-    name: 'Jordan',
-    defaultCurrency: 'JOD',
-    defaultTimezone: 'Asia/Amman',
-  },
+  { code: 'US', name: 'United States', defaultCurrency: 'USD', defaultTimezone: 'America/New_York' },
+  { code: 'GB', name: 'United Kingdom', defaultCurrency: 'GBP', defaultTimezone: 'Europe/London' },
+  { code: 'FR', name: 'France', defaultCurrency: 'EUR', defaultTimezone: 'Europe/Paris' },
+  { code: 'ES', name: 'Spain', defaultCurrency: 'EUR', defaultTimezone: 'Europe/Madrid' },
+  { code: 'RU', name: 'Russia', defaultCurrency: 'RUB', defaultTimezone: 'Europe/Moscow' },
+  { code: 'PE', name: 'Peru', defaultCurrency: 'PEN', defaultTimezone: 'America/Lima' },
+  { code: 'MA', name: 'Morocco', defaultCurrency: 'MAD', defaultTimezone: 'Africa/Casablanca' },
+  { code: 'SA', name: 'Saudi Arabia', defaultCurrency: 'SAR', defaultTimezone: 'Asia/Riyadh' },
+  { code: 'AE', name: 'UAE', defaultCurrency: 'AED', defaultTimezone: 'Asia/Dubai' },
+  { code: 'EG', name: 'Egypt', defaultCurrency: 'EGP', defaultTimezone: 'Africa/Cairo' },
+  { code: 'QA', name: 'Qatar', defaultCurrency: 'QAR', defaultTimezone: 'Asia/Qatar' },
+  { code: 'KW', name: 'Kuwait', defaultCurrency: 'KWD', defaultTimezone: 'Asia/Kuwait' },
+  { code: 'JO', name: 'Jordan', defaultCurrency: 'JOD', defaultTimezone: 'Asia/Amman' },
 ];
 
 const CURRENCIES: { code: string; label: string }[] = [
@@ -348,11 +386,115 @@ const TIMEZONES: { value: string; label: string }[] = [
   { value: 'UTC', label: 'UTC (GMT+0)' },
 ];
 
-function createPlatformId(): string {
+function createEntityId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return crypto.randomUUID();
   }
-  return `plat_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  return `id_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function createEmptyPrinter(): PrinterFormItem {
+  return {
+    id: createEntityId(),
+    isNew: true,
+    name: '',
+    section: 'kitchen',
+    connection_type: 'tcp',
+    host: '',
+    port: '9100',
+    system_printer_name: '',
+    paper_width_mm: '80',
+    chars_per_line: '48',
+    encoding: 'CP864',
+    cut_paper: true,
+    is_active: true,
+    is_default_for_section: false,
+    prints_bills: false,
+    bill_audience: 'none',
+  };
+}
+
+function mapPrinterRowToForm(row: RestaurantPrinterRow): PrinterFormItem {
+  const width: '58' | '80' = row.paper_width_mm === 58 ? '58' : '80';
+  const rawAudience = row.bill_audience;
+  const printsBills =
+    typeof row.prints_bills === 'boolean'
+      ? row.prints_bills
+      : rawAudience === 'cashier' ||
+        rawAudience === 'waiter' ||
+        rawAudience === 'both' ||
+        row.section === 'cashier';
+
+  const billAudience: BillAudience = printsBills
+    ? rawAudience === 'cashier' ||
+      rawAudience === 'waiter' ||
+      rawAudience === 'both'
+      ? rawAudience
+      : 'cashier'
+    : 'none';
+
+  return {
+    id: row.id,
+    isNew: false,
+    name: row.name ?? '',
+    section: row.section ?? 'kitchen',
+    connection_type: row.connection_type ?? 'tcp',
+    host: row.host ?? '',
+    port: String(row.port ?? 9100),
+    system_printer_name: row.system_printer_name ?? '',
+    paper_width_mm: width,
+    chars_per_line: String(row.chars_per_line ?? (width === '58' ? 32 : 48)),
+    encoding: row.encoding || 'CP864',
+    cut_paper: Boolean(row.cut_paper),
+    is_active: Boolean(row.is_active),
+    is_default_for_section: Boolean(row.is_default_for_section),
+    prints_bills: printsBills,
+    bill_audience: billAudience,
+  };
+}
+
+function validatePrinterForm(
+  p: PrinterFormItem,
+  t: typeof SETTINGS_TEXT
+): string | null {
+  if (!p.name.trim()) return t.printerValidationName;
+  const paperNum = Number(p.paper_width_mm);
+  if (paperNum !== 58 && paperNum !== 80) return t.printerValidationPaper;
+  if (p.connection_type === 'tcp') {
+    const portNum = Number(p.port);
+    if (!p.host.trim() || !Number.isInteger(portNum) || portNum <= 0) {
+      return t.printerValidationTcp;
+    }
+  } else if (!p.system_printer_name.trim()) {
+    return t.printerValidationSystem;
+  }
+  return null;
+}
+
+function mapPrinterFormToPayload(p: PrinterFormItem): PrinterConfigPayload {
+  const isTcp = p.connection_type === 'tcp';
+  const paperNum: 58 | 80 = p.paper_width_mm === '58' ? 58 : 80;
+  const charsNum = Math.max(
+    16,
+    Math.min(120, Number(p.chars_per_line) || (paperNum === 58 ? 32 : 48))
+  );
+  const portNum = Math.max(1, Math.min(65535, Number(p.port) || 9100));
+
+  return {
+    id: p.id,
+    name: p.name.trim(),
+    section: p.section,
+    connection_type: p.connection_type,
+    host: isTcp ? p.host.trim() : null,
+    port: isTcp ? portNum : 9100,
+    system_printer_name: !isTcp ? p.system_printer_name.trim() : null,
+    paper_width_mm: paperNum,
+    chars_per_line: charsNum,
+    encoding: p.encoding || 'CP864',
+    cut_paper: Boolean(p.cut_paper),
+    is_active: Boolean(p.is_active),
+    is_default_for_section: Boolean(p.is_default_for_section),
+  };
 }
 
 function parseDeliveryPlatforms(
@@ -610,6 +752,19 @@ export default function RestaurantSettingsPage() {
     DeliveryPlatformItem[]
   >([]);
 
+  const [printers, setPrinters] = useState<PrinterFormItem[]>([]);
+  const [supportsBillColumns, setSupportsBillColumns] = useState(true);
+  const [savingPrinters, setSavingPrinters] = useState(false);
+  const [removingPrinterId, setRemovingPrinterId] = useState<string | null>(null);
+  const [testingPrinterId, setTestingPrinterId] = useState<string | null>(null);
+  const [printerTestStatus, setPrinterTestStatus] = useState<
+    Record<string, { ok: boolean; text: string }>
+  >({});
+  const [printerFeedback, setPrinterFeedback] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+
   const [editVoidPassword, setEditVoidPassword] = useState(
     DEFAULT_EDIT_VOID_PASSWORD
   );
@@ -808,6 +963,45 @@ export default function RestaurantSettingsPage() {
     }
   };
 
+  const loadPrinters = useCallback(
+    async (restaurantId: string) => {
+      if (!supabase || !restaurantId || !UUID_RE.test(restaurantId)) return;
+
+      const withBillCols = await supabase
+        .from('restaurant_printers')
+        .select(
+          'id, restaurant_id, name, section, connection_type, host, port, system_printer_name, paper_width_mm, chars_per_line, encoding, cut_paper, is_active, is_default_for_section, prints_bills, bill_audience'
+        )
+        .eq('restaurant_id', restaurantId)
+        .order('created_at', { ascending: true });
+
+      if (!withBillCols.error) {
+        setSupportsBillColumns(true);
+        const rows = (withBillCols.data ?? []) as RestaurantPrinterRow[];
+        setPrinters(rows.map(mapPrinterRowToForm));
+        return;
+      }
+
+      const fallbackRes = await supabase
+        .from('restaurant_printers')
+        .select(
+          'id, restaurant_id, name, section, connection_type, host, port, system_printer_name, paper_width_mm, chars_per_line, encoding, cut_paper, is_active, is_default_for_section'
+        )
+        .eq('restaurant_id', restaurantId)
+        .order('created_at', { ascending: true });
+
+      if (fallbackRes.error) {
+        console.warn('Failed to load printers:', fallbackRes.error.message);
+        return;
+      }
+
+      setSupportsBillColumns(false);
+      const rows = (fallbackRes.data ?? []) as RestaurantPrinterRow[];
+      setPrinters(rows.map(mapPrinterRowToForm));
+    },
+    [supabase]
+  );
+
   const loadSettings = useCallback(async () => {
     if (!routeParamId) return;
     if (!supabase) {
@@ -921,6 +1115,8 @@ export default function RestaurantSettingsPage() {
           ? row.edit_void_password
           : DEFAULT_EDIT_VOID_PASSWORD
       );
+
+      await loadPrinters(String(row.id));
     } catch (err) {
       notify(
         'error',
@@ -929,7 +1125,7 @@ export default function RestaurantSettingsPage() {
     } finally {
       setLoading(false);
     }
-  }, [routeParamId, supabase, router, notify]);
+  }, [routeParamId, supabase, router, notify, loadPrinters]);
 
   useEffect(() => {
     void loadSettings();
@@ -957,7 +1153,7 @@ export default function RestaurantSettingsPage() {
   const handleAddDeliveryPlatform = () => {
     setDeliveryPlatforms((prev) => [
       ...prev,
-      { id: createPlatformId(), name: '', url: '' },
+      { id: createEntityId(), name: '', url: '' },
     ]);
   };
 
@@ -972,6 +1168,202 @@ export default function RestaurantSettingsPage() {
 
   const handleRemoveDeliveryPlatform = (id: string) => {
     setDeliveryPlatforms((prev) => prev.filter((p) => p.id !== id));
+  };
+
+  /* -------------------- PRINTERS HANDLERS -------------------- */
+  const handleAddPrinter = () => {
+    if (subscriptionLocked) return;
+    setPrinterFeedback(null);
+    setPrinters((prev) => [...prev, createEmptyPrinter()]);
+  };
+
+  const handleUpdatePrinter = (
+    id: string,
+    patch: Partial<PrinterFormItem>
+  ) => {
+    setPrinterTestStatus((prev) => {
+      if (!prev[id]) return prev;
+      const copy = { ...prev };
+      delete copy[id];
+      return copy;
+    });
+    setPrinters((prev) =>
+      prev.map((p) => {
+        if (p.id !== id) return p;
+        const next = { ...p, ...patch };
+        if (patch.paper_width_mm && !patch.chars_per_line) {
+          next.chars_per_line = patch.paper_width_mm === '58' ? '32' : '48';
+        }
+        if (patch.prints_bills === false) {
+          next.bill_audience = 'none';
+        } else if (patch.prints_bills === true && next.bill_audience === 'none') {
+          next.bill_audience = 'cashier';
+        }
+        return next;
+      })
+    );
+  };
+
+  const handleTestPrinter = async (printer: PrinterFormItem) => {
+    if (subscriptionLocked) return;
+    setPrinterFeedback(null);
+
+    const validationErr = validatePrinterForm(printer, t);
+    if (validationErr) {
+      setPrinterTestStatus((prev) => ({
+        ...prev,
+        [printer.id]: { ok: false, text: validationErr },
+      }));
+      return;
+    }
+
+    setTestingPrinterId(printer.id);
+    try {
+      const payload = mapPrinterFormToPayload(printer);
+      const res = await dispatchOrderTickets({
+        restaurantName: name.trim() || 'Restaurant',
+        orderNumber: 'TEST',
+        tableLabel: `TEST · ${printer.section.toUpperCase()}`,
+        jobs: [
+          {
+            printer: payload,
+            copies: 1,
+            items: [
+              {
+                name: `TEST PRINT (${payload.name})`,
+                quantity: 1,
+                notes:
+                  payload.connection_type === 'tcp'
+                    ? `${payload.host}:${payload.port}`
+                    : payload.system_printer_name,
+              },
+            ],
+          },
+        ],
+      });
+
+      if (res.ok) {
+        setPrinterTestStatus((prev) => ({
+          ...prev,
+          [printer.id]: { ok: true, text: t.printerTestOk },
+        }));
+      } else {
+        setPrinterTestStatus((prev) => ({
+          ...prev,
+          [printer.id]: {
+            ok: false,
+            text: res.errors.join(' | ') || 'Test failed.',
+          },
+        }));
+      }
+    } catch (err) {
+      setPrinterTestStatus((prev) => ({
+        ...prev,
+        [printer.id]: {
+          ok: false,
+          text: (err as { message?: string })?.message || 'Test failed.',
+        },
+      }));
+    } finally {
+      setTestingPrinterId(null);
+    }
+  };
+
+  const handleRemovePrinter = async (printer: PrinterFormItem) => {
+    if (subscriptionLocked) return;
+    setPrinterFeedback(null);
+
+    if (printer.isNew) {
+      setPrinters((prev) => prev.filter((p) => p.id !== printer.id));
+      return;
+    }
+
+    const targetId = restaurantUuid || routeParamId;
+    if (!supabase || !targetId || !UUID_RE.test(targetId)) return;
+
+    setRemovingPrinterId(printer.id);
+    try {
+      const { error } = await supabase
+        .from('restaurant_printers')
+        .delete()
+        .eq('id', printer.id)
+        .eq('restaurant_id', targetId);
+
+      if (error) throw error;
+      setPrinters((prev) => prev.filter((p) => p.id !== printer.id));
+      setPrinterFeedback({ type: 'success', text: 'Printer removed.' });
+    } catch (err) {
+      setPrinterFeedback({
+        type: 'error',
+        text: (err as { message?: string })?.message || 'Failed to delete printer.',
+      });
+    } finally {
+      setRemovingPrinterId(null);
+    }
+  };
+
+  const handleSavePrinters = async () => {
+    if (subscriptionLocked) return;
+    setPrinterFeedback(null);
+
+    const targetId = restaurantUuid || routeParamId;
+    if (!supabase || !targetId || !UUID_RE.test(targetId)) {
+      setPrinterFeedback({ type: 'error', text: t.invalidId });
+      return;
+    }
+
+    for (const p of printers) {
+      const validationErr = validatePrinterForm(p, t);
+      if (validationErr) {
+        setPrinterFeedback({ type: 'error', text: validationErr });
+        return;
+      }
+    }
+
+    setSavingPrinters(true);
+    try {
+      const payload = printers.map((p) => {
+        const mapped = mapPrinterFormToPayload(p);
+        const normalizedAudience: BillAudience = p.prints_bills
+          ? p.bill_audience === 'none'
+            ? 'cashier'
+            : p.bill_audience
+          : 'none';
+
+        const base = {
+          ...mapped,
+          restaurant_id: targetId,
+          updated_at: new Date().toISOString(),
+        };
+
+        if (!supportsBillColumns) return base;
+
+        return {
+          ...base,
+          prints_bills: Boolean(p.prints_bills),
+          bill_audience: normalizedAudience,
+        };
+      });
+
+      if (payload.length > 0) {
+        const { error } = await supabase
+          .from('restaurant_printers')
+          .upsert(payload, { onConflict: 'id' });
+
+        if (error) throw error;
+      }
+
+      await loadPrinters(targetId);
+      setPrinterFeedback({ type: 'success', text: t.printersSavedSuccess });
+      notify('success', t.printersSavedSuccess);
+    } catch (err) {
+      setPrinterFeedback({
+        type: 'error',
+        text: (err as { message?: string })?.message || 'Failed to save printers.',
+      });
+    } finally {
+      setSavingPrinters(false);
+    }
   };
 
   const handleSaveEditVoidPassword = async () => {
@@ -1615,6 +2007,443 @@ export default function RestaurantSettingsPage() {
                         ))}
                       </div>
                     )}
+                  </div>
+                )}
+              </section>
+
+              {/* -------------------- PRINTERS SECTION -------------------- */}
+              <section className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-3xl p-4 sm:p-6 space-y-4 min-w-0">
+                <div className="flex items-start justify-between gap-3 flex-wrap">
+                  <div className="space-y-1 min-w-0">
+                    <h2 className="text-sm font-black flex items-center gap-2">
+                      <Printer
+                        className="w-4 h-4 text-indigo-500 shrink-0"
+                        aria-hidden
+                      />
+                      <span>{t.printersSection}</span>
+                    </h2>
+                    <p className="text-xs text-[rgb(var(--muted))]">
+                      {t.printersHint}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={handleAddPrinter}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[rgb(var(--panel-2))] hover:bg-indigo-500/15 border border-[rgb(var(--line)/0.14)] text-xs font-black transition cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5 text-indigo-400" aria-hidden />
+                      <span>{t.addPrinter}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={savingPrinters}
+                      onClick={() => {
+                        void handleSavePrinters();
+                      }}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black shadow-md shadow-indigo-600/20 transition cursor-pointer disabled:opacity-60"
+                    >
+                      {savingPrinters ? (
+                        <Loader2
+                          className="w-3.5 h-3.5 animate-spin"
+                          aria-hidden
+                        />
+                      ) : (
+                        <Save className="w-3.5 h-3.5" aria-hidden />
+                      )}
+                      <span>
+                        {savingPrinters ? t.savingPrinters : t.savePrinters}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+
+                {printerFeedback && (
+                  <div
+                    role="status"
+                    className={`flex items-center gap-2 rounded-2xl px-3.5 py-2.5 text-xs font-bold border ${
+                      printerFeedback.type === 'success'
+                        ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-500'
+                        : 'bg-rose-500/10 border-rose-500/25 text-rose-500'
+                    }`}
+                  >
+                    {printerFeedback.type === 'success' ? (
+                      <CheckCircle2
+                        className="w-4 h-4 shrink-0"
+                        aria-hidden
+                      />
+                    ) : (
+                      <AlertCircle className="w-4 h-4 shrink-0" aria-hidden />
+                    )}
+                    <span className="break-words">{printerFeedback.text}</span>
+                  </div>
+                )}
+
+                {printers.length === 0 ? (
+                  <div className="rounded-2xl border border-dashed border-[rgb(var(--line)/0.16)] p-5 text-center text-xs text-[rgb(var(--muted))]">
+                    {t.printersEmpty}
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {printers.map((printer, idx) => {
+                      const isTcp = printer.connection_type === 'tcp';
+                      const isRemoving = removingPrinterId === printer.id;
+                      const isTesting = testingPrinterId === printer.id;
+                      const testRes = printerTestStatus[printer.id];
+                      return (
+                        <div
+                          key={printer.id}
+                          className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] p-4 space-y-3.5"
+                        >
+                          <div className="flex items-center justify-between gap-2 flex-wrap">
+                            <span className="text-xs font-black text-indigo-400">
+                              #{idx + 1} · {printer.name.trim() || t.printerName}
+                            </span>
+
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <button
+                                type="button"
+                                disabled={isTesting}
+                                onClick={() => {
+                                  void handleTestPrinter(printer);
+                                }}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-400 text-xs font-bold transition cursor-pointer disabled:opacity-60"
+                              >
+                                {isTesting ? (
+                                  <Loader2
+                                    className="w-3.5 h-3.5 animate-spin"
+                                    aria-hidden
+                                  />
+                                ) : (
+                                  <Printer className="w-3.5 h-3.5" aria-hidden />
+                                )}
+                                <span>
+                                  {isTesting ? t.testingPrinter : t.testPrinter}
+                                </span>
+                              </button>
+
+                              <button
+                                type="button"
+                                disabled={isRemoving}
+                                onClick={() => {
+                                  void handleRemovePrinter(printer);
+                                }}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-500 text-xs font-bold transition cursor-pointer disabled:opacity-60"
+                              >
+                                {isRemoving ? (
+                                  <Loader2
+                                    className="w-3.5 h-3.5 animate-spin"
+                                    aria-hidden
+                                  />
+                                ) : (
+                                  <Trash2 className="w-3.5 h-3.5" aria-hidden />
+                                )}
+                                <span>{t.removePrinter}</span>
+                              </button>
+                            </div>
+                          </div>
+
+                          {testRes && (
+                            <div
+                              role="status"
+                              className={`flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-bold border ${
+                                testRes.ok
+                                  ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-400'
+                                  : 'bg-rose-500/10 border-rose-500/25 text-rose-400'
+                              }`}
+                            >
+                              {testRes.ok ? (
+                                <CheckCircle2
+                                  className="w-3.5 h-3.5 shrink-0"
+                                  aria-hidden
+                                />
+                              ) : (
+                                <AlertCircle
+                                  className="w-3.5 h-3.5 shrink-0"
+                                  aria-hidden
+                                />
+                              )}
+                              <span className="break-words">{testRes.text}</span>
+                            </div>
+                          )}
+
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                            <div className="min-w-0">
+                              <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                                {t.printerName}
+                              </label>
+                              <input
+                                type="text"
+                                value={printer.name}
+                                onChange={(e) =>
+                                  handleUpdatePrinter(printer.id, {
+                                    name: e.target.value,
+                                  })
+                                }
+                                placeholder={t.printerNamePlaceholder}
+                                className={`${inputCls} notranslate`}
+                              />
+                            </div>
+
+                            <div className="min-w-0">
+                              <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                                {t.printerSection}
+                              </label>
+                              <select
+                                value={printer.section}
+                                onChange={(e) =>
+                                  handleUpdatePrinter(printer.id, {
+                                    section: e.target.value as PrinterSection,
+                                  })
+                                }
+                                className={inputCls}
+                              >
+                                {PRINTER_SECTIONS.map((sec) => (
+                                  <option key={sec.value} value={sec.value}>
+                                    {sec.label}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+
+                            <div className="min-w-0">
+                              <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                                {t.printerConnection}
+                              </label>
+                              <select
+                                value={printer.connection_type}
+                                onChange={(e) =>
+                                  handleUpdatePrinter(printer.id, {
+                                    connection_type: e.target
+                                      .value as PrinterConnectionType,
+                                  })
+                                }
+                                className={inputCls}
+                              >
+                                {PRINTER_CONNECTIONS.map((conn) => (
+                                  <option key={conn.value} value={conn.value}>
+                                    {conn.label}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                            {isTcp ? (
+                              <>
+                                <div className="sm:col-span-2 min-w-0">
+                                  <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                                    {t.printerHost}
+                                  </label>
+                                  <input
+                                    type="text"
+                                    value={printer.host}
+                                    onChange={(e) =>
+                                      handleUpdatePrinter(printer.id, {
+                                        host: e.target.value,
+                                      })
+                                    }
+                                    placeholder={t.printerHostPlaceholder}
+                                    className={`${inputCls} notranslate`}
+                                  />
+                                </div>
+                                <div className="min-w-0">
+                                  <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                                    {t.printerPort}
+                                  </label>
+                                  <input
+                                    type="number"
+                                    min={1}
+                                    max={65535}
+                                    value={printer.port}
+                                    onChange={(e) =>
+                                      handleUpdatePrinter(printer.id, {
+                                        port: e.target.value,
+                                      })
+                                    }
+                                    className={`${inputCls} notranslate`}
+                                  />
+                                </div>
+                              </>
+                            ) : (
+                              <div className="sm:col-span-3 min-w-0">
+                                <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                                  {t.printerSystemName}
+                                </label>
+                                <input
+                                  type="text"
+                                  value={printer.system_printer_name}
+                                  onChange={(e) =>
+                                    handleUpdatePrinter(printer.id, {
+                                      system_printer_name: e.target.value,
+                                    })
+                                  }
+                                  placeholder={t.printerSystemNamePlaceholder}
+                                  className={`${inputCls} notranslate`}
+                                />
+                              </div>
+                            )}
+
+                            <div className="min-w-0">
+                              <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                                {t.printerEncoding}
+                              </label>
+                              <select
+                                value={printer.encoding}
+                                onChange={(e) =>
+                                  handleUpdatePrinter(printer.id, {
+                                    encoding: e.target.value,
+                                  })
+                                }
+                                className={`${inputCls} notranslate`}
+                              >
+                                {PRINTER_ENCODINGS.map((enc) => (
+                                  <option key={enc} value={enc}>
+                                    {enc}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 items-center pt-1">
+                            <div className="min-w-0">
+                              <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                                {t.printerPaperWidth}
+                              </label>
+                              <select
+                                value={printer.paper_width_mm}
+                                onChange={(e) => {
+                                  const w = e.target.value as '58' | '80';
+                                  handleUpdatePrinter(printer.id, {
+                                    paper_width_mm: w,
+                                    chars_per_line: w === '58' ? '32' : '48',
+                                  });
+                                }}
+                                className={`${inputCls} notranslate`}
+                              >
+                                <option value="80">80 mm</option>
+                                <option value="58">58 mm</option>
+                              </select>
+                            </div>
+
+                            <div className="min-w-0">
+                              <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                                {t.printerCharsPerLine}
+                              </label>
+                              <input
+                                type="number"
+                                min={16}
+                                max={120}
+                                value={printer.chars_per_line}
+                                onChange={(e) =>
+                                  handleUpdatePrinter(printer.id, {
+                                    chars_per_line: e.target.value,
+                                  })
+                                }
+                                className={`${inputCls} notranslate`}
+                              />
+                            </div>
+
+                            <label className="flex items-center gap-2 text-xs font-bold cursor-pointer pt-4">
+                              <input
+                                type="checkbox"
+                                checked={printer.cut_paper}
+                                onChange={(e) =>
+                                  handleUpdatePrinter(printer.id, {
+                                    cut_paper: e.target.checked,
+                                  })
+                                }
+                                className="accent-indigo-600"
+                              />
+                              <span>{t.printerCutPaper}</span>
+                            </label>
+
+                            <div className="flex items-center gap-3 pt-4 flex-wrap">
+                              <label className="flex items-center gap-1.5 text-xs font-bold cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={printer.is_active}
+                                  onChange={(e) =>
+                                    handleUpdatePrinter(printer.id, {
+                                      is_active: e.target.checked,
+                                    })
+                                  }
+                                  className="accent-emerald-500"
+                                />
+                                <span>{t.printerActive}</span>
+                              </label>
+
+                              <label className="flex items-center gap-1.5 text-xs font-bold cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={printer.is_default_for_section}
+                                  onChange={(e) =>
+                                    handleUpdatePrinter(printer.id, {
+                                      is_default_for_section: e.target.checked,
+                                    })
+                                  }
+                                  className="accent-indigo-600"
+                                />
+                                <span>{t.printerDefaultSection}</span>
+                              </label>
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-[rgb(var(--line)/0.08)] items-center">
+                            <label className="flex items-center gap-2 text-xs font-bold cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={printer.prints_bills}
+                                onChange={(e) =>
+                                  handleUpdatePrinter(printer.id, {
+                                    prints_bills: e.target.checked,
+                                    bill_audience: e.target.checked
+                                      ? printer.bill_audience === 'none'
+                                        ? 'cashier'
+                                        : printer.bill_audience
+                                      : 'none',
+                                  })
+                                }
+                                className="accent-indigo-600"
+                              />
+                              <span>{t.printerPrintsBills}</span>
+                            </label>
+
+                            {printer.prints_bills && (
+                              <div className="min-w-0">
+                                <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                                  {t.printerBillAudience}
+                                </label>
+                                <select
+                                  value={
+                                    printer.bill_audience === 'none'
+                                      ? 'cashier'
+                                      : printer.bill_audience
+                                  }
+                                  onChange={(e) =>
+                                    handleUpdatePrinter(printer.id, {
+                                      bill_audience: e.target
+                                        .value as BillAudience,
+                                    })
+                                  }
+                                  className={inputCls}
+                                >
+                                  {BILL_AUDIENCES.map((aud) => (
+                                    <option key={aud.value} value={aud.value}>
+                                      {aud.label}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </section>

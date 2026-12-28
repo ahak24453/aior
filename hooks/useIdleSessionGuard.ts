@@ -3,7 +3,8 @@
 import { useEffect, useRef } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
-const IDLE_TIMEOUT_MS = 10 * 60 * 1000; // 10 دقائق
+const IDLE_TIMEOUT_MS = 30 * 60 * 1000; // 30 دقيقة
+const IDLE_COOKIE_MAX_AGE_SEC = Math.floor(IDLE_TIMEOUT_MS / 1000);
 const HOME_PATH = '/';
 
 const PRESERVED_COOKIE_PREFIXES = ['googtrans', 'NEXT_LOCALE'];
@@ -130,6 +131,7 @@ export function useIdleSessionGuard(
 ) {
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const loggingOutRef = useRef(false);
+  const lastWriteRef = useRef(0);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -158,13 +160,16 @@ export function useIdleSessionGuard(
       });
     };
 
-    const writeActivityCookies = (now: number) => {
+    const writeActivityCookies = (now: number, force = false) => {
+      // تقليل الكتابة المتكررة في الكوكي مع كل حركة ماوس (مرة كل 5 ثوانٍ)
+      if (!force && now - lastWriteRef.current < 5000) return;
+      lastWriteRef.current = now;
       try {
-        document.cookie = `aior_last_activity=${now}; path=/; SameSite=Lax; max-age=86400`;
+        document.cookie = `aior_last_activity=${now}; path=/; SameSite=Lax; max-age=${IDLE_COOKIE_MAX_AGE_SEC}`;
         if (restaurantId) {
           document.cookie = `aior_active_restaurant_id=${encodeURIComponent(
             restaurantId
-          )}; path=/; SameSite=Lax; max-age=86400`;
+          )}; path=/; SameSite=Lax; max-age=${IDLE_COOKIE_MAX_AGE_SEC}`;
         }
       } catch {
         // ignore
@@ -182,13 +187,13 @@ export function useIdleSessionGuard(
       timerRef.current = setTimeout(triggerLogout, Math.max(0, delayMs));
     };
 
-    const resetTimer = () => {
+    const resetTimer = (forceCookieWrite = false) => {
       if (loggingOutRef.current || isExempt()) {
         clearTimer();
         return;
       }
       const now = Date.now();
-      writeActivityCookies(now);
+      writeActivityCookies(now, forceCookieWrite);
       scheduleLogout(IDLE_TIMEOUT_MS);
     };
 
@@ -200,7 +205,7 @@ export function useIdleSessionGuard(
       }
       const last = readLastActivity();
       if (!Number.isFinite(last)) {
-        resetTimer();
+        resetTimer(true);
         return;
       }
       const elapsed = Date.now() - last;
@@ -209,6 +214,10 @@ export function useIdleSessionGuard(
         return;
       }
       scheduleLogout(IDLE_TIMEOUT_MS - elapsed);
+    };
+
+    const onUserActivity = () => {
+      resetTimer(false);
     };
 
     const onVisibilityChange = () => {
@@ -233,17 +242,18 @@ export function useIdleSessionGuard(
     ];
 
     for (const ev of events) {
-      window.addEventListener(ev, resetTimer, { passive: true });
+      window.addEventListener(ev, onUserActivity, { passive: true });
     }
     document.addEventListener('visibilitychange', onVisibilityChange);
     window.addEventListener('storage', onStorage);
 
-    checkExistingCookie();
+    // عند فتح الصفحة نعتبره نشاطاً جديداً لمنع الخروج الفوري بسبب كوكي قديم
+    resetTimer(true);
 
     return () => {
       clearTimer();
       for (const ev of events) {
-        window.removeEventListener(ev, resetTimer);
+        window.removeEventListener(ev, onUserActivity);
       }
       document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('storage', onStorage);

@@ -1,8 +1,13 @@
+export type PrinterSection = 'kitchen' | 'bar' | 'cashier' | 'grill' | 'bakery';
+export type PrinterConnectionType = 'tcp' | 'usb' | 'network_share';
+export type BillAudience = 'none' | 'cashier' | 'waiter' | 'both';
+export type BillRecipientRole = 'cashier' | 'waiter';
+
 export interface PrinterConfigPayload {
   id: string;
   name: string;
-  section: 'kitchen' | 'bar' | 'cashier' | 'grill' | 'bakery';
-  connection_type: 'tcp' | 'usb' | 'network_share';
+  section: PrinterSection;
+  connection_type: PrinterConnectionType;
   host: string | null;
   port: number;
   system_printer_name: string | null;
@@ -12,6 +17,8 @@ export interface PrinterConfigPayload {
   cut_paper: boolean;
   is_active: boolean;
   is_default_for_section: boolean;
+  prints_bills?: boolean;
+  bill_audience?: BillAudience;
 }
 
 export interface OrderItemForPrint {
@@ -94,6 +101,71 @@ export interface EndOfDayReportPayload {
 const DEFAULT_AGENT_URL =
   process.env.NEXT_PUBLIC_PRINT_AGENT_URL?.trim() || 'http://127.0.0.1:9966';
 
+function clampCopies(copies?: number | null): number {
+  const n = Number(copies ?? 1);
+  if (!Number.isFinite(n)) return 1;
+  return Math.min(10, Math.max(1, Math.round(n)));
+}
+
+function printerPrintsBills(p: PrinterConfigPayload): boolean {
+  if (typeof p.prints_bills === 'boolean') return p.prints_bills;
+  if (
+    p.bill_audience === 'cashier' ||
+    p.bill_audience === 'waiter' ||
+    p.bill_audience === 'both'
+  ) {
+    return true;
+  }
+  return p.section === 'cashier';
+}
+
+function printerMatchesAudience(
+  p: PrinterConfigPayload,
+  role: BillRecipientRole
+): boolean {
+  if (!printerPrintsBills(p)) return false;
+  const audience = p.bill_audience;
+  if (audience === 'both') return true;
+  if (audience === 'cashier' || audience === 'waiter') {
+    return audience === role;
+  }
+  // Fallback legacy behavior when bill_audience is not set
+  return role === 'cashier' && p.section === 'cashier';
+}
+
+export function resolveBillPrinters(
+  printers: PrinterConfigPayload[],
+  audience: BillRecipientRole | 'both' = 'cashier',
+  options?: { allowFallbackToCashierOrAnyActive?: boolean }
+): PrinterConfigPayload[] {
+  const active = printers.filter((p) => p.is_active);
+  if (active.length === 0) return [];
+
+  const matched =
+    audience === 'both'
+      ? active.filter(
+          (p) =>
+            printerMatchesAudience(p, 'cashier') ||
+            printerMatchesAudience(p, 'waiter')
+        )
+      : active.filter((p) => printerMatchesAudience(p, audience));
+
+  if (matched.length > 0) {
+    return matched.sort(
+      (a, b) => Number(b.is_default_for_section) - Number(a.is_default_for_section)
+    );
+  }
+
+  if (!options?.allowFallbackToCashierOrAnyActive) {
+    return [];
+  }
+
+  const cashierFallback = resolveCashierPrinter(active);
+  if (cashierFallback) return [cashierFallback];
+
+  return [active[0]];
+}
+
 export function buildOrderPrintJobs(params: {
   printers: PrinterConfigPayload[];
   links: MenuItemPrinterLinkRow[];
@@ -117,7 +189,7 @@ export function buildOrderPrintJobs(params: {
     copies: number,
     item: OrderItemForPrint
   ) => {
-    const safeCopies = Math.min(10, Math.max(1, Math.round(copies || 1)));
+    const safeCopies = clampCopies(copies);
     const existing = jobsByPrinter.get(printer.id);
     if (!existing) {
       jobsByPrinter.set(printer.id, {
@@ -127,7 +199,7 @@ export function buildOrderPrintJobs(params: {
           {
             name: item.name,
             quantity: item.quantity,
-            notes: item.notes,
+            notes: item.notes ?? null,
           },
         ],
       });
@@ -137,7 +209,7 @@ export function buildOrderPrintJobs(params: {
     existing.items.push({
       name: item.name,
       quantity: item.quantity,
-      notes: item.notes,
+      notes: item.notes ?? null,
     });
   };
 
@@ -171,6 +243,15 @@ export function buildOrderPrintJobs(params: {
 export function resolveCashierPrinter(
   printers: PrinterConfigPayload[]
 ): PrinterConfigPayload | null {
+  const billCashiers = printers.filter(
+    (p) => p.is_active && printerMatchesAudience(p, 'cashier')
+  );
+  if (billCashiers.length > 0) {
+    return (
+      billCashiers.find((p) => p.is_default_for_section) ?? billCashiers[0]
+    );
+  }
+
   const cashiers = printers.filter(
     (p) => p.is_active && p.section === 'cashier'
   );
@@ -196,7 +277,7 @@ export async function dispatchOrderTickets(params: {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           printer: job.printer,
-          copies: job.copies,
+          copies: clampCopies(job.copies),
           restaurantName: params.restaurantName,
           orderNumber: params.orderNumber,
           tableLabel: params.tableLabel ?? null,
@@ -228,7 +309,7 @@ export async function dispatchInvoicePrint(params: {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         printer: params.printer,
-        copies: Math.min(10, Math.max(1, params.copies ?? 1)),
+        copies: clampCopies(params.copies),
         invoice: params.invoice,
       }),
     });
@@ -239,6 +320,51 @@ export async function dispatchInvoicePrint(params: {
   } catch {
     return { ok: false, error: 'Print Agent unreachable' };
   }
+}
+
+export async function dispatchInvoiceToAudience(params: {
+  printers: PrinterConfigPayload[];
+  audience: BillRecipientRole | 'both';
+  invoice: InvoicePayload;
+  copies?: number;
+  agentUrl?: string;
+  allowFallbackToCashierOrAnyActive?: boolean;
+}): Promise<{ ok: boolean; printedCount: number; errors: string[] }> {
+  const targets = resolveBillPrinters(params.printers, params.audience, {
+    allowFallbackToCashierOrAnyActive:
+      params.allowFallbackToCashierOrAnyActive,
+  });
+
+  if (targets.length === 0) {
+    return {
+      ok: false,
+      printedCount: 0,
+      errors: [`No active bill printer configured for ${params.audience}`],
+    };
+  }
+
+  const errors: string[] = [];
+  let printedCount = 0;
+
+  for (const printer of targets) {
+    const res = await dispatchInvoicePrint({
+      printer,
+      invoice: params.invoice,
+      copies: params.copies,
+      agentUrl: params.agentUrl,
+    });
+    if (res.ok) {
+      printedCount += 1;
+    } else {
+      errors.push(`${printer.name}: ${res.error || 'Print failed'}`);
+    }
+  }
+
+  return {
+    ok: errors.length === 0 && printedCount > 0,
+    printedCount,
+    errors,
+  };
 }
 
 export async function dispatchReportPrint(params: {
@@ -254,7 +380,7 @@ export async function dispatchReportPrint(params: {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         printer: params.printer,
-        copies: Math.min(10, Math.max(1, params.copies ?? 1)),
+        copies: clampCopies(params.copies),
         report: params.report,
       }),
     });

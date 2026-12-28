@@ -23,6 +23,7 @@ import {
   Phone,
   CheckCheck,
   X,
+  RefreshCw,
 } from 'lucide-react';
 import {
   DEFAULT_LANGUAGE,
@@ -102,6 +103,12 @@ interface MenuItemCatalogRow {
   printer_targets?: string[] | null;
 }
 
+type RestaurantPrinterRow = PrinterConfigPayload & {
+  id: string;
+  section?: string;
+  is_active?: boolean;
+};
+
 interface RestaurantInfo {
   id: string;
   name: string;
@@ -170,6 +177,8 @@ const I18N: Record<
     acceptOrder: string;
     autoAcceptIn: string;
     printOrder: string;
+    printedOk: string;
+    printFallback: string;
     close: string;
     kitchenTicket: string;
     clarifyWith: string;
@@ -212,6 +221,8 @@ const I18N: Record<
     acceptOrder: 'Accept Order',
     autoAcceptIn: 'Auto-accept in',
     printOrder: 'Print order',
+    printedOk: 'Sent to linked item printers',
+    printFallback: 'Printer fallback used',
     close: 'Close',
     kitchenTicket: 'KITCHEN ORDER TICKET',
     clarifyWith: 'Check with',
@@ -253,6 +264,8 @@ const I18N: Record<
     acceptOrder: 'قبول الطلب',
     autoAcceptIn: 'قبول تلقائي خلال',
     printOrder: 'طباعة الطلب',
+    printedOk: 'تم الإرسال إلى طابعات المنتجات المرتبطة',
+    printFallback: 'تم استخدام الطباعة الاحتياطية للمتصفح',
     close: 'إغلاق',
     kitchenTicket: 'تذكرة طلب المطبخ',
     clarifyWith: 'للاستفسار تواصل مع',
@@ -294,6 +307,8 @@ const I18N: Record<
     acceptOrder: 'Accepter la commande',
     autoAcceptIn: 'Auto-acceptation dans',
     printOrder: 'Imprimer',
+    printedOk: 'Envoyé aux imprimantes liées',
+    printFallback: 'Secours impression navigateur',
     close: 'Fermer',
     kitchenTicket: 'BON DE CUISINE',
     clarifyWith: 'Vérifier avec',
@@ -335,6 +350,8 @@ const I18N: Record<
     acceptOrder: 'Aceptar Pedido',
     autoAcceptIn: 'Auto-aceptar en',
     printOrder: 'Imprimir',
+    printedOk: 'Enviado a impresoras vinculadas',
+    printFallback: 'Respaldo de impresión del navegador',
     close: 'Cerrar',
     kitchenTicket: 'COMANDA DE COCINA',
     clarifyWith: 'Consultar con',
@@ -376,6 +393,8 @@ const I18N: Record<
     acceptOrder: 'Принять заказ',
     autoAcceptIn: 'Автопринятие через',
     printOrder: 'Печать',
+    printedOk: 'Отправлено на связанные принтеры',
+    printFallback: 'Резервная печать браузера',
     close: 'Закрыть',
     kitchenTicket: 'КУХОННЫЙ ЧЕК',
     clarifyWith: 'Уточнить у',
@@ -686,6 +705,28 @@ function escapeHtml(str: string): string {
     .replace(/"/g, '&quot;');
 }
 
+function chunkArray<T>(arr: T[], size: number): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < arr.length; i += size) {
+    out.push(arr.slice(i, i + size));
+  }
+  return out;
+}
+
+function normalizeActivePrinters(rows: unknown): RestaurantPrinterRow[] {
+  if (!Array.isArray(rows)) return [];
+  return (rows as Array<Partial<RestaurantPrinterRow>>)
+    .filter(
+      (p): p is RestaurantPrinterRow =>
+        typeof p.id === 'string' && p.id.trim().length > 0 && p.is_active !== false
+    )
+    .map((p) => ({
+      ...(p as PrinterConfigPayload),
+      id: p.id,
+      is_active: p.is_active,
+    }));
+}
+
 /* ============================================================
    COMPONENT
    ============================================================ */
@@ -709,7 +750,7 @@ export default function KitchenOrdersPage() {
   const [restaurantInfo, setRestaurantInfo] = useState<RestaurantInfo | null>(
     null
   );
-  const [printers, setPrinters] = useState<PrinterConfigPayload[]>([]);
+  const [printers, setPrinters] = useState<RestaurantPrinterRow[]>([]);
   const [printerLinks, setPrinterLinks] = useState<MenuItemPrinterLinkRow[]>([]);
   const [staffNameMap, setStaffNameMap] = useState<Record<string, string>>({});
   const [orderItemsByOrder, setOrderItemsByOrder] = useState<
@@ -792,18 +833,19 @@ export default function KitchenOrdersPage() {
       }
 
       if (!staffRow) return;
+      const resolvedStaff = staffRow;
 
-      if (staffRow.full_name?.trim()) {
+      if (resolvedStaff.full_name?.trim()) {
         setStaffNameMap((prev) => ({
           ...prev,
-          [staffRow!.id]: staffRow!.full_name!.trim(),
+          [resolvedStaff.id]: resolvedStaff.full_name!.trim(),
         }));
       }
 
-      const staffLang = normalizeAppLanguage(staffRow.preferred_language);
+      const staffLang = normalizeAppLanguage(resolvedStaff.preferred_language);
       try {
         localStorage.setItem(
-          `${KITCHEN_STAFF_LANG_STORAGE_PREFIX}${staffRow.id}`,
+          `${KITCHEN_STAFF_LANG_STORAGE_PREFIX}${resolvedStaff.id}`,
           staffLang
         );
       } catch {
@@ -819,12 +861,51 @@ export default function KitchenOrdersPage() {
     []
   );
 
+  const fetchPrinterLinksForItems = useCallback(
+    async (
+      supabase: SupabaseClient,
+      itemIds: string[],
+      activePrinterIds: Set<string>
+    ): Promise<MenuItemPrinterLinkRow[]> => {
+      if (itemIds.length === 0 || activePrinterIds.size === 0) return [];
+      const uniqueIds = Array.from(new Set(itemIds.filter(Boolean)));
+      const chunks = chunkArray(uniqueIds, 100);
+      const collected: MenuItemPrinterLinkRow[] = [];
+
+      for (const batch of chunks) {
+        const { data, error } = await supabase
+          .from('menu_item_printers')
+          .select('menu_item_id, printer_id, copies')
+          .in('menu_item_id', batch);
+        if (!error && Array.isArray(data)) {
+          for (const row of data as MenuItemPrinterLinkRow[]) {
+            if (activePrinterIds.has(row.printer_id)) {
+              collected.push({
+                menu_item_id: row.menu_item_id,
+                printer_id: row.printer_id,
+                copies: Math.min(10, Math.max(1, Number(row.copies) || 1)),
+              });
+            }
+          }
+        }
+      }
+
+      return collected;
+    },
+    []
+  );
+
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
   const [orders, setOrders] = useState<KitchenOrderRow[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [statusFilter, setStatusFilter] = useState<KitchenStatus>('preparing');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [printNotice, setPrintNotice] = useState<{
+    type: 'ok' | 'warn';
+    text: string;
+  } | null>(null);
   const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
+  const [printingOrderId, setPrintingOrderId] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [pageUnavailable, setPageUnavailable] = useState<boolean>(false);
 
@@ -855,6 +936,21 @@ export default function KitchenOrdersPage() {
   const initialFetchDoneRef = useRef<boolean>(false);
   const fetchingRef = useRef<boolean>(false);
   const autoAcceptedIdsRef = useRef<Set<string>>(new Set());
+  const noticeTimerRef = useRef<number | null>(null);
+
+  const showPrintNotice = useCallback((type: 'ok' | 'warn', text: string) => {
+    setPrintNotice({ type, text });
+    if (noticeTimerRef.current) window.clearTimeout(noticeTimerRef.current);
+    noticeTimerRef.current = window.setTimeout(() => {
+      setPrintNotice((cur) => (cur?.text === text ? null : cur));
+    }, 3500);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (noticeTimerRef.current) window.clearTimeout(noticeTimerRef.current);
+    };
+  }, []);
 
   const activeAlertOrder = alertQueue[0] ?? null;
   const activeEditWarning = editWarnings[0] ?? null;
@@ -908,7 +1004,7 @@ export default function KitchenOrdersPage() {
     return () => window.clearInterval(interval);
   }, [restaurantInfo, computeAvailability]);
 
-  // Load restaurant info + printers + sync staff language
+  // Load restaurant info + active printers + menu catalog + menu_item_printers
   useEffect(() => {
     if (!routeParamId) return;
     const supabase = getSupabaseClient();
@@ -933,13 +1029,35 @@ export default function KitchenOrdersPage() {
           setRestaurantInfo(info);
           setPageUnavailable(computeAvailability(info));
 
-          const { data: printersData } = await supabase
-            .from('restaurant_printers')
-            .select('*')
-            .eq('restaurant_id', resolvedId);
-          if (!cancelled) {
-            setPrinters((printersData ?? []) as PrinterConfigPayload[]);
-          }
+          const [printersRes, menuRes] = await Promise.all([
+            supabase
+              .from('restaurant_printers')
+              .select('*')
+              .eq('restaurant_id', resolvedId)
+              .eq('is_active', true),
+            supabase
+              .from('menu_items')
+              .select('id, translations, printer_targets')
+              .eq('restaurant_id', resolvedId),
+          ]);
+
+          if (cancelled) return;
+
+          const activePrinters = normalizeActivePrinters(printersRes.data);
+          setPrinters(activePrinters);
+
+          const menuRows = (menuRes.data ?? []) as MenuItemCatalogRow[];
+          const map: Record<string, MenuItemCatalogRow> = {};
+          for (const row of menuRows) map[row.id] = row;
+          setCatalogMap(map);
+
+          const activePrinterIds = new Set(activePrinters.map((p) => p.id));
+          const links = await fetchPrinterLinksForItems(
+            supabase,
+            menuRows.map((r) => r.id),
+            activePrinterIds
+          );
+          if (!cancelled) setPrinterLinks(links);
 
           await syncStaffPreferredLanguage(supabase, resolvedId);
         }
@@ -950,50 +1068,12 @@ export default function KitchenOrdersPage() {
     return () => {
       cancelled = true;
     };
-  }, [routeParamId, computeAvailability, syncStaffPreferredLanguage]);
-
-  // Load menu catalog translations + printer links
-  useEffect(() => {
-    if (!restaurantId) return;
-    const supabase = getSupabaseClient();
-    if (!supabase) return;
-
-    let cancelled = false;
-    (async () => {
-      try {
-        const { data } = await supabase
-          .from('menu_items')
-          .select('id, translations, printer_targets')
-          .eq('restaurant_id', restaurantId);
-        if (!cancelled && Array.isArray(data)) {
-          const rows = data as MenuItemCatalogRow[];
-          const map: Record<string, MenuItemCatalogRow> = {};
-          for (const row of rows) {
-            map[row.id] = row;
-          }
-          setCatalogMap(map);
-
-          if (rows.length > 0) {
-            const { data: linkRows } = await supabase
-              .from('menu_item_printers')
-              .select('menu_item_id, printer_id, copies')
-              .in(
-                'menu_item_id',
-                rows.map((r) => r.id)
-              );
-            if (!cancelled) {
-              setPrinterLinks((linkRows ?? []) as MenuItemPrinterLinkRow[]);
-            }
-          }
-        }
-      } catch {
-        // ignore
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [restaurantId]);
+  }, [
+    routeParamId,
+    computeAvailability,
+    syncStaffPreferredLanguage,
+    fetchPrinterLinksForItems,
+  ]);
 
   // Restore persisted accepted orders & ready item map
   useEffect(() => {
@@ -1166,18 +1246,52 @@ export default function KitchenOrdersPage() {
 
       if (rows.length > 0) {
         const orderIds = rows.map((r) => r.id);
-        const { data: itemsData } = await supabase
-          .from('order_items')
-          .select('id, order_id, menu_item_id, item_name, quantity, notes')
-          .in('order_id', orderIds);
+        const itemsChunks = chunkArray(orderIds, 100);
+        const grouped: Record<string, OrderItemDbRow[]> = {};
+        const discoveredItemIds: string[] = [];
 
-        if (Array.isArray(itemsData)) {
-          const grouped: Record<string, OrderItemDbRow[]> = {};
-          for (const item of itemsData as OrderItemDbRow[]) {
-            if (!grouped[item.order_id]) grouped[item.order_id] = [];
-            grouped[item.order_id].push(item);
+        for (const batch of itemsChunks) {
+          const { data: itemsData } = await supabase
+            .from('order_items')
+            .select('id, order_id, menu_item_id, item_name, quantity, notes')
+            .in('order_id', batch);
+
+          if (Array.isArray(itemsData)) {
+            for (const item of itemsData as OrderItemDbRow[]) {
+              if (!grouped[item.order_id]) grouped[item.order_id] = [];
+              grouped[item.order_id].push(item);
+              if (item.menu_item_id) discoveredItemIds.push(item.menu_item_id);
+            }
           }
-          setOrderItemsByOrder(grouped);
+        }
+        setOrderItemsByOrder(grouped);
+
+        const missingItemIds = discoveredItemIds.filter(
+          (id) => !printerLinks.some((lk) => lk.menu_item_id === id)
+        );
+        if (missingItemIds.length > 0 && printers.length > 0) {
+          const activePrinterIds = new Set(printers.map((p) => p.id));
+          const extraLinks = await fetchPrinterLinksForItems(
+            supabase,
+            missingItemIds,
+            activePrinterIds
+          );
+          if (extraLinks.length > 0) {
+            setPrinterLinks((prev) => {
+              const seen = new Set(
+                prev.map((x) => `${x.menu_item_id}:${x.printer_id}`)
+              );
+              const next = [...prev];
+              for (const lk of extraLinks) {
+                const k = `${lk.menu_item_id}:${lk.printer_id}`;
+                if (!seen.has(k)) {
+                  seen.add(k);
+                  next.push(lk);
+                }
+              }
+              return next;
+            });
+          }
         }
 
         const staffIds = Array.from(
@@ -1260,6 +1374,9 @@ export default function KitchenOrdersPage() {
     pageUnavailable,
     detectEditItemWarnings,
     syncStaffPreferredLanguage,
+    fetchPrinterLinksForItems,
+    printerLinks,
+    printers,
   ]);
 
   useEffect(() => {
@@ -1314,7 +1431,6 @@ export default function KitchenOrdersPage() {
     [restaurantId, persistAcceptedOrders]
   );
 
-  // Auto-accept popup after 5 seconds if nobody clicks Accept Order
   useEffect(() => {
     if (!activeAlertOrder || pageUnavailable) {
       setAutoAcceptSecondsLeft(AUTO_ACCEPT_SECONDS);
@@ -1421,6 +1537,7 @@ export default function KitchenOrdersPage() {
     order: KitchenOrderRow,
     items: OrderItemEntry[]
   ) => {
+    if (typeof window === 'undefined') return;
     const printWin = window.open('', '_blank', 'width=420,height=720');
     if (!printWin) return;
 
@@ -1454,6 +1571,7 @@ export default function KitchenOrdersPage() {
             .join('')
         : `<div class="empty">${escapeHtml(t.noItemsListed)}</div>`;
 
+    printWin.document.open();
     printWin.document.write(`
       <!doctype html>
       <html dir="${isRtl ? 'rtl' : 'ltr'}">
@@ -1490,7 +1608,7 @@ export default function KitchenOrdersPage() {
           </div>
           ${itemsHtml}
           <div class="footer">${escapeHtml(t.clarifyWith)} ${escapeHtml(staffFullName)}</div>
-          <script>window.onload = function(){ window.print(); window.close(); };</script>
+          <script>window.onload = function(){ setTimeout(function(){ window.print(); }, 180); };</script>
         </body>
       </html>
     `);
@@ -1501,41 +1619,93 @@ export default function KitchenOrdersPage() {
     order: KitchenOrderRow,
     items: OrderItemEntry[]
   ) => {
-    const printItems: OrderItemForPrint[] = items.map((it) => ({
-      menu_item_id: it.menuItemId ?? '',
-      name: it.name,
-      quantity: it.quantity,
-      unit_price: 0,
-      notes: it.notes,
-      printer_targets: it.menuItemId
-        ? catalogMap[it.menuItemId]?.printer_targets ?? ['kitchen']
-        : ['kitchen'],
-    }));
+    setPrintingOrderId(order.id);
+    try {
+      const supabase = getSupabaseClient();
+      let effectiveLinks = printerLinks;
+      let effectivePrinters: PrinterConfigPayload[] = printers;
 
-    const jobs = buildOrderPrintJobs({
-      printers,
-      links: printerLinks,
-      orderItems: printItems,
-    });
+      if (supabase && restaurantId) {
+        const itemIds = items
+          .map((it) => it.menuItemId)
+          .filter((id): id is string => Boolean(id));
 
-    if (jobs.length > 0) {
-      const tableLabel = order.table_number
-        ? `${t.table} ${order.table_number}`
-        : order.delivery_platform ||
-          order.customer_name ||
-          getOrderTypeLabel(order.order_type);
+        const [freshPrintersRes, freshLinks] = await Promise.all([
+          supabase
+            .from('restaurant_printers')
+            .select('*')
+            .eq('restaurant_id', restaurantId)
+            .eq('is_active', true),
+          itemIds.length > 0
+            ? supabase
+                .from('menu_item_printers')
+                .select('menu_item_id, printer_id, copies')
+                .in('menu_item_id', Array.from(new Set(itemIds)))
+            : Promise.resolve({ data: [] as MenuItemPrinterLinkRow[] }),
+        ]);
 
-      const result = await dispatchOrderTickets({
-        restaurantName: restaurantInfo?.name || restaurantId,
-        orderNumber: String(order.order_number),
-        tableLabel,
-        jobs,
+        if (Array.isArray(freshPrintersRes.data)) {
+          const normalized = normalizeActivePrinters(freshPrintersRes.data);
+          setPrinters(normalized);
+          effectivePrinters = normalized;
+        }
+
+        const activePrinterIds = new Set(effectivePrinters.map((p) => p.id));
+
+        if (Array.isArray(freshLinks.data)) {
+          effectiveLinks = (freshLinks.data as MenuItemPrinterLinkRow[])
+            .filter((lk) => activePrinterIds.has(lk.printer_id))
+            .map((lk) => ({
+              menu_item_id: lk.menu_item_id,
+              printer_id: lk.printer_id,
+              copies: Math.min(10, Math.max(1, Number(lk.copies) || 1)),
+            }));
+          setPrinterLinks(effectiveLinks);
+        }
+      }
+
+      const printItems: OrderItemForPrint[] = items.map((it) => ({
+        menu_item_id: it.menuItemId ?? '',
+        name: it.name,
+        quantity: it.quantity,
+        unit_price: 0,
+        notes: it.notes,
+        printer_targets: it.menuItemId
+          ? catalogMap[it.menuItemId]?.printer_targets ?? []
+          : [],
+      }));
+
+      const jobs = buildOrderPrintJobs({
+        printers: effectivePrinters,
+        links: effectiveLinks,
+        orderItems: printItems,
       });
 
-      if (result.ok) return;
-    }
+      if (jobs.length > 0) {
+        const tableLabel = order.table_number
+          ? `${t.table} ${order.table_number}`
+          : order.delivery_platform ||
+            order.customer_name ||
+            getOrderTypeLabel(order.order_type);
 
-    printTicketFallbackHtml(order, items);
+        const result = await dispatchOrderTickets({
+          restaurantName: restaurantInfo?.name || restaurantId,
+          orderNumber: String(order.order_number),
+          tableLabel,
+          jobs,
+        });
+
+        if (result.ok) {
+          showPrintNotice('ok', `#${order.order_number} · ${t.printedOk}`);
+          return;
+        }
+      }
+
+      printTicketFallbackHtml(order, items);
+      showPrintNotice('warn', `#${order.order_number} · ${t.printFallback}`);
+    } finally {
+      setPrintingOrderId(null);
+    }
   };
 
   const kitchenOrders = useMemo(
@@ -1588,8 +1758,8 @@ export default function KitchenOrdersPage() {
       `}</style>
 
       {/* TOP BAR */}
-      <header className="sticky top-0 z-30 border-b border-[rgb(var(--line)/0.08)] bg-[rgb(var(--bg)/0.92)] backdrop-blur-xl">
-        <div className="max-w-[1600px] mx-auto px-2.5 sm:px-5 h-14 flex items-center justify-between gap-2">
+      <header className="sticky top-0 z-30 border-b border-[rgb(var(--line)/0.08)] bg-[rgb(var(--bg)/0.94)] backdrop-blur-xl">
+        <div className="max-w-[1600px] mx-auto px-2.5 sm:px-5 min-h-14 py-1.5 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0 flex-1">
             <button
               type="button"
@@ -1628,6 +1798,17 @@ export default function KitchenOrdersPage() {
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
+              onClick={() => void fetchOrders()}
+              aria-label="Refresh orders"
+              className="w-8 h-8 rounded-lg bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] flex items-center justify-center cursor-pointer"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`}
+                aria-hidden
+              />
+            </button>
+            <button
+              type="button"
               onClick={toggleTheme}
               aria-label="Toggle theme"
               className="w-8 h-8 rounded-lg bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] flex items-center justify-center cursor-pointer"
@@ -1642,9 +1823,9 @@ export default function KitchenOrdersPage() {
         </div>
       </header>
 
-      <main className="max-w-[1600px] mx-auto px-2.5 sm:px-5 py-3 sm:py-4 space-y-3.5">
+      <main className="max-w-[1600px] mx-auto px-2.5 sm:px-5 py-3 sm:py-4 space-y-3">
         {pageUnavailable ? (
-          <div className="bg-[rgb(var(--panel))] border border-amber-500/30 rounded-2xl p-8 sm:p-10 text-center space-y-3 max-w-lg mx-auto my-8">
+          <div className="bg-[rgb(var(--panel))] border border-amber-500/30 rounded-2xl p-6 sm:p-10 text-center space-y-3 max-w-lg mx-auto my-8">
             <div className="w-12 h-12 rounded-2xl bg-amber-500/15 border border-amber-500/30 mx-auto flex items-center justify-center">
               <AlertCircle className="w-6 h-6 text-amber-400" aria-hidden />
             </div>
@@ -1655,15 +1836,28 @@ export default function KitchenOrdersPage() {
             {errorMsg && (
               <div
                 role="alert"
-                className="flex items-center gap-2 rounded-xl px-3.5 py-2.5 text-xs font-bold bg-rose-500/10 border border-rose-500/25 text-rose-400"
+                className="flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-bold bg-rose-500/10 border border-rose-500/25 text-rose-400"
               >
                 <AlertCircle className="w-4 h-4 shrink-0" aria-hidden />
                 <span className="break-words">{errorMsg}</span>
               </div>
             )}
 
+            {printNotice && (
+              <div
+                className={`flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-bold border ${
+                  printNotice.type === 'ok'
+                    ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-400'
+                    : 'bg-amber-500/10 border-amber-500/25 text-amber-300'
+                }`}
+              >
+                <Printer className="w-4 h-4 shrink-0" aria-hidden />
+                <span className="break-words">{printNotice.text}</span>
+              </div>
+            )}
+
             {/* STATUS FILTER BAR */}
-            <div className="grid grid-cols-2 gap-2 w-full max-w-md">
+            <div className="grid grid-cols-2 gap-2 w-full sm:max-w-md">
               {(
                 [
                   { key: 'preparing', label: t.preparing, count: counts.preparing },
@@ -1690,7 +1884,7 @@ export default function KitchenOrdersPage() {
 
             {/* ORDERS GRID */}
             {loading ? (
-              <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-10 flex items-center justify-center gap-2.5 text-xs font-bold text-[rgb(var(--muted))]">
+              <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-8 sm:p-10 flex items-center justify-center gap-2.5 text-xs font-bold text-[rgb(var(--muted))]">
                 <Loader2
                   className="w-4 h-4 animate-spin text-indigo-500"
                   aria-hidden
@@ -1698,14 +1892,14 @@ export default function KitchenOrdersPage() {
                 <span>{t.loadingOrders}</span>
               </div>
             ) : filteredOrders.length === 0 ? (
-              <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-10 text-center space-y-1">
+              <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] rounded-2xl p-8 sm:p-10 text-center space-y-1">
                 <p className="text-sm font-black">{t.noActiveOrders}</p>
                 <p className="text-xs text-[rgb(var(--muted))]">
                   {t.noActiveOrdersHint}
                 </p>
               </div>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2.5 sm:gap-3">
                 {filteredOrders.map((order) => {
                   const items = buildOrderItems(
                     order,
@@ -1716,6 +1910,7 @@ export default function KitchenOrdersPage() {
                   );
                   const readyCount = items.filter((item) => item.ready).length;
                   const isBusy = busyOrderId === order.id;
+                  const isPrinting = printingOrderId === order.id;
                   const staffFullName = getStaffFullName(order);
 
                   const statusBadgeCls =
@@ -1733,16 +1928,16 @@ export default function KitchenOrdersPage() {
                   return (
                     <article
                       key={order.id}
-                      className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-2xl p-3.5 flex flex-col justify-between gap-2.5 min-w-0"
+                      className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-2xl p-3 sm:p-3.5 flex flex-col justify-between gap-2.5 min-w-0"
                     >
                       <div className="space-y-2 min-w-0">
-                        <div className="flex items-center justify-between gap-2 border-b border-[rgb(var(--line)/0.08)] pb-2">
+                        <div className="flex items-center justify-between gap-1.5 border-b border-[rgb(var(--line)/0.08)] pb-2">
                           <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
-                            <span className="text-base font-black tabular-nums">
+                            <span className="text-sm sm:text-base font-black tabular-nums">
                               #{order.order_number}
                             </span>
                             <span
-                              className={`px-2 py-0.5 rounded-md border text-[10px] font-black uppercase ${statusBadgeCls}`}
+                              className={`px-1.5 py-0.5 rounded-md border text-[10px] font-black uppercase ${statusBadgeCls}`}
                             >
                               {order.status === 'ready' ? t.ready : t.preparing}
                             </span>
@@ -1755,12 +1950,20 @@ export default function KitchenOrdersPage() {
                             </span>
                             <button
                               type="button"
+                              disabled={isPrinting}
                               onClick={() => void handlePrintOrder(order, items)}
                               aria-label={t.printOrder}
                               title={t.printOrder}
-                              className="w-7 h-7 rounded-lg bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 flex items-center justify-center cursor-pointer"
+                              className="w-7 h-7 rounded-lg bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500/40 flex items-center justify-center cursor-pointer disabled:opacity-50"
                             >
-                              <Printer className="w-3.5 h-3.5" aria-hidden />
+                              {isPrinting ? (
+                                <Loader2
+                                  className="w-3.5 h-3.5 animate-spin"
+                                  aria-hidden
+                                />
+                              ) : (
+                                <Printer className="w-3.5 h-3.5" aria-hidden />
+                              )}
                             </button>
                           </div>
                         </div>
@@ -1917,7 +2120,7 @@ export default function KitchenOrdersPage() {
           aria-modal="true"
           className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
         >
-          <div className="bg-[rgb(var(--panel))] border-2 border-rose-500/60 rounded-2xl max-w-md w-full p-4 sm:p-5 shadow-2xl space-y-3">
+          <div className="bg-[rgb(var(--panel))] border-2 border-rose-500/60 rounded-2xl max-w-md w-full max-h-[90dvh] overflow-y-auto p-4 sm:p-5 shadow-2xl space-y-3">
             <div className="flex items-start justify-between gap-2">
               <div className="flex items-center gap-2.5 min-w-0">
                 <div className="w-10 h-10 rounded-xl bg-rose-500/20 border border-rose-500/40 flex items-center justify-center text-rose-400 shrink-0">
@@ -1977,7 +2180,7 @@ export default function KitchenOrdersPage() {
           aria-modal="true"
           className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
         >
-          <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.16)] rounded-2xl max-w-sm w-full p-4 sm:p-5 shadow-2xl space-y-4">
+          <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.16)] rounded-2xl max-w-sm w-full max-h-[90dvh] overflow-y-auto p-4 sm:p-5 shadow-2xl space-y-4">
             <div className="space-y-1.5">
               <h2 className="text-base font-black">{t.confirmTitle}</h2>
               <p className="text-xs text-[rgb(var(--muted))] font-semibold">
@@ -2015,7 +2218,7 @@ export default function KitchenOrdersPage() {
           aria-labelledby="new-order-modal-title"
           className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
         >
-          <div className="bg-[rgb(var(--panel))] border-2 border-amber-500/60 rounded-2xl max-w-md w-full p-4 sm:p-5 shadow-2xl space-y-3.5">
+          <div className="bg-[rgb(var(--panel))] border-2 border-amber-500/60 rounded-2xl max-w-md w-full max-h-[90dvh] overflow-y-auto p-4 sm:p-5 shadow-2xl space-y-3.5">
             <div className="flex items-start justify-between gap-2">
               <div className="flex items-center gap-2.5 min-w-0">
                 <div className="w-10 h-10 rounded-xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center text-amber-400 animate-pulse shrink-0">
@@ -2024,7 +2227,7 @@ export default function KitchenOrdersPage() {
                 <div className="min-w-0">
                   <h2
                     id="new-order-modal-title"
-                    className="text-base sm:text-lg font-black text-amber-300 truncate"
+                    className="text-sm sm:text-lg font-black text-amber-300 truncate"
                   >
                     {t.newOrder} #{activeAlertOrder.order_number}
                   </h2>

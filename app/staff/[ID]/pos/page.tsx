@@ -32,6 +32,7 @@ import {
   BellRing,
   LayoutGrid,
   Printer,
+  Check,
 } from 'lucide-react';
 
 import {
@@ -49,15 +50,15 @@ import {
   buildOrderPrintJobs,
   dispatchInvoicePrint,
   dispatchOrderTickets,
-  resolveCashierPrinter,
+  type BillAudience,
   type InvoicePayload,
-  type MenuItemPrinterLinkRow,
   type OrderItemForPrint,
   type PrinterConfigPayload,
 } from '@/lib/print-client';
 
 type OrderType = 'dine_in' | 'takeaway' | 'delivery';
 type OrdersSortMode = 'updated_at' | 'table_number';
+type PrinterSection = 'kitchen' | 'bar' | 'cashier' | 'grill' | 'bakery';
 
 interface RestaurantRow {
   id: string;
@@ -74,6 +75,31 @@ interface RestaurantRow {
   grace_period_started_at?: string | null;
   tax_rate_percent?: number | null;
   trn_number?: string | null;
+}
+
+interface RestaurantPrinterRow extends PrinterConfigPayload {
+  id: string;
+  restaurant_id: string;
+  name: string;
+  section: PrinterSection;
+  connection_type: 'tcp' | 'usb' | 'network_share';
+  host: string | null;
+  port: number;
+  system_printer_name: string | null;
+  paper_width_mm: 58 | 80;
+  chars_per_line: number;
+  encoding: string;
+  cut_paper: boolean;
+  is_active: boolean;
+  is_default_for_section: boolean;
+  prints_bills?: boolean;
+  bill_audience?: BillAudience;
+}
+
+interface MenuItemPrinterLinkRow {
+  menu_item_id: string;
+  printer_id: string;
+  copies: number;
 }
 
 interface MenuCategoryRow {
@@ -190,6 +216,16 @@ interface CartItem {
   discountPercent: number;
 }
 
+interface QueuedOrderItem {
+  menu_item_id: string;
+  item_name: string;
+  unit_price: number;
+  quantity: number;
+  line_total: number;
+  notes: string | null;
+  printer_targets?: string[] | null;
+}
+
 interface QueuedOrder {
   clientId: string;
   existingOrderId?: string | null;
@@ -205,17 +241,17 @@ interface QueuedOrder {
   discount_amount: number;
   tax_amount: number;
   total_amount: number;
-  items: {
-    menu_item_id: string;
-    item_name: string;
-    unit_price: number;
-    quantity: number;
-    line_total: number;
-    notes: string | null;
-    printer_targets?: string[] | null;
-  }[];
+  items: QueuedOrderItem[];
   createdAt: string;
 }
+
+const SECTION_LABELS: Record<PrinterSection, string> = {
+  kitchen: 'Kitchen',
+  bar: 'Bar',
+  cashier: 'Cashier',
+  grill: 'Grill',
+  bakery: 'Bakery',
+};
 
 const POS_LABELS = {
   ar: {
@@ -229,6 +265,14 @@ const POS_LABELS = {
     delivery: 'توصيل',
     assignedTablesBtn: 'Assigned Tables',
     assignedTableModalTitle: 'Assigned Table',
+    assignedBillPrinterBtn: 'Assigned Bill Printer',
+    assignedBillPrinterTitle: 'اختيار طابعة الفواتير للنادل',
+    assignedBillPrinterHint:
+      'تظهر فقط الطابعات النشطة المفعّلة لطباعة الفواتير والموجهة للنادل (waiter أو both).',
+    noWaiterBillPrinters:
+      'لا توجد طابعة فواتير مخصصة للنادل حالياً. فعّل Prints Bills و Bill Recipient (Waiter / Both) من إعدادات المطعم.',
+    selectPrinterAction: 'اختيار',
+    selectedLabel: 'محددة',
     tableNumber: 'رقم الطاولة',
     guestsCount: 'عدد الزبناء',
     customerName: 'اسم الزبون',
@@ -247,13 +291,14 @@ const POS_LABELS = {
     sendToProcess: 'Send to process the order',
     addMoreItems: 'Add items',
     printBill: 'Print Bill',
-    billPrinted: 'تم إرسال الفاتورة للطباعة',
-    billPrintFallback: 'تم فتح الفاتورة للطباعة المباشرة',
+    billPrinted: 'تم إرسال الفاتورة إلى طابعة النادل',
+    billPrintFallback: 'تعذر الوصول لوكيل الطباعة — تم فتح الفاتورة للطباعة',
     sentItemsLocked: 'منتجات مرسلة للمطبخ',
     unpaidAddAllowed: 'الطلب غير مدفوع — يمكنك إضافة منتجات جديدة',
     table: 'طاولة',
     sync: 'مزامنة',
-    orderSent: 'تم إرسال الطلب بنجاح',
+    orderSent: 'تم إرسال الطلب وطباعة التذاكر بنجاح',
+    orderSentPrintWarn: 'تم إرسال الطلب، لكن بعض الطابعات لم تستجب',
     queuedOffline: 'تم حفظ الطلب محلياً للمزامنة',
     staffAuthTitle: 'تأكيد هوية الموظف',
     staffPasswordPlaceholder: 'أدخل كلمة السر',
@@ -284,6 +329,14 @@ const POS_LABELS = {
     delivery: 'Delivery',
     assignedTablesBtn: 'Assigned Tables',
     assignedTableModalTitle: 'Assigned Table',
+    assignedBillPrinterBtn: 'Assigned Bill Printer',
+    assignedBillPrinterTitle: 'Assigned Bill Printer',
+    assignedBillPrinterHint:
+      'Only active printers with Prints Bills enabled for Waiter (waiter or both) are shown.',
+    noWaiterBillPrinters:
+      'No waiter bill printer configured. Enable Prints Bills and Waiter/Both in Restaurant Settings.',
+    selectPrinterAction: 'Select',
+    selectedLabel: 'Selected',
     tableNumber: 'Table number',
     guestsCount: 'Guests count',
     customerName: 'Customer name',
@@ -302,13 +355,14 @@ const POS_LABELS = {
     sendToProcess: 'Send to process the order',
     addMoreItems: 'Add items',
     printBill: 'Print Bill',
-    billPrinted: 'Bill sent to printer',
-    billPrintFallback: 'Opened bill for browser print',
+    billPrinted: 'Bill sent to assigned waiter printer',
+    billPrintFallback: 'Print agent unreachable — opened browser print',
     sentItemsLocked: 'Sent to kitchen',
     unpaidAddAllowed: 'Order is unpaid — You can add new items',
     table: 'Table',
     sync: 'Sync',
-    orderSent: 'Order sent successfully',
+    orderSent: 'Order sent and tickets dispatched',
+    orderSentPrintWarn: 'Order sent, but some printers did not respond',
     queuedOffline: 'Saved offline for sync',
     staffAuthTitle: 'Staff Password Required',
     staffPasswordPlaceholder: 'Enter password',
@@ -339,6 +393,14 @@ const POS_LABELS = {
     delivery: 'Livraison',
     assignedTablesBtn: 'Assigned Tables',
     assignedTableModalTitle: 'Assigned Table',
+    assignedBillPrinterBtn: 'Assigned Bill Printer',
+    assignedBillPrinterTitle: 'Imprimante de facture assignée',
+    assignedBillPrinterHint:
+      'Seules les imprimantes actives avec impression de factures pour serveur (waiter ou both) sont affichées.',
+    noWaiterBillPrinters:
+      'Aucune imprimante serveur configurée dans les paramètres du restaurant.',
+    selectPrinterAction: 'Choisir',
+    selectedLabel: 'Sélectionnée',
     tableNumber: 'Numéro de table',
     guestsCount: 'Nombre de clients',
     customerName: 'Nom du client',
@@ -357,13 +419,14 @@ const POS_LABELS = {
     sendToProcess: 'Send to process the order',
     addMoreItems: 'Add items',
     printBill: 'Print Bill',
-    billPrinted: 'Facture envoyée à l’imprimante',
-    billPrintFallback: 'Impression navigateur ouverte',
+    billPrinted: 'Facture envoyée à l’imprimante serveur',
+    billPrintFallback: 'Agent indisponible — impression navigateur ouverte',
     sentItemsLocked: 'Envoyés en cuisine',
     unpaidAddAllowed: 'Commande non payée — Ajout autorisé',
     table: 'Table',
     sync: 'Sync',
-    orderSent: 'Commande envoyée',
+    orderSent: 'Commande envoyée et tickets imprimés',
+    orderSentPrintWarn: 'Commande envoyée, certaines imprimantes ont échoué',
     queuedOffline: 'Enregistré hors ligne',
     staffAuthTitle: 'Mot de passe employé',
     staffPasswordPlaceholder: 'Mot de passe',
@@ -394,6 +457,14 @@ const POS_LABELS = {
     delivery: 'Entrega',
     assignedTablesBtn: 'Assigned Tables',
     assignedTableModalTitle: 'Assigned Table',
+    assignedBillPrinterBtn: 'Assigned Bill Printer',
+    assignedBillPrinterTitle: 'Impresora de cuenta asignada',
+    assignedBillPrinterHint:
+      'Solo se muestran impresoras activas con cuentas habilitadas para camarero (waiter o both).',
+    noWaiterBillPrinters:
+      'No hay impresora de cuentas para camarero configurada.',
+    selectPrinterAction: 'Seleccionar',
+    selectedLabel: 'Seleccionada',
     tableNumber: 'Mesa',
     guestsCount: 'Comensales',
     customerName: 'Nombre',
@@ -412,13 +483,14 @@ const POS_LABELS = {
     sendToProcess: 'Send to process the order',
     addMoreItems: 'Add items',
     printBill: 'Print Bill',
-    billPrinted: 'Factura enviada a impresora',
-    billPrintFallback: 'Impresión del navegador abierta',
+    billPrinted: 'Cuenta enviada a la impresora asignada',
+    billPrintFallback: 'Agente no disponible — impresión abierta',
     sentItemsLocked: 'Enviados a cocina',
     unpaidAddAllowed: 'Pedido sin pagar — Puedes añadir artículos',
     table: 'Mesa',
     sync: 'Sync',
-    orderSent: 'Pedido enviado',
+    orderSent: 'Pedido enviado y tickets impresos',
+    orderSentPrintWarn: 'Pedido enviado, algunas impresoras fallaron',
     queuedOffline: 'Guardado sin conexión',
     staffAuthTitle: 'Contraseña del empleado',
     staffPasswordPlaceholder: 'Contraseña',
@@ -449,6 +521,14 @@ const POS_LABELS = {
     delivery: 'Доставка',
     assignedTablesBtn: 'Assigned Tables',
     assignedTableModalTitle: 'Assigned Table',
+    assignedBillPrinterBtn: 'Assigned Bill Printer',
+    assignedBillPrinterTitle: 'Назначенный принтер счетов',
+    assignedBillPrinterHint:
+      'Показаны только активные принтеры счетов для официанта (waiter или both).',
+    noWaiterBillPrinters:
+      'Принтер счетов для официанта не настроен.',
+    selectPrinterAction: 'Выбрать',
+    selectedLabel: 'Выбран',
     tableNumber: 'Стол',
     guestsCount: 'Гостей',
     customerName: 'Имя',
@@ -467,13 +547,14 @@ const POS_LABELS = {
     sendToProcess: 'Send to process the order',
     addMoreItems: 'Add items',
     printBill: 'Print Bill',
-    billPrinted: 'Чек отправлен на печать',
-    billPrintFallback: 'Открыта печать в браузере',
+    billPrinted: 'Чек отправлен на принтер официанта',
+    billPrintFallback: 'Агент недоступен — открыта печать в браузере',
     sentItemsLocked: 'Отправлено на кухню',
     unpaidAddAllowed: 'Не оплачен — можно добавлять блюда',
     table: 'Стол',
     sync: 'Синхр.',
-    orderSent: 'Заказ отправлен',
+    orderSent: 'Заказ отправлен и чеки напечатаны',
+    orderSentPrintWarn: 'Заказ отправлен, но часть принтеров не ответила',
     queuedOffline: 'Сохранено офлайн',
     staffAuthTitle: 'Пароль сотрудника',
     staffPasswordPlaceholder: 'Введите пароль',
@@ -563,7 +644,10 @@ function isDateOnOrAfterGraceStart(
   return todayIso >= graceDateIso;
 }
 
-function getTimePartsInTimeZone(date: Date, timeZone: string): { dayKey: string; hhmm: string } {
+function getTimePartsInTimeZone(
+  date: Date,
+  timeZone: string
+): { dayKey: string; hhmm: string } {
   const tz = safeTimeZone(timeZone);
   const weekdayShort = new Intl.DateTimeFormat('en-US', {
     timeZone: tz,
@@ -605,10 +689,19 @@ function resolveItemName(item: MenuItemRow, lang: AppLanguage): string {
 
 function resolveCategoryTitle(cat: MenuCategoryRow, lang: AppLanguage): string {
   const tMap = cat.title_i18n || {};
-  return tMap[lang]?.trim() || tMap.en?.trim() || tMap.ar?.trim() || cat.category_key;
+  return (
+    tMap[lang]?.trim() ||
+    tMap.en?.trim() ||
+    tMap.ar?.trim() ||
+    cat.category_key
+  );
 }
 
-function isPromotionActiveNow(promo: PromotionRow, now: Date, timeZone: string): boolean {
+function isPromotionActiveNow(
+  promo: PromotionRow,
+  now: Date,
+  timeZone: string
+): boolean {
   if (!promo.is_active) return false;
   const todayStr = getDateKeyInTimeZone(now, timeZone);
   if (promo.starts_at && todayStr < promo.starts_at) return false;
@@ -616,9 +709,14 @@ function isPromotionActiveNow(promo: PromotionRow, now: Date, timeZone: string):
 
   if (promo.schedule_mode === 'custom') {
     const { dayKey, hhmm } = getTimePartsInTimeZone(now, timeZone);
-    if (promo.active_days?.length && !promo.active_days.includes(dayKey)) return false;
+    if (promo.active_days?.length && !promo.active_days.includes(dayKey)) {
+      return false;
+    }
     if (promo.start_time && promo.end_time) {
-      if (hhmm < promo.start_time.slice(0, 5) || hhmm > promo.end_time.slice(0, 5)) {
+      if (
+        hhmm < promo.start_time.slice(0, 5) ||
+        hhmm > promo.end_time.slice(0, 5)
+      ) {
         return false;
       }
     }
@@ -637,6 +735,20 @@ function compareTableNumbers(a: string | null, b: string | null): number {
   if (!sa) return 1;
   if (!sb) return -1;
   return sa.localeCompare(sb, undefined, { numeric: true, sensitivity: 'base' });
+}
+
+function isWaiterBillPrinter(p: RestaurantPrinterRow): boolean {
+  if (!p.is_active) return false;
+  if (p.prints_bills !== true) return false;
+  return p.bill_audience === 'waiter' || p.bill_audience === 'both';
+}
+
+function escapeHtml(raw: string): string {
+  return raw
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
 }
 
 function printHtmlDocument(html: string) {
@@ -667,8 +779,10 @@ export default function StaffPosPage() {
   const [restaurant, setRestaurant] = useState<RestaurantRow | null>(null);
   const restaurantId = restaurant?.id || (isUuid(routeParam) ? routeParam : '');
 
-  const [printers, setPrinters] = useState<PrinterConfigPayload[]>([]);
+  const [printers, setPrinters] = useState<RestaurantPrinterRow[]>([]);
   const [printerLinks, setPrinterLinks] = useState<MenuItemPrinterLinkRow[]>([]);
+  const [selectedBillPrinterId, setSelectedBillPrinterId] = useState<string>('');
+  const [billPrinterModalOpen, setBillPrinterModalOpen] = useState<boolean>(false);
   const [printingBill, setPrintingBill] = useState<boolean>(false);
 
   const [staffList, setStaffList] = useState<StaffOption[]>([]);
@@ -707,20 +821,23 @@ export default function StaffPosPage() {
     return null;
   }, [activeStaff?.preferred_language, restaurant?.preferred_language]);
 
-  const { language: managedLang, changeLanguage: changeManagedLanguage } = useManagedLanguage({
-    supabase: supabaseClient,
-    target: staffLanguageTarget,
-    initialDbLanguage: initialManagedDbLanguage,
-    askAdminOnOpen: false,
-    syncDocument: true,
-    syncGoogleTranslateCookie: false,
-  });
+  const { language: managedLang, changeLanguage: changeManagedLanguage } =
+    useManagedLanguage({
+      supabase: supabaseClient,
+      target: staffLanguageTarget,
+      initialDbLanguage: initialManagedDbLanguage,
+      askAdminOnOpen: false,
+      syncDocument: true,
+      syncGoogleTranslateCookie: false,
+    });
 
   const lang: AppLanguage = useMemo(() => {
     if (activeStaff?.preferred_language) {
       return normalizeAppLanguage(activeStaff.preferred_language);
     }
-    return normalizeAppLanguage(managedLang || restaurant?.preferred_language || DEFAULT_LANGUAGE);
+    return normalizeAppLanguage(
+      managedLang || restaurant?.preferred_language || DEFAULT_LANGUAGE
+    );
   }, [activeStaff?.preferred_language, managedLang, restaurant?.preferred_language]);
 
   const dir = getLanguageDirection(lang);
@@ -733,31 +850,42 @@ export default function StaffPosPage() {
   const [pageUnavailable, setPageUnavailable] = useState<boolean>(false);
   const [theme, setTheme] = useState<'dark' | 'morning'>('dark');
 
-  const [viewMode, setViewMode] = useState<'orders' | 'categories' | 'items'>('orders');
+  const [viewMode, setViewMode] = useState<'orders' | 'categories' | 'items'>(
+    'orders'
+  );
   const [onlyReadyMode, setOnlyReadyMode] = useState<boolean>(false);
-  const [ordersSortMode, setOrdersSortMode] = useState<OrdersSortMode>('updated_at');
+  const [ordersSortMode, setOrdersSortMode] =
+    useState<OrdersSortMode>('updated_at');
   const [newOrderModalOpen, setNewOrderModalOpen] = useState(false);
 
   const [assignedTables, setAssignedTables] = useState<string[]>([]);
-  const [filterByAssignedTables, setFilterByAssignedTables] = useState<boolean>(false);
+  const [filterByAssignedTables, setFilterByAssignedTables] =
+    useState<boolean>(false);
   const [tablesModalOpen, setTablesModalOpen] = useState(false);
   const [rangeFrom, setRangeFrom] = useState('1');
   const [rangeTo, setRangeTo] = useState('5');
   const [extraTableInput, setExtraTableInput] = useState('');
 
-  const [pendingStaffSwitch, setPendingStaffSwitch] = useState<StaffOption | null>(null);
+  const [pendingStaffSwitch, setPendingStaffSwitch] =
+    useState<StaffOption | null>(null);
   const [staffPasswordInput, setStaffPasswordInput] = useState('');
   const [staffAuthError, setStaffAuthError] = useState('');
 
   const [categories, setCategories] = useState<MenuCategoryRow[]>([]);
-  const [selectedCategory, setSelectedCategory] = useState<MenuCategoryRow | null>(null);
+  const [selectedCategory, setSelectedCategory] =
+    useState<MenuCategoryRow | null>(null);
   const [items, setItems] = useState<MenuItemRow[]>([]);
   const [promotions, setPromotions] = useState<PromotionRow[]>([]);
   const [promoItems, setPromoItems] = useState<PromotionItemRow[]>([]);
 
   const [unpaidOrders, setUnpaidOrders] = useState<OrderRow[]>([]);
+  const [readyOrdersPool, setReadyOrdersPool] = useState<OrderRow[]>([]);
+  const [loadingReadyOrders, setLoadingReadyOrders] = useState<boolean>(false);
+
   const [editingOrder, setEditingOrder] = useState<OrderRow | null>(null);
-  const [existingOrderItems, setExistingOrderItems] = useState<OrderItemRow[]>([]);
+  const [existingOrderItems, setExistingOrderItems] = useState<OrderItemRow[]>(
+    []
+  );
 
   const [detailOrder, setDetailOrder] = useState<{
     order: OrderRow;
@@ -791,8 +919,10 @@ export default function StaffPosPage() {
     text: string;
   } | null>(null);
 
+  const scopeKey = `${restaurantId || routeParam}_${selectedStaffId || 'default'}`;
   const queueStorageKey = `pos_offline_queue_${restaurantId || routeParam}`;
-  const tablesStorageKey = `pos_assigned_tables_${restaurantId || routeParam}_${selectedStaffId || 'default'}`;
+  const tablesStorageKey = `pos_assigned_tables_${scopeKey}`;
+  const billPrinterStorageKey = `pos_assigned_bill_printer_${scopeKey}`;
 
   const feedbackTimerRef = useRef<number | null>(null);
 
@@ -824,16 +954,63 @@ export default function StaffPosPage() {
     [restaurant]
   );
 
-  const trnNumber = useMemo(() => restaurant?.trn_number?.trim() || '', [restaurant]);
+  const trnNumber = useMemo(
+    () => restaurant?.trn_number?.trim() || '',
+    [restaurant]
+  );
 
-  const computeAvailability = useCallback((rest: RestaurantRow | null): boolean => {
-    if (!rest) return true;
-    const tz = safeTimeZone(rest.timezone);
-    return (
-      rest.is_active === false ||
-      isDateOnOrAfterGraceStart(rest.grace_period_started_at, tz)
-    );
-  }, []);
+  const waiterBillPrinters = useMemo(
+    () => printers.filter(isWaiterBillPrinter),
+    [printers]
+  );
+
+  const selectedBillPrinter = useMemo(
+    () => waiterBillPrinters.find((p) => p.id === selectedBillPrinterId) || null,
+    [waiterBillPrinters, selectedBillPrinterId]
+  );
+
+  useEffect(() => {
+    if (!restaurantId || typeof window === 'undefined') return;
+    try {
+      const savedId = localStorage.getItem(billPrinterStorageKey) || '';
+      if (savedId && waiterBillPrinters.some((p) => p.id === savedId)) {
+        setSelectedBillPrinterId(savedId);
+        return;
+      }
+      const preferredDefault =
+        waiterBillPrinters.find((p) => p.is_default_for_section) ||
+        waiterBillPrinters[0] ||
+        null;
+      setSelectedBillPrinterId(preferredDefault?.id || '');
+    } catch {
+      setSelectedBillPrinterId(waiterBillPrinters[0]?.id || '');
+    }
+  }, [restaurantId, billPrinterStorageKey, waiterBillPrinters]);
+
+  const handleSelectBillPrinter = useCallback(
+    (printerId: string) => {
+      setSelectedBillPrinterId(printerId);
+      try {
+        localStorage.setItem(billPrinterStorageKey, printerId);
+      } catch {
+        // ignore
+      }
+      setBillPrinterModalOpen(false);
+    },
+    [billPrinterStorageKey]
+  );
+
+  const computeAvailability = useCallback(
+    (rest: RestaurantRow | null): boolean => {
+      if (!rest) return true;
+      const tz = safeTimeZone(rest.timezone);
+      return (
+        rest.is_active === false ||
+        isDateOnOrAfterGraceStart(rest.grace_period_started_at, tz)
+      );
+    },
+    []
+  );
 
   useEffect(() => {
     if (!restaurant) return;
@@ -842,6 +1019,7 @@ export default function StaffPosPage() {
       setPageUnavailable(nextUnavailable);
       if (nextUnavailable) {
         setTablesModalOpen(false);
+        setBillPrinterModalOpen(false);
         setPendingStaffSwitch(null);
         setNewOrderModalOpen(false);
         setItemModal(null);
@@ -951,6 +1129,34 @@ export default function StaffPosPage() {
     [queueStorageKey]
   );
 
+  const fetchReadyOrdersFromDb = useCallback(
+    async (targetRestaurantId: string, timeZone: string) => {
+      const supabase = getSupabaseClient();
+      if (!supabase || !targetRestaurantId) return;
+      setLoadingReadyOrders(true);
+      try {
+        const { data, error } = await supabase
+          .from('orders')
+          .select('*')
+          .eq('restaurant_id', targetRestaurantId)
+          .eq('status', 'ready')
+          .order('updated_at', { ascending: false });
+
+        if (error) return;
+        const todayKey = getDateKeyInTimeZone(new Date(), timeZone);
+        const rows = ((data ?? []) as OrderRow[]).filter(
+          (o) =>
+            o.status === 'ready' &&
+            getDateKeyInTimeZone(o.created_at, timeZone) === todayKey
+        );
+        setReadyOrdersPool(rows);
+      } finally {
+        setLoadingReadyOrders(false);
+      }
+    },
+    []
+  );
+
   const loadData = useCallback(async () => {
     if (!routeParam) {
       setLoading(false);
@@ -994,7 +1200,15 @@ export default function StaffPosPage() {
         return;
       }
 
-      const [catRes, itemRes, staffRes, promoRes, ordersRes, printersRes] = await Promise.all([
+      const [
+        catRes,
+        itemRes,
+        staffRes,
+        promoRes,
+        ordersRes,
+        readyRes,
+        printersRes,
+      ] = await Promise.all([
         supabase
           .from('menu_categories')
           .select('*')
@@ -1009,7 +1223,9 @@ export default function StaffPosPage() {
           .order('sort_order', { ascending: true }),
         supabase
           .from('restaurant_staff')
-          .select('id, full_name, role, username, password_plain, preferred_language')
+          .select(
+            'id, full_name, role, username, password_plain, preferred_language'
+          )
           .eq('restaurant_id', resolvedId)
           .eq('is_active', true)
           .order('full_name', { ascending: true }),
@@ -1024,10 +1240,23 @@ export default function StaffPosPage() {
           .eq('restaurant_id', resolvedId)
           .neq('payment_status', 'paid')
           .order('updated_at', { ascending: false }),
-        supabase.from('restaurant_printers').select('*').eq('restaurant_id', resolvedId),
+        supabase
+          .from('orders')
+          .select('*')
+          .eq('restaurant_id', resolvedId)
+          .eq('status', 'ready')
+          .order('updated_at', { ascending: false }),
+        supabase
+          .from('restaurant_printers')
+          .select(
+            'id, restaurant_id, name, section, connection_type, host, port, system_printer_name, paper_width_mm, chars_per_line, encoding, cut_paper, is_active, is_default_for_section, prints_bills, bill_audience'
+          )
+          .eq('restaurant_id', resolvedId)
+          .eq('is_active', true),
       ]);
 
-      setPrinters((printersRes.data ?? []) as PrinterConfigPayload[]);
+      const activePrinters = (printersRes.data ?? []) as RestaurantPrinterRow[];
+      setPrinters(activePrinters);
 
       const loadedItems = ((itemRes.data ?? []) as MenuItemRow[]).filter(
         (it) => it.is_available === true
@@ -1035,7 +1264,8 @@ export default function StaffPosPage() {
       setCategories((catRes.data ?? []) as MenuCategoryRow[]);
       setItems(loadedItems);
 
-      if (loadedItems.length > 0) {
+      if (loadedItems.length > 0 && activePrinters.length > 0) {
+        const activePrinterIds = new Set(activePrinters.map((p) => p.id));
         const { data: linkRows } = await supabase
           .from('menu_item_printers')
           .select('menu_item_id, printer_id, copies')
@@ -1043,7 +1273,11 @@ export default function StaffPosPage() {
             'menu_item_id',
             loadedItems.map((i) => i.id)
           );
-        setPrinterLinks((linkRows ?? []) as MenuItemPrinterLinkRow[]);
+
+        const validLinks = ((linkRows ?? []) as MenuItemPrinterLinkRow[]).filter(
+          (lk) => activePrinterIds.has(lk.printer_id)
+        );
+        setPrinterLinks(validLinks);
       } else {
         setPrinterLinks([]);
       }
@@ -1090,8 +1324,18 @@ export default function StaffPosPage() {
           getDateKeyInTimeZone(o.created_at, restaurantTz) === todayKey
       );
       setUnpaidOrders(unpaidTodayRows);
+
+      const readyTodayRows = ((readyRes.data ?? []) as OrderRow[]).filter(
+        (o) =>
+          o.status === 'ready' &&
+          getDateKeyInTimeZone(o.created_at, restaurantTz) === todayKey
+      );
+      setReadyOrdersPool(readyTodayRows);
     } catch (err) {
-      notify('error', (err as { message?: string })?.message || 'Error loading POS');
+      notify(
+        'error',
+        (err as { message?: string })?.message || 'Error loading POS'
+      );
     } finally {
       setLoading(false);
     }
@@ -1100,6 +1344,74 @@ export default function StaffPosPage() {
   useEffect(() => {
     void loadData();
   }, [loadData]);
+
+  useEffect(() => {
+    if (!restaurantId || pageUnavailable) return;
+    const supabase = getSupabaseClient();
+    if (!supabase) return;
+
+    const channel = supabase
+      .channel(`pos-ready-orders-${restaurantId}`)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'orders',
+          filter: `restaurant_id=eq.${restaurantId}`,
+        },
+        () => {
+          void fetchReadyOrdersFromDb(restaurantId, restaurantTimeZone);
+        }
+      )
+      .subscribe();
+
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [restaurantId, pageUnavailable, restaurantTimeZone, fetchReadyOrdersFromDb]);
+
+  const dispatchOrderToLinkedPrinters = useCallback(
+    async (params: {
+      qOrder: QueuedOrder;
+      orderNumberLabel: string;
+    }): Promise<{ ok: boolean; errors: string[] }> => {
+      const { qOrder, orderNumberLabel } = params;
+      const orderItemsForPrint: OrderItemForPrint[] = qOrder.items.map((it) => ({
+        menu_item_id: it.menu_item_id,
+        name: it.item_name,
+        quantity: it.quantity,
+        unit_price: it.unit_price,
+        notes: it.notes,
+        printer_targets: it.printer_targets ?? ['kitchen'],
+      }));
+
+      const jobs = buildOrderPrintJobs({
+        printers,
+        links: printerLinks,
+        orderItems: orderItemsForPrint,
+      });
+
+      if (jobs.length === 0) {
+        return { ok: true, errors: [] };
+      }
+
+      const tableLabel =
+        qOrder.order_type === 'dine_in'
+          ? `${t.table} ${qOrder.table_number || '-'}`
+          : qOrder.order_type === 'delivery'
+            ? qOrder.delivery_platform || t.delivery
+            : qOrder.customer_name || t.takeaway;
+
+      return dispatchOrderTickets({
+        restaurantName: restaurant?.name || 'Restaurant',
+        orderNumber: orderNumberLabel,
+        tableLabel,
+        jobs,
+      });
+    },
+    [printers, printerLinks, restaurant?.name, t.table, t.delivery, t.takeaway]
+  );
 
   const handleStaffSelectChange = (nextStaffId: string) => {
     if (nextStaffId === selectedStaffId) return;
@@ -1161,13 +1473,13 @@ export default function StaffPosPage() {
 
   const readyAssignedOrders = useMemo(() => {
     if (assignedTableSet.size === 0) return [];
-    return unpaidOrders.filter(
+    return readyOrdersPool.filter(
       (ord) =>
         ord.status === 'ready' &&
         ord.order_type === 'dine_in' &&
         assignedTableSet.has(normalizeTableKey(ord.table_number))
     );
-  }, [unpaidOrders, assignedTableSet]);
+  }, [readyOrdersPool, assignedTableSet]);
 
   const readyAssignedCount = readyAssignedOrders.length;
 
@@ -1184,7 +1496,9 @@ export default function StaffPosPage() {
     const base = onlyReadyMode ? readyAssignedOrders : scopedOrders;
     const copy = [...base];
     if (ordersSortMode === 'table_number') {
-      return copy.sort((a, b) => compareTableNumbers(a.table_number, b.table_number));
+      return copy.sort((a, b) =>
+        compareTableNumbers(a.table_number, b.table_number)
+      );
     }
     return copy.sort(
       (a, b) =>
@@ -1192,6 +1506,14 @@ export default function StaffPosPage() {
         new Date(a.updated_at || a.created_at).getTime()
     );
   }, [onlyReadyMode, readyAssignedOrders, scopedOrders, ordersSortMode]);
+
+  const handleReadyButtonClick = async () => {
+    setViewMode('orders');
+    setOnlyReadyMode((prev) => !prev);
+    if (restaurantId) {
+      await fetchReadyOrdersFromDb(restaurantId, restaurantTimeZone);
+    }
+  };
 
   const openNewOrderModal = () => {
     setEditingOrder(null);
@@ -1213,7 +1535,10 @@ export default function StaffPosPage() {
       notify('error', `${t.tableNumber} مطلوب`);
       return;
     }
-    if (orderType === 'takeaway' && (!customerName.trim() || !customerPhone.trim())) {
+    if (
+      orderType === 'takeaway' &&
+      (!customerName.trim() || !customerPhone.trim())
+    ) {
       notify('error', `${t.customerName} / ${t.customerPhone}`);
       return;
     }
@@ -1245,7 +1570,7 @@ export default function StaffPosPage() {
       .map(
         (i) => `
         <tr>
-          <td>${i.name}${i.notes ? `<div class="note">${i.notes}</div>` : ''}</td>
+          <td>${escapeHtml(i.name)}${i.notes ? `<div class="note">${escapeHtml(i.notes)}</div>` : ''}</td>
           <td class="num">${i.quantity}</td>
           <td class="num">${Number(i.unit_price).toFixed(2)}</td>
           <td class="num">${Number(i.line_total).toFixed(2)}</td>
@@ -1257,7 +1582,7 @@ export default function StaffPosPage() {
 <html lang="${lang}" dir="${dir}">
 <head>
 <meta charset="utf-8" />
-<title>Bill #${payload.orderNumber} - ${payload.restaurantName}</title>
+<title>Bill #${escapeHtml(payload.orderNumber)} - ${escapeHtml(payload.restaurantName)}</title>
 <style>
   * { box-sizing: border-box; }
   body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; margin: 0; padding: 14px; color: #0f172a; background: #fff; }
@@ -1283,14 +1608,14 @@ export default function StaffPosPage() {
 <body>
   <div class="receipt">
     <div class="header">
-      ${payload.logoUrl ? `<img src="${payload.logoUrl}" alt="${payload.restaurantName}" />` : ''}
-      <h1>${payload.restaurantName}</h1>
-      ${payload.trnNumber ? `<div class="trn">TRN / VAT ID: ${payload.trnNumber}</div>` : ''}
-      <div class="dt">${payload.createdAt}</div>
+      ${payload.logoUrl ? `<img src="${escapeHtml(payload.logoUrl)}" alt="${escapeHtml(payload.restaurantName)}" />` : ''}
+      <h1>${escapeHtml(payload.restaurantName)}</h1>
+      ${payload.trnNumber ? `<div class="trn">TRN / VAT ID: ${escapeHtml(payload.trnNumber)}</div>` : ''}
+      <div class="dt">${escapeHtml(payload.createdAt)}</div>
     </div>
     <div class="meta">
-      <div><strong>Order:</strong> #${payload.orderNumber}</div>
-      <div><strong>Service:</strong> ${payload.orderType || 'dine_in'}${payload.tableLabel ? ` · ${payload.tableLabel}` : ''}</div>
+      <div><strong>Order:</strong> #${escapeHtml(payload.orderNumber)}</div>
+      <div><strong>Service:</strong> ${escapeHtml(payload.orderType || 'dine_in')}${payload.tableLabel ? ` · ${escapeHtml(payload.tableLabel)}` : ''}</div>
     </div>
     <table>
       <thead>
@@ -1304,19 +1629,22 @@ export default function StaffPosPage() {
       <tbody>${rows}</tbody>
     </table>
     <div class="totals">
-      <div class="row"><span>Subtotal</span><span class="num">${payload.subtotal.toFixed(2)} ${payload.currencyCode}</span></div>
-      ${(payload.discount || 0) > 0 ? `<div class="row"><span>Discount</span><span class="num">-${(payload.discount || 0).toFixed(2)} ${payload.currencyCode}</span></div>` : ''}
-      <div class="row"><span>Tax (${(payload.taxRatePercent || 0).toFixed(2)}%)</span><span class="num">+${(payload.tax || 0).toFixed(2)} ${payload.currencyCode}</span></div>
-      <div class="row grand"><span>Total</span><span class="num">${payload.total.toFixed(2)} ${payload.currencyCode}</span></div>
+      <div class="row"><span>Subtotal</span><span class="num">${payload.subtotal.toFixed(2)} ${escapeHtml(payload.currencyCode)}</span></div>
+      ${(payload.discount || 0) > 0 ? `<div class="row"><span>Discount</span><span class="num">-${(payload.discount || 0).toFixed(2)} ${escapeHtml(payload.currencyCode)}</span></div>` : ''}
+      <div class="row"><span>Tax (${(payload.taxRatePercent || 0).toFixed(2)}%)</span><span class="num">+${(payload.tax || 0).toFixed(2)} ${escapeHtml(payload.currencyCode)}</span></div>
+      <div class="row grand"><span>Total</span><span class="num">${payload.total.toFixed(2)} ${escapeHtml(payload.currencyCode)}</span></div>
     </div>
-    <div class="footer">${payload.footerNote || 'Thank you for visiting!'}</div>
+    <div class="footer">${escapeHtml(payload.footerNote || 'Thank you for visiting!')}</div>
   </div>
 </body>
 </html>`;
     printHtmlDocument(html);
   };
 
-  const handlePrintCustomerBill = async (ord: OrderRow, orderItems: OrderItemRow[]) => {
+  const handlePrintCustomerBill = async (
+    ord: OrderRow,
+    orderItems: OrderItemRow[]
+  ) => {
     setPrintingBill(true);
     try {
       const subtotal = Number(
@@ -1333,6 +1661,15 @@ export default function StaffPosPage() {
           : Number(((taxable * taxRatePercent) / 100).toFixed(2));
       const total = Number((taxable + tax).toFixed(2));
 
+      const tableLabel =
+        ord.order_type === 'dine_in'
+          ? ord.table_number
+            ? `${t.table} ${ord.table_number}`
+            : null
+          : ord.order_type === 'delivery'
+            ? ord.delivery_platform || deliveryPlatformName || t.delivery
+            : ord.customer_name || t.takeaway;
+
       const invoicePayload: InvoicePayload = {
         restaurantName: restaurant?.name || 'Restaurant',
         logoUrl: restaurant?.logo_url || null,
@@ -1340,7 +1677,7 @@ export default function StaffPosPage() {
         currencyCode: restaurant?.currency_code || 'USD',
         orderNumber: String(ord.order_number),
         orderType: ord.order_type,
-        tableLabel: ord.table_number ? `${t.table} ${ord.table_number}` : ord.customer_name || null,
+        tableLabel,
         createdAt: new Date().toLocaleString(lang, {
           year: 'numeric',
           month: 'short',
@@ -1366,21 +1703,29 @@ export default function StaffPosPage() {
         footerNote: 'Thank you for visiting!',
       };
 
-      const cashierPrinter = resolveCashierPrinter(printers);
-      if (cashierPrinter) {
-        const res = await dispatchInvoicePrint({
-          printer: cashierPrinter,
-          invoice: invoicePayload,
-          copies: 1,
-        });
-        if (res.ok) {
-          notify('success', t.billPrinted);
-          return;
-        }
+      const targetPrinter =
+        selectedBillPrinter && isWaiterBillPrinter(selectedBillPrinter)
+          ? selectedBillPrinter
+          : waiterBillPrinters[0] || null;
+
+      if (!targetPrinter) {
+        notify('error', t.noWaiterBillPrinters);
+        return;
+      }
+
+      const res = await dispatchInvoicePrint({
+        printer: targetPrinter,
+        invoice: invoicePayload,
+        copies: 1,
+      });
+
+      if (res.ok) {
+        notify('success', `${t.billPrinted} (${targetPrinter.name})`);
+        return;
       }
 
       printCustomerBillFallbackHtml(invoicePayload);
-      notify('success', t.billPrintFallback);
+      notify('error', t.billPrintFallback);
     } finally {
       setPrintingBill(false);
     }
@@ -1410,7 +1755,9 @@ export default function StaffPosPage() {
       if (!item.is_available) return false;
       if (q) {
         const name = resolveItemName(item, lang).toLowerCase();
-        const desc = (item.translations?.[lang]?.description || '').toLowerCase();
+        const desc = (
+          item.translations?.[lang]?.description || ''
+        ).toLowerCase();
         return name.includes(q) || desc.includes(q);
       }
       if (!selectedCategory) return false;
@@ -1433,7 +1780,9 @@ export default function StaffPosPage() {
     const name = resolveItemName(item, lang);
     const discountPercent = getItemDiscountPercent(item.id);
     const basePrice = Number(item.price || 0);
-    const effectiveUnitPrice = Number((basePrice * (1 - discountPercent / 100)).toFixed(2));
+    const effectiveUnitPrice = Number(
+      (basePrice * (1 - discountPercent / 100)).toFixed(2)
+    );
 
     setCart((prev) => {
       const idx = prev.findIndex(
@@ -1481,7 +1830,10 @@ export default function StaffPosPage() {
     });
   };
 
-  const totalCount = useMemo(() => cart.reduce((s, c) => s + c.quantity, 0), [cart]);
+  const totalCount = useMemo(
+    () => cart.reduce((s, c) => s + c.quantity, 0),
+    [cart]
+  );
 
   const sendQueuedOrder = async (
     supabase: SupabaseClient,
@@ -1497,7 +1849,9 @@ export default function StaffPosPage() {
       );
       const newSubtotal = Number((existingSub + qOrder.subtotal).toFixed(2));
       const newDiscount = Number(
-        ((editingOrder?.discount_amount || 0) + qOrder.discount_amount).toFixed(2)
+        ((editingOrder?.discount_amount || 0) + qOrder.discount_amount).toFixed(
+          2
+        )
       );
       const taxable = Math.max(0, Number((newSubtotal - newDiscount).toFixed(2)));
       const newTax = Number(((taxable * taxRatePercent) / 100).toFixed(2));
@@ -1536,7 +1890,8 @@ export default function StaffPosPage() {
         .select('id, order_number')
         .single();
 
-      if (ordErr || !created) throw ordErr || new Error('Failed creating order');
+      if (ordErr || !created)
+        throw ordErr || new Error('Failed creating order');
       targetOrderId = created.id as string;
       orderNumber = (created as { order_number?: number }).order_number ?? null;
     }
@@ -1570,7 +1925,11 @@ export default function StaffPosPage() {
 
     for (const qOrder of offlineQueue) {
       try {
-        await sendQueuedOrder(supabase, qOrder);
+        const orderNum = await sendQueuedOrder(supabase, qOrder);
+        await dispatchOrderToLinkedPrinters({
+          qOrder,
+          orderNumberLabel: orderNum != null ? String(orderNum) : 'SYNC',
+        });
         synced++;
       } catch {
         remaining.push(qOrder);
@@ -1582,7 +1941,14 @@ export default function StaffPosPage() {
       notify('success', `${t.sync}: ${synced}`);
       await loadData();
     }
-  }, [offlineQueue, persistQueue, notify, loadData, t.sync]);
+  }, [
+    offlineQueue,
+    persistQueue,
+    notify,
+    loadData,
+    t.sync,
+    dispatchOrderToLinkedPrinters,
+  ]);
 
   useEffect(() => {
     if (isOnline && offlineQueue.length > 0) void syncOfflineQueue();
@@ -1604,7 +1970,9 @@ export default function StaffPosPage() {
       0,
       Number((rawSubtotal - discountedSubtotal).toFixed(2))
     );
-    const taxAmount = Number(((discountedSubtotal * taxRatePercent) / 100).toFixed(2));
+    const taxAmount = Number(
+      ((discountedSubtotal * taxRatePercent) / 100).toFixed(2)
+    );
     const totalAmount = Number((discountedSubtotal + taxAmount).toFixed(2));
 
     const qOrder: QueuedOrder = {
@@ -1619,8 +1987,10 @@ export default function StaffPosPage() {
         orderType === 'delivery'
           ? deliveryPlatform || deliveryPlatformName || null
           : null,
-      customer_name: orderType === 'takeaway' ? customerName.trim() || null : null,
-      customer_phone: orderType === 'takeaway' ? customerPhone.trim() || null : null,
+      customer_name:
+        orderType === 'takeaway' ? customerName.trim() || null : null,
+      customer_phone:
+        orderType === 'takeaway' ? customerPhone.trim() || null : null,
       subtotal: Number(rawSubtotal.toFixed(2)),
       discount_amount: promoDiscount,
       tax_amount: taxAmount,
@@ -1637,50 +2007,32 @@ export default function StaffPosPage() {
       createdAt: new Date().toISOString(),
     };
 
-    const printItems: OrderItemForPrint[] = qOrder.items.map((it) => ({
-      menu_item_id: it.menu_item_id,
-      name: it.item_name,
-      quantity: it.quantity,
-      unit_price: it.unit_price,
-      notes: it.notes,
-      printer_targets: it.printer_targets ?? ['kitchen'],
-    }));
-
-    const kotJobs = buildOrderPrintJobs({
-      printers,
-      links: printerLinks,
-      orderItems: printItems,
-    });
-
     setSubmitting(true);
     const supabase = getSupabaseClient();
 
     try {
-      let orderNumberLabel = editingOrder ? String(editingOrder.order_number) : 'NEW';
+      let orderNumberLabel = editingOrder
+        ? String(editingOrder.order_number)
+        : 'NEW';
       if (!navigator.onLine || !supabase) {
         persistQueue([...offlineQueue, qOrder]);
         notify('success', t.queuedOffline);
       } else {
         const createdNum = await sendQueuedOrder(supabase, qOrder);
         if (createdNum != null) orderNumberLabel = String(createdNum);
-        notify('success', t.orderSent);
         await loadData();
       }
 
-      if (kotJobs.length > 0) {
-        const tableLabel =
-          qOrder.order_type === 'dine_in'
-            ? `${t.table} ${qOrder.table_number || '-'}`
-            : qOrder.order_type === 'delivery'
-              ? qOrder.delivery_platform || t.delivery
-              : qOrder.customer_name || t.takeaway;
+      const printResult = await dispatchOrderToLinkedPrinters({
+        qOrder,
+        orderNumberLabel,
+      });
 
-        await dispatchOrderTickets({
-          restaurantName: restaurant?.name || 'Restaurant',
-          orderNumber: orderNumberLabel,
-          tableLabel,
-          jobs: kotJobs,
-        });
+      if (navigator.onLine && supabase) {
+        notify(
+          printResult.ok ? 'success' : 'error',
+          printResult.ok ? t.orderSent : t.orderSentPrintWarn
+        );
       }
 
       setCart([]);
@@ -1710,7 +2062,7 @@ export default function StaffPosPage() {
       lang={lang}
       className={`${
         theme === 'dark' ? 'dark' : 'morning'
-      } min-h-dvh bg-[rgb(var(--bg))] text-[rgb(var(--fg))] transition-colors`}
+      } min-h-dvh bg-[rgb(var(--bg))] text-[rgb(var(--fg))] transition-colors overflow-x-clip`}
     >
       <style>{`
         .morning { --bg:248 247 242; --panel:255 255 255; --panel-2:241 239 232; --fg:18 20 26; --muted:95 102 115; --line:18 20 26; }
@@ -1726,7 +2078,7 @@ export default function StaffPosPage() {
               onClick={() => router.push(`/staff/${routeParam}`)}
               className="inline-flex items-center gap-1 px-2 h-8 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-xs font-black cursor-pointer shrink-0"
             >
-              <ArrowLeft className="w-3.5 h-3.5" />
+              <ArrowLeft className="w-3.5 h-3.5 rtl:rotate-180" />
               <span className="hidden sm:inline">{t.back}</span>
             </button>
 
@@ -1751,15 +2103,21 @@ export default function StaffPosPage() {
                 <select
                   value={selectedStaffId}
                   onChange={(e) => handleStaffSelectChange(e.target.value)}
-                  className="bg-transparent font-bold text-[rgb(var(--fg))] focus:outline-none truncate max-w-[130px] sm:max-w-[190px] notranslate"
+                  className="bg-transparent font-bold text-[rgb(var(--fg))] focus:outline-none truncate max-w-[125px] sm:max-w-[190px] notranslate"
                 >
                   {staffList.map((s) => (
-                    <option key={s.id} value={s.id} className="bg-[rgb(var(--panel))]">
+                    <option
+                      key={s.id}
+                      value={s.id}
+                      className="bg-[rgb(var(--panel))]"
+                    >
                       {s.full_name} ({s.role})
                     </option>
                   ))}
                 </select>
-                {!isOnline && <WifiOff className="w-3 h-3 text-amber-500 shrink-0" />}
+                {!isOnline && (
+                  <WifiOff className="w-3 h-3 text-amber-500 shrink-0" />
+                )}
               </div>
             </div>
           </div>
@@ -1788,7 +2146,7 @@ export default function StaffPosPage() {
                   }`}
                 >
                   <LayoutGrid className="w-3.5 h-3.5" />
-                  <span>{t.assignedTablesBtn}</span>
+                  <span className="hidden md:inline">{t.assignedTablesBtn}</span>
                   {assignedTables.length > 0 && (
                     <span className="px-1.5 py-0.5 rounded-md bg-black/25 text-[10px] tabular-nums leading-none">
                       {assignedTables.length}
@@ -1798,10 +2156,29 @@ export default function StaffPosPage() {
 
                 <button
                   type="button"
-                  onClick={() => {
-                    setViewMode('orders');
-                    setOnlyReadyMode((prev) => !prev);
-                  }}
+                  onClick={() => setBillPrinterModalOpen(true)}
+                  title={
+                    selectedBillPrinter
+                      ? `${t.assignedBillPrinterBtn}: ${selectedBillPrinter.name}`
+                      : t.assignedBillPrinterBtn
+                  }
+                  className={`inline-flex items-center gap-1.5 px-2.5 h-8 rounded-xl border text-xs font-black cursor-pointer max-w-[190px] sm:max-w-[240px] ${
+                    selectedBillPrinter
+                      ? 'bg-violet-600/20 text-violet-300 border-violet-500/50'
+                      : 'bg-[rgb(var(--panel-2))] border-[rgb(var(--line)/0.14)] hover:border-violet-500/50'
+                  }`}
+                >
+                  <Printer className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">
+                    {selectedBillPrinter
+                      ? selectedBillPrinter.name
+                      : t.assignedBillPrinterBtn}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void handleReadyButtonClick()}
                   className={`inline-flex items-center gap-1.5 px-2.5 h-8 rounded-xl border text-xs font-black cursor-pointer transition ${
                     readyAssignedCount > 0
                       ? 'bg-emerald-600/20 border-emerald-500 text-emerald-300 animate-pulse'
@@ -1810,23 +2187,16 @@ export default function StaffPosPage() {
                         : 'bg-[rgb(var(--panel-2))] border-[rgb(var(--line)/0.14)]'
                   }`}
                 >
-                  <BellRing className="w-3.5 h-3.5" />
+                  {loadingReadyOrders ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <BellRing className="w-3.5 h-3.5" />
+                  )}
                   <span>{t.readyOrders}</span>
                   <span className="px-1.5 py-0.5 rounded-md bg-black/25 text-[10px] tabular-nums leading-none">
                     {readyAssignedCount}
                   </span>
                 </button>
-
-                {(viewMode === 'categories' || viewMode === 'items') && (
-                  <button
-                    type="button"
-                    onClick={() => setCurrentOrderModalOpen(true)}
-                    className="inline-flex items-center gap-1 px-2.5 h-8 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black cursor-pointer"
-                  >
-                    <ShoppingBag className="w-3.5 h-3.5" />
-                    <span className="tabular-nums">{totalCount}</span>
-                  </button>
-                )}
 
                 <button
                   type="button"
@@ -1841,9 +2211,11 @@ export default function StaffPosPage() {
 
             <button
               type="button"
-              onClick={() => setTheme((prev) => (prev === 'dark' ? 'morning' : 'dark'))}
+              onClick={() =>
+                setTheme((prev) => (prev === 'dark' ? 'morning' : 'dark'))
+              }
               aria-label="Toggle theme"
-              className="w-8 h-8 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] flex items-center justify-center cursor-pointer"
+              className="w-8 h-8 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] flex items-center justify-center cursor-pointer shrink-0"
             >
               {theme === 'dark' ? (
                 <Sun className="w-3.5 h-3.5 text-amber-400" />
@@ -1878,23 +2250,27 @@ export default function StaffPosPage() {
             <div className="w-12 h-12 rounded-2xl bg-amber-500/15 border border-amber-500/30 mx-auto flex items-center justify-center">
               <AlertCircle className="w-6 h-6 text-amber-400" />
             </div>
-            <h2 className="text-base sm:text-lg font-black">{t.pageUnavailable}</h2>
+            <h2 className="text-base sm:text-lg font-black">
+              {t.pageUnavailable}
+            </h2>
           </div>
         ) : (
           <>
-            {editingOrder && (viewMode === 'categories' || viewMode === 'items') && (
-              <div className="rounded-xl px-3 py-2 text-xs font-black bg-indigo-500/10 border border-indigo-500/30 text-indigo-400 flex items-center justify-between flex-wrap gap-2">
-                <span>
-                  #{editingOrder.order_number} ({editingOrder.status}) — {t.unpaidAddAllowed}
-                </span>
-                {existingOrderItems.length > 0 && (
-                  <span className="inline-flex items-center gap-1 text-[11px] opacity-90">
-                    <Lock className="w-3.5 h-3.5" /> {existingOrderItems.length}{' '}
-                    {t.sentItemsLocked}
+            {editingOrder &&
+              (viewMode === 'categories' || viewMode === 'items') && (
+                <div className="rounded-xl px-3 py-2 text-xs font-black bg-indigo-500/10 border border-indigo-500/30 text-indigo-400 flex items-center justify-between flex-wrap gap-2">
+                  <span>
+                    #{editingOrder.order_number} ({editingOrder.status}) —{' '}
+                    {t.unpaidAddAllowed}
                   </span>
-                )}
-              </div>
-            )}
+                  {existingOrderItems.length > 0 && (
+                    <span className="inline-flex items-center gap-1 text-[11px] opacity-90">
+                      <Lock className="w-3.5 h-3.5" /> {existingOrderItems.length}{' '}
+                      {t.sentItemsLocked}
+                    </span>
+                  )}
+                </div>
+              )}
 
             {loading ? (
               <div className="bg-[rgb(var(--panel))] rounded-2xl p-12 flex items-center justify-center">
@@ -1950,10 +2326,16 @@ export default function StaffPosPage() {
                         }
                         className="bg-transparent focus:outline-none"
                       >
-                        <option value="updated_at" className="bg-[rgb(var(--panel))]">
+                        <option
+                          value="updated_at"
+                          className="bg-[rgb(var(--panel))]"
+                        >
                           {t.sortByUpdated}
                         </option>
-                        <option value="table_number" className="bg-[rgb(var(--panel))]">
+                        <option
+                          value="table_number"
+                          className="bg-[rgb(var(--panel))]"
+                        >
                           {t.sortByTable}
                         </option>
                       </select>
@@ -2013,7 +2395,9 @@ export default function StaffPosPage() {
                                 <>
                                   <Utensils className="w-3 h-3 text-indigo-400 shrink-0" />
                                   {t.table} {ord.table_number}
-                                  {ord.guests_count ? ` • ${ord.guests_count}` : ''}
+                                  {ord.guests_count
+                                    ? ` • ${ord.guests_count}`
+                                    : ''}
                                 </>
                               )}
                               {ord.order_type === 'takeaway' && (
@@ -2135,7 +2519,9 @@ export default function StaffPosPage() {
                         const name = resolveItemName(item, lang);
                         const discountPct = getItemDiscountPercent(item.id);
                         const finalPrice = Number(
-                          (Number(item.price) * (1 - discountPct / 100)).toFixed(2)
+                          (Number(item.price) * (1 - discountPct / 100)).toFixed(
+                            2
+                          )
                         );
 
                         return (
@@ -2164,7 +2550,9 @@ export default function StaffPosPage() {
                               )}
                             </div>
                             <div className="min-w-0 flex-1">
-                              <div className="text-xs font-black truncate">{name}</div>
+                              <div className="text-xs font-black truncate">
+                                {name}
+                              </div>
                               <div className="text-[11px] font-black text-indigo-500 tabular-nums">
                                 {finalPrice.toFixed(2)} {currency}
                               </div>
@@ -2181,21 +2569,110 @@ export default function StaffPosPage() {
         )}
       </main>
 
-      {/* Floating Current Order Bar */}
-      {!pageUnavailable && (viewMode === 'categories' || viewMode === 'items') && (
-        <div className="fixed bottom-0 inset-x-0 z-30 p-2.5 bg-[rgb(var(--bg)/0.95)] backdrop-blur-xl border-t border-[rgb(var(--line)/0.12)]">
-          <div className="max-w-[1440px] mx-auto">
+      {/* Fixed Bottom Centered Blinking "Confirm Order" Button */}
+      {!pageUnavailable &&
+        (viewMode === 'categories' || viewMode === 'items') &&
+        totalCount > 0 && (
+          <div className="fixed bottom-4 left-0 right-0 z-40 flex justify-center px-4 pointer-events-none">
             <button
               type="button"
               onClick={() => setCurrentOrderModalOpen(true)}
-              className="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs sm:text-sm flex items-center justify-between cursor-pointer"
+              className="pointer-events-auto inline-flex items-center gap-2.5 px-6 py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-black shadow-2xl shadow-emerald-600/40 ring-4 ring-emerald-500/30 animate-pulse cursor-pointer"
             >
-              <span className="inline-flex items-center gap-2">
-                <ShoppingBag className="w-4 h-4" />
-                <span>{t.currentOrder}</span>
+              <ShoppingBag className="w-4 h-4" />
+              <span>
+                {t.confirmOrder} ({totalCount})
               </span>
-              <span className="tabular-nums">{totalCount}</span>
             </button>
+          </div>
+        )}
+
+      {/* Assigned Bill Printer Modal */}
+      {!pageUnavailable && billPrinterModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setBillPrinterModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] p-4 space-y-3.5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-black flex items-center gap-2">
+                <Printer className="w-4 h-4 text-violet-400" />
+                <span>{t.assignedBillPrinterTitle}</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setBillPrinterModalOpen(false)}
+                className="p-1.5 rounded-lg bg-[rgb(var(--panel-2))] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-xs text-[rgb(var(--muted))]">
+              {t.assignedBillPrinterHint}
+            </p>
+
+            {waiterBillPrinters.length === 0 ? (
+              <div className="rounded-xl bg-amber-500/10 border border-amber-500/30 p-3.5 text-xs font-bold text-amber-300">
+                {t.noWaiterBillPrinters}
+              </div>
+            ) : (
+              <div className="space-y-2 max-h-72 overflow-y-auto">
+                {waiterBillPrinters.map((pr) => {
+                  const isSelected = pr.id === selectedBillPrinterId;
+                  return (
+                    <button
+                      key={pr.id}
+                      type="button"
+                      onClick={() => handleSelectBillPrinter(pr.id)}
+                      className={`w-full text-start rounded-xl p-3 border transition flex items-center justify-between gap-2 cursor-pointer ${
+                        isSelected
+                          ? 'bg-violet-600/15 border-violet-500 text-[rgb(var(--fg))]'
+                          : 'bg-[rgb(var(--panel-2))] border-[rgb(var(--line)/0.12)] hover:border-violet-500/50'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-black truncate">
+                          {pr.name}
+                        </div>
+                        <div className="text-[11px] text-[rgb(var(--muted))] flex items-center gap-1.5 flex-wrap mt-0.5">
+                          <span className="px-1.5 py-0.5 rounded bg-[rgb(var(--panel))] font-bold">
+                            {SECTION_LABELS[pr.section] ?? pr.section}
+                          </span>
+                          <span className="uppercase font-mono text-[10px]">
+                            {pr.connection_type}
+                          </span>
+                          <span className="font-mono text-[10px]">
+                            {pr.connection_type === 'tcp'
+                              ? `${pr.host || '-'}:${pr.port}`
+                              : pr.system_printer_name || '-'}
+                          </span>
+                        </div>
+                      </div>
+                      <span
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-black shrink-0 ${
+                          isSelected
+                            ? 'bg-violet-600 text-white'
+                            : 'bg-[rgb(var(--panel))] text-[rgb(var(--muted))]'
+                        }`}
+                      >
+                        {isSelected ? (
+                          <>
+                            <Check className="w-3.5 h-3.5" />
+                            <span>{t.selectedLabel}</span>
+                          </>
+                        ) : (
+                          <span>{t.selectPrinterAction}</span>
+                        )}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -2224,7 +2701,9 @@ export default function StaffPosPage() {
               </button>
             </div>
 
-            <p className="text-xs text-[rgb(var(--muted))]">{t.selectedTablesHint}</p>
+            <p className="text-xs text-[rgb(var(--muted))]">
+              {t.selectedTablesHint}
+            </p>
 
             <div className="grid grid-cols-3 gap-2 items-end">
               <div className="space-y-1">
@@ -2291,7 +2770,9 @@ export default function StaffPosPage() {
                     <button
                       type="button"
                       onClick={() =>
-                        saveAssignedTables(assignedTables.filter((x) => x !== tbl))
+                        saveAssignedTables(
+                          assignedTables.filter((x) => x !== tbl)
+                        )
                       }
                       className="hover:text-rose-400 cursor-pointer"
                     >
@@ -2610,7 +3091,9 @@ export default function StaffPosPage() {
                           </div>
                         )}
                       </div>
-                      <span className="font-black tabular-nums">x{oi.quantity}</span>
+                      <span className="font-black tabular-nums">
+                        x{oi.quantity}
+                      </span>
                     </div>
                   ))}
                 </div>
@@ -2627,7 +3110,9 @@ export default function StaffPosPage() {
                     className="rounded-xl bg-[rgb(var(--panel-2))] p-3 space-y-2"
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs sm:text-sm font-black">{c.name}</span>
+                      <span className="text-xs sm:text-sm font-black">
+                        {c.name}
+                      </span>
                       <div className="flex items-center gap-1.5">
                         <div className="inline-flex items-center gap-1 bg-[rgb(var(--panel))] rounded-lg p-0.5">
                           <button
@@ -2712,19 +3197,27 @@ export default function StaffPosPage() {
               </button>
             </div>
 
-            <div className="flex items-center gap-2 text-xs font-black">
-              <span
-                className={`px-2 py-0.5 rounded-full uppercase ${
-                  detailOrder.order.status === 'ready'
-                    ? 'bg-emerald-500/20 text-emerald-300 animate-pulse'
-                    : 'bg-indigo-500/15 text-indigo-400'
-                }`}
-              >
-                {detailOrder.order.status}
-              </span>
-              <span className="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-400 uppercase">
-                {detailOrder.order.payment_status}
-              </span>
+            <div className="flex items-center justify-between gap-2 flex-wrap text-xs font-black">
+              <div className="flex items-center gap-2">
+                <span
+                  className={`px-2 py-0.5 rounded-full uppercase ${
+                    detailOrder.order.status === 'ready'
+                      ? 'bg-emerald-500/20 text-emerald-300 animate-pulse'
+                      : 'bg-indigo-500/15 text-indigo-400'
+                  }`}
+                >
+                  {detailOrder.order.status}
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-400 uppercase">
+                  {detailOrder.order.payment_status}
+                </span>
+              </div>
+
+              {selectedBillPrinter && (
+                <span className="inline-flex items-center gap-1 text-[11px] text-violet-300">
+                  <Printer className="w-3 h-3" /> {selectedBillPrinter.name}
+                </span>
+              )}
             </div>
 
             <div className="space-y-1.5 max-h-60 overflow-y-auto">
@@ -2761,7 +3254,8 @@ export default function StaffPosPage() {
                       </div>
                     </div>
                     <span className="font-black tabular-nums shrink-0">
-                      x{oi.quantity} — {Number(oi.line_total).toFixed(2)} {currency}
+                      x{oi.quantity} — {Number(oi.line_total).toFixed(2)}{' '}
+                      {currency}
                     </span>
                   </div>
                 );
@@ -2770,22 +3264,26 @@ export default function StaffPosPage() {
 
             <div className="pt-2.5 border-t border-[rgb(var(--line)/0.12)] flex items-center justify-between gap-2 flex-wrap">
               <div className="text-xs sm:text-sm font-black tabular-nums">
-                Total: {Number(detailOrder.order.total_amount).toFixed(2)} {currency}
+                Total: {Number(detailOrder.order.total_amount).toFixed(2)}{' '}
+                {currency}
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <button
                   type="button"
                   disabled={printingBill}
                   onClick={() =>
-                    void handlePrintCustomerBill(detailOrder.order, detailOrder.items)
+                    void handlePrintCustomerBill(
+                      detailOrder.order,
+                      detailOrder.items
+                    )
                   }
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[rgb(var(--panel-2))] hover:bg-[rgb(var(--panel-2)/0.8)] border border-[rgb(var(--line)/0.14)] text-xs font-black cursor-pointer disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-violet-600/20 hover:bg-violet-600/30 border border-violet-500/40 text-violet-200 text-xs font-black cursor-pointer disabled:opacity-50"
                 >
                   {printingBill ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
                   ) : (
-                    <Printer className="w-3.5 h-3.5 text-indigo-400" />
+                    <Printer className="w-3.5 h-3.5" />
                   )}
                   <span>{t.printBill}</span>
                 </button>
@@ -2793,7 +3291,9 @@ export default function StaffPosPage() {
                 {detailOrder.order.payment_status !== 'paid' && (
                   <button
                     type="button"
-                    onClick={() => void startAddingItemsToOrder(detailOrder.order)}
+                    onClick={() =>
+                      void startAddingItemsToOrder(detailOrder.order)
+                    }
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black cursor-pointer"
                   >
                     <Plus className="w-3.5 h-3.5" />

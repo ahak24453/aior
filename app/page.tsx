@@ -73,12 +73,18 @@ import {
 } from '@/components/language';
 
 /* ============================================================
-   SUPABASE (SAFE LAZY CLIENT)
+   SUPABASE (SHARED SINGLETON CLIENT)
    ============================================================ */
-let cachedSupabase: SupabaseClient | null = null;
+type GlobalWithSupabase = typeof globalThis & {
+  __allinone_supabase__?: SupabaseClient;
+};
+
+const AUTH_STORAGE_KEY = 'allinone-restaurant-auth';
 
 function getSupabaseClient(): SupabaseClient | null {
-  if (cachedSupabase) return cachedSupabase;
+  if (typeof window === 'undefined') return null;
+  const g = globalThis as GlobalWithSupabase;
+  if (g.__allinone_supabase__) return g.__allinone_supabase__;
 
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
   const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim();
@@ -87,15 +93,17 @@ function getSupabaseClient(): SupabaseClient | null {
     return null;
   }
 
-  cachedSupabase = createClient(supabaseUrl, supabaseAnonKey, {
+  const client = createClient(supabaseUrl, supabaseAnonKey, {
     auth: {
+      storageKey: AUTH_STORAGE_KEY,
       persistSession: true,
       autoRefreshToken: true,
       detectSessionInUrl: true,
     },
   });
 
-  return cachedSupabase;
+  g.__allinone_supabase__ = client;
+  return client;
 }
 
 /* ============================================================
