@@ -62,6 +62,7 @@ type OrderType = 'dine_in' | 'takeaway' | 'delivery';
 type OrdersSortMode = 'updated_at' | 'table_number';
 type PaymentMethod = 'cash' | 'card' | 'other';
 type PaymentStatus = 'unpaid' | 'paid' | 'refunded';
+type PosViewMode = 'active_orders' | 'all_orders' | 'categories' | 'items';
 
 interface OrderEditLogEntry {
   action:
@@ -105,10 +106,9 @@ interface RestaurantRow {
   trn_number?: string | null;
 }
 
-interface RestaurantPrinterRow extends PrinterConfigPayload {
+interface RestaurantPrinterRow extends Omit<PrinterConfigPayload, 'is_active'> {
   id: string;
-  section?: string;
-  is_active?: boolean;
+  is_active: boolean;
   prints_bills?: boolean;
   bill_audience?: BillAudience;
 }
@@ -266,6 +266,18 @@ interface QueuedOrder {
   createdAt: string;
 }
 
+interface EditOrderModalState {
+  order: OrderRow;
+  items: OrderItemRow[];
+  pendingLogs: OrderEditLogEntry[];
+  paymentStatus: PaymentStatus;
+  paymentMethod: string;
+  tipAmount: string;
+  discountAmount: string;
+  cashReceived: string;
+  changeDue: string;
+}
+
 type GlobalWithSupabase = typeof globalThis & {
   __allinone_supabase__?: SupabaseClient;
 };
@@ -296,7 +308,11 @@ function isCashierBillPrinter(p: RestaurantPrinterRow): boolean {
   if (p.is_active === false) return false;
   if (p.section !== 'cashier') return false;
   if (p.prints_bills === false) return false;
-  if (p.bill_audience && p.bill_audience !== 'cashier' && p.bill_audience !== 'both') {
+  if (
+    p.bill_audience &&
+    p.bill_audience !== 'cashier' &&
+    p.bill_audience !== 'both'
+  ) {
     return false;
   }
   return true;
@@ -322,7 +338,10 @@ function resolveCashierBillPrinter(
   }
   const fallback = resolveCashierPrinter(printers);
   if (!fallback || !fallback.id) return null;
-  return fallback as RestaurantPrinterRow;
+  return {
+    ...fallback,
+    is_active: fallback.is_active ?? true,
+  } as RestaurantPrinterRow;
 }
 
 function resolveItemName(item: MenuItemRow): string {
@@ -357,12 +376,17 @@ function isPromotionActiveNow(promo: PromotionRow, now: Date): boolean {
   if (promo.schedule_mode === 'custom') {
     const dayKeys = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
     const dayKey = dayKeys[now.getDay()];
-    if (promo.active_days?.length && !promo.active_days.includes(dayKey)) return false;
+    if (promo.active_days?.length && !promo.active_days.includes(dayKey)) {
+      return false;
+    }
     if (promo.start_time && promo.end_time) {
       const hh = String(now.getHours()).padStart(2, '0');
       const mm = String(now.getMinutes()).padStart(2, '0');
       const curTime = `${hh}:${mm}`;
-      if (curTime < promo.start_time.slice(0, 5) || curTime > promo.end_time.slice(0, 5)) {
+      if (
+        curTime < promo.start_time.slice(0, 5) ||
+        curTime > promo.end_time.slice(0, 5)
+      ) {
         return false;
       }
     }
@@ -406,6 +430,16 @@ function printHtmlDocument(html: string) {
   }, 300);
 }
 
+function paymentBadgeClass(status: PaymentStatus): string {
+  if (status === 'paid') {
+    return 'bg-emerald-500/15 text-emerald-500 border-emerald-500/30';
+  }
+  if (status === 'refunded') {
+    return 'bg-rose-500/15 text-rose-400 border-rose-500/30';
+  }
+  return 'bg-amber-500/15 text-amber-400 border-amber-500/30';
+}
+
 export default function CashierPosPage() {
   const params = useParams<{ ID?: string; id?: string }>();
   const pathname = usePathname();
@@ -413,21 +447,24 @@ export default function CashierPosPage() {
 
   const restaurantId = useMemo(() => {
     const raw = params?.ID ?? params?.id;
-    if (typeof raw === 'string' && raw.trim()) return decodeURIComponent(raw.trim());
+    if (typeof raw === 'string' && raw.trim()) {
+      return decodeURIComponent(raw.trim());
+    }
     const match = (pathname || '').match(/\/staff\/([^/]+)/i);
     return match?.[1] ? decodeURIComponent(match[1]) : '';
   }, [params?.ID, params?.id, pathname]);
 
   const activeStaffStorageKey = `pos_active_staff_${restaurantId}`;
+  const queueStorageKey = `pos_offline_queue_${restaurantId}`;
 
   const [theme, setTheme] = useState<'dark' | 'morning'>('dark');
   const selectedStaffIdRef = useRef<string>('');
   const feedbackTimerRef = useRef<number | null>(null);
+  const mountedRef = useRef<boolean>(true);
 
-  const [viewMode, setViewMode] = useState<
-    'active_orders' | 'all_orders' | 'categories' | 'items'
-  >('active_orders');
-  const [ordersSortMode, setOrdersSortMode] = useState<OrdersSortMode>('updated_at');
+  const [viewMode, setViewMode] = useState<PosViewMode>('active_orders');
+  const [ordersSortMode, setOrdersSortMode] =
+    useState<OrdersSortMode>('updated_at');
   const [newOrderModalOpen, setNewOrderModalOpen] = useState(false);
 
   const [restaurant, setRestaurant] = useState<RestaurantRow | null>(null);
@@ -437,45 +474,41 @@ export default function CashierPosPage() {
   const [selectedStaffId, setSelectedStaffId] = useState<string>('');
   const [unauthorizedRole, setUnauthorizedRole] = useState<boolean>(false);
 
-  // Shift
+  // Shift state
   const [currentShift, setCurrentShift] = useState<ShiftRow | null>(null);
   const [startDayModalOpen, setStartDayModalOpen] = useState(false);
   const [openingCashInput, setOpeningCashInput] = useState<string>('0');
   const [closeRestaurantModalOpen, setCloseRestaurantModalOpen] = useState(false);
-  const [confirmCloseRestaurantOpen, setConfirmCloseRestaurantOpen] = useState(false);
+  const [confirmCloseRestaurantOpen, setConfirmCloseRestaurantOpen] =
+    useState(false);
   const [closingCashInput, setClosingCashInput] = useState<string>('');
-  const [unpaidBlockOrders, setUnpaidBlockOrders] = useState<OrderRow[] | null>(null);
+  const [unpaidBlockOrders, setUnpaidBlockOrders] = useState<OrderRow[] | null>(
+    null
+  );
 
-  // Kitchen sent popup
+  // Kitchen sent & overpayment modals
   const [orderSentModalOpen, setOrderSentModalOpen] = useState(false);
   const [lastKotWarnings, setLastKotWarnings] = useState<string[]>([]);
-
-  // Overpayment / Tips warning popup
   const [overpayTipModalOpen, setOverpayTipModalOpen] = useState(false);
 
   // Auth modals
-  const [pendingStaffSwitch, setPendingStaffSwitch] = useState<StaffOption | null>(null);
+  const [pendingStaffSwitch, setPendingStaffSwitch] =
+    useState<StaffOption | null>(null);
   const [staffPasswordInput, setStaffPasswordInput] = useState('');
   const [staffAuthError, setStaffAuthError] = useState('');
 
-  const [pendingEditOrder, setPendingEditOrder] = useState<OrderRow | null>(null);
+  const [pendingEditOrder, setPendingEditOrder] = useState<OrderRow | null>(
+    null
+  );
   const [editPasswordInput, setEditPasswordInput] = useState('');
   const [editPasswordError, setEditPasswordError] = useState('');
 
-  // Edit Order
-  const [editOrderModal, setEditOrderModal] = useState<{
-    order: OrderRow;
-    items: OrderItemRow[];
-    pendingLogs: OrderEditLogEntry[];
-    paymentStatus: PaymentStatus;
-    paymentMethod: string;
-    tipAmount: string;
-    discountAmount: string;
-    cashReceived: string;
-    changeDue: string;
-  } | null>(null);
+  // Edit Order modal
+  const [editOrderModal, setEditOrderModal] = useState<EditOrderModalState | null>(
+    null
+  );
 
-  // Pay / Close Bill
+  // Pay / Close Bill modal
   const [payOrderModal, setPayOrderModal] = useState<{
     order: OrderRow;
     items: OrderItemRow[];
@@ -490,23 +523,26 @@ export default function CashierPosPage() {
     'none' | 'whole_bill' | 'selected_items'
   >('none');
   const [discountPercentInput, setDiscountPercentInput] = useState<string>('0');
-  const [selectedDiscountItemIds, setSelectedDiscountItemIds] = useState<string[]>([]);
+  const [selectedDiscountItemIds, setSelectedDiscountItemIds] = useState<
+    string[]
+  >([]);
 
+  // Catalog & orders
   const [categories, setCategories] = useState<MenuCategoryRow[]>([]);
-  const [selectedCategory, setSelectedCategory] = useState<MenuCategoryRow | null>(null);
+  const [selectedCategory, setSelectedCategory] =
+    useState<MenuCategoryRow | null>(null);
   const [items, setItems] = useState<MenuItemRow[]>([]);
   const [promotions, setPromotions] = useState<PromotionRow[]>([]);
   const [promoItems, setPromoItems] = useState<PromotionItemRow[]>([]);
-
   const [activeOrders, setActiveOrders] = useState<OrderRow[]>([]);
   const [allOrders, setAllOrders] = useState<OrderRow[]>([]);
-
   const [detailOrder, setDetailOrder] = useState<{
     order: OrderRow;
     items: OrderItemRow[];
   } | null>(null);
   const [searchQuery, setSearchQuery] = useState<string>('');
 
+  // New order draft
   const [orderType, setOrderType] = useState<OrderType>('dine_in');
   const [tableNumber, setTableNumber] = useState<string>('');
   const [guestsCount, setGuestsCount] = useState<number>(2);
@@ -514,15 +550,16 @@ export default function CashierPosPage() {
   const [customerPhone, setCustomerPhone] = useState<string>('');
   const [deliveryPlatform, setDeliveryPlatform] = useState<string>('');
 
+  // Item & cart
   const [itemModal, setItemModal] = useState<{
     item: MenuItemRow;
     quantity: number;
     note: string;
   } | null>(null);
-
   const [currentOrderModalOpen, setCurrentOrderModalOpen] = useState(false);
-
   const [cart, setCart] = useState<CartItem[]>([]);
+
+  // System status
   const [loading, setLoading] = useState<boolean>(true);
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [isOnline, setIsOnline] = useState<boolean>(true);
@@ -532,20 +569,22 @@ export default function CashierPosPage() {
     text: string;
   } | null>(null);
 
-  const queueStorageKey = `pos_offline_queue_${restaurantId}`;
-
   const notify = useCallback((type: 'success' | 'error', text: string) => {
+    if (!mountedRef.current) return;
     setFeedback({ type, text });
     if (feedbackTimerRef.current) {
       window.clearTimeout(feedbackTimerRef.current);
     }
     feedbackTimerRef.current = window.setTimeout(() => {
+      if (!mountedRef.current) return;
       setFeedback((cur) => (cur?.text === text ? null : cur));
     }, 4500);
   }, []);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       if (feedbackTimerRef.current) {
         window.clearTimeout(feedbackTimerRef.current);
       }
@@ -585,7 +624,7 @@ export default function CashierPosPage() {
         if (Array.isArray(parsed)) setOfflineQueue(parsed);
       }
     } catch {
-      // ignore
+      // ignore storage errors
     }
   }, [restaurantId, queueStorageKey]);
 
@@ -595,7 +634,7 @@ export default function CashierPosPage() {
       try {
         localStorage.setItem(queueStorageKey, JSON.stringify(next));
       } catch {
-        // ignore
+        // ignore storage errors
       }
     },
     [queueStorageKey]
@@ -605,11 +644,11 @@ export default function CashierPosPage() {
     if (!restaurantId) return;
     const supabase: SupabaseClient | null = getSupabaseClient();
     if (!supabase) {
-      setLoading(false);
+      if (mountedRef.current) setLoading(false);
       return;
     }
 
-    setLoading(true);
+    if (mountedRef.current) setLoading(true);
     try {
       const [
         restRes,
@@ -673,21 +712,36 @@ export default function CashierPosPage() {
           .eq('is_active', true),
       ]);
 
+      if (!mountedRef.current) return;
+
       const restData = (restRes.data as RestaurantRow | null) || null;
       if (restData) {
         setRestaurant(restData);
         setDeliveryPlatform(restData.delivery_platform_name?.trim() || '');
         const methods =
-          Array.isArray(restData.payment_types) && restData.payment_types.length > 0
+          Array.isArray(restData.payment_types) &&
+          restData.payment_types.length > 0
             ? restData.payment_types
             : (['cash', 'card', 'other'] as PaymentMethod[]);
         setPaymentMethod(methods[0]);
       }
 
-      const printerRows = ((printersRes.data ?? []) as Array<
-        Partial<RestaurantPrinterRow> & { id?: unknown }
-      >)
-        .filter((p): p is RestaurantPrinterRow => typeof p.id === 'string' && p.id.length > 0);
+      const printerRows = (
+        (printersRes.data ?? []) as Array<
+          Partial<RestaurantPrinterRow> & { id?: unknown; section?: unknown }
+        >
+      )
+        .filter(
+          (p): p is Omit<RestaurantPrinterRow, 'is_active'> & { is_active?: boolean } =>
+            typeof p.id === 'string' &&
+            p.id.length > 0 &&
+            typeof p.section === 'string' &&
+            p.section.length > 0
+        )
+        .map((p) => ({
+          ...p,
+          is_active: p.is_active ?? true,
+        }));
       setPrinters(printerRows);
 
       const loadedItems = ((itemRes.data ?? []) as MenuItemRow[]).filter(
@@ -703,6 +757,7 @@ export default function CashierPosPage() {
           .from('menu_item_printers')
           .select('menu_item_id, printer_id, copies')
           .in('menu_item_id', itemIds);
+        if (!mountedRef.current) return;
         const validLinks = ((linkRows ?? []) as MenuItemPrinterLinkRow[]).filter(
           (lk) => activePrinterIds.has(lk.printer_id)
         );
@@ -749,6 +804,7 @@ export default function CashierPosPage() {
           .from('restaurant_promotion_items')
           .select('promotion_id, menu_item_id')
           .in('promotion_id', promoIds);
+        if (!mountedRef.current) return;
         setPromoItems((piRows ?? []) as PromotionItemRow[]);
       } else {
         setPromoItems([]);
@@ -757,7 +813,9 @@ export default function CashierPosPage() {
       const allOrderRows = (ordersRes.data ?? []) as OrderRow[];
       setAllOrders(allOrderRows);
       setActiveOrders(
-        allOrderRows.filter((o) => !['completed', 'cancelled'].includes(o.status))
+        allOrderRows.filter(
+          (o) => !['completed', 'cancelled'].includes(o.status)
+        )
       );
 
       const openShift = (shiftRes.data as ShiftRow | null) || null;
@@ -769,7 +827,7 @@ export default function CashierPosPage() {
         (err as { message?: string })?.message || 'An error occurred'
       );
     } finally {
-      setLoading(false);
+      if (mountedRef.current) setLoading(false);
     }
   }, [restaurantId, activeStaffStorageKey, notify]);
 
@@ -783,7 +841,8 @@ export default function CashierPosPage() {
   );
 
   const taxRatePercent = useMemo(
-    () => Math.min(100, Math.max(0, Number(restaurant?.tax_rate_percent || 0))),
+    () =>
+      Math.min(100, Math.max(0, Number(restaurant?.tax_rate_percent || 0))),
     [restaurant]
   );
 
@@ -853,7 +912,9 @@ export default function CashierPosPage() {
   const getItemDiscountPercent = useCallback(
     (menuItemId: string): number => {
       const now = new Date();
-      const activePromos = promotions.filter((p) => isPromotionActiveNow(p, now));
+      const activePromos = promotions.filter((p) =>
+        isPromotionActiveNow(p, now)
+      );
       let best = 0;
       for (const p of activePromos) {
         if (p.scope === 'full_menu') {
@@ -903,7 +964,10 @@ export default function CashierPosPage() {
       notify('error', 'Table number is required');
       return;
     }
-    if (orderType === 'takeaway' && (!customerName.trim() || !customerPhone.trim())) {
+    if (
+      orderType === 'takeaway' &&
+      (!customerName.trim() || !customerPhone.trim())
+    ) {
       notify('error', 'Customer name and phone are required');
       return;
     }
@@ -993,7 +1057,9 @@ export default function CashierPosPage() {
             ? {
                 ...i,
                 quantity: nextQty,
-                line_total: Number((Number(i.unit_price || 0) * nextQty).toFixed(2)),
+                line_total: Number(
+                  (Number(i.unit_price || 0) * nextQty).toFixed(2)
+                ),
               }
             : i
         ),
@@ -1017,7 +1083,9 @@ export default function CashierPosPage() {
             .from('order_items')
             .update({
               quantity: it.quantity,
-              line_total: Number((Number(it.unit_price || 0) * it.quantity).toFixed(2)),
+              line_total: Number(
+                (Number(it.unit_price || 0) * it.quantity).toFixed(2)
+              ),
               notes: it.notes,
             })
             .eq('id', it.id);
@@ -1039,11 +1107,19 @@ export default function CashierPosPage() {
           .reduce((s, i) => s + Number(i.unit_price || 0) * i.quantity, 0)
           .toFixed(2)
       );
-      const discountAmount = Math.max(0, Number(editOrderModal.discountAmount) || 0);
+      const discountAmount = Math.max(
+        0,
+        Number(editOrderModal.discountAmount) || 0
+      );
       const tipAmount = Math.max(0, Number(editOrderModal.tipAmount) || 0);
       const taxableAmount = Math.max(0, subtotal - discountAmount);
-      const taxAmount = Number(((taxableAmount * taxRatePercent) / 100).toFixed(2));
-      const totalAmount = Math.max(0, Number((taxableAmount + taxAmount).toFixed(2)));
+      const taxAmount = Number(
+        ((taxableAmount * taxRatePercent) / 100).toFixed(2)
+      );
+      const totalAmount = Math.max(
+        0,
+        Number((taxableAmount + taxAmount).toFixed(2))
+      );
       const cashReceived =
         editOrderModal.cashReceived.trim() === ''
           ? null
@@ -1078,7 +1154,9 @@ export default function CashierPosPage() {
         });
       }
 
-      const existingLogs = Array.isArray(order.edit_items) ? order.edit_items : [];
+      const existingLogs = Array.isArray(order.edit_items)
+        ? order.edit_items
+        : [];
       const mergedEditItems = [...existingLogs, ...extraLogs];
 
       const { error: ordErr } = await supabase
@@ -1096,7 +1174,8 @@ export default function CashierPosPage() {
               : editOrderModal.paymentMethod,
           cash_received:
             editOrderModal.paymentStatus === 'unpaid' ? null : cashReceived,
-          change_due: editOrderModal.paymentStatus === 'unpaid' ? null : changeDue,
+          change_due:
+            editOrderModal.paymentStatus === 'unpaid' ? null : changeDue,
           edit_items: mergedEditItems,
           closed_at:
             editOrderModal.paymentStatus === 'paid'
@@ -1153,7 +1232,9 @@ export default function CashierPosPage() {
   const toggleDiscountItem = (itemId: string) => {
     setDiscountMode('selected_items');
     setSelectedDiscountItemIds((prev) =>
-      prev.includes(itemId) ? prev.filter((id) => id !== itemId) : [...prev, itemId]
+      prev.includes(itemId)
+        ? prev.filter((id) => id !== itemId)
+        : [...prev, itemId]
     );
   };
 
@@ -1196,8 +1277,13 @@ export default function CashierPosPage() {
       manualDiscount = Number(((selectedSum * pct) / 100).toFixed(2));
     }
 
-    const taxableAmount = Math.max(0, Number((subtotal - manualDiscount).toFixed(2)));
-    const taxAmount = Number(((taxableAmount * taxRatePercent) / 100).toFixed(2));
+    const taxableAmount = Math.max(
+      0,
+      Number((subtotal - manualDiscount).toFixed(2))
+    );
+    const taxAmount = Number(
+      ((taxableAmount * taxRatePercent) / 100).toFixed(2)
+    );
     const finalBill = Number((taxableAmount + taxAmount).toFixed(2));
     const tip = tipsEnabled && hasTip ? Math.max(0, Number(tipInput) || 0) : 0;
     const grandTotal = Number((finalBill + tip).toFixed(2));
@@ -1223,7 +1309,10 @@ export default function CashierPosPage() {
       cashReceived = paymentMethod === 'cash' ? entered : 0;
     }
 
-    const remainingDue = Math.max(0, Number((grandTotal - totalPaid).toFixed(2)));
+    const remainingDue = Math.max(
+      0,
+      Number((grandTotal - totalPaid).toFixed(2))
+    );
     const extraAmount = Math.max(0, Number((totalPaid - grandTotal).toFixed(2)));
     const changeDue =
       !splitMode && paymentMethod === 'cash'
@@ -1267,7 +1356,9 @@ export default function CashierPosPage() {
 
   const addSplitPaymentRow = () => {
     const remaining = payCalculation.remainingDue;
-    const nextMethod: PaymentMethod = splitPayments.some((p) => p.method === 'cash')
+    const nextMethod: PaymentMethod = splitPayments.some(
+      (p) => p.method === 'cash'
+    )
       ? 'card'
       : 'cash';
     setSplitPayments((prev) => [
@@ -1457,7 +1548,10 @@ export default function CashierPosPage() {
             `Bill closed · Cashier printer fallback: ${res.error || 'Agent error'}`
           );
         } else {
-          notify('success', `Bill closed & printed on ${cashierBillPrinter.name}`);
+          notify(
+            'success',
+            `Bill closed & printed on ${cashierBillPrinter.name}`
+          );
         }
       } else {
         printInvoiceFallbackHtml(invoicePayload);
@@ -1530,7 +1624,9 @@ export default function CashierPosPage() {
       ? new Date(currentShift.opened_at).getTime()
       : 0;
     const shiftOrders = allOrders.filter((o) => {
-      const tMs = new Date(o.closed_at || o.updated_at || o.created_at).getTime();
+      const tMs = new Date(
+        o.closed_at || o.updated_at || o.created_at
+      ).getTime();
       return tMs >= shiftStartMs;
     });
     const paidOrders = shiftOrders.filter((o) => o.payment_status === 'paid');
@@ -1584,9 +1680,13 @@ export default function CashierPosPage() {
       }
     }
 
-    const totalRevenue = Number((cashRevenue + cardRevenue + otherRevenue).toFixed(2));
+    const totalRevenue = Number(
+      (cashRevenue + cardRevenue + otherRevenue).toFixed(2)
+    );
     const openingCash = Number(currentShift?.opening_cash || 0);
-    const expectedCash = Number((openingCash + cashRevenue + totalTips).toFixed(2));
+    const expectedCash = Number(
+      (openingCash + cashRevenue + totalTips).toFixed(2)
+    );
 
     return {
       paidOrders,
@@ -1838,7 +1938,9 @@ export default function CashierPosPage() {
       if (!item.is_available) return false;
       if (q) {
         const name = resolveItemName(item).toLowerCase();
-        const desc = (item.translations?.en?.description || '').toLowerCase();
+        const desc = (
+          item.translations?.en?.description || ''
+        ).toLowerCase();
         return name.includes(q) || desc.includes(q);
       }
       if (!selectedCategory) return false;
@@ -2128,8 +2230,9 @@ export default function CashierPosPage() {
     }
   };
 
-  const sortedActiveOrders = useMemo(() => {
-    const copy = [...activeOrders];
+  const displayedOrders = useMemo(() => {
+    const source = viewMode === 'active_orders' ? activeOrders : allOrders;
+    const copy = [...source];
     if (ordersSortMode === 'table_number') {
       return copy.sort((a, b) =>
         compareTableNumbers(a.table_number, b.table_number)
@@ -2140,21 +2243,7 @@ export default function CashierPosPage() {
         new Date(b.updated_at || b.created_at).getTime() -
         new Date(a.updated_at || a.created_at).getTime()
     );
-  }, [activeOrders, ordersSortMode]);
-
-  const sortedAllOrders = useMemo(() => {
-    const copy = [...allOrders];
-    if (ordersSortMode === 'table_number') {
-      return copy.sort((a, b) =>
-        compareTableNumbers(a.table_number, b.table_number)
-      );
-    }
-    return copy.sort(
-      (a, b) =>
-        new Date(b.updated_at || b.created_at).getTime() -
-        new Date(a.updated_at || a.created_at).getTime()
-    );
-  }, [allOrders, ordersSortMode]);
+  }, [activeOrders, allOrders, ordersSortMode, viewMode]);
 
   const itemImageById = useMemo(() => {
     const map = new Map<string, string | null>();
@@ -2164,14 +2253,6 @@ export default function CashierPosPage() {
 
   const currency = restaurant?.currency_code || 'USD';
   const restaurantTitle = restaurant?.name || '';
-
-  const paymentBadgeClass = (status: PaymentStatus) => {
-    if (status === 'paid')
-      return 'bg-emerald-500/15 text-emerald-500 border-emerald-500/30';
-    if (status === 'refunded')
-      return 'bg-rose-500/15 text-rose-400 border-rose-500/30';
-    return 'bg-amber-500/15 text-amber-400 border-amber-500/30';
-  };
 
   return (
     <div
@@ -2186,14 +2267,14 @@ export default function CashierPosPage() {
         .dark { --bg:6 7 11; --panel:13 15 23; --panel-2:20 23 34; --fg:243 244 246; --muted:156 163 175; --line:255 255 255; }
       `}</style>
 
-      {/* Compact Responsive Top Bar */}
+      {/* Responsive Top Bar */}
       <header className="sticky top-0 z-30 border-b border-[rgb(var(--line)/0.12)] bg-[rgb(var(--bg)/0.95)] backdrop-blur-xl">
-        <div className="max-w-[1440px] mx-auto px-2.5 sm:px-5 min-h-14 py-1.5 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
+        <div className="max-w-[1600px] mx-auto px-3 sm:px-5 lg:px-6 min-h-14 py-2 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
             <button
               type="button"
               onClick={() => router.push(`/staff/${restaurantId}`)}
-              className="inline-flex items-center gap-1 px-2 h-8 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-xs font-black cursor-pointer shrink-0"
+              className="inline-flex items-center gap-1 px-2.5 h-8 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-xs font-black cursor-pointer shrink-0"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Back</span>
@@ -2215,13 +2296,13 @@ export default function CashierPosPage() {
               <h1 className="text-xs sm:text-sm font-black truncate">
                 {restaurantTitle}
               </h1>
-              <div className="flex items-center gap-1.5 text-[10px] text-[rgb(var(--muted))]">
+              <div className="flex items-center gap-2 text-[10px] sm:text-[11px] text-[rgb(var(--muted))]">
                 <span className="inline-flex items-center gap-1">
                   <UserCheck className="w-3 h-3 text-indigo-400 shrink-0" />
                   <select
                     value={selectedStaffId}
                     onChange={(e) => handleStaffSelectChange(e.target.value)}
-                    className="bg-transparent font-bold text-[rgb(var(--fg))] focus:outline-none max-w-[125px] sm:max-w-[190px] truncate"
+                    className="bg-transparent font-bold text-[rgb(var(--fg))] focus:outline-none max-w-[120px] sm:max-w-[190px] lg:max-w-[220px] truncate"
                   >
                     {cashierList.map((s) => (
                       <option
@@ -2235,7 +2316,7 @@ export default function CashierPosPage() {
                   </select>
                 </span>
                 {cashierBillPrinter && (
-                  <span className="hidden md:inline-flex items-center gap-1 text-violet-300 font-bold truncate max-w-[180px]">
+                  <span className="hidden md:inline-flex items-center gap-1 text-violet-300 font-bold truncate max-w-[200px]">
                     <Printer className="w-3 h-3 shrink-0" />
                     <span className="truncate">{cashierBillPrinter.name}</span>
                   </span>
@@ -2249,12 +2330,12 @@ export default function CashierPosPage() {
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 flex-wrap shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap shrink-0">
             {offlineQueue.length > 0 && (
               <button
                 type="button"
                 onClick={syncOfflineQueue}
-                className="inline-flex items-center gap-1 px-2 h-8 rounded-xl bg-amber-500/15 text-amber-500 border border-amber-500/30 text-xs font-black cursor-pointer"
+                className="inline-flex items-center gap-1 px-2.5 h-8 rounded-xl bg-amber-500/15 text-amber-500 border border-amber-500/30 text-xs font-black cursor-pointer"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
                 <span className="tabular-nums">{offlineQueue.length}</span>
@@ -2265,7 +2346,7 @@ export default function CashierPosPage() {
               <button
                 type="button"
                 onClick={() => setStartDayModalOpen(true)}
-                className="inline-flex items-center gap-1 px-2.5 h-8 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black cursor-pointer"
+                className="inline-flex items-center gap-1 px-3 h-8 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black cursor-pointer"
               >
                 <Play className="w-3.5 h-3.5" />
                 <span>Start Day</span>
@@ -2274,7 +2355,7 @@ export default function CashierPosPage() {
               <button
                 type="button"
                 onClick={handleCloseRestaurantClick}
-                className="inline-flex items-center gap-1 px-2.5 h-8 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-black cursor-pointer"
+                className="inline-flex items-center gap-1 px-3 h-8 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-black cursor-pointer"
               >
                 <Power className="w-3.5 h-3.5" />
                 <span className="hidden sm:inline">Close Restaurant</span>
@@ -2285,7 +2366,7 @@ export default function CashierPosPage() {
             <button
               type="button"
               onClick={openNewOrderModal}
-              className="inline-flex items-center gap-1 px-2.5 h-8 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black cursor-pointer"
+              className="inline-flex items-center gap-1 px-3 h-8 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>New Order</span>
@@ -2326,9 +2407,9 @@ export default function CashierPosPage() {
         </div>
       </header>
 
-      <main className="max-w-[1440px] mx-auto px-2.5 sm:px-5 py-3 pb-24 space-y-2.5">
+      <main className="max-w-[1600px] mx-auto px-3 sm:px-5 lg:px-6 py-4 pb-24 space-y-3">
         {unauthorizedRole && (
-          <div className="rounded-xl px-3 py-2 text-xs font-black bg-rose-500/15 border border-rose-500/30 text-rose-400 flex items-center gap-2">
+          <div className="rounded-xl px-3.5 py-2.5 text-xs font-black bg-rose-500/15 border border-rose-500/30 text-rose-400 flex items-center gap-2">
             <ShieldAlert className="w-4 h-4 shrink-0" />
             <span>Cashier role only.</span>
           </div>
@@ -2336,7 +2417,7 @@ export default function CashierPosPage() {
 
         {feedback && (
           <div
-            className={`flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-bold border ${
+            className={`flex items-center gap-2 rounded-xl px-3.5 py-2.5 text-xs font-bold border ${
               feedback.type === 'success'
                 ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-500'
                 : 'bg-rose-500/10 border-rose-500/25 text-rose-500'
@@ -2352,13 +2433,13 @@ export default function CashierPosPage() {
         )}
 
         {loading ? (
-          <div className="bg-[rgb(var(--panel))] rounded-2xl p-10 flex items-center justify-center">
+          <div className="bg-[rgb(var(--panel))] rounded-2xl p-12 flex items-center justify-center">
             <Loader2 className="w-5 h-5 animate-spin text-indigo-500" />
           </div>
         ) : viewMode === 'active_orders' || viewMode === 'all_orders' ? (
-          <section className="space-y-2.5">
+          <section className="space-y-3">
             <div className="flex items-center justify-between gap-2 flex-wrap">
-              <h2 className="text-sm font-black flex items-center gap-1.5">
+              <h2 className="text-sm sm:text-base font-black flex items-center gap-2">
                 {viewMode === 'active_orders' ? (
                   <Sparkles className="w-4 h-4 text-indigo-500" />
                 ) : (
@@ -2368,18 +2449,11 @@ export default function CashierPosPage() {
                   {viewMode === 'active_orders'
                     ? 'Active Orders'
                     : 'All Orders'}{' '}
-                  (
-                  {
-                    (viewMode === 'active_orders'
-                      ? sortedActiveOrders
-                      : sortedAllOrders
-                    ).length
-                  }
-                  )
+                  ({displayedOrders.length})
                 </span>
               </h2>
-              <div className="inline-flex items-center gap-1 bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-lg px-2 py-1 text-[11px] font-bold">
-                <ArrowUpDown className="w-3 h-3 text-indigo-400" />
+              <div className="inline-flex items-center gap-1.5 bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-xl px-2.5 py-1.5 text-xs font-bold">
+                <ArrowUpDown className="w-3.5 h-3.5 text-indigo-400" />
                 <select
                   value={ordersSortMode}
                   onChange={(e) =>
@@ -2403,10 +2477,9 @@ export default function CashierPosPage() {
               </div>
             </div>
 
-            {(viewMode === 'active_orders' ? sortedActiveOrders : sortedAllOrders)
-              .length === 0 ? (
-              <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-2xl p-8 text-center space-y-2.5">
-                <p className="text-xs text-[rgb(var(--muted))]">
+            {displayedOrders.length === 0 ? (
+              <div className="bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] rounded-2xl p-10 text-center space-y-3">
+                <p className="text-xs sm:text-sm text-[rgb(var(--muted))]">
                   {viewMode === 'active_orders'
                     ? 'No active orders'
                     : 'No orders'}
@@ -2415,7 +2488,7 @@ export default function CashierPosPage() {
                   <button
                     type="button"
                     onClick={openNewOrderModal}
-                    className="inline-flex items-center gap-1 px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-black cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-black cursor-pointer"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     <span>New Order</span>
@@ -2423,86 +2496,91 @@ export default function CashierPosPage() {
                 )}
               </div>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2">
-                {(viewMode === 'active_orders'
-                  ? sortedActiveOrders
-                  : sortedAllOrders
-                ).map((ord) => (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-2.5 sm:gap-3">
+                {displayedOrders.map((ord) => (
                   <div
                     key={ord.id}
-                    className="rounded-2xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] p-3 space-y-2"
+                    className="rounded-2xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] p-3.5 space-y-2.5 flex flex-col justify-between"
                   >
-                    <div className="flex items-center justify-between gap-1.5">
-                      <span className="text-sm font-black tabular-nums">
-                        #{ord.order_number}
-                      </span>
-                      <div className="flex items-center gap-1">
-                        <span className="px-1.5 py-0.5 rounded-md text-[10px] font-black uppercase bg-indigo-500/15 text-indigo-400">
-                          {ord.status}
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className="text-sm font-black tabular-nums">
+                          #{ord.order_number}
                         </span>
-                        <span
-                          className={`px-1.5 py-0.5 rounded-md text-[10px] font-black border ${paymentBadgeClass(
-                            ord.payment_status
-                          )}`}
-                        >
-                          {formatPaymentStatus(ord.payment_status)}
+                        <div className="flex items-center gap-1">
+                          <span className="px-1.5 py-0.5 rounded-md text-[10px] font-black uppercase bg-indigo-500/15 text-indigo-400">
+                            {ord.status}
+                          </span>
+                          <span
+                            className={`px-1.5 py-0.5 rounded-md text-[10px] font-black border ${paymentBadgeClass(
+                              ord.payment_status
+                            )}`}
+                          >
+                            {formatPaymentStatus(ord.payment_status)}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="text-xs font-bold flex items-center justify-between gap-2 text-[rgb(var(--muted))]">
+                        <span className="inline-flex items-center gap-1.5 text-[rgb(var(--fg))] truncate">
+                          {ord.order_type === 'dine_in' && (
+                            <>
+                              <Utensils className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+                              <span className="truncate">
+                                Table {ord.table_number}
+                                {ord.guests_count
+                                  ? ` · ${ord.guests_count} guests`
+                                  : ''}
+                              </span>
+                            </>
+                          )}
+                          {ord.order_type === 'takeaway' && (
+                            <>
+                              <Package className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                              <span className="truncate">
+                                {ord.customer_name || 'Takeaway'}
+                              </span>
+                            </>
+                          )}
+                          {ord.order_type === 'delivery' && (
+                            <>
+                              <Truck className="w-3.5 h-3.5 text-sky-500 shrink-0" />
+                              <span className="truncate">
+                                {ord.delivery_platform ||
+                                  deliveryPlatformName ||
+                                  'Delivery'}
+                              </span>
+                            </>
+                          )}
+                        </span>
+                        <span className="text-xs font-black text-indigo-500 tabular-nums shrink-0">
+                          {Number(ord.total_amount).toFixed(2)} {currency}
                         </span>
                       </div>
                     </div>
 
-                    <div className="text-[11px] font-bold flex items-center justify-between gap-2 text-[rgb(var(--muted))]">
-                      <span className="inline-flex items-center gap-1 text-[rgb(var(--fg))] truncate">
-                        {ord.order_type === 'dine_in' && (
-                          <>
-                            <Utensils className="w-3 h-3 text-indigo-500 shrink-0" />
-                            Table {ord.table_number}
-                            {ord.guests_count
-                              ? ` · ${ord.guests_count} guests`
-                              : ''}
-                          </>
-                        )}
-                        {ord.order_type === 'takeaway' && (
-                          <>
-                            <Package className="w-3 h-3 text-emerald-500 shrink-0" />
-                            {ord.customer_name || 'Takeaway'}
-                          </>
-                        )}
-                        {ord.order_type === 'delivery' && (
-                          <>
-                            <Truck className="w-3 h-3 text-sky-500 shrink-0" />
-                            {ord.delivery_platform ||
-                              deliveryPlatformName ||
-                              'Delivery'}
-                          </>
-                        )}
-                      </span>
-                      <span className="text-xs font-black text-indigo-500 tabular-nums shrink-0">
-                        {Number(ord.total_amount).toFixed(2)} {currency}
-                      </span>
-                    </div>
-
-                    <div className="flex items-center gap-1.5 pt-1.5 border-t border-[rgb(var(--line)/0.08)]">
+                    <div className="flex items-center gap-1.5 pt-2 border-t border-[rgb(var(--line)/0.08)]">
                       {ord.payment_status === 'unpaid' && (
                         <button
                           type="button"
                           onClick={() => void openPayModal(ord)}
-                          className="flex-1 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-black inline-flex items-center justify-center gap-1 cursor-pointer"
+                          className="flex-1 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black inline-flex items-center justify-center gap-1 cursor-pointer"
                         >
-                          <Receipt className="w-3 h-3" /> Pay
+                          <Receipt className="w-3.5 h-3.5" /> Pay
                         </button>
                       )}
                       <button
                         type="button"
                         onClick={() => requestEditOrder(ord)}
-                        className="py-1.5 px-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-black inline-flex items-center justify-center gap-1 cursor-pointer"
+                        className="py-1.5 px-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black inline-flex items-center justify-center gap-1 cursor-pointer"
                       >
-                        <Pencil className="w-3 h-3" /> Edit
+                        <Pencil className="w-3.5 h-3.5" /> Edit
                       </button>
                       <button
                         type="button"
                         onClick={() => void openOrderDetailsModal(ord)}
                         aria-label="Details"
-                        className="py-1.5 px-2 rounded-lg bg-[rgb(var(--panel-2))] text-[11px] font-black inline-flex items-center justify-center cursor-pointer"
+                        className="py-1.5 px-2.5 rounded-lg bg-[rgb(var(--panel-2))] text-xs font-black inline-flex items-center justify-center cursor-pointer"
                       >
                         <Eye className="w-3.5 h-3.5" />
                       </button>
@@ -2513,15 +2591,15 @@ export default function CashierPosPage() {
             )}
           </section>
         ) : (
-          <section className="space-y-2.5">
-            <div className="flex items-center gap-2">
+          <section className="space-y-3">
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
               <button
                 type="button"
                 onClick={() => {
                   setCart([]);
                   setViewMode('active_orders');
                 }}
-                className="px-3 py-2 rounded-xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] text-xs font-black cursor-pointer shrink-0"
+                className="px-3.5 py-2.5 rounded-xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] text-xs font-black cursor-pointer shrink-0"
               >
                 Active Orders
               </button>
@@ -2537,18 +2615,18 @@ export default function CashierPosPage() {
                     else if (!selectedCategory) setViewMode('categories');
                   }}
                   placeholder="Search..."
-                  className="w-full bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] rounded-xl pl-9 pr-3 py-2 text-xs"
+                  className="w-full bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] rounded-xl pl-9 pr-3 py-2 text-xs sm:text-sm"
                 />
               </div>
             </div>
 
             {viewMode === 'categories' && !searchQuery.trim() ? (
-              <div className="space-y-2">
-                <h2 className="text-sm font-black flex items-center gap-1.5">
+              <div className="space-y-2.5">
+                <h2 className="text-sm sm:text-base font-black flex items-center gap-1.5">
                   <FolderOpen className="w-4 h-4 text-indigo-500" />
                   <span>Categories</span>
                 </h2>
-                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-2.5">
                   {categories.map((cat) => {
                     const count = items.filter(
                       (it) =>
@@ -2565,13 +2643,13 @@ export default function CashierPosPage() {
                           setSelectedCategory(cat);
                           setViewMode('items');
                         }}
-                        className="rounded-xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500 p-3 text-left flex items-center justify-between gap-2 transition cursor-pointer"
+                        className="rounded-xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500 p-3.5 text-left flex items-center justify-between gap-2 transition cursor-pointer"
                       >
                         <div className="min-w-0">
-                          <div className="text-xs font-black truncate">
+                          <div className="text-xs sm:text-sm font-black truncate">
                             {title}
                           </div>
-                          <div className="text-[10px] text-[rgb(var(--muted))]">
+                          <div className="text-[11px] text-[rgb(var(--muted))]">
                             {count}
                           </div>
                         </div>
@@ -2582,9 +2660,9 @@ export default function CashierPosPage() {
                 </div>
               </div>
             ) : (
-              <div className="space-y-2">
+              <div className="space-y-2.5">
                 <div className="flex items-center justify-between">
-                  <h2 className="text-sm font-black">
+                  <h2 className="text-sm sm:text-base font-black">
                     {searchQuery.trim()
                       ? `Search (${visibleItems.length})`
                       : selectedCategory
@@ -2602,7 +2680,7 @@ export default function CashierPosPage() {
                   )}
                 </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-1.5">
+                <div className="grid grid-cols-1 xs:grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-2">
                   {visibleItems.map((item) => {
                     const name = resolveItemName(item);
                     const discountPct = getItemDiscountPercent(item.id);
@@ -2614,14 +2692,14 @@ export default function CashierPosPage() {
                         key={item.id}
                         type="button"
                         onClick={() => handleOpenItemModal(item)}
-                        className="group text-left rounded-xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500 p-1.5 flex items-center gap-2 transition cursor-pointer relative"
+                        className="group text-left rounded-xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.12)] hover:border-indigo-500 p-2 flex items-center gap-2.5 transition cursor-pointer relative"
                       >
                         {discountPct > 0 && (
                           <span className="absolute -top-1.5 left-2 z-10 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-emerald-600 text-white text-[9px] font-black">
                             <Tag className="w-2 h-2" /> -{discountPct}%
                           </span>
                         )}
-                        <div className="w-10 h-10 rounded-lg bg-[rgb(var(--panel-2))] overflow-hidden shrink-0">
+                        <div className="w-11 h-11 rounded-lg bg-[rgb(var(--panel-2))] overflow-hidden shrink-0">
                           {item.image_url ? (
                             <img
                               src={item.image_url}
@@ -2630,15 +2708,15 @@ export default function CashierPosPage() {
                             />
                           ) : (
                             <div className="w-full h-full flex items-center justify-center text-[rgb(var(--muted))]">
-                              <Utensils className="w-3.5 h-3.5 opacity-40" />
+                              <Utensils className="w-4 h-4 opacity-40" />
                             </div>
                           )}
                         </div>
                         <div className="min-w-0 flex-1 leading-tight">
-                          <div className="text-[11px] font-black truncate">
+                          <div className="text-xs font-black truncate">
                             {name}
                           </div>
-                          <div className="text-[10px] font-black text-indigo-500 tabular-nums">
+                          <div className="text-[11px] font-black text-indigo-500 tabular-nums">
                             {finalPrice.toFixed(2)} {currency}
                           </div>
                         </div>
@@ -2652,7 +2730,7 @@ export default function CashierPosPage() {
         )}
       </main>
 
-      {/* Fixed Bottom Floating "Confirm Order" Button */}
+      {/* Fixed Bottom Floating Confirm Order Button */}
       {totalCount > 0 && (
         <div className="fixed bottom-4 left-0 right-0 z-40 flex justify-center px-4 pointer-events-none">
           <button
@@ -2666,7 +2744,7 @@ export default function CashierPosPage() {
         </div>
       )}
 
-      {/* Order Sent to Kitchen Modal */}
+      {/* Order Sent Modal */}
       {orderSentModalOpen && (
         <div
           className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3"
@@ -2702,7 +2780,7 @@ export default function CashierPosPage() {
         </div>
       )}
 
-      {/* Overpayment -> Record as Tips Warning Modal */}
+      {/* Overpayment Warning Modal */}
       {overpayTipModalOpen && (
         <div
           className="fixed inset-0 z-[60] bg-black/80 backdrop-blur-sm flex items-center justify-center p-3"
@@ -2987,7 +3065,6 @@ export default function CashierPosPage() {
                 </div>
               )}
 
-              {/* Manual Percentage Discount */}
               <div className="rounded-xl bg-[rgb(var(--panel-2))] p-2.5 space-y-2">
                 <div className="font-black flex items-center gap-1">
                   <Percent className="w-3.5 h-3.5 text-amber-500" />
@@ -3246,7 +3323,7 @@ export default function CashierPosPage() {
                 ))}
               </div>
 
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <div className="space-y-1">
                   <label className="font-black text-[rgb(var(--muted))]">
                     Payment Status
@@ -3295,7 +3372,7 @@ export default function CashierPosPage() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <div className="space-y-1">
                   <label className="font-black text-[rgb(var(--muted))]">
                     Tip amount
@@ -3496,7 +3573,7 @@ export default function CashierPosPage() {
         </div>
       )}
 
-      {/* Close Restaurant Modal (End of Day Summary) */}
+      {/* Close Restaurant Modal */}
       {closeRestaurantModalOpen && (
         <div
           className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3"
@@ -3896,7 +3973,9 @@ export default function CashierPosPage() {
                   type="button"
                   onClick={() =>
                     setItemModal((m) =>
-                      m ? { ...m, quantity: Math.max(1, m.quantity - 1) } : null
+                      m
+                        ? { ...m, quantity: Math.max(1, m.quantity - 1) }
+                        : null
                     )
                   }
                   className="w-8 h-8 rounded-lg bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] flex items-center justify-center cursor-pointer"
