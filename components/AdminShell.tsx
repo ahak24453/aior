@@ -47,12 +47,16 @@ import {
 import {
   SubscriptionGate,
   SubscriptionBadge,
+  evaluateSubscription,
   type RestaurantSubscriptionInput,
 } from '@/components/subscription';
 import {
   performFullSessionCleanupAndLogout,
   buildHomeRedirectUrl,
 } from '@/lib/session-idle-guard';
+
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 interface RestaurantInfo extends RestaurantSubscriptionInput {
   id: string;
@@ -105,12 +109,13 @@ export default function AdminShell({
   const [userEmail, setUserEmail] = useState<string>('');
 
   const supabase = useMemo(() => getSupabaseClient(), []);
+  const isValidRestaurantId = UUID_REGEX.test(restaurantId);
 
   useEffect(() => {
     let active = true;
 
     const loadVenue = async () => {
-      if (!supabase) {
+      if (!supabase || !isValidRestaurantId) {
         if (active) setLoading(false);
         return;
       }
@@ -154,7 +159,7 @@ export default function AdminShell({
     return () => {
       active = false;
     };
-  }, [restaurantId, router, supabase]);
+  }, [restaurantId, isValidRestaurantId, router, supabase]);
 
   useEffect(() => {
     setMobileOpen(false);
@@ -163,10 +168,10 @@ export default function AdminShell({
   const langTarget = useMemo(
     () => ({
       scope: 'restaurant' as const,
-      recordId: restaurant?.id ?? restaurantId,
+      recordId: restaurant?.id ?? (isValidRestaurantId ? restaurantId : null),
       ownerId: restaurant?.owner_id ?? null,
     }),
-    [restaurant?.id, restaurant?.owner_id, restaurantId]
+    [restaurant?.id, restaurant?.owner_id, restaurantId, isValidRestaurantId]
   );
 
   const {
@@ -186,6 +191,11 @@ export default function AdminShell({
     syncGoogleTranslateCookie: true,
   });
 
+  const subscriptionEval = useMemo(
+    () => evaluateSubscription(restaurant),
+    [restaurant]
+  );
+
   const filteredItems = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (!q) return SIDEBAR_ITEMS;
@@ -202,7 +212,7 @@ export default function AdminShell({
     try {
       await performFullSessionCleanupAndLogout(
         supabase,
-        buildHomeRedirectUrl('logout', restaurantId),
+        buildHomeRedirectUrl('logout', isValidRestaurantId ? restaurantId : undefined),
         { skipStaffRoutes: false }
       );
     } finally {
@@ -216,6 +226,22 @@ export default function AdminShell({
         <div className="flex items-center gap-3 text-sm font-bold">
           <Loader2 className="w-5 h-5 animate-spin text-indigo-500" />
           <span>Loading restaurant workspace...</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (!isValidRestaurantId) {
+    return (
+      <div className="min-h-screen bg-[#05060a] text-gray-200 flex items-center justify-center p-4">
+        <div className="rounded-2xl border border-rose-500/30 bg-[#0d1019] p-6 text-center space-y-3 max-w-sm">
+          <p className="text-sm font-bold text-rose-300">Invalid restaurant ID.</p>
+          <Link
+            href="/"
+            className="inline-flex items-center justify-center px-4 py-2 rounded-xl bg-indigo-600 text-xs font-black text-white"
+          >
+            Back to Home
+          </Link>
         </div>
       </div>
     );
@@ -286,11 +312,17 @@ export default function AdminShell({
           {restaurant?.name ?? 'Admin'}
         </span>
 
-        <LanguageSwitcher
-          value={language}
-          disabled={savingLang}
-          onChange={(nextLang) => void changeLanguage(nextLang)}
-        />
+        <div className="flex items-center gap-1.5 shrink-0">
+          <SubscriptionBadge
+            evaluation={subscriptionEval}
+            onClick={() => setGraceModalOpen(true)}
+          />
+          <LanguageSwitcher
+            value={language}
+            disabled={savingLang}
+            onChange={(nextLang) => void changeLanguage(nextLang)}
+          />
+        </div>
       </header>
 
       {/* BODY: SIDEBAR + SUBSCRIPTION GATE + MAIN CONTENT */}
@@ -344,7 +376,11 @@ export default function AdminShell({
         </Link>
 
         <div className="flex items-center gap-2 shrink-0">
-          <div className="hidden lg:block">
+          <div className="hidden lg:flex items-center gap-2">
+            <SubscriptionBadge
+              evaluation={subscriptionEval}
+              onClick={() => setGraceModalOpen(true)}
+            />
             <LanguageSwitcher
               value={language}
               disabled={savingLang}

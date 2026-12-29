@@ -15,6 +15,7 @@ import {
   LogOut,
   Moon,
   Sun,
+  RefreshCw,
   Clock,
   CalendarDays,
   CalendarCheck,
@@ -852,6 +853,7 @@ export default function RestaurantStaffPortalPage() {
 
   const [checkingAvailability, setCheckingAvailability] = useState<boolean>(true);
   const [pageUnavailable, setPageUnavailable] = useState<boolean>(false);
+  const [refreshingPortal, setRefreshingPortal] = useState<boolean>(false);
 
   const [restaurantClock, setRestaurantClock] = useState<{
     dateIso: string;
@@ -1597,6 +1599,34 @@ export default function RestaurantStaffPortalPage() {
       notify,
     ]
   );
+
+  const handleManualRefresh = useCallback(async () => {
+    if (refreshingPortal) return;
+    setRefreshingPortal(true);
+    try {
+      await loadRestaurantInfo();
+      const currentMember = staffMemberRef.current;
+      if (currentMember) {
+        await loadMemberRecords(currentMember, currentMember.restaurant_id);
+        if (currentMember.role === 'hostess' && reservationsModalOpen) {
+          await loadReservations(selectedReservationDate);
+        }
+      }
+      notify('success', 'Refreshed.');
+    } catch {
+      notify('error', 'Failed to refresh.');
+    } finally {
+      setRefreshingPortal(false);
+    }
+  }, [
+    refreshingPortal,
+    loadRestaurantInfo,
+    loadMemberRecords,
+    reservationsModalOpen,
+    loadReservations,
+    selectedReservationDate,
+    notify,
+  ]);
 
   const restoredSessionScopeRef = useRef<string>('');
   useEffect(() => {
@@ -3089,6 +3119,20 @@ export default function RestaurantStaffPortalPage() {
               )}
             </button>
 
+            <button
+              type="button"
+              onClick={() => void handleManualRefresh()}
+              disabled={refreshingPortal || checkingAvailability}
+              aria-label="Refresh portal data"
+              title="Refresh"
+              className="inline-flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.12)] text-[rgb(var(--muted))] hover:text-indigo-400 hover:border-indigo-500/40 transition cursor-pointer shrink-0 disabled:opacity-50"
+            >
+              <RefreshCw
+                className={`w-4 h-4 ${refreshingPortal ? 'animate-spin text-indigo-400' : ''}`}
+                aria-hidden
+              />
+            </button>
+
             {staffMember && !pageUnavailable && (
               <>
                 {showManagerPortalButton && (
@@ -3750,14 +3794,21 @@ export default function RestaurantStaffPortalPage() {
                         const isToday = iso === todayStr;
                         const isOff = Boolean(row?.is_day_off_or_leave);
                         const hasShift =
-                          !isOff && Boolean(row?.start_time && row?.end_time);
+                          !isOff && Boolean(row?.start_time || row?.end_time);
+
+                        const offBadgeLabel =
+                          row?.day_note_type === 'vacation'
+                            ? 'Vacation'
+                            : row?.day_note_type === 'holiday'
+                            ? 'Holiday'
+                            : 'Day Off';
 
                         return (
                           <div
                             key={iso}
-                            className={`rounded-2xl p-3.5 border flex flex-col justify-between gap-2 min-w-0 ${
+                            className={`rounded-2xl p-3.5 border flex flex-col justify-between gap-2.5 min-w-0 transition ${
                               isToday
-                                ? 'bg-indigo-500/10 border-indigo-500/45'
+                                ? 'bg-indigo-500/10 border-indigo-500/50 ring-1 ring-indigo-500/25'
                                 : 'bg-[rgb(var(--panel-2))] border-[rgb(var(--line)/0.08)]'
                             }`}
                           >
@@ -3778,43 +3829,48 @@ export default function RestaurantStaffPortalPage() {
                               </div>
                             </div>
 
-                            <div className="py-1 space-y-1.5">
+                            <div className="py-0.5 space-y-2 flex-1 flex flex-col justify-center">
                               {isOff ? (
-                                <span className="inline-block px-2 py-0.5 rounded text-[10px] font-bold bg-rose-500/15 text-rose-400">
-                                  {row?.day_note_type === 'vacation'
-                                    ? 'Vacation'
-                                    : 'Day Off'}
-                                </span>
+                                <div className="text-center py-1.5">
+                                  <span className="inline-block px-2.5 py-1 rounded-lg text-[11px] font-black bg-rose-500/15 text-rose-400 border border-rose-500/25">
+                                    {offBadgeLabel}
+                                  </span>
+                                </div>
                               ) : hasShift ? (
-                                <div className="rounded-xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.08)] p-2 space-y-0.5">
-                                  <div className="text-[10px] text-[rgb(var(--muted))] flex items-center justify-between gap-1">
-                                    <span>In</span>
+                                <div className="rounded-xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.1)] p-2.5 space-y-1.5">
+                                  <div className="text-[11px] text-[rgb(var(--muted))] flex items-center justify-between gap-1">
+                                    <span>Start</span>
                                     <span
                                       className="font-mono font-black text-emerald-400 tabular-nums notranslate"
                                       translate="no"
                                     >
-                                      {formatTimeHhMm(row?.start_time)}
+                                      {row?.start_time
+                                        ? formatTimeHhMm(row.start_time)
+                                        : '--:--'}
                                     </span>
                                   </div>
-                                  <div className="text-[10px] text-[rgb(var(--muted))] flex items-center justify-between gap-1">
-                                    <span>Out</span>
+                                  <div className="text-[11px] text-[rgb(var(--muted))] flex items-center justify-between gap-1">
+                                    <span>End</span>
                                     <span
                                       className="font-mono font-black text-rose-400 tabular-nums notranslate"
                                       translate="no"
                                     >
-                                      {formatTimeHhMm(row?.end_time)}
+                                      {row?.end_time
+                                        ? formatTimeHhMm(row.end_time)
+                                        : '--:--'}
                                     </span>
                                   </div>
                                 </div>
                               ) : (
-                                <div className="text-[11px] text-[rgb(var(--muted))] py-2 text-center">
+                                <div className="text-[11px] font-semibold text-[rgb(var(--muted))] py-2.5 text-center rounded-xl bg-[rgb(var(--panel)/0.6)] border border-dashed border-[rgb(var(--line)/0.12)]">
                                   Not set
                                 </div>
                               )}
+
                               {row?.owner_note && (
-                                <p className="text-[10px] text-[rgb(var(--muted))] break-words">
+                                <div className="rounded-lg bg-amber-500/10 border border-amber-500/20 px-2 py-1.5 text-[10px] font-semibold text-amber-300 break-words">
                                   {row.owner_note}
-                                </p>
+                                </div>
                               )}
                             </div>
                           </div>

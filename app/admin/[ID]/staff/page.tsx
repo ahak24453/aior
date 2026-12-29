@@ -122,8 +122,10 @@ export interface SubscriptionEvaluation {
 }
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
+const MINUTES_PER_DAY = 24 * 60;
 const LANGUAGE_COOKIE_NAME = 'restaurant_preferred_lang';
 const MAX_EXCEL_BYTES = 10 * 1024 * 1024;
+const TEMPLATES_BUCKET = 'templates';
 
 const SUBSCRIPTION_TEXT = {
   lockedPageInPrefix: 'locked page in',
@@ -321,10 +323,6 @@ function readLanguageCookie(): PreferredLanguage | null {
   return normalizeDbLanguage(raw);
 }
 
-/**
- * Syncs Google Translate cookie (`googtrans`) so external browser translation
- * translates English UI strings while keeping the codebase strictly English.
- */
 function syncTranslationCookies(lang: PreferredLanguage): void {
   if (typeof document === 'undefined') return;
   const maxAge = 60 * 60 * 24 * 365;
@@ -784,10 +782,45 @@ function normalizeDutyHours(val: unknown): number {
 }
 
 function formatMinutesToHhMm(totalMinutes: number): string {
-  const clamped = Math.max(0, Math.min(23 * 60 + 59, Math.round(totalMinutes)));
-  const h = Math.floor(clamped / 60);
-  const m = clamped % 60;
+  const wrapped =
+    ((Math.round(totalMinutes) % MINUTES_PER_DAY) + MINUTES_PER_DAY) %
+    MINUTES_PER_DAY;
+  const h = Math.floor(wrapped / 60);
+  const m = wrapped % 60;
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+function parseTimeToMinutes(hhmm: string | null): number | null {
+  if (!hhmm) return null;
+  const m = hhmm.trim().match(/^(\d{1,2}):(\d{2})/);
+  if (!m) return null;
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  if (
+    Number.isNaN(h) ||
+    Number.isNaN(min) ||
+    h < 0 ||
+    h > 23 ||
+    min < 0 ||
+    min > 59
+  ) {
+    return null;
+  }
+  return h * 60 + min;
+}
+
+function isValidShiftRange(startHhMm: string, endHhMm: string): boolean {
+  const s = parseTimeToMinutes(startHhMm);
+  const e = parseTimeToMinutes(endHhMm);
+  if (s === null || e === null) return false;
+  return s !== e;
+}
+
+function isOvernightShift(startHhMm: string, endHhMm: string): boolean {
+  const s = parseTimeToMinutes(startHhMm);
+  const e = parseTimeToMinutes(endHhMm);
+  if (s === null || e === null) return false;
+  return e < s;
 }
 
 function computeEndTimeFromDutyHours(
@@ -797,20 +830,22 @@ function computeEndTimeFromDutyHours(
 ): string {
   const startMin = parseTimeToMinutes(startHhMm) ?? 9 * 60;
   const dutyMin = Math.round(normalizeDutyHours(dutyHours) * 60);
-  let targetEndMin = startMin + dutyMin;
+  const effectiveDutyMin = Math.min(dutyMin, MINUTES_PER_DAY - 1);
 
   if (maxCloseHhMm) {
-    const closeMin = parseTimeToMinutes(maxCloseHhMm);
-    if (closeMin !== null && closeMin > startMin) {
-      targetEndMin = Math.min(targetEndMin, closeMin);
+    const rawCloseMin = parseTimeToMinutes(maxCloseHhMm);
+    if (rawCloseMin !== null && rawCloseMin !== startMin) {
+      const closeDuration =
+        rawCloseMin > startMin
+          ? rawCloseMin - startMin
+          : MINUTES_PER_DAY - startMin + rawCloseMin;
+      return formatMinutesToHhMm(
+        startMin + Math.min(effectiveDutyMin, closeDuration)
+      );
     }
   }
 
-  targetEndMin = Math.min(targetEndMin, 23 * 60 + 59);
-  if (targetEndMin <= startMin) {
-    targetEndMin = Math.min(startMin + 60, 23 * 60 + 59);
-  }
-  return formatMinutesToHhMm(targetEndMin);
+  return formatMinutesToHhMm(startMin + effectiveDutyMin);
 }
 
 const UI_COPY = {
@@ -886,13 +921,13 @@ const UI_COPY = {
     'After updating the schedule, please click Save Schedule.',
   pastOrTodayLockedMsg:
     'Past dates and today cannot be modified; changes are allowed for upcoming days only.',
+  overnightHint: 'Overnight shift: finishes next day (+1d) under this business date.',
   name: 'Name',
   start: 'Start',
   finish: 'Finish',
   attendanceTitle: 'Monthly Attendance',
   attendanceHint: '',
   downloadPdf: 'Download PDF',
-  downloadExcel: 'Download Excel',
   allStaff: 'All Staff',
   days: 'Days',
   late: 'Late',
@@ -954,6 +989,7 @@ const UI_COPY = {
   exportTo: 'To',
   exportAction: 'Download PDF',
   exportSuccess: 'Report generated successfully.',
+  templateFromBucketSuccess: 'Template downloaded from templates bucket.',
   popupBlocked: 'Please allow pop-ups to print or export PDF.',
   printedAt: 'Printed At',
   reportScheduleTitle: 'Schedule',
@@ -978,7 +1014,7 @@ const UI_COPY = {
   excelExportError: 'Failed to generate Excel file.',
   missingSupabaseError: 'Database environment variables are missing.',
   loadFailedError: 'Failed to load staff data.',
-  endAfterStartError: 'End time must be later than start time.',
+  sameShiftTimeError: 'End time cannot be the same as start time.',
   requiredStaffFieldsError:
     'Please fill full name, username, and password.',
   saveScheduleFailedError: 'Failed to save monthly schedule.',
@@ -1206,10 +1242,13 @@ function enumerateIsoDatesInRange(
   if (Number.isNaN(start) || Number.isNaN(end) || end < start) return [];
 
   const result: { isoDate: string; dayKey: WeekDayKey }[] = [];
-  const dayMs = MS_PER_DAY;
   const maxDays = 180;
 
-  for (let ts = start, count = 0; ts <= end && count < maxDays; ts += dayMs, count++) {
+  for (
+    let ts = start, count = 0;
+    ts <= end && count < maxDays;
+    ts += MS_PER_DAY, count++
+  ) {
     const dt = new Date(ts);
     const isoDate = dt.toISOString().slice(0, 10);
     const jsDay = dt.getUTCDay();
@@ -1274,13 +1313,6 @@ function normalizeHhMm(raw: string): string | null {
   return `${String(h).padStart(2, '0')}:${String(min).padStart(2, '0')}`;
 }
 
-function isEndAfterStart(startHhMm: string, endHhMm: string): boolean {
-  const s = parseTimeToMinutes(startHhMm);
-  const e = parseTimeToMinutes(endHhMm);
-  if (s === null || e === null) return false;
-  return e > s;
-}
-
 function extractExcelCellText(value: ExcelJS.CellValue): string {
   if (value === null || value === undefined) return '';
   if (
@@ -1302,7 +1334,11 @@ function extractExcelCellText(value: ExcelJS.CellValue): string {
     if ('richText' in value && Array.isArray(value.richText)) {
       return value.richText.map((part) => part.text || '').join('');
     }
-    if ('result' in value && value.result !== undefined && value.result !== null) {
+    if (
+      'result' in value &&
+      value.result !== undefined &&
+      value.result !== null
+    ) {
       return String(value.result);
     }
     if ('text' in value && typeof value.text === 'string') {
@@ -1362,6 +1398,36 @@ function triggerBlobDownload(blob: Blob, filename: string): void {
   a.click();
   a.remove();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function tryDownloadTemplateFromBucket(params: {
+  supabase: SupabaseClient | null;
+  candidatePaths: string[];
+  downloadFilename: string;
+}): Promise<boolean> {
+  const { supabase, candidatePaths, downloadFilename } = params;
+  if (!supabase) return false;
+
+  for (const path of candidatePaths) {
+    try {
+      const { data, error } = await supabase.storage
+        .from(TEMPLATES_BUCKET)
+        .download(path);
+      if (!error && data) {
+        const blob =
+          data instanceof Blob
+            ? data
+            : new Blob([data], {
+                type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+              });
+        triggerBlobDownload(blob, downloadFilename);
+        return true;
+      }
+    } catch {
+      // try next candidate path
+    }
+  }
+  return false;
 }
 
 async function downloadHorizontalScheduleXlsx(params: {
@@ -1671,7 +1737,11 @@ async function downloadHorizontalScheduleXlsx(params: {
             const bg = locked.noteType === 'holiday' ? 'FFD9E1F2' : 'FFE7E6E6';
             [startCol, endCol].forEach((cIdx) => {
               const cc = sheet.getCell(currentRow, cIdx);
-              cc.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: bg } };
+              cc.fill = {
+                type: 'pattern',
+                pattern: 'solid',
+                fgColor: { argb: bg },
+              };
               cc.border = thinBorder;
             });
           } else if (draft?.is_day_off_or_leave) {
@@ -1689,7 +1759,11 @@ async function downloadHorizontalScheduleXlsx(params: {
                 : 'FFFFFF00';
             [startCol, endCol].forEach((cIdx) => {
               const cc = sheet.getCell(currentRow, cIdx);
-              cc.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: bg } };
+              cc.fill = {
+                type: 'pattern',
+                pattern: 'solid',
+                fgColor: { argb: bg },
+              };
               cc.border = thinBorder;
             });
           } else {
@@ -2038,18 +2112,6 @@ function openPrintablePdfReport(options: {
   return true;
 }
 
-function parseTimeToMinutes(hhmm: string | null): number | null {
-  if (!hhmm) return null;
-  const m = hhmm.trim().match(/^(\d{1,2}):(\d{2})/);
-  if (!m) return null;
-  const h = Number(m[1]);
-  const min = Number(m[2]);
-  if (Number.isNaN(h) || Number.isNaN(min) || h < 0 || h > 23 || min < 0 || min > 59) {
-    return null;
-  }
-  return h * 60 + min;
-}
-
 function formatMinutesDuration(totalMin: number): string {
   const safe = Math.max(0, Math.round(totalMin));
   const h = Math.floor(safe / 60);
@@ -2196,7 +2258,9 @@ function buildDraftsForMonth(params: {
             ? !wh.is_open
             : day.dayKey === 'sunday';
         const defaultStart =
-          wh?.open && normalizeHhMm(wh.open) ? normalizeHhMm(wh.open)! : '09:00';
+          wh?.open && normalizeHhMm(wh.open)
+            ? normalizeHhMm(wh.open)!
+            : '09:00';
         const defaultClose =
           wh?.close && normalizeHhMm(wh.close) ? normalizeHhMm(wh.close)! : null;
         const defaultEnd = computeEndTimeFromDutyHours(
@@ -2429,10 +2493,13 @@ export default function StaffManagementPage() {
         window.clearTimeout(feedbackTimerRef.current);
       }
       setFeedback({ type, text });
-      feedbackTimerRef.current = window.setTimeout(() => {
-        setFeedback((cur) => (cur?.text === text ? null : cur));
-        feedbackTimerRef.current = null;
-      }, type === 'warning' ? 9000 : 5000);
+      feedbackTimerRef.current = window.setTimeout(
+        () => {
+          setFeedback((cur) => (cur?.text === text ? null : cur));
+          feedbackTimerRef.current = null;
+        },
+        type === 'warning' ? 9000 : 5000
+      );
     },
     []
   );
@@ -2969,8 +3036,7 @@ export default function StaffManagementPage() {
       const noteType: 'vacation' | 'holiday' =
         lv.leave_type === 'holiday' ? 'holiday' : 'vacation';
       const reason =
-        lv.reason?.trim() ||
-        (noteType === 'holiday' ? t.holiday : t.vacation);
+        lv.reason?.trim() || (noteType === 'holiday' ? t.holiday : t.vacation);
       for (const d of dates) {
         map.set(`${lv.staff_id}__${d.isoDate}`, {
           noteType,
@@ -3104,10 +3170,12 @@ export default function StaffManagementPage() {
               ? normalizeHhMm(wh.open)!
               : draft?.start_time || '09:00';
           const defaultClose =
-            wh?.close && normalizeHhMm(wh.close) ? normalizeHhMm(wh.close)! : null;
+            wh?.close && normalizeHhMm(wh.close)
+              ? normalizeHhMm(wh.close)!
+              : null;
           const start = draft?.start_time || defaultStart;
           const end =
-            draft?.end_time && isEndAfterStart(start, draft.end_time)
+            draft?.end_time && isValidShiftRange(start, draft.end_time)
               ? draft.end_time
               : computeEndTimeFromDutyHours(
                   start,
@@ -3222,6 +3290,13 @@ export default function StaffManagementPage() {
       2,
       '0'
     )}_schedule`;
+    let candidatePaths: string[] = [
+      `schedule_template_${zonedNow.year}-${String(zonedNow.month).padStart(
+        2,
+        '0'
+      )}.xlsx`,
+      'schedule_template_current_month.xlsx',
+    ];
 
     if (templateMode === 'next_month') {
       days = nextMonthDays;
@@ -3229,14 +3304,22 @@ export default function StaffManagementPage() {
         2,
         '0'
       )}_schedule`;
+      candidatePaths = [
+        `schedule_template_${nextMonthYm.year}-${String(
+          nextMonthYm.month
+        ).padStart(2, '0')}.xlsx`,
+        'schedule_template_next_month.xlsx',
+      ];
     } else if (templateMode === 'current_week') {
       const r = getCurrentWeekMondayToSundayRange(zonedNow.isoDate);
       days = enumerateDaysBetween(r.from, r.to);
       suffix = `week_${r.from}_to_${r.to}`;
+      candidatePaths = ['schedule_template_current_week.xlsx'];
     } else if (templateMode === 'next_week') {
       const r = getNextWeekMondayToSundayRange(zonedNow.isoDate);
       days = enumerateDaysBetween(r.from, r.to);
       suffix = `next_week_${r.from}_to_${r.to}`;
+      candidatePaths = ['schedule_template_next_week.xlsx'];
     }
 
     const draftsSource =
@@ -3244,18 +3327,30 @@ export default function StaffManagementPage() {
 
     setDownloadingTemplate(true);
     try {
-      await downloadHorizontalScheduleXlsx({
-        filename: `schedule_template_${suffix}.xlsx`,
-        restaurantName: restaurantMeta.name || restaurantId || 'Restaurant',
-        days,
-        staffList,
-        scheduleDrafts: draftsSource,
-        approvedLeaveLocksByStaffDate,
-        leavesList,
-        t,
+      const supabase = getSupabaseClient();
+      const filename = `schedule_template_${suffix}.xlsx`;
+      const downloadedFromBucket = await tryDownloadTemplateFromBucket({
+        supabase,
+        candidatePaths,
+        downloadFilename: filename,
       });
+
+      if (!downloadedFromBucket) {
+        await downloadHorizontalScheduleXlsx({
+          filename,
+          restaurantName: restaurantMeta.name || restaurantId || 'Restaurant',
+          days,
+          staffList,
+          scheduleDrafts: draftsSource,
+          approvedLeaveLocksByStaffDate,
+          leavesList,
+          t,
+        });
+        notify('success', t.exportSuccess);
+      } else {
+        notify('success', t.templateFromBucketSuccess);
+      }
       setTemplateModalOpen(false);
-      notify('success', t.exportSuccess);
     } catch {
       notify('error', t.excelExportError);
     } finally {
@@ -3286,8 +3381,7 @@ export default function StaffManagementPage() {
       const buffer = await file.arrayBuffer();
       const workbook = new ExcelJS.Workbook();
       await workbook.xlsx.load(buffer);
-      const sheet =
-        workbook.getWorksheet('Schedule') || workbook.worksheets[0];
+      const sheet = workbook.getWorksheet('Schedule') || workbook.worksheets[0];
       if (!sheet) {
         notify('error', t.excelSheetError);
         return;
@@ -3475,7 +3569,7 @@ export default function StaffManagementPage() {
           if (
             startNorm &&
             finishNorm &&
-            isEndAfterStart(startNorm, finishNorm)
+            isValidShiftRange(startNorm, finishNorm)
           ) {
             upsertPayload.push({
               restaurant_id: restaurantId,
@@ -3488,11 +3582,14 @@ export default function StaffManagementPage() {
               day_note_type: 'none',
               owner_note: null,
             });
+            const overnightTag = isOvernightShift(startNorm, finishNorm)
+              ? ' (+1d)'
+              : '';
             appliedDetails.push({
               staffId: member.id,
               staffName: member.full_name,
               isoDate: group.isoDate,
-              summary: `${startNorm} - ${finishNorm}`,
+              summary: `${startNorm} - ${finishNorm}${overnightTag}`,
             });
             appliedCount++;
             if (group.isoDate >= nextMonthStartIso) touchedNextMonth = true;
@@ -3617,8 +3714,10 @@ export default function StaffManagementPage() {
             isOff: true,
           };
         }
+        const st = draft.start_time || '09:00';
+        const en = draft.end_time || '17:00';
         return {
-          text: `${draft.start_time || '09:00'}-${draft.end_time || '17:00'}`,
+          text: `${st}-${en}${isOvernightShift(st, en) ? ' (+1d)' : ''}`,
           isOff: false,
         };
       }
@@ -3626,10 +3725,10 @@ export default function StaffManagementPage() {
       if (row?.is_day_off_or_leave) {
         return { text: getDayOffCode(row.day_note_type), isOff: true };
       }
+      const st = formatTimeShort(row?.start_time || '09:00');
+      const en = formatTimeShort(row?.end_time || '17:00');
       return {
-        text: `${formatTimeShort(row?.start_time || '09:00')}-${formatTimeShort(
-          row?.end_time || '17:00'
-        )}`,
+        text: `${st}-${en}${isOvernightShift(st, en) ? ' (+1d)' : ''}`,
         isOff: false,
       };
     };
@@ -3758,11 +3857,11 @@ export default function StaffManagementPage() {
     }
     if (!editDraft.is_day_off_or_leave) {
       if (!editDraft.start_time || !editDraft.end_time) {
-        notify('error', t.endAfterStartError);
+        notify('error', t.sameShiftTimeError);
         return;
       }
-      if (!isEndAfterStart(editDraft.start_time, editDraft.end_time)) {
-        notify('error', t.endAfterStartError);
+      if (!isValidShiftRange(editDraft.start_time, editDraft.end_time)) {
+        notify('error', t.sameShiftTimeError);
         return;
       }
     }
@@ -3816,11 +3915,11 @@ export default function StaffManagementPage() {
 
           if (
             !cell.is_day_off_or_leave &&
-            !isEndAfterStart(cell.start_time, cell.end_time)
+            !isValidShiftRange(cell.start_time, cell.end_time)
           ) {
             notify(
               'error',
-              `${member.full_name} (${day.isoDate}): ${t.endAfterStartError}`
+              `${member.full_name} (${day.isoDate}): ${t.sameShiftTimeError}`
             );
             setSavingSchedule(false);
             return;
@@ -4326,7 +4425,7 @@ export default function StaffManagementPage() {
                 ? null
                 : schedCell?.start_time || null)
           );
-      const scheduledEndMin = schedRow?.is_day_off_or_leave
+      const rawScheduledEndMin = schedRow?.is_day_off_or_leave
         ? null
         : parseTimeToMinutes(
             schedRow?.end_time ||
@@ -4335,12 +4434,35 @@ export default function StaffManagementPage() {
                 : schedCell?.end_time || null)
           );
 
+      const isScheduledOvernight =
+        scheduledStartMin !== null &&
+        rawScheduledEndMin !== null &&
+        rawScheduledEndMin < scheduledStartMin;
+
+      const scheduledEndAdjusted =
+        rawScheduledEndMin === null
+          ? null
+          : isScheduledOvernight
+          ? rawScheduledEndMin + MINUTES_PER_DAY
+          : rawScheduledEndMin;
+
       const meta = parseAttendanceNotes(rec?.notes || null);
       const status: AttendanceStatus =
         rec?.status || (isDayOffOrLeave ? 'off' : 'absent');
 
       const checkInMin = parseTimeToMinutes(rec?.check_in || null);
-      const checkOutMin = parseTimeToMinutes(rec?.check_out || null);
+      const rawCheckOutMin = parseTimeToMinutes(rec?.check_out || null);
+
+      const checkOutAdjusted =
+        rawCheckOutMin === null
+          ? null
+          : checkInMin !== null && rawCheckOutMin < checkInMin
+          ? rawCheckOutMin + MINUTES_PER_DAY
+          : isScheduledOvernight &&
+            scheduledStartMin !== null &&
+            rawCheckOutMin < scheduledStartMin
+          ? rawCheckOutMin + MINUTES_PER_DAY
+          : rawCheckOutMin;
 
       let lateMinutes = 0;
       if (
@@ -4364,10 +4486,10 @@ export default function StaffManagementPage() {
       if (
         status !== 'off' &&
         status !== 'absent' &&
-        checkOutMin !== null &&
-        scheduledEndMin !== null
+        checkOutAdjusted !== null &&
+        scheduledEndAdjusted !== null
       ) {
-        const diffOut = checkOutMin - scheduledEndMin;
+        const diffOut = checkOutAdjusted - scheduledEndAdjusted;
         if (diffOut > 0) {
           overtimeMinutes = diffOut;
         }
@@ -4393,10 +4515,10 @@ export default function StaffManagementPage() {
       if (
         status !== 'off' &&
         status !== 'absent' &&
-        checkOutMin !== null &&
-        scheduledEndMin !== null
+        checkOutAdjusted !== null &&
+        scheduledEndAdjusted !== null
       ) {
-        if (scheduledEndMin - checkOutMin > 2) {
+        if (scheduledEndAdjusted - checkOutAdjusted > 2) {
           isEarlyExit = true;
         }
       }
@@ -4407,12 +4529,9 @@ export default function StaffManagementPage() {
           status === 'late' ||
           status === 'overtime') &&
         checkInMin !== null &&
-        checkOutMin !== null
+        checkOutAdjusted !== null
       ) {
-        const span =
-          checkOutMin >= checkInMin
-            ? checkOutMin - checkInMin
-            : 24 * 60 - checkInMin + checkOutMin;
+        const span = Math.max(0, checkOutAdjusted - checkInMin);
         workedMinutes = Math.max(0, span - meta.breakMinutes);
       }
 
@@ -4451,6 +4570,12 @@ export default function StaffManagementPage() {
         currentMonthDrafts[rec.staff_id]?.[rec.work_date] ??
         nextMonthDrafts[rec.staff_id]?.[rec.work_date];
 
+      const scheduledStart = schedRow?.start_time
+        ? formatTimeShort(schedRow.start_time)
+        : draftCell && !draftCell.is_day_off_or_leave
+        ? draftCell.start_time
+        : null;
+
       const scheduledEnd = schedRow?.end_time
         ? formatTimeShort(schedRow.end_time)
         : draftCell && !draftCell.is_day_off_or_leave
@@ -4461,16 +4586,38 @@ export default function StaffManagementPage() {
         ? formatTimeShort(rec.check_out)
         : null;
 
-      const schedEndMin = parseTimeToMinutes(scheduledEnd);
-      const checkOutMin = parseTimeToMinutes(actualCheckOut);
+      const schedStartMin = parseTimeToMinutes(scheduledStart);
+      const rawSchedEndMin = parseTimeToMinutes(scheduledEnd);
+      const rawCheckOutMin = parseTimeToMinutes(actualCheckOut);
+
+      const isOvernight =
+        schedStartMin !== null &&
+        rawSchedEndMin !== null &&
+        rawSchedEndMin < schedStartMin;
+
+      const schedEndAdjusted =
+        rawSchedEndMin === null
+          ? null
+          : isOvernight
+          ? rawSchedEndMin + MINUTES_PER_DAY
+          : rawSchedEndMin;
+
+      const checkOutAdjusted =
+        rawCheckOutMin === null
+          ? null
+          : isOvernight &&
+            schedStartMin !== null &&
+            rawCheckOutMin < schedStartMin
+          ? rawCheckOutMin + MINUTES_PER_DAY
+          : rawCheckOutMin;
 
       let computedExtra = 0;
       if (
-        schedEndMin !== null &&
-        checkOutMin !== null &&
-        checkOutMin > schedEndMin
+        schedEndAdjusted !== null &&
+        checkOutAdjusted !== null &&
+        checkOutAdjusted > schedEndAdjusted
       ) {
-        computedExtra = checkOutMin - schedEndMin;
+        computedExtra = checkOutAdjusted - schedEndAdjusted;
       } else if (
         typeof rec.overtime_minutes === 'number' &&
         rec.overtime_minutes > 0
@@ -4682,8 +4829,7 @@ export default function StaffManagementPage() {
     } catch (err) {
       notify(
         'error',
-        (err as { message?: string })?.message ||
-          t.saveAttendanceFailedError
+        (err as { message?: string })?.message || t.saveAttendanceFailedError
       );
     } finally {
       setSavingAttendance(false);
@@ -4839,9 +4985,7 @@ export default function StaffManagementPage() {
               : t.noLabel;
 
             const lateText =
-              s.lateMinutes > 0
-                ? formatMinutesDuration(s.lateMinutes)
-                : '—';
+              s.lateMinutes > 0 ? formatMinutesDuration(s.lateMinutes) : '—';
 
             const extraTimeText =
               s.overtimeMinutes > 0
@@ -4937,7 +5081,9 @@ export default function StaffManagementPage() {
     const fullUrl =
       typeof window !== 'undefined' && window.location?.origin
         ? `${window.location.origin}${
-            restaurantId ? `/staff/${encodeURIComponent(restaurantId)}` : '/staff'
+            restaurantId
+              ? `/staff/${encodeURIComponent(restaurantId)}`
+              : '/staff'
           }`
         : teamPortalUrl;
     try {
@@ -4970,6 +5116,10 @@ export default function StaffManagementPage() {
     activeScheduleTab === 'next_month'
       ? hasNextMonthUnsavedChanges
       : hasCurrentMonthUnsavedChanges;
+
+  const isEditDraftOvernight =
+    !editDraft.is_day_off_or_leave &&
+    isOvernightShift(editDraft.start_time, editDraft.end_time);
 
   return (
     <div
@@ -5082,7 +5232,10 @@ export default function StaffManagementPage() {
                   onClick={handleCopyPortalLink}
                   className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] hover:border-indigo-500/40 text-xs font-bold transition cursor-pointer shrink-0"
                 >
-                  <Link2 className="w-3.5 h-3.5 text-indigo-400 shrink-0" aria-hidden />
+                  <Link2
+                    className="w-3.5 h-3.5 text-indigo-400 shrink-0"
+                    aria-hidden
+                  />
                   <span className="whitespace-nowrap">{t.teamPortalLink}</span>
                 </button>
 
@@ -5139,9 +5292,15 @@ export default function StaffManagementPage() {
                 }`}
               >
                 {feedback.type === 'success' ? (
-                  <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 sm:mt-0" aria-hidden />
+                  <CheckCircle2
+                    className="w-4 h-4 shrink-0 mt-0.5 sm:mt-0"
+                    aria-hidden
+                  />
                 ) : (
-                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 sm:mt-0" aria-hidden />
+                  <AlertCircle
+                    className="w-4 h-4 shrink-0 mt-0.5 sm:mt-0"
+                    aria-hidden
+                  />
                 )}
                 <span className="break-words">{feedback.text}</span>
               </div>
@@ -5361,7 +5520,10 @@ export default function StaffManagementPage() {
                                   className="p-0.5 rounded hover:bg-[rgb(var(--panel))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] cursor-pointer"
                                 >
                                   {isPassVisible ? (
-                                    <EyeOff className="w-3.5 h-3.5" aria-hidden />
+                                    <EyeOff
+                                      className="w-3.5 h-3.5"
+                                      aria-hidden
+                                    />
                                   ) : (
                                     <Eye className="w-3.5 h-3.5" aria-hidden />
                                   )}
@@ -5434,7 +5596,7 @@ export default function StaffManagementPage() {
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
-                      disabled={staffList.length === 0}
+                      disabled={downloadingTemplate}
                       onClick={() => {
                         setTemplateMode(
                           activeScheduleTab === 'next_month'
@@ -5445,10 +5607,17 @@ export default function StaffManagementPage() {
                       }}
                       className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.16)] hover:border-emerald-500/50 text-xs font-black transition cursor-pointer disabled:opacity-50"
                     >
-                      <FileSpreadsheet
-                        className="w-3.5 h-3.5 text-emerald-400"
-                        aria-hidden
-                      />
+                      {downloadingTemplate ? (
+                        <Loader2
+                          className="w-3.5 h-3.5 animate-spin text-emerald-400"
+                          aria-hidden
+                        />
+                      ) : (
+                        <FileSpreadsheet
+                          className="w-3.5 h-3.5 text-emerald-400"
+                          aria-hidden
+                        />
+                      )}
                       <span>{t.downloadTemplate}</span>
                     </button>
 
@@ -5507,7 +5676,9 @@ export default function StaffManagementPage() {
                           addingScheduleForTab === activeScheduleTab ||
                           staffList.length === 0
                         }
-                        onClick={() => handleAddScheduleForTab(activeScheduleTab)}
+                        onClick={() =>
+                          handleAddScheduleForTab(activeScheduleTab)
+                        }
                         className="save-schedule-blink inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-black border transition cursor-pointer disabled:opacity-60"
                       >
                         {addingScheduleForTab === activeScheduleTab ? (
@@ -5578,7 +5749,7 @@ export default function StaffManagementPage() {
                               <th
                                 key={day.isoDate}
                                 colSpan={2}
-                                className={`border-e border-b border-[rgb(var(--line)/0.14)] px-2 py-2 text-center font-black min-w-[118px] whitespace-nowrap ${
+                                className={`border-e border-b border-[rgb(var(--line)/0.14)] px-2 py-2 text-center font-black min-w-[132px] whitespace-nowrap ${
                                   isToday
                                     ? 'bg-indigo-600 text-white'
                                     : 'bg-[rgb(var(--panel-2))]'
@@ -5630,6 +5801,10 @@ export default function StaffManagementPage() {
                               const isOff =
                                 Boolean(lockedLeave) ||
                                 Boolean(cell?.is_day_off_or_leave);
+                              const cellStart = cell?.start_time || '09:00';
+                              const cellEnd = cell?.end_time || '17:00';
+                              const cellOvernight =
+                                !isOff && isOvernightShift(cellStart, cellEnd);
 
                               if (lockedLeave) {
                                 return (
@@ -5648,7 +5823,10 @@ export default function StaffManagementPage() {
                                         aria-hidden
                                       />
                                       <span>
-                                        {getDayOffLabel(lockedLeave.noteType, t)}
+                                        {getDayOffLabel(
+                                          lockedLeave.noteType,
+                                          t
+                                        )}
                                       </span>
                                     </div>
                                   </td>
@@ -5683,8 +5861,8 @@ export default function StaffManagementPage() {
                                               cell?.day_note_type || 'day_off',
                                               t
                                             )
-                                          : `${cell?.start_time || '09:00'} - ${
-                                              cell?.end_time || '17:00'
+                                          : `${cellStart} - ${cellEnd}${
+                                              cellOvernight ? ' +1d' : ''
                                             }`}
                                       </span>
                                     </button>
@@ -5707,7 +5885,7 @@ export default function StaffManagementPage() {
                                         day
                                       )
                                     }
-                                    className={`w-full h-10 rounded-lg font-bold text-[11px] flex items-center justify-center transition cursor-pointer whitespace-nowrap px-2 ${
+                                    className={`w-full h-10 rounded-lg font-bold text-[11px] flex items-center justify-center transition cursor-pointer whitespace-nowrap px-1.5 ${
                                       isOff
                                         ? 'bg-rose-600 text-white hover:bg-rose-500'
                                         : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--fg))] hover:border-indigo-500/50 border border-[rgb(var(--line)/0.12)]'
@@ -5722,11 +5900,14 @@ export default function StaffManagementPage() {
                                       </span>
                                     ) : (
                                       <span className="grid grid-cols-2 w-full divide-x divide-[rgb(var(--line)/0.15)] font-mono tabular-nums notranslate">
-                                        <span className="px-1">
-                                          {cell?.start_time || '09:00'}
-                                        </span>
-                                        <span className="px-1">
-                                          {cell?.end_time || '17:00'}
+                                        <span className="px-1">{cellStart}</span>
+                                        <span className="px-1 inline-flex items-center justify-center gap-0.5">
+                                          <span>{cellEnd}</span>
+                                          {cellOvernight && (
+                                            <span className="text-[8px] font-black text-indigo-400">
+                                              +1d
+                                            </span>
+                                          )}
                                         </span>
                                       </span>
                                     )}
@@ -5781,18 +5962,6 @@ export default function StaffManagementPage() {
                       />
                       <span>{t.downloadPdf}</span>
                     </button>
-
-                    <button
-                      type="button"
-                      onClick={() => handleExportAttendance('excel')}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.16)] hover:border-emerald-500/50 text-xs font-black transition cursor-pointer"
-                    >
-                      <FileSpreadsheet
-                        className="w-3.5 h-3.5 text-emerald-400"
-                        aria-hidden
-                      />
-                      <span>{t.downloadExcel}</span>
-                    </button>
                   </div>
                 </div>
 
@@ -5832,7 +6001,9 @@ export default function StaffManagementPage() {
                       </thead>
                       <tbody>
                         {attendanceStaffRows.map((member) => {
-                          const sum = attendanceSummaryByStaff.get(member.id) || {
+                          const sum = attendanceSummaryByStaff.get(
+                            member.id
+                          ) || {
                             presentDays: 0,
                             lateCount: 0,
                             earlyExitCount: 0,
@@ -5911,7 +6082,8 @@ export default function StaffManagementPage() {
                                       )}
                                       {stats.overtimeMinutes > 0 && (
                                         <span className="text-[9px] text-indigo-200 font-black">
-                                          +{formatMinutesDuration(
+                                          +
+                                          {formatMinutesDuration(
                                             stats.overtimeMinutes
                                           )}
                                         </span>
@@ -6369,7 +6541,7 @@ export default function StaffManagementPage() {
                   <button
                     type="button"
                     onClick={() => setTemplateModalOpen(false)}
-                    className="px-4 py-2 rounded-xl bg-[rgb(var(--panel-2))] text-xs font-bold cursor-pointer"
+                    className="px-4 py-2 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] text-xs font-bold cursor-pointer"
                   >
                     {t.cancel}
                   </button>
@@ -6377,7 +6549,7 @@ export default function StaffManagementPage() {
                     type="button"
                     disabled={downloadingTemplate}
                     onClick={handleDownloadScheduleTemplate}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black cursor-pointer disabled:opacity-50"
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black transition cursor-pointer disabled:opacity-50"
                   >
                     {downloadingTemplate ? (
                       <Loader2
@@ -6385,7 +6557,7 @@ export default function StaffManagementPage() {
                         aria-hidden
                       />
                     ) : (
-                      <Download className="w-4 h-4" aria-hidden />
+                      <FileSpreadsheet className="w-4 h-4" aria-hidden />
                     )}
                     <span>{t.downloadTemplate}</span>
                   </button>
@@ -6395,16 +6567,15 @@ export default function StaffManagementPage() {
           )}
 
           {uploadModalState && (
-            <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
-              <div className="w-full max-w-2xl rounded-3xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] p-6 space-y-4 max-h-[88dvh] overflow-y-auto">
+            <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
+              <div className="w-full max-w-2xl max-h-[90dvh] overflow-y-auto rounded-3xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.16)] p-6 space-y-5 shadow-2xl">
                 <div className="flex items-center justify-between gap-3">
-                  <div>
-                    <h3 className="text-sm font-black">
-                      {t.uploadModalTitle}
-                    </h3>
-                    <p className="text-[11px] text-[rgb(var(--muted))]">
-                      {t.teamMembers}: {uploadModalState.matchedMembersCount}
-                    </p>
+                  <div className="flex items-center gap-2.5">
+                    <FileSpreadsheet
+                      className="w-5 h-5 text-emerald-400 shrink-0"
+                      aria-hidden
+                    />
+                    <h3 className="text-sm font-black">{t.uploadModalTitle}</h3>
                   </div>
                   <button
                     type="button"
@@ -6416,13 +6587,13 @@ export default function StaffManagementPage() {
                   </button>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="rounded-2xl bg-emerald-500/10 border border-emerald-500/30 p-3.5 space-y-2">
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-black text-emerald-300">
                         {t.uploadAppliedCardTitle}
                       </span>
-                      <span className="px-2 py-0.5 rounded-full text-[11px] font-black bg-emerald-500/20 text-emerald-200">
+                      <span className="px-2 py-0.5 rounded-md text-xs font-black bg-emerald-500/20 text-emerald-300 tabular-nums">
                         {uploadModalState.appliedDetails.length}
                       </span>
                     </div>
@@ -6431,21 +6602,16 @@ export default function StaffManagementPage() {
                         {t.uploadNoApplied}
                       </p>
                     ) : (
-                      <ul className="space-y-1.5 max-h-52 overflow-y-auto pe-1">
+                      <ul className="space-y-1.5 max-h-40 overflow-y-auto pe-1 text-[11px]">
                         {uploadModalState.appliedDetails.map((item, idx) => (
                           <li
-                            key={`${item.staffId}-${item.isoDate}-ok-${idx}`}
-                            className="rounded-xl bg-[rgb(var(--panel)/0.7)] border border-emerald-500/20 px-2.5 py-1.5 text-[11px] flex items-center justify-between gap-2"
+                            key={`${item.staffId}-${item.isoDate}-${idx}`}
+                            className="rounded-lg bg-[rgb(var(--panel)/0.75)] px-2.5 py-1.5 flex items-center justify-between gap-2"
                           >
-                            <div className="min-w-0">
-                              <p className="font-bold text-[rgb(var(--fg))] truncate notranslate">
-                                {item.staffName}
-                              </p>
-                              <p className="font-mono text-[10px] text-[rgb(var(--muted))] notranslate">
-                                {item.isoDate}
-                              </p>
-                            </div>
-                            <span className="shrink-0 px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-200 font-bold text-[10px] notranslate">
+                            <span className="font-bold truncate notranslate">
+                              {item.staffName} • {item.isoDate}
+                            </span>
+                            <span className="font-mono font-black text-emerald-300 shrink-0 notranslate">
                               {item.summary}
                             </span>
                           </li>
@@ -6458,14 +6624,14 @@ export default function StaffManagementPage() {
                     className={`rounded-2xl border p-3.5 space-y-2 ${
                       uploadModalState.skippedDetails.length > 0
                         ? 'import-failed-blink'
-                        : 'bg-rose-500/10 border-rose-500/30'
+                        : 'bg-[rgb(var(--panel-2))] border-[rgb(var(--line)/0.12)]'
                     }`}
                   >
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-black text-rose-300">
                         {t.uploadFailedCardTitle}
                       </span>
-                      <span className="px-2 py-0.5 rounded-full text-[11px] font-black bg-rose-500/25 text-rose-100">
+                      <span className="px-2 py-0.5 rounded-md text-xs font-black bg-rose-500/20 text-rose-300 tabular-nums">
                         {uploadModalState.skippedDetails.length}
                       </span>
                     </div>
@@ -6474,28 +6640,25 @@ export default function StaffManagementPage() {
                         {t.uploadNoLocked}
                       </p>
                     ) : (
-                      <ul className="space-y-1.5 max-h-52 overflow-y-auto pe-1">
+                      <ul className="space-y-1.5 max-h-40 overflow-y-auto pe-1 text-[11px]">
                         {uploadModalState.skippedDetails.map((item, idx) => (
                           <li
-                            key={`${item.staffId}-${item.isoDate}-skip-${idx}`}
-                            className="rounded-xl bg-[rgb(var(--panel)/0.8)] border border-rose-500/30 px-2.5 py-1.5 text-[11px] space-y-0.5"
+                            key={`${item.staffId}-${item.isoDate}-${idx}`}
+                            className="rounded-lg bg-[rgb(var(--panel)/0.8)] px-2.5 py-1.5 space-y-0.5"
                           >
                             <div className="flex items-center justify-between gap-2">
-                              <span className="font-bold text-[rgb(var(--fg))] truncate notranslate">
-                                {item.staffName}
+                              <span className="font-bold truncate notranslate">
+                                {item.staffName} • {item.isoDate}
                               </span>
-                              <span className="font-mono text-[10px] text-[rgb(var(--muted))] shrink-0 notranslate">
-                                {item.isoDate}
-                              </span>
+                              {item.attemptedValue && (
+                                <span className="font-mono text-[10px] text-amber-300 shrink-0 notranslate">
+                                  {item.attemptedValue}
+                                </span>
+                              )}
                             </div>
                             <p className="text-[10px] text-rose-200 font-semibold">
                               {getSkippedReasonLabel(item.reasonKind)}
                             </p>
-                            {item.attemptedValue && (
-                              <p className="text-[10px] text-amber-200/90 font-mono truncate notranslate">
-                                {item.attemptedValue}
-                              </p>
-                            )}
                           </li>
                         ))}
                       </ul>
@@ -6503,36 +6666,49 @@ export default function StaffManagementPage() {
                   </div>
                 </div>
 
-                {uploadModalState.lockedDetails.length > 0 && (
-                  <div className="rounded-2xl bg-rose-500/10 border border-rose-500/25 p-3.5 space-y-2">
-                    <p className="text-xs font-black text-rose-300">
-                      {t.uploadLockedListTitle} (
-                      {uploadModalState.lockedDetails.length})
+                <div className="rounded-2xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.1)] p-3.5 space-y-2">
+                  <h4 className="text-xs font-black text-rose-400">
+                    {t.uploadLockedListTitle} (
+                    {uploadModalState.lockedDetails.length})
+                  </h4>
+                  {uploadModalState.lockedDetails.length === 0 ? (
+                    <p className="text-xs text-[rgb(var(--muted))]">
+                      {t.uploadNoLocked}
                     </p>
-                    <ul className="space-y-1 text-[11px] text-rose-200 max-h-36 overflow-y-auto">
-                      {uploadModalState.lockedDetails.map((lk, idx) => (
+                  ) : (
+                    <ul className="space-y-1.5 max-h-44 overflow-y-auto pe-1">
+                      {uploadModalState.lockedDetails.map((item, idx) => (
                         <li
-                          key={`${lk.staffId}-${lk.isoDate}-${idx}`}
-                          className="flex flex-wrap items-center justify-between gap-2 border-b border-rose-500/15 pb-1 last:border-b-0"
+                          key={`${item.staffId}-${item.isoDate}-${idx}`}
+                          className="text-xs rounded-xl bg-[rgb(var(--panel))] border border-rose-500/20 px-3 py-2 flex flex-wrap items-center justify-between gap-2"
                         >
-                          <span className="font-bold notranslate">
-                            {lk.staffName} ({lk.isoDate}) —{' '}
-                            {getDayOffLabel(lk.noteType, t)}
-                          </span>
-                          <span className="text-[10px] text-rose-300/90">
-                            {lk.reason}
-                          </span>
+                          <div className="min-w-0">
+                            <span className="font-black notranslate">
+                              {item.staffName}
+                            </span>{' '}
+                            <span className="font-mono text-[11px] text-rose-400 notranslate">
+                              ({item.isoDate})
+                            </span>{' '}
+                            <span className="text-[11px] text-[rgb(var(--muted))]">
+                              — {getDayOffLabel(item.noteType, t)}: {item.reason}
+                            </span>
+                          </div>
+                          {item.attemptedValue && (
+                            <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-rose-500/15 text-rose-300 notranslate">
+                              {item.attemptedValue}
+                            </span>
+                          )}
                         </li>
                       ))}
                     </ul>
-                  </div>
-                )}
+                  )}
+                </div>
 
                 <div className="flex justify-end">
                   <button
                     type="button"
                     onClick={() => setUploadModalState(null)}
-                    className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black cursor-pointer"
+                    className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black transition cursor-pointer"
                   >
                     {t.close}
                   </button>
@@ -6556,15 +6732,15 @@ export default function StaffManagementPage() {
                   </button>
                 </div>
 
-                <div className="space-y-2 text-xs">
-                  <label className="block font-bold text-[rgb(var(--muted))]">
+                <div className="space-y-2">
+                  <label className="block text-xs font-bold text-[rgb(var(--muted))]">
                     {t.exportRange}
                   </label>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                     <button
                       type="button"
                       onClick={() => setExportRangeMode('month')}
-                      className={`px-3 py-2 rounded-xl font-bold border cursor-pointer ${
+                      className={`px-3 py-2 rounded-xl text-xs font-bold border cursor-pointer ${
                         exportRangeMode === 'month'
                           ? 'bg-indigo-600 text-white border-indigo-500'
                           : 'bg-[rgb(var(--panel-2))] border-[rgb(var(--line)/0.14)]'
@@ -6575,7 +6751,7 @@ export default function StaffManagementPage() {
                     <button
                       type="button"
                       onClick={() => setExportRangeMode('next_week')}
-                      className={`px-3 py-2 rounded-xl font-bold border cursor-pointer ${
+                      className={`px-3 py-2 rounded-xl text-xs font-bold border cursor-pointer ${
                         exportRangeMode === 'next_week'
                           ? 'bg-indigo-600 text-white border-indigo-500'
                           : 'bg-[rgb(var(--panel-2))] border-[rgb(var(--line)/0.14)]'
@@ -6586,7 +6762,7 @@ export default function StaffManagementPage() {
                     <button
                       type="button"
                       onClick={() => setExportRangeMode('custom')}
-                      className={`px-3 py-2 rounded-xl font-bold border cursor-pointer ${
+                      className={`px-3 py-2 rounded-xl text-xs font-bold border cursor-pointer ${
                         exportRangeMode === 'custom'
                           ? 'bg-indigo-600 text-white border-indigo-500'
                           : 'bg-[rgb(var(--panel-2))] border-[rgb(var(--line)/0.14)]'
@@ -6595,38 +6771,38 @@ export default function StaffManagementPage() {
                       {t.exportCustom}
                     </button>
                   </div>
+
+                  {exportRangeMode === 'custom' && (
+                    <div className="grid grid-cols-2 gap-2.5 pt-2">
+                      <div>
+                        <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                          {t.exportFrom}
+                        </label>
+                        <input
+                          type="date"
+                          value={exportFrom}
+                          onChange={(e) => setExportFrom(e.target.value)}
+                          className={inputCls}
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                          {t.exportTo}
+                        </label>
+                        <input
+                          type="date"
+                          value={exportTo}
+                          onChange={(e) => setExportTo(e.target.value)}
+                          className={inputCls}
+                        />
+                      </div>
+                    </div>
+                  )}
                 </div>
 
-                {exportRangeMode === 'custom' && (
-                  <div className="grid grid-cols-2 gap-3 text-xs">
-                    <div>
-                      <label className="block font-bold text-[rgb(var(--muted))] mb-1">
-                        {t.exportFrom}
-                      </label>
-                      <input
-                        type="date"
-                        value={exportFrom}
-                        onChange={(e) => setExportFrom(e.target.value)}
-                        className={inputCls}
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-bold text-[rgb(var(--muted))] mb-1">
-                        {t.exportTo}
-                      </label>
-                      <input
-                        type="date"
-                        value={exportTo}
-                        onChange={(e) => setExportTo(e.target.value)}
-                        className={inputCls}
-                      />
-                    </div>
-                  </div>
-                )}
-
-                <div className="space-y-2 text-xs">
+                <div className="space-y-2">
                   <div className="flex items-center justify-between">
-                    <label className="font-bold text-[rgb(var(--muted))]">
+                    <label className="text-xs font-bold text-[rgb(var(--muted))]">
                       {t.exportRoles}
                     </label>
                     <button
@@ -6645,7 +6821,7 @@ export default function StaffManagementPage() {
                           key={r}
                           type="button"
                           onClick={() => toggleExportRole(r)}
-                          className={`px-2.5 py-1.5 rounded-xl font-bold border transition cursor-pointer ${
+                          className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border cursor-pointer ${
                             active
                               ? 'bg-indigo-600/20 text-indigo-300 border-indigo-500/50'
                               : 'bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] border-[rgb(var(--line)/0.12)]'
@@ -6662,14 +6838,14 @@ export default function StaffManagementPage() {
                   <button
                     type="button"
                     onClick={() => setDownloadModalOpen(false)}
-                    className="px-4 py-2 rounded-xl bg-[rgb(var(--panel-2))] text-xs font-bold cursor-pointer"
+                    className="px-4 py-2 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] text-xs font-bold cursor-pointer"
                   >
                     {t.cancel}
                   </button>
                   <button
                     type="button"
                     onClick={handleExportSchedulePdf}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black transition cursor-pointer"
                   >
                     <Printer className="w-4 h-4" aria-hidden />
                     <span>{t.exportAction}</span>
@@ -6681,10 +6857,7 @@ export default function StaffManagementPage() {
 
           {addTeamModalOpen && (
             <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
-              <form
-                onSubmit={handleCreateMember}
-                className="w-full max-w-lg max-h-[90dvh] overflow-y-auto rounded-3xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] p-6 space-y-4"
-              >
+              <div className="w-full max-w-lg max-h-[90dvh] overflow-y-auto rounded-3xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] p-6 space-y-4">
                 <div className="flex items-center justify-between">
                   <h3 className="text-sm font-black">{t.addTeam}</h3>
                   <button
@@ -6697,9 +6870,9 @@ export default function StaffManagementPage() {
                   </button>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <form onSubmit={handleCreateMember} className="space-y-3">
                   <div>
-                    <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                    <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1">
                       {t.fullName}
                     </label>
                     <input
@@ -6710,116 +6883,122 @@ export default function StaffManagementPage() {
                       className={inputCls}
                     />
                   </div>
-                  <div>
-                    <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                      {t.role}
-                    </label>
-                    <select
-                      value={role}
-                      onChange={(e) =>
-                        setRole(normalizeStaffRole(e.target.value))
-                      }
-                      className={inputCls}
-                    >
-                      {ROLE_ORDER.map((r) => (
-                        <option key={r} value={r}>
-                          {getRoleLabel(r, t)}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                      {t.username}
-                    </label>
-                    <input
-                      type="text"
-                      value={username}
-                      onChange={(e) => setUsername(e.target.value)}
-                      required
-                      className={inputCls}
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                      {t.password}
-                    </label>
-                    <div className="relative">
-                      <input
-                        type={showAddPassword ? 'text' : 'password'}
-                        value={passwordPlain}
-                        onChange={(e) => setPasswordPlain(e.target.value)}
-                        required
-                        className={`${inputCls} pe-10`}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowAddPassword((p) => !p)}
-                        aria-label={
-                          showAddPassword ? t.hidePassword : t.showPassword
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1">
+                        {t.role}
+                      </label>
+                      <select
+                        value={role}
+                        onChange={(e) =>
+                          setRole(normalizeStaffRole(e.target.value))
                         }
-                        className="absolute end-2.5 top-1/2 -translate-y-1/2 text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] cursor-pointer"
+                        className={inputCls}
                       >
-                        {showAddPassword ? (
-                          <EyeOff className="w-4 h-4" aria-hidden />
-                        ) : (
-                          <Eye className="w-4 h-4" aria-hidden />
-                        )}
-                      </button>
+                        {ROLE_ORDER.map((r) => (
+                          <option key={r} value={r}>
+                            {getRoleLabel(r, t)}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1">
+                        {t.phoneNumber}
+                      </label>
+                      <input
+                        type="tel"
+                        value={phone}
+                        onChange={(e) => setPhone(e.target.value)}
+                        className={inputCls}
+                      />
                     </div>
                   </div>
-                  <div className="sm:col-span-2">
-                    <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                      {t.phoneNumber}
-                    </label>
-                    <input
-                      type="text"
-                      value={phone}
-                      onChange={(e) => setPhone(e.target.value)}
-                      className={inputCls}
-                    />
-                  </div>
-                </div>
 
-                <div className="flex items-center justify-end gap-2 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => setAddTeamModalOpen(false)}
-                    className="px-4 py-2 rounded-xl bg-[rgb(var(--panel-2))] text-xs font-bold cursor-pointer"
-                  >
-                    {t.cancel}
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={savingMember}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black cursor-pointer disabled:opacity-50"
-                  >
-                    {savingMember ? (
-                      <Loader2
-                        className="w-4 h-4 animate-spin"
-                        aria-hidden
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1">
+                        {t.username}
+                      </label>
+                      <input
+                        type="text"
+                        value={username}
+                        onChange={(e) => setUsername(e.target.value)}
+                        required
+                        className={inputCls}
                       />
-                    ) : (
-                      <UserPlus className="w-4 h-4" aria-hidden />
-                    )}
-                    <span>{t.saveMember}</span>
-                  </button>
-                </div>
-              </form>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1">
+                        {t.password}
+                      </label>
+                      <div className="relative">
+                        <input
+                          type={showAddPassword ? 'text' : 'password'}
+                          value={passwordPlain}
+                          onChange={(e) => setPasswordPlain(e.target.value)}
+                          required
+                          className={`${inputCls} pe-10`}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowAddPassword((p) => !p)}
+                          aria-label={
+                            showAddPassword ? t.hidePassword : t.showPassword
+                          }
+                          className="absolute end-2.5 top-1/2 -translate-y-1/2 text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] cursor-pointer"
+                        >
+                          {showAddPassword ? (
+                            <EyeOff className="w-4 h-4" aria-hidden />
+                          ) : (
+                            <Eye className="w-4 h-4" aria-hidden />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-end gap-2 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setAddTeamModalOpen(false)}
+                      className="px-4 py-2 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] text-xs font-bold cursor-pointer"
+                    >
+                      {t.cancel}
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={savingMember}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black transition cursor-pointer disabled:opacity-50"
+                    >
+                      {savingMember ? (
+                        <Loader2
+                          className="w-4 h-4 animate-spin"
+                          aria-hidden
+                        />
+                      ) : (
+                        <UserPlus className="w-4 h-4" aria-hidden />
+                      )}
+                      <span>{t.saveMember}</span>
+                    </button>
+                  </div>
+                </form>
+              </div>
             </div>
           )}
 
           {editingMember && (
             <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
-              <form
-                onSubmit={handleUpdateMember}
-                className="w-full max-w-lg max-h-[90dvh] overflow-y-auto rounded-3xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] p-6 space-y-4"
-              >
+              <div className="w-full max-w-lg max-h-[90dvh] overflow-y-auto rounded-3xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] p-6 space-y-4">
                 <div className="flex items-center justify-between">
                   <h3 className="text-sm font-black">{t.editMember}</h3>
                   <button
                     type="button"
-                    onClick={() => setEditingMember(null)}
+                    onClick={() => {
+                      setEditingMember(null);
+                      setShowEditPassword(false);
+                    }}
                     aria-label={t.close}
                     className="p-1.5 rounded-xl bg-[rgb(var(--panel-2))] text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] cursor-pointer"
                   >
@@ -6827,9 +7006,9 @@ export default function StaffManagementPage() {
                   </button>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <form onSubmit={handleUpdateMember} className="space-y-3">
                   <div>
-                    <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                    <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1">
                       {t.fullName}
                     </label>
                     <input
@@ -6845,136 +7024,143 @@ export default function StaffManagementPage() {
                       className={inputCls}
                     />
                   </div>
-                  <div>
-                    <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                      {t.role}
-                    </label>
-                    <select
-                      value={normalizeStaffRole(editingMember.role)}
-                      onChange={(e) =>
-                        setEditingMember({
-                          ...editingMember,
-                          role: normalizeStaffRole(e.target.value),
-                        })
-                      }
-                      className={inputCls}
-                    >
-                      {ROLE_ORDER.map((r) => (
-                        <option key={r} value={r}>
-                          {getRoleLabel(r, t)}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                      {t.username}
-                    </label>
-                    <input
-                      type="text"
-                      value={editingMember.username}
-                      onChange={(e) =>
-                        setEditingMember({
-                          ...editingMember,
-                          username: e.target.value,
-                        })
-                      }
-                      required
-                      className={inputCls}
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                      {t.password}
-                    </label>
-                    <div className="relative">
-                      <input
-                        type={showEditPassword ? 'text' : 'password'}
-                        value={editingMember.password_plain}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1">
+                        {t.role}
+                      </label>
+                      <select
+                        value={normalizeStaffRole(editingMember.role)}
                         onChange={(e) =>
                           setEditingMember({
                             ...editingMember,
-                            password_plain: e.target.value,
+                            role: normalizeStaffRole(e.target.value),
+                          })
+                        }
+                        className={inputCls}
+                      >
+                        {ROLE_ORDER.map((r) => (
+                          <option key={r} value={r}>
+                            {getRoleLabel(r, t)}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1">
+                        {t.phoneNumber}
+                      </label>
+                      <input
+                        type="tel"
+                        value={editingMember.phone || ''}
+                        onChange={(e) =>
+                          setEditingMember({
+                            ...editingMember,
+                            phone: e.target.value,
+                          })
+                        }
+                        className={inputCls}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1">
+                        {t.username}
+                      </label>
+                      <input
+                        type="text"
+                        value={editingMember.username}
+                        onChange={(e) =>
+                          setEditingMember({
+                            ...editingMember,
+                            username: e.target.value,
                           })
                         }
                         required
-                        className={`${inputCls} pe-10`}
+                        className={inputCls}
                       />
-                      <button
-                        type="button"
-                        onClick={() => setShowEditPassword((p) => !p)}
-                        aria-label={
-                          showEditPassword ? t.hidePassword : t.showPassword
-                        }
-                        className="absolute end-2.5 top-1/2 -translate-y-1/2 text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] cursor-pointer"
-                      >
-                        {showEditPassword ? (
-                          <EyeOff className="w-4 h-4" aria-hidden />
-                        ) : (
-                          <Eye className="w-4 h-4" aria-hidden />
-                        )}
-                      </button>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1">
+                        {t.password}
+                      </label>
+                      <div className="relative">
+                        <input
+                          type={showEditPassword ? 'text' : 'password'}
+                          value={editingMember.password_plain}
+                          onChange={(e) =>
+                            setEditingMember({
+                              ...editingMember,
+                              password_plain: e.target.value,
+                            })
+                          }
+                          required
+                          className={`${inputCls} pe-10`}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowEditPassword((p) => !p)}
+                          aria-label={
+                            showEditPassword ? t.hidePassword : t.showPassword
+                          }
+                          className="absolute end-2.5 top-1/2 -translate-y-1/2 text-[rgb(var(--muted))] hover:text-[rgb(var(--fg))] cursor-pointer"
+                        >
+                          {showEditPassword ? (
+                            <EyeOff className="w-4 h-4" aria-hidden />
+                          ) : (
+                            <Eye className="w-4 h-4" aria-hidden />
+                          )}
+                        </button>
+                      </div>
                     </div>
                   </div>
-                  <div>
-                    <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                      {t.phoneNumber}
-                    </label>
+
+                  <label className="flex items-center gap-2 text-xs font-bold cursor-pointer">
                     <input
-                      type="text"
-                      value={editingMember.phone || ''}
+                      type="checkbox"
+                      checked={editingMember.is_active}
                       onChange={(e) =>
                         setEditingMember({
                           ...editingMember,
-                          phone: e.target.value,
+                          is_active: e.target.checked,
                         })
                       }
-                      className={inputCls}
                     />
-                  </div>
-                  <div className="flex items-end pb-1">
-                    <label className="inline-flex items-center gap-2 text-xs font-bold cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={editingMember.is_active}
-                        onChange={(e) =>
-                          setEditingMember({
-                            ...editingMember,
-                            is_active: e.target.checked,
-                          })
-                        }
-                        className="rounded"
-                      />
-                      <span>{t.activeAccount}</span>
-                    </label>
-                  </div>
-                </div>
+                    <span>{t.activeAccount}</span>
+                  </label>
 
-                <div className="flex items-center justify-end gap-2 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => setEditingMember(null)}
-                    className="px-4 py-2 rounded-xl bg-[rgb(var(--panel-2))] text-xs font-bold cursor-pointer"
-                  >
-                    {t.cancel}
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={updatingMember}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black cursor-pointer disabled:opacity-50"
-                  >
-                    {updatingMember ? (
-                      <Loader2
-                        className="w-4 h-4 animate-spin"
-                        aria-hidden
-                      />
-                    ) : (
-                      <Save className="w-4 h-4" aria-hidden />
-                    )}
-                    <span>{t.updateMember}</span>
-                  </button>
-                </div>
-              </form>
+                  <div className="flex items-center justify-end gap-2 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingMember(null);
+                        setShowEditPassword(false);
+                      }}
+                      className="px-4 py-2 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] text-xs font-bold cursor-pointer"
+                    >
+                      {t.cancel}
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={updatingMember}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black transition cursor-pointer disabled:opacity-50"
+                    >
+                      {updatingMember ? (
+                        <Loader2
+                          className="w-4 h-4 animate-spin"
+                          aria-hidden
+                        />
+                      ) : (
+                        <Save className="w-4 h-4" aria-hidden />
+                      )}
+                      <span>{t.updateMember}</span>
+                    </button>
+                  </div>
+                </form>
+              </div>
             </div>
           )}
 
@@ -6984,10 +7170,10 @@ export default function StaffManagementPage() {
                 <div className="flex items-center justify-between">
                   <div>
                     <h3 className="text-sm font-black notranslate">
-                      {staffNameById.get(editingCell.staffId) || ''}
+                      {staffNameById.get(editingCell.staffId)}
                     </h3>
-                    <p className="text-[11px] text-[rgb(var(--muted))] font-mono notranslate">
-                      {editingCell.isoDate} • {editingCell.dayKey}
+                    <p className="text-xs text-[rgb(var(--muted))] font-mono notranslate">
+                      {editingCell.isoDate}
                     </p>
                   </div>
                   <button
@@ -7000,7 +7186,7 @@ export default function StaffManagementPage() {
                   </button>
                 </div>
 
-                <label className="flex items-center gap-2.5 p-3 rounded-xl bg-rose-500/10 border border-rose-500/25 text-xs font-bold text-rose-300 cursor-pointer">
+                <label className="flex items-center gap-2.5 p-3 rounded-xl bg-rose-500/10 border border-rose-500/25 text-xs font-black text-rose-300 cursor-pointer">
                   <input
                     type="checkbox"
                     checked={editDraft.is_day_off_or_leave}
@@ -7021,7 +7207,7 @@ export default function StaffManagementPage() {
 
                 {editDraft.is_day_off_or_leave ? (
                   <div>
-                    <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                    <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1">
                       {t.leaveType}
                     </label>
                     <select
@@ -7044,57 +7230,51 @@ export default function StaffManagementPage() {
                     </select>
                   </div>
                 ) : (
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                        {t.start}
-                      </label>
-                      <input
-                        type="time"
-                        value={editDraft.start_time}
-                        onChange={(e) => {
-                          const nextStart = e.target.value;
-                          const wh =
-                            restaurantMeta.working_hours?.[editingCell.dayKey];
-                          const maxClose =
-                            wh?.close && normalizeHhMm(wh.close)
-                              ? normalizeHhMm(wh.close)!
-                              : null;
-                          const autoEnd = computeEndTimeFromDutyHours(
-                            nextStart,
-                            normalizeDutyHours(restaurantMeta.duty_hours),
-                            maxClose
-                          );
-                          setEditDraft((prev) => ({
-                            ...prev,
-                            start_time: nextStart,
-                            end_time: autoEnd,
-                          }));
-                        }}
-                        className={inputCls}
-                      />
+                  <div className="space-y-2">
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1">
+                          {t.start}
+                        </label>
+                        <input
+                          type="time"
+                          value={editDraft.start_time}
+                          onChange={(e) =>
+                            setEditDraft((prev) => ({
+                              ...prev,
+                              start_time: e.target.value,
+                            }))
+                          }
+                          className={inputCls}
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1">
+                          {t.finish}
+                        </label>
+                        <input
+                          type="time"
+                          value={editDraft.end_time}
+                          onChange={(e) =>
+                            setEditDraft((prev) => ({
+                              ...prev,
+                              end_time: e.target.value,
+                            }))
+                          }
+                          className={inputCls}
+                        />
+                      </div>
                     </div>
-                    <div>
-                      <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                        {t.finish}
-                      </label>
-                      <input
-                        type="time"
-                        value={editDraft.end_time}
-                        onChange={(e) =>
-                          setEditDraft((prev) => ({
-                            ...prev,
-                            end_time: e.target.value,
-                          }))
-                        }
-                        className={inputCls}
-                      />
-                    </div>
+                    {isEditDraftOvernight && (
+                      <p className="text-[11px] font-bold text-indigo-300 bg-indigo-500/10 border border-indigo-500/25 rounded-xl px-3 py-2">
+                        {t.overnightHint}
+                      </p>
+                    )}
                   </div>
                 )}
 
                 <div>
-                  <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
+                  <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1">
                     {t.note}
                   </label>
                   <input
@@ -7114,7 +7294,7 @@ export default function StaffManagementPage() {
                   <button
                     type="button"
                     onClick={() => setEditingCell(null)}
-                    className="px-4 py-2 rounded-xl bg-[rgb(var(--panel-2))] text-xs font-bold cursor-pointer"
+                    className="px-4 py-2 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] text-xs font-bold cursor-pointer"
                   >
                     {t.cancel}
                   </button>
@@ -7132,16 +7312,13 @@ export default function StaffManagementPage() {
 
           {editingAttendance && (
             <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
-              <form
-                onSubmit={handleSaveAttendanceRecord}
-                className="w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-3xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] p-6 space-y-4"
-              >
+              <div className="w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-3xl bg-[rgb(var(--panel))] border border-[rgb(var(--line)/0.14)] p-6 space-y-4">
                 <div className="flex items-center justify-between">
                   <div>
                     <h3 className="text-sm font-black notranslate">
-                      {staffNameById.get(editingAttendance.staffId) || ''}
+                      {staffNameById.get(editingAttendance.staffId)}
                     </h3>
-                    <p className="text-[11px] text-[rgb(var(--muted))] font-mono notranslate">
+                    <p className="text-xs text-[rgb(var(--muted))] font-mono notranslate">
                       {editingAttendance.workDate}
                     </p>
                   </div>
@@ -7155,127 +7332,140 @@ export default function StaffManagementPage() {
                   </button>
                 </div>
 
-                <div>
-                  <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                    {t.status}
-                  </label>
-                  <select
-                    value={editingAttendance.status}
-                    onChange={(e) =>
-                      setEditingAttendance({
-                        ...editingAttendance,
-                        status: e.target.value as AttendanceStatus,
-                      })
-                    }
-                    className={inputCls}
-                  >
-                    <option value="present">{t.statusPresent}</option>
-                    <option value="late">{t.statusLate}</option>
-                    <option value="overtime">{t.statusOvertime}</option>
-                    <option value="absent">{t.statusAbsent}</option>
-                    <option value="off">{t.statusOff}</option>
-                  </select>
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
+                <form
+                  onSubmit={handleSaveAttendanceRecord}
+                  className="space-y-3"
+                >
                   <div>
-                    <label className="flex items-center gap-1 text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                      <Clock className="w-3.5 h-3.5" aria-hidden />
-                      <span>{t.checkIn}</span>
+                    <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1">
+                      {t.status}
                     </label>
-                    <input
-                      type="time"
-                      value={editingAttendance.checkIn}
+                    <select
+                      value={editingAttendance.status}
                       onChange={(e) =>
-                        setEditingAttendance({
-                          ...editingAttendance,
-                          checkIn: e.target.value,
-                        })
+                        setEditingAttendance((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                status: e.target.value as AttendanceStatus,
+                              }
+                            : prev
+                        )
                       }
                       className={inputCls}
-                    />
+                    >
+                      <option value="present">{t.statusPresent}</option>
+                      <option value="late">{t.statusLate}</option>
+                      <option value="overtime">{t.statusOvertime}</option>
+                      <option value="absent">{t.statusAbsent}</option>
+                      <option value="off">{t.statusOff}</option>
+                    </select>
                   </div>
-                  <div>
-                    <label className="flex items-center gap-1 text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                      <Clock className="w-3.5 h-3.5" aria-hidden />
-                      <span>{t.checkOut}</span>
-                    </label>
-                    <input
-                      type="time"
-                      value={editingAttendance.checkOut}
-                      onChange={(e) =>
-                        setEditingAttendance({
-                          ...editingAttendance,
-                          checkOut: e.target.value,
-                        })
-                      }
-                      className={inputCls}
-                    />
-                  </div>
-                </div>
 
-                <div>
-                  <label className="flex items-center gap-1 text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                    <Coffee className="w-3.5 h-3.5" aria-hidden />
-                    <span>{t.breakMin}</span>
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
-                    max={480}
-                    value={editingAttendance.breakMinutes}
-                    onChange={(e) =>
-                      setEditingAttendance({
-                        ...editingAttendance,
-                        breakMinutes: Math.max(0, Number(e.target.value) || 0),
-                      })
-                    }
-                    className={inputCls}
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-bold text-[rgb(var(--muted))] mb-1">
-                    {t.note}
-                  </label>
-                  <input
-                    type="text"
-                    value={editingAttendance.note}
-                    onChange={(e) =>
-                      setEditingAttendance({
-                        ...editingAttendance,
-                        note: e.target.value,
-                      })
-                    }
-                    className={inputCls}
-                  />
-                </div>
-
-                <div className="flex items-center justify-end gap-2 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => setEditingAttendance(null)}
-                    className="px-4 py-2 rounded-xl bg-[rgb(var(--panel-2))] text-xs font-bold cursor-pointer"
-                  >
-                    {t.cancel}
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={savingAttendance}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black cursor-pointer disabled:opacity-50"
-                  >
-                    {savingAttendance ? (
-                      <Loader2
-                        className="w-4 h-4 animate-spin"
-                        aria-hidden
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="flex items-center gap-1 text-xs font-bold text-[rgb(var(--muted))] mb-1">
+                        <Clock className="w-3.5 h-3.5" aria-hidden />
+                        <span>{t.checkIn}</span>
+                      </label>
+                      <input
+                        type="time"
+                        value={editingAttendance.checkIn}
+                        onChange={(e) =>
+                          setEditingAttendance((prev) =>
+                            prev ? { ...prev, checkIn: e.target.value } : prev
+                          )
+                        }
+                        className={inputCls}
                       />
-                    ) : (
-                      <Save className="w-4 h-4" aria-hidden />
-                    )}
-                    <span>{t.saveAttendance}</span>
-                  </button>
-                </div>
-              </form>
+                    </div>
+                    <div>
+                      <label className="flex items-center gap-1 text-xs font-bold text-[rgb(var(--muted))] mb-1">
+                        <Clock className="w-3.5 h-3.5" aria-hidden />
+                        <span>{t.checkOut}</span>
+                      </label>
+                      <input
+                        type="time"
+                        value={editingAttendance.checkOut}
+                        onChange={(e) =>
+                          setEditingAttendance((prev) =>
+                            prev ? { ...prev, checkOut: e.target.value } : prev
+                          )
+                        }
+                        className={inputCls}
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="flex items-center gap-1 text-xs font-bold text-[rgb(var(--muted))] mb-1">
+                      <Coffee className="w-3.5 h-3.5" aria-hidden />
+                      <span>{t.breakMin}</span>
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={480}
+                      value={editingAttendance.breakMinutes}
+                      onChange={(e) =>
+                        setEditingAttendance((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                breakMinutes: Math.max(
+                                  0,
+                                  Number(e.target.value) || 0
+                                ),
+                              }
+                            : prev
+                        )
+                      }
+                      className={inputCls}
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-[rgb(var(--muted))] mb-1">
+                      {t.note}
+                    </label>
+                    <input
+                      type="text"
+                      value={editingAttendance.note}
+                      onChange={(e) =>
+                        setEditingAttendance((prev) =>
+                          prev ? { ...prev, note: e.target.value } : prev
+                        )
+                      }
+                      className={inputCls}
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-end gap-2 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setEditingAttendance(null)}
+                      className="px-4 py-2 rounded-xl bg-[rgb(var(--panel-2))] border border-[rgb(var(--line)/0.14)] text-xs font-bold cursor-pointer"
+                    >
+                      {t.cancel}
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={savingAttendance}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black transition cursor-pointer disabled:opacity-50"
+                    >
+                      {savingAttendance ? (
+                        <Loader2
+                          className="w-4 h-4 animate-spin"
+                          aria-hidden
+                        />
+                      ) : (
+                        <Save className="w-4 h-4" aria-hidden />
+                      )}
+                      <span>{t.saveAttendance}</span>
+                    </button>
+                  </div>
+                </form>
+              </div>
             </div>
           )}
         </>

@@ -1,18 +1,21 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 const ALLOWED_PROTOCOLS = new Set(['https:', 'http:']);
+const MAX_BYTES = 5 * 1024 * 1024;
 
 function isPrivateOrLocalHost(hostname: string): boolean {
-  const h = hostname.toLowerCase();
+  const h = hostname.toLowerCase().replace(/^\[|\]$/g, '');
   return (
     h === 'localhost' ||
     h === '127.0.0.1' ||
     h === '0.0.0.0' ||
     h === '::1' ||
     h.endsWith('.local') ||
+    h.endsWith('.internal') ||
     h.startsWith('10.') ||
     h.startsWith('192.168.') ||
-    /^172\.(1[6-9]|2\d|3[0-1])\./.test(h)
+    /^172\.(1[6-9]|2\d|3[0-1])\./.test(h) ||
+    /^169\.254\./.test(h)
   );
 }
 
@@ -36,7 +39,11 @@ export async function GET(req: NextRequest) {
   try {
     const upstream = await fetch(parsed.toString(), {
       cache: 'no-store',
+      redirect: 'follow',
       signal: AbortSignal.timeout(8000),
+      headers: {
+        Accept: 'image/avif,image/webp,image/apng,image/png,image/jpeg,image/*,*/*;q=0.8',
+      },
     });
 
     if (!upstream.ok) {
@@ -46,21 +53,32 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    const contentType = upstream.headers.get('content-type') || 'image/png';
-    if (!contentType.startsWith('image/')) {
+    const rawContentType = (upstream.headers.get('content-type') || 'image/png')
+      .split(';')[0]
+      .trim()
+      .toLowerCase();
+
+    if (!rawContentType.startsWith('image/') || rawContentType === 'image/svg+xml') {
       return NextResponse.json({ error: 'Unsupported media type' }, { status: 415 });
     }
 
+    const contentLengthHeader = upstream.headers.get('content-length');
+    if (contentLengthHeader && Number(contentLengthHeader) > MAX_BYTES) {
+      return NextResponse.json({ error: 'Image too large' }, { status: 413 });
+    }
+
     const arrayBuffer = await upstream.arrayBuffer();
-    if (arrayBuffer.byteLength > 5 * 1024 * 1024) {
+    if (arrayBuffer.byteLength > MAX_BYTES) {
       return NextResponse.json({ error: 'Image too large' }, { status: 413 });
     }
 
     return new NextResponse(arrayBuffer, {
       status: 200,
       headers: {
-        'Content-Type': contentType,
-        'Cache-Control': 'public, max-age=3600',
+        'Content-Type': rawContentType,
+        'Content-Length': String(arrayBuffer.byteLength),
+        'Cache-Control': 'public, max-age=3600, s-maxage=3600',
+        'X-Content-Type-Options': 'nosniff',
       },
     });
   } catch {

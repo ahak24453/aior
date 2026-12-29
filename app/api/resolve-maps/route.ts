@@ -35,7 +35,7 @@ function extractCoordsFromText(input: string): { lat: number; lng: number } | nu
     if (isValidLatLng(lat, lng)) return { lat, lng };
   }
 
-  // 2) ?q=lat,lng or query=lat,lng or ll=lat,lng
+  // 2) ?q=lat,lng or query=lat,lng or ll=lat,lng or center=lat,lng
   const qMatch = decoded.match(
     /[?&](?:q|query|ll|center)=(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)/
   );
@@ -53,7 +53,7 @@ function extractCoordsFromText(input: string): { lat: number; lng: number } | nu
     if (isValidLatLng(lat, lng)) return { lat, lng };
   }
 
-  // 4) Fallback lat,lng pair inside URL/HTML
+  // 4) Fallback coordinate pair inside URL/HTML
   const pairMatch = decoded.match(
     /\[null,null,(-?\d{1,2}\.\d{3,}),(-?\d{1,3}\.\d{3,})\]/
   );
@@ -64,6 +64,11 @@ function extractCoordsFromText(input: string): { lat: number; lng: number } | nu
   }
 
   return null;
+}
+
+function isAllowedMapsHost(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  return ALLOWED_HOSTS.some((h) => host === h || host.endsWith(`.${h}`));
 }
 
 export async function POST(req: NextRequest) {
@@ -82,18 +87,17 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Invalid URL' }, { status: 400 });
     }
 
-    const host = parsed.hostname.toLowerCase();
-    const isAllowed = ALLOWED_HOSTS.some(
-      (h) => host === h || host.endsWith(`.${h}`)
-    );
-    if (!isAllowed) {
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      return NextResponse.json({ error: 'Unsupported URL protocol' }, { status: 400 });
+    }
+
+    if (!isAllowedMapsHost(parsed.hostname)) {
       return NextResponse.json(
         { error: 'Unsupported Google Maps host' },
         { status: 400 }
       );
     }
 
-    // Try direct parse first
     let coords = extractCoordsFromText(rawUrl);
     let finalUrl = rawUrl;
 
@@ -101,6 +105,7 @@ export async function POST(req: NextRequest) {
       const response = await fetch(rawUrl, {
         method: 'GET',
         redirect: 'follow',
+        signal: AbortSignal.timeout(9000),
         headers: {
           'User-Agent':
             'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
@@ -115,7 +120,7 @@ export async function POST(req: NextRequest) {
 
       if (!coords) {
         const html = await response.text();
-        coords = extractCoordsFromText(html);
+        coords = extractCoordsFromText(html.slice(0, 250_000));
       }
     }
 
